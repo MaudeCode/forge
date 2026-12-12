@@ -279,6 +279,7 @@ export const actions = {
   logout: () =>
     run(async () => {
       await api("/api/session", { method: "DELETE" });
+      holdSignIn();
       authenticated.value = false;
     }),
   // Each switch saves immediately; mirror the saved value into both copies so the save bar stays clean.
@@ -626,16 +627,30 @@ export async function connect(code) {
   await load(true);
   restoreOperation();
 }
+// In OIDC mode the page's first session check starts sign-in by itself. Once a tab has started a sign-in or signed
+// out, it waits for the button until a sign-in succeeds, so cancel, denial and refresh cannot loop back to the provider.
+const MANUAL_SIGN_IN = "factoryManualSignIn";
+const tabStorage = globalThis.sessionStorage;
+let firstCheck = true;
+const holdSignIn = () => { try { tabStorage?.setItem(MANUAL_SIGN_IN, "1"); } catch { /* storage disabled */ } };
+const manualSignIn = () => { try { return tabStorage?.getItem(MANUAL_SIGN_IN) === "1"; } catch { return true; } };
+export function signIn() {
+  holdSignIn();
+  location.assign(auth.value.loginUrl + "?returnTo=" + encodeURIComponent(location.pathname + location.search));
+}
 let starting;
 export function initialize(signal) {
   return starting ??= initializeOnce(signal).finally(() => { starting = undefined; });
 }
 async function initializeOnce(signal) {
+  const first = firstCheck;
+  firstCheck = false;
   try {
     auth.value = await api("/api/auth", { signal: stateReadSignal(signal) });
     const sso = auth.value.mode === "oidc";
     if (new URLSearchParams(location.search).has("auth_error")) {
       loginError.value = "Sign-in was not completed or your account does not have access.";
+      holdSignIn();
       globalThis.history.replaceState(null, "", "/");
     }
     const pair = new URLSearchParams(location.hash.slice(1)).get("pair");
@@ -643,7 +658,9 @@ async function initializeOnce(signal) {
     if (pair && !sso) await connect(pair);
     else {
       await load(true, { signal });
-      if (!signal?.aborted) restoreOperation();
+      if (signal?.aborted) return;
+      try { tabStorage?.removeItem(MANUAL_SIGN_IN); } catch { /* storage disabled */ }
+      restoreOperation();
     }
   } catch (error) {
     if (signal?.aborted) return;
@@ -651,6 +668,7 @@ async function initializeOnce(signal) {
       unavailable.value = false;
       authenticated.value = false;
       if (error.status !== 401) loginError.value = error.message;
+      else if (first && auth.value.mode === "oidc" && !manualSignIn()) signIn();
     } else {
       unavailable.value = true;
       authenticated.value = null;

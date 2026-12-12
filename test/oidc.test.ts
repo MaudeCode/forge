@@ -235,6 +235,18 @@ test("SSO validates the OIDC flow and enforces group membership on every control
         .location,
       "/?auth_error=denied",
     );
+    // Cancelling at the provider returns an error instead of a code; the page shows its manual retry.
+    const cancelled = await login();
+    assert.equal(
+      (
+        await req(
+          cancelled.callback.replace("code=code", "error=access_denied"),
+          "GET",
+          cancelled.transaction,
+        )
+      ).headers.location,
+      "/?auth_error=denied",
+    );
     const missingCookie = await login();
     assert.equal(
       (await req(missingCookie.callback)).headers.location,
