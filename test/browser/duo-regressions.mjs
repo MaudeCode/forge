@@ -227,6 +227,21 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         await page.getByRole("radio", { name: /^Reports/ }).click();
         assert.equal(await edit({ values, text: "stale", apply: true }), null);
       }],
+      ["native project choices keep their order while drafting and lead with the last applied pick", "queue", "queueTests", 382, async page => {
+        await page.evaluate(() => queueTests.showProjects());
+        await installRail(page);
+        const filterPath = async () => (await (await page.waitForFunction(() => window.railItems?.find(a => a.name === "Filter" && a.nativeFilters))).jsonValue()).path;
+        let path = await filterPath();
+        const edit = draft => page.evaluate(([path, draft]) => factoryRail.editFilters(path, draft), [path, draft]);
+        const projects = form => form.fields.find(f => f.key === "projects").options.map(o => o.title).join();
+        assert.equal(projects(await edit({})), "Alpha,Beta,Empty");
+        const empty = (await edit({})).fields.find(f => f.key === "projects").options.find(o => o.title === "Empty").id;
+        assert.equal(projects(await edit({ values: { projects: [empty] } })), "Alpha,Beta,Empty", "a draft pick does not reorder the sheet");
+        await edit({ values: { projects: [empty] }, apply: true });
+        await page.waitForFunction(() => window.railItems.some(a => a.name === "Filter" && a.badge === 1));
+        path = await filterPath();
+        assert.equal(projects(await edit({})), "Empty,Alpha,Beta", "the applied project leads when the sheet reopens");
+      }],
       ["rail selection follows the Queue view", "session-tickets", "sessionTests", 382, async page => {
         await page.evaluate(() => sessionTests.show());
         await installRail(page);

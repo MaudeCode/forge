@@ -54,6 +54,12 @@ test('the Runs list merges live jobs into history by ID and counts every row', a
   assert.deepEqual(ids(runsList(history, jobs, { state: 'all', filters: { providers: ['claudeAgent'] }, query: '' }).list), ['e'], 'the provider filter applies to runs');
   assert.deepEqual(ids(runsList(null, jobs).list), ['d', 'e', 'b'], 'before history loads, the live jobs are listed');
 });
+test('project filter choices lead with recent picks, then projects with more rows, then config order', async () => {
+  const { projectsByUse } = await import('../web/lib/format.js');
+  const projects = ['a', 'b', 'c', 'd'].map(trackerProjectId => ({ trackerProjectId }));
+  const rows = [{ projectId: 'c' }, { projectId: 'c' }, { projectId: 'b' }];
+  assert.deepEqual(projectsByUse(projects, { d: 1, a: 2 }, rows).map((p: { trackerProjectId: string }) => p.trackerProjectId), ['a', 'd', 'c', 'b']);
+});
 test('run filters combine categories, support tag AND/OR, and preserve missing metadata', async () => {
   const { matchesRunFilters } = await import('../web/lib/format.js');
   assert.equal(typeof matchesRunFilters, 'function', 'one shared matcher owns queue and run filtering');

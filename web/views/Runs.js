@@ -1,9 +1,9 @@
 // Every run the factory has made, and one run in full.
 import { html, useEffect, useMemo, useRef, useState } from "../lib/h.js";
-import { config, status, jobs, journal, history, busy, loadHistory, loadRun, actions, message, runtimeName, runtimeShortName } from "../lib/store.js";
+import { config, projectUse, noteProjectUse, status, jobs, journal, history, busy, loadHistory, loadRun, actions, message, runtimeName, runtimeShortName } from "../lib/store.js";
 import { useViewState, search, route, nativeFiltersEnabled, useRailCommand, backFromRun, follow, openTicket, runParentHref } from "../lib/router.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { duration, clockTime, PROVIDERS, stateLabel, toneOf, providerOf, providerName, providerIcon, isOpen, ticketLink, factoryTicket, projectLink, safeLink, prLabel, threadLink, modelName, projectOf, difficultyLabel, PENDING_KINDS, matchesRunFilters, runsList, STOPS, stopOf, RUN_KINDS, runTitle } from "../lib/format.js";
+import { duration, clockTime, PROVIDERS, stateLabel, toneOf, providerOf, providerName, providerIcon, isOpen, ticketLink, factoryTicket, projectLink, safeLink, prLabel, threadLink, modelName, projectOf, difficultyLabel, PENDING_KINDS, matchesRunFilters, projectsByUse, runsList, STOPS, stopOf, RUN_KINDS, runTitle } from "../lib/format.js";
 import { Button, Select, Segmented, Field, Dialog, Popover, Chips, Tag, Icon, Bars, Empty, Facts, Timeline, Page, Section, RelativeTime } from "../ui/index.js";
 import { RunList, OrderChoice, runOrderOptions } from "./Deck.js";
 
@@ -37,8 +37,17 @@ export function useListFilters() {
 // show, so project and tag choices narrow each other to combinations that exist; `providers` adds the provider facet.
 // Tags are picked twice: the ones a row must carry, and the ones that hide a row.
 // `order` is the list's sort control; it leads the filter panel, which stays mounted so the choice is always in the page.
-export function RunFilters({ rows, filters, query, onFilters, onQuery, providers = false, sessions = false, facets, order, searchLabel = "Find a ticket", filterLabel = "Filter runs", activeCount }) {
+export function RunFilters({ rows, filters, query, onFilters: setListFilters, onQuery, providers = false, sessions = false, facets, order, searchLabel = "Find a ticket", filterLabel = "Filter runs", activeCount }) {
   const [open, setOpen] = useState(false);
+  // The web panel applies picks at once, so it keeps the project order it opened with. The native sheet
+  // records picks only on Apply, so it always reads the current order.
+  const frozen = useRef(null);
+  frozen.current = open ? frozen.current ?? projectUse.value : null;
+  const usage = frozen.current ?? projectUse.value;
+  const onFilters = next => {
+    noteProjectUse((next.projects ?? []).filter(id => !(filters.projects ?? []).includes(id)));
+    setListFilters(next);
+  };
   const button = useRef();
   const searchInput = useRef();
   const change = (key, value) => onFilters({ ...filters, [key]: value });
@@ -52,7 +61,7 @@ export function RunFilters({ rows, filters, query, onFilters, onQuery, providers
     const picked = (key) => selection[key] ?? [];
     const tags = [...new Set([...picked("tags"), ...picked("tagsNot"), ...rows.filter(row => matchesRunFilters(row, { projects: picked("projects") })).flatMap(row => row.labels ?? [])])].sort();
     const tagOptions = tags.map(tag => [tag, tag]);
-    const projectOptions = config.value.projects.filter(p => !picked("tags").length || picked("projects").includes(p.trackerProjectId) || rows.some(row => row.projectId === p.trackerProjectId && matchesRunFilters(row, { tags: picked("tags"), tagMode: Array.isArray(selection.tagMode) ? selection.tagMode[0] : selection.tagMode, tagsNot: picked("tagsNot") })));
+    const projectOptions = projectsByUse(config.value.projects, usage, rows).filter(p => !picked("tags").length || picked("projects").includes(p.trackerProjectId) || rows.some(row => row.projectId === p.trackerProjectId && matchesRunFilters(row, { tags: picked("tags"), tagMode: Array.isArray(selection.tagMode) ? selection.tagMode[0] : selection.tagMode, tagsNot: picked("tagsNot") })));
     return { sessionOptions, tagOptions, projectOptions: projectOptions.map(p => [p.trackerProjectId, p.name]) };
   }
   const { sessionOptions, tagOptions, projectOptions } = catalog(filters);
