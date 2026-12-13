@@ -2370,6 +2370,38 @@ h1 .crumb::after {
   padding-top: 0;
   border-top: 0;
 }
+/* A finished run's time: one stacked bar, then the same buckets as a list. Colours group the buckets: local commands, agent work,
+   waits on a human, hosted CI and review, and the time nothing covered. */
+.time-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  margin: 0 0 var(--space-3);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.time-bar i {
+  flex-basis: 0;
+  min-width: 2px;
+}
+.time-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-2);
+  border-radius: 2px;
+}
+/* The counts follow the time rows as one list, split by the gap alone. */
+.run-time .facts + .facts { border-top: 0; }
+.run-time [data-bucket] { background: color-mix(in srgb, var(--accent-text) 55%, var(--surface-2)); }
+.run-time [data-bucket="local-test"] { background: var(--accent-text); }
+.run-time [data-bucket="agent"] { background: var(--accent); }
+.run-time [data-bucket="awaiting-human"] { background: var(--attention); }
+.run-time [data-bucket="hosted-ci"] { background: var(--ok); }
+.run-time [data-bucket="hosted-ci-queue"] { background: color-mix(in srgb, var(--ok) 45%, var(--surface-2)); }
+.run-time [data-bucket="hosted-review"] { background: color-mix(in srgb, var(--ok) 55%, var(--accent-text)); }
+.run-time [data-bucket="dispatch"] { background: var(--muted); }
+.run-time [data-bucket="idle"] { background: var(--line); }
 .links-row {
   display: flex;
   flex-wrap: wrap;

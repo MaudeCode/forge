@@ -12,6 +12,7 @@ import type { Tracker } from './tracker.ts';
 import { cleanupActionPending, type Store, type Job } from './store.ts';
 import { subagentDescendants } from './policy.ts';
 import { cleanupCompletedWorkspace, verifyCleanupHead, verifyReleasedWorkspaceHead, verifyCompletionReport, readCompletionReport, safeError } from './scheduler.ts';
+import { timingPath } from './time-report.ts';
 import { canonicalPath, inspectWorkspace, worktrees, freeBytes, filesystemSpace, processWorkspaces, reapOrphans, usesWorkspace, removeWorkspace } from './workspace.ts';
 
 const target = { projectId: z.string().min(1).max(200), path: z.string().startsWith('/').max(4096) };
@@ -104,7 +105,7 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
     if (c.stateDir && usesWorkspace(c.stateDir, path)) throw new Error('Preserve Factory state and completion reports');
     if (c.projects.some(p => usesWorkspace(p.repoPath, path))) throw new Error('Preserve configured repository checkouts');
     for (const job of jobs) {
-      if (usesWorkspace(job.reportPath, path)) throw new Error('A completion report is stored inside this worktree; preserve it before removal');
+      if ([job.reportPath, timingPath(job)].some(report => usesWorkspace(report, path))) throw new Error('A completion report is stored inside this worktree; preserve it before removal');
       if (!['complete', 'dismissed'].includes(job.state)) throw new Error(`Job ${job.id} is ${job.state}`);
       const t = threads.find(t => t.id === job.threadId);
       const finishedAt = job.completedAt ?? job.dismissedAt;

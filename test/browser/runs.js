@@ -18,6 +18,13 @@ const state = {
   config: { enabled: false, concurrency: { claude: 1, codex: 1 }, models: [], tracker: { kind: "kanvil", url: "https://tracker.example", workspaceId: "w" }, projects: [{ trackerProjectId: "p", key: "APP", name: "Example", enabled: true }] },
   status: { jobs, journal: [] },
 };
+// A finished run's time report as the report endpoint returns it: the scheduler formats the rows.
+const timing = {
+  elapsedMs: 3_600_000, errors: ["example/app#7: GitHub unavailable"],
+  rows: [["local-test", "Local tests", 600_000, "10 min", "17%"], ["agent:implement", "Agent: implement", 1_800_000, "30 min", "50%"], ["awaiting-human", "Awaiting human", 300_000, "5 min", "8%"], ["hosted-ci", "Hosted CI", 600_000, "10 min", "17%"], ["idle", "Idle", 300_000, "5 min", "8%"]]
+    .map(([bucket, label, ms, duration, share]) => ({ bucket, label, ms, duration, share })),
+  activity: { localTests: { runs: 3, failures: 1 }, ci: [{ check: "test", runs: 2, failures: 1 }], reviews: [{ reviewer: "codex", rounds: 1, completed: 1, timedOut: 0, rateLimited: 0 }], humanRequests: 1 },
+};
 let reads = [], posts = [], historyRows = jobs, step = 0, readSteps = [];
 window.fetch = async (url, init) => {
   if (url === "/api/history") return Response.json(historyRows);
@@ -27,7 +34,7 @@ window.fetch = async (url, init) => {
     const found = jobs.find((j) => j.id === read[1]) ?? historyRows.find((j) => j.id === read[1]);
     const events = store.journal.value.filter(event => event.jobId === read[1]);
     const resolvedInputId = events.find(event => event.kind === "thread.input_resolved")?.data.requestId;
-    return found ? Response.json({ job: found, resolvedInputId, events: [{ id: 1, time: ago(4), kind: "job.created", text: `Started ${found.label}`, data: {} }, ...events.toReversed()], report: found.state === "complete" ? { status: "complete", reason: "Merged and verified." } : null }) : Response.json({ message: "Run not found" }, { status: 404 });
+    return found ? Response.json({ job: found, resolvedInputId, events: [{ id: 1, time: ago(4), kind: "job.created", text: `Started ${found.label}`, data: {} }, ...events.toReversed()], report: found.state === "complete" ? { status: "complete", reason: "Merged and verified." } : null, timing: found.state === "complete" ? timing : null }) : Response.json({ message: "Run not found" }, { status: 404 });
   }
   if (init?.method === "POST") { posts.push(url); return Response.json({ ok: true }); }
   if (/^\/api\/tickets\//.test(url)) return Response.json({ id: "t1", projectId: "p", key: "APP-1", title: "Synthetic ticket 1", status: "in_progress", priority: "high", difficulty: "med", kind: "feature", labels: [], scopes: [], description: "", acceptanceCriteria: "", automationReady: true, holdReason: null, readiness: [], blockedBy: [], blocks: [], epic: null, createdAt: ago(900), url: "https://tracker.example/projects/p/tickets/t1" });
@@ -121,6 +128,7 @@ async function run() {
   await show("/runs/run-50");
   assert(detail().textContent.includes("Merged and verified.") && detail().querySelector(".run-track .now").textContent === "Done", "a finished run shows its report");
   assert(detail().textContent.includes("CI repair in Example"), "a repair run is named as its own kind");
+  await timeSection();
   // An unknown run reports the error where the detail goes and leaves the list usable.
   await show("/runs/missing");
   assert(detail().textContent.includes("Run not found") && (!wide || (visible(list()) && keys().length === 29)), "an unknown run is reported in the detail area");
@@ -129,6 +137,21 @@ async function run() {
   await windowed(wide);
   await reportReads();
   return { passed: true, viewport: [innerWidth, innerHeight], beside: wide };
+}
+
+// A finished run shows where its time went: a stacked bar whose segments are named for screen readers, the same rows as a list, then the counts.
+async function timeSection() {
+  const section = [...detail().querySelectorAll(".section")].find((s) => s.querySelector("h2")?.textContent.startsWith("Time"));
+  assert(section, "a finished run has a Time section");
+  const sections = [...detail().querySelectorAll(".section h2")].map((h) => h.textContent);
+  assert(sections.indexOf("Time") < sections.indexOf("Timeline"), `Time comes before the timeline: ${sections}`);
+  const segments = [...section.querySelectorAll('.time-bar [role="img"]')];
+  assert(segments.map((s) => s.getAttribute("aria-label")).join("|") === "Local tests: 10 min, 17%|Agent: implement: 30 min, 50%|Awaiting human: 5 min, 8%|Hosted CI: 10 min, 17%|Idle: 5 min, 8%", `every bar segment is labelled: ${segments.map((s) => s.getAttribute("aria-label"))}`);
+  const bar = section.querySelector(".time-bar").getBoundingClientRect(), widths = segments.map((s) => s.getBoundingClientRect().width);
+  assert(widths[1] > widths[0] * 2.5 && widths[1] < widths[0] * 3.5 && widths.reduce((a, b) => a + b, 0) <= bar.width && bar.right <= innerWidth, `segments are sized by their time and fit the page: ${widths} in ${bar.width}`);
+  const facts = [...section.querySelectorAll(".facts > div")].map((row) => `${row.querySelector("dt").textContent}=${row.querySelector("dd").textContent}`);
+  assert(facts.join("|") === "Local tests=10 min 17%|Agent: implement=30 min 50%|Awaiting human=5 min 8%|Hosted CI=10 min 17%|Idle=5 min 8%|Local tests=3 runs, 1 failed|CI: test=2 runs, 1 failed|Review: codex=1 round, 1 completed|Human requests=1", `the list repeats the bar, then the counts: ${facts}`);
+  assert(section.querySelector(".section-aside .tag")?.textContent === "partial", "a report with unread sources says it is partial");
 }
 
 // 500 finished runs in history: the list renders a window of 100 rows and counts all of them.

@@ -1,0 +1,184 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { span } from '../web/lib/format.js';
+import type { Config } from './config.ts';
+import type { GitHub } from './github-client.ts';
+import type { Runtime } from './runtime.ts';
+import { log, safeError } from './scheduler.ts';
+import { jobLabel, type Job, type Store } from './store.ts';
+import { collectHosted, collectTimeline, type Interval } from './timeline.ts';
+import type { Tracker } from './tracker.ts';
+
+// Wall-clock priority: a slice of time where intervals overlap goes to the first bucket here. `dispatch` and `idle` take what nothing covers.
+const PHASES = ['implement', 'local-review', 'address-review', 'fix-ci', 'merge', 'unmarked'];
+const BUCKETS = ['local-test', 'local-build', 'git', 'github-cli', 'command', 'tool', ...PHASES.map(phase => `agent:${phase}`),
+  'awaiting-human', 'hosted-ci', 'hosted-ci-queue', 'hosted-review', 'dispatch', 'idle'];
+const NAMES: Record<string, string> = {
+  'local-test': 'Local tests', 'local-build': 'Local builds', git: 'Git', 'github-cli': 'GitHub CLI', command: 'Other commands', tool: 'Tools',
+  'awaiting-human': 'Awaiting human', 'hosted-ci': 'Hosted CI', 'hosted-ci-queue': 'Hosted CI queue', 'hosted-review': 'Hosted review', dispatch: 'Dispatch', idle: 'Idle',
+};
+// An agent phase the table does not know ranks after the known ones and before the waits.
+const rank = (bucket: string) => BUCKETS.includes(bucket) ? BUCKETS.indexOf(bucket) : BUCKETS.indexOf('awaiting-human') - 0.5;
+const bucketOf = (interval: Interval) => interval.kind === 'agent' ? `agent:${interval.phase}` : interval.kind;
+const FAILED = /^(failure|timed_out|startup_failure)$/i;
+
+export interface TimeReport {
+  jobId: string; createdAt: string; completedAt: string; elapsedMs: number;
+  /** Buckets that do not overlap, in priority order; they sum to `elapsedMs`. */
+  wallClock: { bucket: string; ms: number }[];
+  /** Overlapping totals: each interval counts in full toward its own bucket. */
+  activity: {
+    totals: { bucket: string; ms: number; count: number }[];
+    ci: { check: string; runs: number; failures: number }[];
+    reviews: { reviewer: string; rounds: number; completed: number; timedOut: number; rateLimited: number }[];
+    localTests: { runs: number; failures: number };
+    humanRequests: number;
+  };
+  /** Sources a collector could not read. The report covers the rest. */
+  errors: string[];
+}
+
+/** Where a run's time went, from its collected intervals. Pure: the same job and intervals give the same report. */
+export function buildTimeReport(job: Pick<Job, 'id' | 'createdAt' | 'completedAt'>, intervals: Interval[], errors: string[] = []): TimeReport {
+  if (!job.completedAt) throw new Error('A time report needs a completed run');
+  const from = Date.parse(job.createdAt), to = Math.max(from, Date.parse(job.completedAt));
+  const spans = intervals.map(interval => ({ interval, bucket: bucketOf(interval), start: Math.max(from, Date.parse(interval.start)), end: Math.min(to, Date.parse(interval.end)) }))
+    .filter(entry => entry.end > entry.start);
+  const firstAgent = Math.min(...spans.filter(entry => entry.interval.kind === 'agent').map(entry => entry.start));
+  const edges = [...new Set([from, to, ...spans.flatMap(entry => [entry.start, entry.end])])].sort((a, b) => a - b);
+  const wall = new Map<string, number>();
+  // ponytail: edges × intervals; a run has hundreds of intervals. Sweep with an active set if that grows.
+  for (let k = 0; k + 1 < edges.length; k++) {
+    const [a, b] = [edges[k], edges[k + 1]];
+    const active = spans.filter(entry => entry.start <= a && entry.end >= b).map(entry => entry.bucket);
+    const bucket = active.length ? active.reduce((best, next) => rank(next) < rank(best) ? next : best) : a < firstAgent ? 'dispatch' : 'idle';
+    wall.set(bucket, (wall.get(bucket) ?? 0) + b - a);
+  }
+  const totals = new Map<string, { ms: number; count: number }>(), ci = new Map<string, { runs: number; failures: number }>();
+  const reviews = new Map<string, { rounds: number; completed: number; timedOut: number; rateLimited: number }>();
+  const localTests = { runs: 0, failures: 0 };
+  let humanRequests = 0;
+  for (const { interval, bucket, start, end } of spans) {
+    const total = totals.get(bucket) ?? { ms: 0, count: 0 };
+    totals.set(bucket, { ms: total.ms + end - start, count: total.count + 1 });
+    if (interval.kind === 'hosted-ci') {
+      const check = ci.get(interval.label) ?? { runs: 0, failures: 0 };
+      ci.set(interval.label, { runs: check.runs + 1, failures: check.failures + Number(FAILED.test(interval.conclusion ?? '')) });
+    } else if (interval.kind === 'hosted-review') {
+      const review = reviews.get(interval.label) ?? { rounds: 0, completed: 0, timedOut: 0, rateLimited: 0 };
+      review.rounds++;
+      if (interval.outcome === 'completed') review.completed++; else if (interval.outcome === 'timed-out') review.timedOut++; else if (interval.outcome === 'rate-limited') review.rateLimited++;
+      reviews.set(interval.label, review);
+    } else if (interval.kind === 'local-test') {
+      localTests.runs++;
+      if (interval.exitCode != null && interval.exitCode !== 0) localTests.failures++;
+    } else if (interval.kind === 'awaiting-human') humanRequests++;
+  }
+  const byRank = <T>(map: Map<string, T>) => [...map].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+  const byName = <T>(map: Map<string, T>) => [...map].sort(([a], [b]) => a.localeCompare(b));
+  return {
+    jobId: job.id, createdAt: job.createdAt, completedAt: job.completedAt, elapsedMs: to - from,
+    wallClock: byRank(wall).map(([bucket, ms]) => ({ bucket, ms })),
+    activity: {
+      totals: byRank(totals).map(([bucket, total]) => ({ bucket, ...total })),
+      ci: byName(ci).map(([check, counts]) => ({ check, ...counts })),
+      reviews: byName(reviews).map(([reviewer, counts]) => ({ reviewer, ...counts })),
+      localTests, humanRequests,
+    },
+    errors: [...errors],
+  };
+}
+
+export const bucketLabel = (bucket: string) => NAMES[bucket] ?? (bucket.startsWith('agent:') ? `Agent: ${bucket.slice(6)}` : bucket);
+const duration = (ms: number) => span(ms / 1000);
+
+/** The rows every surface shows: the bucket, its time and its share of the run. */
+export function formatTimeReport(report: Pick<TimeReport, 'wallClock' | 'elapsedMs'>) {
+  return report.wallClock.map(({ bucket, ms }) => {
+    const share = report.elapsedMs ? ms * 100 / report.elapsedMs : 0;
+    return { bucket, label: bucketLabel(bucket), ms, duration: duration(ms), share: share > 0 && share < 0.5 ? '<1%' : `${Math.round(share)}%` };
+  });
+}
+
+/** The Kanvil comment: the formatter's rows as a Markdown table, then the total. */
+export function timeReportComment(report: TimeReport) {
+  return ['**Time report**', '', '| Bucket | Time | Share |', '| --- | ---: | ---: |',
+    ...formatTimeReport(report).map(row => `| ${row.label} | ${row.duration} | ${row.share} |`),
+    `| **Total** | **${duration(report.elapsedMs)}** | 100% |`,
+    ...report.errors.length ? ['', `Partial: ${report.errors.length} source${report.errors.length === 1 ? '' : 's'} could not be read.`] : []].join('\n');
+}
+
+// A UUID from the run and its completion, so a retry or rebuild repeats the same comment request instead of posting again.
+export function commentRequestId(job: Pick<Job, 'id' | 'completedAt'>) {
+  const hex = createHash('sha256').update(`time-report:${job.id}:${job.completedAt}`).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${(8 | parseInt(hex[16], 16) & 3).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+export type TimingFile = TimeReport & { commentPostedAt?: string };
+/** `reports/<id>.timing.json`, beside the completion report. */
+export const timingPath = (job: Pick<Job, 'reportPath'>) => job.reportPath.replace(/\.json$/, '') + '.timing.json';
+export function readTiming(job: Pick<Job, 'reportPath'>): TimingFile | undefined {
+  try { return JSON.parse(readFileSync(timingPath(job), 'utf8')); } catch { return undefined; }
+}
+/** The run page's and report endpoint's view: the current completion's timing file with the formatter's rows. */
+export function timingDetail(job: Pick<Job, 'reportPath' | 'completedAt'>) {
+  const timing = readTiming(job);
+  if (!timing || timing.completedAt !== job.completedAt) return null;
+  return { ...timing, rows: formatTimeReport(timing) };
+}
+function writeTiming(job: Pick<Job, 'reportPath'>, timing: TimingFile) {
+  const path = timingPath(job);
+  writeFileSync(`${path}.tmp`, JSON.stringify(timing) + '\n', { mode: 0o600 });
+  renameSync(`${path}.tmp`, path);
+}
+
+const MAX_ATTEMPTS = 3;
+// No GitHub client (a GitHub Enterprise host): every PR the run names becomes an `errors` entry.
+const noGitHub: Pick<GitHub, 'prTimeline'> = { prTimeline: async () => { throw new Error('GitHub is not available'); } };
+
+async function build(c: Config, store: Store, runtime: Runtime, github: Pick<GitHub, 'prTimeline'>, job: Omit<Job, 'command'>): Promise<TimeReport> {
+  const errors: string[] = [];
+  const local = await collectTimeline(runtime, store, job, c.projects.find(p => p.trackerProjectId === job.projectId)?.timing)
+    .catch(error => { errors.push(`T3 thread: ${safeError(error)}`); return []; });
+  let report: { prUrls?: string[]; supersededBy?: string } = {};
+  try { report = JSON.parse(readFileSync(job.reportPath, 'utf8')); } catch { /* A run without a readable report names its PRs on the job. */ }
+  const hosted = await collectHosted(github, job, report);
+  return buildTimeReport(job, [...local, ...hosted.intervals], [...errors, ...hosted.errors]);
+}
+
+/**
+ * One pass over the 30 most recently completed runs, from the scheduler's reconcile lane. A run gets `reports/<id>.timing.json` when it has
+ * none or one from an earlier completion, and a ticket run then gets one Kanvil comment per completion. A partial report is
+ * written and built again on a later pass; each partial or failed attempt is journaled as `job.timing-failed`, at most three
+ * per completion, and the last partial report stands. Job state is never written.
+ */
+export async function sweepTimeReports(c: Config, store: Store, runtime: Runtime, tracker: Pick<Tracker, 'addComment'>, github: Pick<GitHub, 'prTimeline'> = noGitHub) {
+  for (const job of store.finishedJobs(30, 'completed')) {
+    if (!job.completedAt) continue;
+    const existing = readTiming(job), current = existing?.completedAt === job.completedAt ? existing : undefined;
+    if (current && !current.errors.length && (current.commentPostedAt || !job.taskId)) continue;
+    const attempts = store.events(Number.MAX_SAFE_INTEGER, job.id).filter(event => event.kind === 'job.timing-failed' && event.data.completedAt === job.completedAt).length;
+    if (attempts >= MAX_ATTEMPTS) continue;
+    const attempt = attempts + 1;
+    try {
+      let timing: TimingFile = current && !current.errors.length ? current : { ...await build(c, store, runtime, github, job), ...current?.commentPostedAt ? { commentPostedAt: current.commentPostedAt } : {} };
+      if (timing !== current) {
+        writeTiming(job, timing);
+        // A journal entry for the run is what makes an open run page read its report again.
+        if (!timing.errors.length) store.record('job.timing', `${jobLabel(job)} time report written`, { completedAt: job.completedAt }, job.id);
+      }
+      // A partial report waits for a fuller one before it is posted, unless this is its last attempt.
+      if (job.taskId && !timing.commentPostedAt && (!timing.errors.length || attempt === MAX_ATTEMPTS)) {
+        const project = c.projects.find(p => p.trackerProjectId === job.projectId);
+        if (!project) throw new Error('Project is not configured');
+        await tracker.addComment(project.trackerProjectId, job.taskId, timeReportComment(timing), commentRequestId(job));
+        timing = { ...timing, commentPostedAt: new Date().toISOString() };
+        writeTiming(job, timing);
+      }
+      if (timing.errors.length) store.record('job.timing-failed', `${jobLabel(job)} time report is partial`, { completedAt: job.completedAt, attempt, errors: timing.errors }, job.id);
+    } catch (error) {
+      log('timing-failed', { jobId: job.id, attempt, error: safeError(error) });
+      store.record('job.timing-failed', `${jobLabel(job)} time report failed`, { completedAt: job.completedAt, attempt, reason: safeError(error) }, job.id);
+    }
+  }
+}

@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Config } from '../src/config.ts';
+import type { PrTimeline } from '../src/github-client.ts';
+import type { ConversationItem, Runtime } from '../src/runtime.ts';
+import { Store, type Job } from '../src/store.ts';
+import type { Interval } from '../src/timeline.ts';
+import { buildTimeReport, readTiming, sweepTimeReports, timingDetail, timingPath } from '../src/time-report.ts';
+
+// Fixed fixture intervals and a stub tracker, T3 and GitHub. No live services.
+const at = (minute: number) => new Date(Date.UTC(2026, 2, 1, 10, minute)).toISOString();
+const min = (n: number) => n * 60_000;
+const local = (kind: string, start: number, end: number, extra: Record<string, unknown> = {}) => ({ kind, start: at(start), end: at(end), phase: 'implement', threadId: 'job', ...extra }) as Interval;
+const hosted = (kind: string, start: number, end: number, extra: Record<string, unknown> = {}) => ({ kind, start: at(start), end: at(end), label: 'test', sha: 'abc', ...extra }) as Interval;
+const window = { id: 'job-1', createdAt: at(0), completedAt: at(60) };
+
+test('buildTimeReport gives each minute to the first matching bucket and sums to the elapsed time', () => {
+  const report = buildTimeReport(window, [
+    local('agent', 5, 20),
+    local('agent', 15, 17, { phase: 'local-review', threadId: 'child' }),
+    local('local-test', 8, 10, { exitCode: 1 }), local('git', 9, 11), local('local-test', 12, 13, { exitCode: 0 }),
+    local('awaiting-human', 20, 28),
+    hosted('hosted-ci', 25, 32, { conclusion: 'FAILURE' }),
+    local('agent', 30, 35, { phase: 'fix-ci' }),
+    hosted('hosted-ci-queue', 36, 38), hosted('hosted-ci', 38, 40, { conclusion: 'SUCCESS' }),
+    hosted('hosted-review', 39, 45, { label: 'codex', outcome: 'completed' }),
+    hosted('hosted-review', 50, 52, { label: 'codex', outcome: 'timed-out' }),
+  ], ['example/app#1: unavailable']);
+  assert.equal(report.elapsedMs, min(60));
+  assert.deepEqual(report.wallClock.map(({ bucket, ms }) => [bucket, ms / 60_000]), [
+    ['local-test', 3], ['git', 1], ['agent:implement', 11], ['agent:fix-ci', 5], ['awaiting-human', 8],
+    ['hosted-ci', 4], ['hosted-ci-queue', 2], ['hosted-review', 7], ['dispatch', 5], ['idle', 14],
+  ]);
+  assert.equal(report.wallClock.reduce((sum, row) => sum + row.ms, 0), report.elapsedMs);
+  assert.deepEqual(report.activity, {
+    totals: [
+      { bucket: 'local-test', ms: min(3), count: 2 }, { bucket: 'git', ms: min(2), count: 1 },
+      { bucket: 'agent:implement', ms: min(15), count: 1 }, { bucket: 'agent:local-review', ms: min(2), count: 1 }, { bucket: 'agent:fix-ci', ms: min(5), count: 1 },
+      { bucket: 'awaiting-human', ms: min(8), count: 1 }, { bucket: 'hosted-ci', ms: min(9), count: 2 },
+      { bucket: 'hosted-ci-queue', ms: min(2), count: 1 }, { bucket: 'hosted-review', ms: min(8), count: 2 },
+    ],
+    ci: [{ check: 'test', runs: 2, failures: 1 }],
+    reviews: [{ reviewer: 'codex', rounds: 2, completed: 1, timedOut: 1, rateLimited: 0 }],
+    localTests: { runs: 2, failures: 1 },
+    humanRequests: 1,
+  });
+  assert.deepEqual(report.errors, ['example/app#1: unavailable']);
+});
+
+test('buildTimeReport with no intervals spends the whole run in dispatch', () => {
+  const report = buildTimeReport(window, []);
+  assert.deepEqual(report.wallClock, [{ bucket: 'dispatch', ms: min(60) }]);
+  assert.deepEqual(report.activity, { totals: [], ci: [], reviews: [], localTests: { runs: 0, failures: 0 }, humanRequests: 0 });
+});
+
+function fixture(t: test.TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-time-report-'));
+  const store = new Store(join(dir, 'state'));
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const job = (id: string, extra: Partial<Job> = {}): Job => ({
+    id, kind: 'ticket', projectId: 'p', taskId: `task-${id}`, ticketKey: `APP-${id}`, threadId: `thread-${id}`, messageId: 'm', createdAt: at(0), completedAt: at(30),
+    state: 'complete', reason: 'Merged', reportPath: join(dir, 'state', 'reports', `${id}.json`), lastPersonalActivity: null, prUrls: ['https://github.com/example/app/pull/1'], ...extra,
+  });
+  const items: ConversationItem[] = [
+    { id: 'u', type: 'user_message', ordinal: 1, runId: 'turn', startedAt: at(2), completedAt: at(2) },
+    { id: 'c', type: 'command_execution', ordinal: 2, runId: 'turn', startedAt: at(3), completedAt: at(6), command: { input: 'npm test', exitCode: 0 } },
+    { id: 'a', type: 'assistant_message', ordinal: 3, runId: 'turn', startedAt: at(7), completedAt: at(12) },
+  ];
+  const runtime = { snapshot: async () => ({ runs: [] }), readConversation: async () => ({ items, cursor: null, more: false }) } as unknown as Runtime;
+  let githubDown = false;
+  const github = { prTimeline: async (): Promise<PrTimeline> => { if (githubDown) throw new Error('GitHub unavailable'); return { commits: [], comments: [], reviews: [], reactions: [] }; } };
+  const comments: { projectId: string; ticketId: string; body: string; requestId: string }[] = [];
+  let trackerDown = false;
+  const requests: string[] = [];
+  const tracker = { addComment: async (projectId: string, ticketId: string, body: string, requestId: string) => { requests.push(requestId); if (trackerDown) throw new Error('Kanvil unavailable'); comments.push({ projectId, ticketId, body, requestId }); } };
+  const c = { projects: [{ trackerProjectId: 'p' }] } as unknown as Config;
+  const sweep = () => sweepTimeReports(c, store, runtime, tracker, github);
+  const failures = (id: string) => store.events(100, id).filter(event => event.kind === 'job.timing-failed').map(event => event.data.attempt);
+  return { store, job, comments, requests, sweep, failures, setGitHub: (down: boolean) => { githubDown = down; }, setTracker: (down: boolean) => { trackerDown = down; } };
+}
+
+test('the sweep writes a partial report, completes it on a later pass, and comments once per completion', async t => {
+  const f = fixture(t), job = f.job('1');
+  f.store.save(job);
+  const saved = JSON.stringify(f.store.job(job.id));
+  f.setGitHub(true);
+  await f.sweep();
+  const partial = JSON.parse(readFileSync(timingPath(job), 'utf8'));
+  assert.deepEqual(partial.errors, ['example/app#1: GitHub unavailable']);
+  assert.equal(statSync(timingPath(job)).mode & 0o777, 0o600);
+  assert.deepEqual([f.comments.length, f.failures(job.id)], [0, [1]], 'a partial report waits for a fuller one before its comment');
+
+  f.setGitHub(false);
+  await f.sweep();
+  await f.sweep();
+  assert.equal(f.comments.length, 1, 'later passes post nothing more for the same completion');
+  // The journal entry is what tells an open run page to read the report again.
+  assert.equal(f.store.events(100, job.id).filter(event => event.kind === 'job.timing').length, 1, 'a written full report is journaled once');
+  assert.deepEqual(f.comments[0], { projectId: 'p', ticketId: 'task-1', requestId: f.comments[0].requestId, body: [
+    '**Time report**', '', '| Bucket | Time | Share |', '| --- | ---: | ---: |',
+    '| Local tests | 3 min | 10% |', '| Agent: unmarked | 7 min | 23% |', '| Dispatch | 2 min | 7% |', '| Idle | 18 min | 60% |',
+    '| **Total** | **30 min** | 100% |'].join('\n') });
+  assert.match(f.comments[0].requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const detail = timingDetail(job)!;
+  assert.deepEqual([detail.errors, !!detail.commentPostedAt, detail.rows.map(row => row.label)], [[], true, ['Local tests', 'Agent: unmarked', 'Dispatch', 'Idle']]);
+  assert.equal(JSON.stringify(f.store.job(job.id)), saved, 'the sweep never writes the job');
+
+  // A resumed run that completes again is a new completion: a fresh report and one more comment, under a new request ID.
+  f.store.save({ ...job, completedAt: at(40) });
+  await f.sweep();
+  await f.sweep();
+  assert.equal(f.comments.length, 2);
+  assert.notEqual(f.comments[1].requestId, f.comments[0].requestId);
+  assert.equal(JSON.parse(readFileSync(timingPath(job), 'utf8')).completedAt, at(40));
+});
+
+test('the sweep picks the newest completions, not the newest starts', async t => {
+  const f = fixture(t);
+  // The first job started before thirty others and completed after all of them.
+  f.store.save(f.job('late', { taskId: null, completedAt: at(59) }));
+  for (let n = 0; n < 30; n++) f.store.save(f.job(`quick-${n}`, { taskId: null, createdAt: at(1), completedAt: at(10) }));
+  await f.sweep();
+  assert.equal(readTiming(f.job('late'))?.completedAt, at(59));
+});
+
+test('a failing comment is journaled and tried at most three times per completion', async t => {
+  const f = fixture(t), job = f.job('2');
+  f.store.save(job);
+  f.setTracker(true);
+  for (let pass = 0; pass < 5; pass++) await f.sweep();
+  assert.deepEqual(f.failures(job.id), [3, 2, 1]);
+  assert.equal(new Set(f.requests).size, 1, 'every retry repeats the same comment request ID');
+  assert.equal(JSON.parse(readFileSync(timingPath(job), 'utf8')).commentPostedAt, undefined, 'the report stands without its comment');
+  f.setTracker(false);
+  await f.sweep();
+  assert.equal(f.comments.length, 0, 'a completion out of attempts is not retried');
+});

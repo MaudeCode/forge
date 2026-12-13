@@ -402,8 +402,11 @@ export class Store {
     const row = this.statement("SELECT data FROM jobs WHERE json_extract(data, '$.requestId') = ? ORDER BY rowid LIMIT 1").get(requestId);
     return row && JSON.parse(row.data as string);
   }
-  // The newest completed (not dismissed) jobs, oldest first.
-  finishedJobs(limit = 30): Omit<Job, 'command'>[] { return this.statement("SELECT data FROM jobs WHERE state = 'complete' ORDER BY rowid DESC LIMIT ?").all(limit).map(row => JSON.parse(row.data as string)).toReversed(); }
+  // The newest completed (not dismissed) jobs, oldest first: newest by start, or by completion for a job that ran long.
+  finishedJobs(limit = 30, by: 'started' | 'completed' = 'started'): Omit<Job, 'command'>[] {
+    const order = by === 'completed' ? "json_extract(data, '$.completedAt') DESC, rowid DESC" : 'rowid DESC';
+    return this.statement(`SELECT data FROM jobs WHERE state = 'complete' ORDER BY ${order} LIMIT ?`).all(limit).map(row => JSON.parse(row.data as string)).toReversed();
+  }
   statusRevisions(): Record<string, number> {
     const revisions: Record<string, number> = Object.fromEntries(this.statement('SELECT section, n FROM revisions').all().map(row => [row.section, row.n]));
     revisions.sessionTickets = (revisions.sessionTickets ?? 0) - (revisions.sessionMeta ?? 0);

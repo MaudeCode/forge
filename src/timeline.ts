@@ -7,7 +7,7 @@ import type { Job, Store } from './store.ts';
 
 export type IntervalKind = 'agent' | 'local-test' | 'local-build' | 'git' | 'github-cli' | 'command' | 'tool' | 'awaiting-human';
 /** One span of a run's local activity. Intervals may overlap; the report decides which bucket shared time goes to. */
-export interface LocalInterval { kind: IntervalKind; start: string; end: string; label?: string; phase: string; threadId: string }
+export interface LocalInterval { kind: IntervalKind; start: string; end: string; label?: string; phase: string; threadId: string; exitCode?: number }
 export type ReviewOutcome = 'completed' | 'timed-out' | 'rate-limited';
 /** A span GitHub spent on a PR head the run pushed: a check run, its queue time, or a requested review. `label` is the check name or reviewer. */
 export interface HostedInterval { kind: 'hosted-ci' | 'hosted-ci-queue' | 'hosted-review'; start: string; end: string; label: string; sha: string; conclusion?: string | null; outcome?: ReviewOutcome }
@@ -56,7 +56,7 @@ async function readAll(runtime: Runtime, threadId: string) {
  */
 export async function collectTimeline(runtime: Runtime, store: Store, job: Job, timing?: Project['timing']): Promise<LocalInterval[]> {
   const window = jobWindow(job), windowEnd = window.end;
-  const raw: { kind: IntervalKind; start: number; end: number; label?: string; threadId: string }[] = [];
+  const raw: { kind: IntervalKind; start: number; end: number; label?: string; threadId: string; exitCode?: number }[] = [];
   const threads = [job.threadId, ...subagentDescendants((await runtime.snapshot(true)).runs, job.threadId).map(run => run.id)];
   for (const threadId of threads) {
     const turns = new Map<string, { start: number; end: number }>();
@@ -70,7 +70,7 @@ export async function collectTimeline(runtime: Runtime, store: Store, job: Job, 
         const last = work ? end : Date.parse(item.completedAt ?? item.updatedAt ?? item.startedAt), turn = turns.get(item.runId);
         turns.set(item.runId, turn ? { start: Math.min(turn.start, start), end: Math.max(turn.end, last) } : { start, end: last });
       }
-      if (item.command) raw.push({ kind: classifyCommand(item.command.input, timing), start, end, label: item.command.input, threadId });
+      if (item.command) raw.push({ kind: classifyCommand(item.command.input, timing), start, end, label: item.command.input, threadId, ...item.command.exitCode != null ? { exitCode: item.command.exitCode } : {} });
       else if (item.tool) raw.push({ kind: 'tool', start, end, label: item.tool.server ?? item.tool.name ?? undefined, threadId });
     }
     for (const turn of turns.values()) raw.push({ kind: 'agent', ...turn, threadId });
