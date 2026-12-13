@@ -507,6 +507,16 @@ export function setSessionProvider(value) {
   sessionProvider.value = value;
   storage?.setItem("factorySessionProvider", value);
 }
+// When each project was last picked in a list filter, so the filter offers recent projects first.
+let savedProjectUse;
+try { savedProjectUse = JSON.parse(storage?.getItem("factoryProjectUse") ?? "null"); } catch {}
+export const projectUse = signal(savedProjectUse && typeof savedProjectUse === "object" && !Array.isArray(savedProjectUse) ? savedProjectUse : {});
+export function noteProjectUse(ids) {
+  if (!ids.length) return;
+  const now = Date.now();
+  projectUse.value = { ...projectUse.value, ...Object.fromEntries(ids.map(id => [id, now])) };
+  try { storage?.setItem("factoryProjectUse", JSON.stringify(projectUse.value)); } catch { /* private window: the order lasts until reload */ }
+}
 const saveOperations = () => storage?.setItem("factoryOperations", JSON.stringify(operations.value));
 const request = (id) => operations.value.find((op) => op.id === id);
 const needsOperation = (op) => !op.choiceHandled && !(op.state === "done" && ["dispatched", "plan-started"].includes(op.result?.data?.reason));

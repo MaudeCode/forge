@@ -14,6 +14,13 @@ export function matchesRunFilters(row, filters = {}, query = "") {
     !(filters.tagsNot ?? []).some(tag => labels.includes(tag)) &&
     (!text || [row.key, row.label, row.title].some(value => value?.toLowerCase().includes(text)));
 }
+// Project filter choices: the ones this browser picked most recently, then the ones with the most rows, then config order.
+export function projectsByUse(projects, used = {}, rows = []) {
+  const count = new Map();
+  for (const row of rows) count.set(row.projectId, (count.get(row.projectId) ?? 0) + 1);
+  const id = p => p.trackerProjectId;
+  return projects.toSorted((a, b) => (used[id(b)] ?? 0) - (used[id(a)] ?? 0) || (count.get(id(b)) ?? 0) - (count.get(id(a)) ?? 0));
+}
 // Whether any filter a queue row can fail is on.
 export const hasRunFilters = (filters = {}) => ["projects", "tags", "tagsNot", "difficulties", "priorities"].some(key => filters[key]?.length);
 

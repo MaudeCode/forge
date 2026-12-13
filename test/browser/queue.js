@@ -3,7 +3,7 @@ import { finishConfirmation } from "../../web/lib/confirmation.js";
 import { until, openSearch, checkPageHead, tickRenders, checkTickRendersTimesOnly } from "./search.js";
 import { html, render } from "../../web/lib/h.js";
 import "../../web/lib/theme.js";
-import { applyState, operations, status, history, setSessionProvider, setSessionOverrides, startRun, clock } from "../../web/lib/store.js";
+import { applyState, operations, status, history, setSessionProvider, setSessionOverrides, startRun, clock, projectUse } from "../../web/lib/store.js";
 import * as Deck from "../../web/views/Deck.js";
 import { Runs } from "../../web/views/Runs.js";
 import { Queue } from "../../web/views/Queue.js";
@@ -135,6 +135,7 @@ async function showProjects() {
   const oldFetch = window.fetch;
   window.fetch = (url, init) => url === "/api/history" ? Promise.resolve(Response.json(filterJobs)) : oldFetch(url, init);
   operations.value = [];
+  projectUse.value = {};
   history.value = filterJobs;
   applyState({ ...filterState, status: { ...filterState.status, jobs: filterJobs } }, true);
   navigate("/queue", true);
@@ -173,6 +174,23 @@ async function pickFilter(group, name) {
 }
 async function closeFilters() { if (dialog()) { filterButton().click(); await pause(); } assert(!dialog(), "the filter popover closes"); }
 async function clearFilters() { byText("button", "Clear all filters", dialog()).click(); await pause(); }
+// Project choices lead with this browser's recent picks, then the projects with the most rows. A pick never moves the open list.
+async function projectOrder() {
+  const oldUrl = location.href;
+  try {
+    await showProjects();
+    await openFilters();
+    assert(await choicesOf("Project") === "Alpha,Beta,Empty", "unpicked projects are ordered by their rows in the list");
+    await pickFilter("Project", "Empty");
+    assert(await choicesOf("Project") === "Alpha,Beta,Empty", "picking a project leaves the open list in place");
+    await closeFilters();
+    await openFilters();
+    assert(await choicesOf("Project") === "Empty,Alpha,Beta", "the recently picked project leads when the filter reopens");
+    await clearFilters();
+    await closeFilters();
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { projectUse.value = {}; window.history.replaceState(null, "", oldUrl); }
+}
 async function runProjects() {
   setSessionProvider("auto"); setSessionOverrides(["labels"]);
   const oldFetch = window.fetch, oldUrl = location.href;
@@ -924,7 +942,7 @@ async function investigate() {
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
 
-window.queueTests = { clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 
