@@ -6,7 +6,7 @@ import { inspectWorkspace, removeWorkspace, processWorkspaces, reapOrphans, dirt
 import { reclaimUnusedWorkspace } from './cleanup.ts';
 import { formatBytes, githubRepoPattern } from '../web/lib/format.js';
 import { readFileSync, existsSync, writeFileSync, renameSync, statSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -18,6 +18,7 @@ import { openTracker } from './trackers.ts';
 import { subagentDescendants, ticketDifficulty, ticketLabelRank, branchKind, compareTicketPriority, mentionsTicket, threadsReferencingTicket, selectTicket, queueOrder, acceptsDifficulty, selectAssignment, type Candidate, type TicketPriority } from './policy.ts';
 import { Store, UNCONFIRMED_LAUNCH, assignedBranch, jobLabel, planTickets, cleanupActionPending, type Job, type Plan, type PlanTicket, type Decision, type TicketLaunchBlock } from './store.ts';
 import { promptFor } from './prompts.ts';
+import { jobPhases, type ControlCommand, type ControlResult } from './control.ts';
 import { loadConfig, overridableLimits, providerDisplayName, providerKey, providerMeta, SUPPORTED_DRIVERS, SUPPORTED_PROVIDERS, type Config, type OverridableLimit, type OverrideLimits, type Project, type ProviderConfigKey, type DispatchProvider } from './config.ts';
 
 import { modelQuota, liveModelQuota, readModelQuota, readModelQuotas } from './models.ts';
@@ -1793,7 +1794,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
       const waived = [...skip].filter(l => !currentManualCodex || !['idle', 'reserve'].includes(l)).map(l => ({ idle: 'idle', reserve: 'quota reserve', labels: 'label-limit', providers: 'provider-limit' })[l]);
       const modelReason = (options.continuation ? 'Started by a chain the user requested. ' : options.agent ? 'Started by an agent request. ' : options.manual ? `Manual dispatch${waived.length ? ` with ${waived.join('/')} thresholds overridden for this run` : ''}. ` : '') + currentQuota.factoryRouting.reason;
       const now = new Date().toISOString(), id = randomUUID();
-      const job: Job = { id, providerDriver: currentQuota.driver, modelSelection: selectedModel, modelReason, ...(queue.selected?.difficulty ? { difficulty: queue.selected.difficulty } : {}), kind, ...(review?.upstream ? { upstream: review.upstream } : {}), ...(review?.repair ? { repair: review.repair } : {}), projectId: project.trackerProjectId, taskId: queue.selected?.id ?? review?.reconcile?.taskId ?? null, ticketKey: queue.selected?.key ?? review?.reconcile?.ticketKey ?? null, ...(queue.selected?.title ? { title: queue.selected.title } : {}), threadId: randomUUID(), messageId: randomUUID(), createdAt: now, state: 'dispatching', reason: 'Dispatch prepared', lastPersonalActivity: null, reportPath: join(c.stateDir, 'reports', `${id}.json`), command: null, prUrls: [], completedAt: null };
+      const job: Job = { id, providerDriver: currentQuota.driver, modelSelection: selectedModel, modelReason, ...(queue.selected?.difficulty ? { difficulty: queue.selected.difficulty } : {}), kind, ...(review?.upstream ? { upstream: review.upstream } : {}), ...(review?.repair ? { repair: review.repair } : {}), projectId: project.trackerProjectId, taskId: queue.selected?.id ?? review?.reconcile?.taskId ?? null, ticketKey: queue.selected?.key ?? review?.reconcile?.ticketKey ?? null, ...(queue.selected?.title ? { title: queue.selected.title } : {}), threadId: randomUUID(), messageId: randomUUID(), createdAt: now, state: 'dispatching', reason: 'Dispatch prepared', lastPersonalActivity: null, reportPath: join(c.stateDir, 'reports', `${id}.json`), command: null, prUrls: [], completedAt: null, phaseKey: randomBytes(16).toString('base64url') };
       if (checked) {
         job.labels = checked.labels.map(l => l.name);
         job.priority = checked.task.priority;
@@ -1828,6 +1829,20 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
       return decision('dispatched', { jobId: job.id, threadId: job.threadId, project: project.name, projectId: project.trackerProjectId, ticket: job.ticketKey, upstream: job.upstream, repair: job.repair, model: selectedModel.model, modelReason, difficulty: job.difficulty, quota: currentQuota });
     }
   } finally { releaseTicket?.(); await prepared?.close(); if (ownsTracker) await tracker.close(); }
+}
+
+// A run labels the delivery phase it is starting. Only the run prompt carries the job's phase key, so the key, not the caller's
+// working directory or token, proves the mark is the run's own. The scheduler's clock stamps it; a repeated phase records nothing.
+export function markPhase(store: Store, command: Extract<ControlCommand, { type: 'job-phase' }>): ControlResult {
+  const { jobId, phaseKey, phase } = command;
+  if (!(jobPhases as readonly unknown[]).includes(phase)) return { code: 1, data: { message: `Unknown phase ${String(phase).slice(0, 40)}; use one of ${jobPhases.join(', ')}` } };
+  const job = typeof jobId === 'string' ? store.job(jobId, 'branch') : undefined, stored = job && store.phaseKey(job.id);
+  const given = Buffer.from(typeof phaseKey === 'string' ? phaseKey : ''), expected = Buffer.from(stored ?? '');
+  if (!stored || given.length !== expected.length || !timingSafeEqual(given, expected)) return { code: 1, data: { message: 'No run matches that job ID and phase key' } };
+  if (job!.historyOnly || ['complete', 'dismissed'].includes(job!.state)) return { code: 1, data: { message: 'That run already finished' } };
+  if (store.lastPhase(job!.id) === phase) return { code: 0, data: { jobId: job!.id, phase, unchanged: true } };
+  store.record('job.phase', `${jobLabel(job!)} started ${phase}`, { phase, ticketKey: job!.ticketKey, projectId: job!.projectId }, job!.id);
+  return { code: 0, data: { jobId: job!.id, phase } };
 }
 
 // Ask T3 to stop a run's thread; the next pass reconciles the job from T3.

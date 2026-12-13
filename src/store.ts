@@ -33,6 +33,8 @@ export interface Job {
   state: 'dispatching' | 'running' | 'waiting' | 'complete' | 'dismissed'; reason: string;
   // The launch command lives in job_commands: only a read by ID (`Store.job`) returns it. `branch` is the worktree branch it assigned.
   lastPersonalActivity: string | null; reportPath: string; command?: unknown; branch?: string;
+  // The secret a run sends with mark_phase. Saved to job_phase_keys, never with the job: no read returns it, and the run prompt is its only carrier.
+  phaseKey?: string;
   lastExecutionAt?: string;
   // When reconciliation last saw the job resume from waiting; an awaiting-human report written earlier has been answered.
   resumedAt?: string;
@@ -261,7 +263,8 @@ export class Store {
         INSERT OR REPLACE INTO job_sources VALUES(new.id, json_extract(new.data, '$.kind'), json_extract(new.data, '$.threadId')); END;
       CREATE INDEX IF NOT EXISTS jobs_recent ON jobs(coalesce(json_extract(data, '$.completedAt'), json_extract(data, '$.dismissedAt'), json_extract(data, '$.createdAt')) DESC) WHERE json_extract(data, '$.state') IN ('complete', 'dismissed');
       CREATE INDEX IF NOT EXISTS history_recent ON job_history(coalesce(json_extract(data, '$.completedAt'), json_extract(data, '$.dismissedAt'), json_extract(data, '$.createdAt')) DESC) WHERE json_extract(data, '$.state') IN ('complete', 'dismissed');
-      CREATE TABLE IF NOT EXISTS job_commands(id TEXT PRIMARY KEY, data TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS job_commands(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS job_phase_keys(id TEXT PRIMARY KEY, key TEXT NOT NULL);`);
     if (this.get('jobSourcesVersion') !== '2') {
       this.db.exec('BEGIN IMMEDIATE');
       try {
@@ -484,6 +487,11 @@ export class Store {
       milestoneId, kind, requestId, threadId: job.threadId, ticketKey: job.ticketKey, projectId: job.projectId, inactive,
     }, job.id, at);
   }
+  phaseKey(jobId: string): string | undefined { return this.statement('SELECT key FROM job_phase_keys WHERE id=?').get(jobId)?.key as string | undefined; }
+  lastPhase(jobId: string): string | undefined {
+    const row = this.statement("SELECT json_extract(data, '$.phase') AS phase FROM events WHERE job_id=? AND kind='job.phase' ORDER BY id DESC LIMIT 1").get(jobId);
+    return row?.phase as string | undefined;
+  }
   turnOutcome(jobId: string, runId: string) {
     return this.statement("SELECT outcome FROM milestones WHERE job_id=? AND kind='thread.run_settled' AND run_id=? LIMIT 1").get(jobId, runId)?.outcome;
   }
@@ -500,7 +508,8 @@ export class Store {
     if (job.historyOnly || this.statement('SELECT id FROM job_history WHERE id=?').get(job.id)) throw new Error('Historical runs are read-only');
     const saved = this.statement('SELECT data FROM jobs WHERE id=?').get(job.id), before: Job | undefined = saved && JSON.parse(saved.data as string);
     // A job from a list read has no command; saving it leaves the stored one alone. The command is written before the job, so a saved job never lacks it.
-    const { command, ...fields } = job, branch = assignedBranch(job), row = branch ? { ...fields, branch } : fields;
+    const { command, phaseKey, ...fields } = job, branch = assignedBranch(job), row = branch ? { ...fields, branch } : fields;
+    if (phaseKey) this.statement('INSERT OR IGNORE INTO job_phase_keys VALUES(?,?)').run(job.id, phaseKey);
     if (command !== undefined) this.statement('INSERT INTO job_commands VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE job_commands.data != excluded.data').run(job.id, JSON.stringify(command));
     if (this.statement('INSERT INTO jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET task_id=excluded.task_id, data=excluded.data WHERE jobs.data != excluded.data OR jobs.task_id IS NOT excluded.task_id').run(job.id, ['complete', 'dismissed'].includes(job.state) ? null : job.taskId, JSON.stringify(row)).changes && (!before || jobInputs(before) !== jobInputs(row))) this.revision++;
     const label = jobLabel(job), detail = { ticketKey: job.ticketKey, projectId: job.projectId, kind: job.kind, state: job.state, model: job.modelSelection?.model, provider: job.providerDriver };

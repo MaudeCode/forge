@@ -8,7 +8,7 @@ import { githubRepoPattern } from '../web/lib/format.js';
 import { createInterface } from 'node:readline';
 import type { IncomingHttpHeaders } from 'node:http';
 import { z } from 'zod';
-import { callControl, dispatchOptions, type ControlCommand } from './control.ts';
+import { callControl, dispatchOptions, jobPhases, type ControlCommand } from './control.ts';
 import { dispatchProviderSchema, overridableLimits, type Config } from './config.ts';
 import { readStatus } from './scheduler.ts';
 import { Store } from './store.ts';
@@ -61,6 +61,12 @@ export const tools: Record<string, Tool> = {
         ...input.dryRun ? ['--dry-run'] : [],
       ]) };
     },
+  },
+  mark_phase: {
+    permission: 'dispatch',
+    description: 'Factory runs only: label the delivery phase this run is starting, with the job ID and phase key from its scheduler bookkeeping. The factory stamps the time. implement: building and validating the change. local-review: the implementer\'s review of its own diff before publishing. address-review: fixing findings from automated PR reviews. fix-ci: repairing failed CI checks. merge: the merge gate, merge and ticket completion. Marks only label time; they never replace evidence or gates.',
+    input: z.object({ jobId: id, phaseKey: z.string().min(1).max(64), phase: z.enum(jobPhases) }).strict(),
+    command: ({ jobId, phaseKey, phase }) => ({ type: 'job-phase', jobId, phaseKey, phase }),
   },
   stop_run: {
     permission: 'stop',

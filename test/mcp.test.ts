@@ -6,14 +6,14 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { commandFor, refuseRunCaller, serveControl, type ControlCommand } from '../src/control.ts';
+import { callControl, commandFor, refuseRunCaller, serveControl, type ControlCommand } from '../src/control.ts';
 import { handleMcp } from '../src/mcp.ts';
 import type { Job } from '../src/store.ts';
 import type { Config } from '../src/config.ts';
 import { createFactoryWeb, webSettings } from '../src/web.ts';
 import { PERMISSIONS, Tokens } from '../src/tokens.ts';
-import { log, safeError } from '../src/scheduler.ts';
-import { dispatchFixture } from './dispatch-fixture.ts';
+import { log, readStatus, safeError } from '../src/scheduler.ts';
+import { dispatchFixture, serviceFixture } from './dispatch-fixture.ts';
 
 const call = (stateDir: string, name: string, args: unknown, config?: Config) => handleMcp(stateDir, { id: 1, method: 'tools/call', params: { name, arguments: args } }, () => config!) as Promise<{ result: { isError?: true; content: { text: string }[] } }>;
 
@@ -131,8 +131,9 @@ test('agent writes fail without a running scheduler instead of running locally',
 type Fixture = Awaited<ReturnType<typeof httpEndpoint>>;
 // The web server over a scheduler socket, with an in-memory token store and a clock the test moves.
 // `full` is a token granted every permission, sent by default.
-async function httpEndpoint(t: import('node:test').TestContext, origin = 'https://factory.example.test') {
-  const { dir, seen } = await scheduler(t);
+// `control` serves the tools from that state directory's scheduler socket instead of the recording one.
+async function httpEndpoint(t: import('node:test').TestContext, origin = 'https://factory.example.test', control?: string) {
+  const { dir, seen } = control ? { dir: control, seen: [] as ControlCommand[] } : await scheduler(t);
   const settings = webSettings({ FACTORY_AUTH_MODE: 'pairing', FACTORY_PUBLIC_ORIGIN: origin, FACTORY_WEB_SESSION_SECRET: 'a'.repeat(64) });
   const db = new DatabaseSync(':memory:'), clock = { now: Date.parse('2026-12-04T12:00:00Z') };
   const tokens = new Tokens(db, () => clock.now);
@@ -172,9 +173,9 @@ async function httpEndpoint(t: import('node:test').TestContext, origin = 'https:
   };
   return { post, send, seen, webSecret: settings.secret, tokens, db, clock, full, as, owner };
 }
-const toolNames = ['factory_status', 'get_ticket', 'dispatch', 'stop_run', 'dismiss_run', 'cancel_plan', 'dismiss_plan_ticket', 'order_plans'];
+const toolNames = ['factory_status', 'get_ticket', 'dispatch', 'mark_phase', 'stop_run', 'dismiss_run', 'cancel_plan', 'dismiss_plan_ticket', 'order_plans'];
 const callAs = async (f: Fixture, secret: string, name: string) => {
-  const args = { get_ticket: { key: 'FIX-7' }, stop_run: { jobId: 'job-1' }, dismiss_run: { jobId: 'job-1' }, cancel_plan: { planId: 'plan-1' }, dismiss_plan_ticket: { planId: 'plan-1', taskId: 'task-1' }, order_plans: { planIds: ['plan-1'] } }[name] ?? {};
+  const args = { get_ticket: { key: 'FIX-7' }, mark_phase: { jobId: 'job-1', phaseKey: 'key', phase: 'implement' }, stop_run: { jobId: 'job-1' }, dismiss_run: { jobId: 'job-1' }, cancel_plan: { planId: 'plan-1' }, dismiss_plan_ticket: { planId: 'plan-1', taskId: 'task-1' }, order_plans: { planIds: ['plan-1'] } }[name] ?? {};
   const response = await f.post(rpc(1, 'tools/call', { name, arguments: args }), f.as(secret));
   assert.equal(response.status, 200);
   return (await response.json()).result as { isError?: true; content: { text: string }[] };
@@ -231,7 +232,7 @@ test('a token lists every tool and calls only the tools its permissions grant', 
   const none = f.tokens.create({ name: 'none', permissions: [] });
   const listed = await (await f.post(rpc(1, 'tools/list'), f.as(none.secret))).json();
   assert.deepEqual(listed.result.tools.map((tool: { name: string }) => tool.name), toolNames);
-  const grants: Record<string, string[]> = { read: ['factory_status', 'get_ticket'], dispatch: ['dispatch'], stop: ['stop_run'], dismiss: ['dismiss_run'], plans: ['cancel_plan', 'dismiss_plan_ticket', 'order_plans'] };
+  const grants: Record<string, string[]> = { read: ['factory_status', 'get_ticket'], dispatch: ['dispatch', 'mark_phase'], stop: ['stop_run'], dismiss: ['dismiss_run'], plans: ['cancel_plan', 'dismiss_plan_ticket', 'order_plans'] };
   assert.deepEqual(Object.keys(grants), [...PERMISSIONS]);
   for (const name of toolNames) {
     const refused = await callAs(f, none.secret, name);
@@ -246,7 +247,7 @@ test('a token lists every tool and calls only the tools its permissions grant', 
       assert.equal(/lacks the \w+ permission/.test(result.content[0].text), !unlocked.includes(name), `${permission} on ${name}: ${result.content[0].text}`);
     }
   }
-  assert.deepEqual(f.seen.map(command => command.type), ['ticket', 'dispatch', 'job-stop', 'job-dismiss', 'plan-cancel', 'plan-dismiss', 'plan-order']);
+  assert.deepEqual(f.seen.map(command => command.type), ['ticket', 'dispatch', 'job-phase', 'job-stop', 'job-dismiss', 'plan-cancel', 'plan-dismiss', 'plan-order']);
 });
 
 test('owner changes to a token apply on its next request', async t => {
@@ -411,4 +412,70 @@ test('current Streamable HTTP clients discover tools without an initialize hands
   assert.equal(called.status, 200);
   assert.equal((await called.json()).result.resultType, 'complete');
   assert.deepEqual(seen, [{ type: 'ticket', key: 'FIX-7', agent: true }]);
+});
+
+// A dispatched run behind the service's own control handler, reachable over stdio MCP, HTTP MCP and the socket the CLI uses.
+async function phaseFixture(t: import('node:test').TestContext) {
+  const f = serviceFixture(t);
+  await f.run();
+  const [job] = f.store.jobs(), key = f.store.phaseKey(job.id)!;
+  const server = serveControl(f.c.stateDir, (command, at) => f.internal.handle(command, at));
+  t.after(() => server.close());
+  await new Promise(resolve => server.once('listening', resolve));
+  const http = await httpEndpoint(t, undefined, f.c.stateDir);
+  const viaHttp = async (args: object) => (await (await http.post(rpc(1, 'tools/call', { name: 'mark_phase', arguments: args }), http.as(http.full.secret))).json()).result as { isError?: true; content: { text: string }[] };
+  const viaStdio = async (args: object) => (await call(f.c.stateDir, 'mark_phase', args)).result;
+  const mark = (phase: string, phaseKey = key) => ({ jobId: job.id, phaseKey, phase });
+  const phases = () => f.store.events(1000).filter(e => e.kind === 'job.phase');
+  return { f, job, key, viaHttp, viaStdio, mark, phases };
+}
+
+test('a run marks its phase over stdio, HTTP and the CLI command with its own key, stamped by the scheduler', async t => {
+  const { f, job, key, viaHttp, viaStdio, mark, phases } = await phaseFixture(t);
+  assert.match(key, /^[\w-]{22}$/, 'a 128-bit base64url key is generated at dispatch');
+  assert.ok(JSON.stringify(f.launches).includes(key), 'the run prompt carries the key');
+  const before = Date.now();
+  for (const marked of [await viaStdio(mark('implement')), await viaStdio(mark('implement')), await viaHttp(mark('local-review'))])
+    assert.equal(marked.isError, undefined, marked.content[0].text);
+  const cli = commandFor(['phase', job.id, key, 'merge'])!;
+  assert.deepEqual(cli, { type: 'job-phase', ...mark('merge') });
+  assert.deepEqual(await callControl(f.c.stateDir, cli), { code: 0, data: { jobId: job.id, phase: 'merge' } });
+  assert.deepEqual(phases().map(e => e.data.phase).toReversed(), ['implement', 'local-review', 'merge'], 'a repeated phase records one event');
+  for (const event of phases()) {
+    assert.equal(event.jobId, job.id);
+    assert.ok(Date.parse(event.time) >= before && Date.parse(event.time) <= Date.now(), 'the scheduler stamps the time');
+    assert.deepEqual(Object.keys(event.data).sort(), ['phase', 'projectId', 'ticketKey']);
+  }
+});
+
+test('a mark with a wrong or missing key, an unknown phase or job, a keyless job or a finished run is refused and records nothing', async t => {
+  const { f, job, key, viaHttp, viaStdio, mark, phases } = await phaseFixture(t);
+  f.store.save({ ...job, id: 'legacy', threadId: 'thread-legacy', taskId: null });
+  type Outcome = { isError?: true; content: { text: string }[] } | { code: number; data: unknown } | null;
+  const refusals: [string, () => Promise<Outcome>, RegExp][] = [
+    ['wrong key', () => viaHttp(mark('fix-ci', key.replace(/^./, c => c === 'A' ? 'B' : 'A'))), /No run matches that job ID and phase key/],
+    ['missing key', () => viaStdio({ jobId: job.id, phase: 'fix-ci' }), /at phaseKey/],
+    ['missing key over the socket', () => callControl(f.c.stateDir, { type: 'job-phase', jobId: job.id, phase: 'fix-ci' } as unknown as ControlCommand), /No run matches/],
+    ['unknown job', () => viaStdio({ ...mark('fix-ci'), jobId: 'other' }), /No run matches/],
+    ['a job without a key', () => viaStdio({ ...mark('fix-ci'), jobId: 'legacy' }), /No run matches/],
+    ['unknown phase', () => viaStdio(mark('deploy')), /at phase\b/],
+    ['unknown phase from the CLI', () => callControl(f.c.stateDir, commandFor(['phase', job.id, key, 'deploy'])!), /Unknown phase deploy/],
+  ];
+  const finished = (state: 'complete' | 'dismissed') => async () => { f.store.save({ ...f.store.job(job.id)!, state }); return viaHttp(mark('fix-ci')); };
+  refusals.push(['a completed run', finished('complete'), /already finished/], ['a dismissed run', finished('dismissed'), /already finished/]);
+  for (const [what, attempt, message] of refusals) {
+    const result = await attempt();
+    assert.ok(result && ('content' in result ? result.isError : result.code === 1), what);
+    assert.match('content' in result ? result.content[0].text : JSON.stringify(result.data), message, what);
+  }
+  assert.deepEqual(phases(), [], 'a refused mark records nothing');
+});
+
+test('the phase key leaves the scheduler only in the run prompt', async t => {
+  const { f, job, key, viaStdio, mark } = await phaseFixture(t);
+  await viaStdio(mark('implement'));
+  const status = await call(f.c.stateDir, 'factory_status', {}, f.c);
+  const { command: _, ...run } = f.store.job(job.id)!;
+  for (const [where, output] of Object.entries({ factory_status: status.result.content[0].text, status: readStatus(f.c, f.store), run, jobs: f.store.jobs(), history: f.store.history(), journal: f.store.events(1000) }))
+    assert.ok(!JSON.stringify(output).includes(key), where);
 });

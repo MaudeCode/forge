@@ -18,6 +18,7 @@ export type ControlCommand =
   | { type: 'once'; options: Record<string, unknown> }
   | { type: 'job-stop'; jobId: string }
   | { type: 'job-dismiss'; jobId: string; resetTicket: boolean }
+  | { type: 'job-phase'; jobId: string; phaseKey: string; phase: JobPhase }
   | { type: 'plan-cancel'; planId: string }
   | { type: 'plan-dismiss'; planId: string; taskId: string }
   | { type: 'plan-override'; planId: string; overrideLimits: OverrideLimits }
@@ -30,6 +31,9 @@ export type ControlCommand =
   | { type: 'cleanup-cancel'; inspectionId: string }
   | { type: 'health'; catalog?: 'sources' | 'model-catalog' };
 export type ControlResult = { code: number; data: unknown };
+// The delivery phases a run marks with mark_phase, in the order the delivery workflow reaches them.
+export const jobPhases = ['implement', 'local-review', 'address-review', 'fix-ci', 'merge'] as const;
+export type JobPhase = typeof jobPhases[number];
 export const controlPath = (stateDir: string) => join(stateDir, 'control.sock');
 
 export function serveControl(stateDir: string, handle: (command: ControlCommand, receivedAt: string) => Promise<ControlResult>): Server {
@@ -86,6 +90,8 @@ export function commandFor(args: string[]): ControlCommand | undefined {
     if (unknown) throw new Error(`Unknown job-dismiss argument: ${unknown}`);
     return { type: 'job-dismiss', jobId: args[1], resetTicket: args.includes('--reset-ticket') };
   }
+  // The scheduler checks the key and the phase, so the CLI and MCP get the same answers.
+  if (args[0] === 'phase' && args[1] && args[2] && args[3]) return { type: 'job-phase', jobId: args[1], phaseKey: args[2], phase: args[3] as JobPhase };
   if (args[0] === 'plan-cancel' && args[1]) return { type: 'plan-cancel', planId: args[1] };
   if (args[0] === 'plan-dismiss' && args[1] && args[2]) return { type: 'plan-dismiss', planId: args[1], taskId: args[2] };
   if (args[0] === 'plan-override' && args[1]) return { type: 'plan-override', planId: args[1], overrideLimits: dispatchOptions(args.slice(2)).overrideLimits ?? [] };
