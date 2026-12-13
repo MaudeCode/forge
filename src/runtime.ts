@@ -47,8 +47,10 @@ export interface RuntimeToolCall {
   output?: unknown;
 }
 export interface ConversationItem {
-  id: string; ordinal: number; startedAt: string; updatedAt?: string | null; messageId?: string | null;
-  role?: 'user' | 'assistant'; text?: string | null; tool?: RuntimeToolCall;
+  id: string; type: string; ordinal: number; startedAt: string; updatedAt?: string | null; completedAt?: string | null;
+  // The turn (T3 run) the item belongs to.
+  runId?: string | null; messageId?: string | null;
+  role?: 'user' | 'assistant'; text?: string | null; tool?: RuntimeToolCall; command?: { input: string; exitCode?: number | null };
 }
 export interface RuntimeProvider {
   instanceId: string; driver: string; status: string; installed: boolean; enabled: boolean;

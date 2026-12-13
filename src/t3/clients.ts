@@ -18,8 +18,12 @@ const sessionSchema = z.object({
 export type Session = z.infer<typeof sessionSchema>;
 const turnItemSchema = z.object({
   id: z.string(), threadId: z.string(), type: z.string(), ordinal: z.number(), startedAt: z.string(), updatedAt: z.string().nullish(),
-  messageId: z.string().nullish(), text: z.string().nullish(),
+  completedAt: z.string().nullish(), runId: z.string().nullish(), messageId: z.string().nullish(), text: z.string().nullish(),
 }).passthrough();
+const commandSchema = z.object({ input: z.string(), exitCode: z.number().int().nullish() });
+// A command T3 has not started yet has no time to report.
+const conversationItem = (i: { type: string; startedAt?: unknown }) =>
+  i.type === 'assistant_message' || i.type === 'user_message' || i.type === 'dynamic_tool' || (i.type === 'command_execution' && typeof i.startedAt === 'string');
 export type TurnItem = z.infer<typeof turnItemSchema>;
 
 const toolCallSchema = z.object({ status: z.string().nullish(), toolName: z.string().nullish(), toolSource: z.object({ key: z.string() }).nullish(), output: z.unknown().optional() });
@@ -429,11 +433,11 @@ export class T3 implements Runtime {
     const shell = this.persistent ? await this.shell() : z.object({ threads: z.array(sessionSchema), archivedThreads: z.array(sessionSchema).default([]) }).passthrough().parse(await this.request('/api/orchestration/shell'));
     return [...shell.threads, ...shell.archivedThreads].filter(t => !t.deletedAt && t.lineage?.relationshipToParent !== 'subagent');
   }
-  /** Message and tool-call turn items, oldest first: the recent bounded window without a cursor, else the older page behind `cursor`. */
+  /** Message, tool-call and command turn items, oldest first: the recent bounded window without a cursor, else the older page behind `cursor`. */
   async conversation(id: string, cursor?: string): Promise<{ items: TurnItem[]; cursor: string | null; more: boolean }> {
     const base = `/api/orchestration/threads/${encodeURIComponent(id)}`;
-    // Only message and tool-call items are parsed; other turn item kinds may carry any shape.
-    const messages = (items: unknown[]) => z.array(z.object({ type: z.string() }).passthrough()).parse(items).filter(i => i.type === 'assistant_message' || i.type === 'user_message' || i.type === 'dynamic_tool').map(i => turnItemSchema.parse(i)).filter(i => i.threadId === id);
+    // Only message, tool-call and command items are parsed; other turn item kinds may carry any shape.
+    const messages = (items: unknown[]) => z.array(z.object({ type: z.string() }).passthrough()).parse(items).filter(conversationItem).map(i => turnItemSchema.parse(i)).filter(i => i.threadId === id);
     if (cursor === undefined) {
       const page = z.object({ historyCursor: z.string().nullable(), hasMoreHistory: z.boolean(), projection: z.object({ turnItems: z.array(z.unknown()) }).passthrough() }).passthrough().parse(await this.recentProjection(id));
       return { items: messages(page.projection.turnItems), cursor: page.historyCursor, more: page.hasMoreHistory };
@@ -449,10 +453,12 @@ export class T3 implements Runtime {
   }
   async readConversation(id: string, cursor?: string) {
     const page = await this.conversation(id, cursor);
-    return { ...page, items: page.items.map(({ id, type, ordinal, startedAt, updatedAt, messageId, text, ...tool }): ConversationItem => ({
-      id, ordinal, startedAt, updatedAt, messageId, text,
+    return { ...page, items: page.items.map(({ id, type, ordinal, startedAt, updatedAt, completedAt, runId, messageId, text, ...tool }): ConversationItem => ({
+      id, type, ordinal, startedAt, updatedAt, completedAt, runId, messageId, text,
       role: type === 'user_message' ? 'user' : type === 'assistant_message' ? 'assistant' : undefined,
       tool: type === 'dynamic_tool' ? projectToolCall(tool) : undefined,
+      // A malformed command keeps its timestamps but loses its detail, so it never fails the page other readers need.
+      command: type === 'command_execution' ? commandSchema.safeParse(tool).data : undefined,
     })) };
   }
   async readToolCall(id: string, itemId: string) { return projectToolCall(await this.turnItem(id, itemId)); }
