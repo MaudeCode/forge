@@ -65,6 +65,8 @@ Native `automationReady` must be true, `holdReason` must be empty, and the ticke
 
 `labelLimits` maps a Kanvil label to a limit for this project's runs; edit it under Runs at once by label in the project's Scheduling view. Each label has two radio buttons beside its limit: a lock for Full block and a play icon for Running block. Tooltips name both modes. Full block counts running and human-waiting runs until completion or dismissal, protecting resources such as simulators that may remain active while a run waits. Running block frees human-waiting slots. For example, `{ "app": { "limit": 2, "mode": "full" }, "web": { "limit": 3, "mode": "running" } }` protects two app resource slots while allowing three running web jobs. Existing numbers such as `{ "app": 2 }` retain Running block behavior; newly selected labels also start with Running block. Zero stops starts for that label. Both modes gate automatic starts, chains and manual runs; only a manual run or a chain started with label limits overridden may exceed them. Provider run limits and the waiting cap keep their separate policies. The default `{}` limits nothing.
 
+`timing` (optional) names this project's own test and build commands for a run's time report: `{ "test": ["^make check$"], "build": ["^bazel build "] }`. Each entry is a JavaScript regular expression, matched against a run's shell command and each part of it between `&&`, `||`, `;`, `|` and newlines; `test` patterns are tried first, then `build`, then the built-in table of common runners. An invalid pattern fails config validation.
+
 ## Workflow skills
 
 The repository supplies scheduling and report handling. The operator supplies the agent's delivery and discovery workflows.

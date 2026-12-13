@@ -11,6 +11,7 @@ import { migrateConfigKeys } from './migration.ts';
 
 const positive = z.number().positive();
 const absolute = z.string().startsWith('/');
+const pattern = z.string().min(1).refine(source => { try { new RegExp(source); return true; } catch { return false; } }, 'Invalid regular expression');
 const loopback = (url: URL) => ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
 // A service origin: HTTPS, or HTTP on loopback only, without credentials or a path.
 const origin = (name: string) => z.url().refine(value => { const u = new URL(value); return (u.protocol === 'https:' || (u.protocol === 'http:' && loopback(u))) && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash; }, `Use a ${name} HTTPS origin, or loopback-only HTTP, without credentials or a path`);
@@ -155,6 +156,8 @@ export const configSchema = z.preprocess(input => {
       maxPromotionsPerDay: z.number().int().min(0).nullable().optional(), sensitivePaths: z.array(z.string().trim().min(1)).optional(),
       intakeHold: z.string().trim().min(1).optional(),
     }).strict().optional(),
+    // Regular expressions that mark a run's shell command as this project's tests or build in its time report, ahead of the built-in table.
+    timing: z.object({ test: z.array(pattern).optional(), build: z.array(pattern).optional() }).strict().optional(),
     upstreams: z.array(z.object({
       // GitHub names are case-insensitive, so the lowercase name is the repository's identity everywhere.
       name: z.string().min(1), repo: z.string().regex(githubRepoPattern).transform(repo => repo.toLowerCase()),
