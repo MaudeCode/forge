@@ -18,6 +18,7 @@ import { openRuntime, runtimePresentation, runtimeMilestones } from './runtime.t
 import type { Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
 import { ticketDetail, epicDetail } from './ticket-detail.ts';
+import { timingDetail } from './time-report.ts';
 import { createFactoryWeb, runFactory, webSettings } from './web.ts';
 import { Tokens } from './tokens.ts';
 import { serveMcp } from './mcp.ts';
@@ -118,7 +119,7 @@ if (command === 'web') {
       if (!job) return undefined;
       const pending = job.thread?.pendingId;
       const resolvedInputId = pending && store.inputResolved(id, pending) ? pending : undefined;
-      return { job: compact(job), resolvedInputId, events: store.events(200, id).sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || a.id - b.id), report: existsSync(job.reportPath) ? JSON.parse(readFileSync(job.reportPath, 'utf8')) : null };
+      return { job: compact(job), resolvedInputId, events: store.events(200, id).sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || a.id - b.id), report: existsSync(job.reportPath) ? JSON.parse(readFileSync(job.reportPath, 'utf8')) : null, timing: timingDetail(job) };
     },
     // Runs only while a page is subscribed: the scheduler's writes show in the Store's data version, settings in the config file.
     watch: (notify) => {

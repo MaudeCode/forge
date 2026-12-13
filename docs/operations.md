@@ -160,6 +160,23 @@ The command runs in the scheduler when it is running. Otherwise the CLI claims t
 
 Stopping the service does not stop T3 work. Preserve the ledger, reports, tasks, and worktrees when investigating an uncertain run. T3 remains the place for human questions and manual resumption; Cowtail, when configured, only notifies.
 
+### Time reports
+
+Each completed run gets a time report, `reports/<jobId>.timing.json` beside its completion report. The scheduler's reconcile lane builds it for the 30 newest completed runs whose file is missing or belongs to an earlier completion, so a restart, a resumed run that completes again and recent runs from before the feature all get one. Dismissed runs get none.
+
+The report reads the run's T3 thread and its subagents, the journal's phase marks and human requests, and GitHub's check runs and review requests on the run's pull requests. It covers `createdAt` to `completedAt`. `wallClock` splits that time into buckets that do not overlap and sum to the whole run. Where intervals overlap, each moment goes to the first match in this order:
+
+1. Local commands: `local-test`, `local-build`, `git`, `github-cli`, other `command`s, then MCP `tool` calls.
+2. Agent turns, by the phase marked when the turn started: `agent:implement`, `agent:local-review`, `agent:address-review`, `agent:fix-ci`, `agent:merge`, `agent:unmarked`.
+3. `awaiting-human`: a question or approval open in T3.
+4. `hosted-ci`, then `hosted-ci-queue`: a check running, or queued before it started.
+5. `hosted-review`: a requested Codex or CodeRabbit review, until its answer or the ten-minute review deadline.
+6. Anything else is `dispatch` before the first agent turn and `idle` after it.
+
+`activity` adds each interval in full to its own bucket, so overlapping time counts more than once there. It also counts CI runs and failures per check, review rounds per reviewer by outcome, local test runs and failures (a non-zero exit), and human requests. A source the scheduler cannot read, such as a deleted thread or an unreachable pull request, is listed in `errors` and the rest of the report stands. A partial report is built again on later passes. Each partial or failed attempt is journaled as `job.timing-failed`, at most three per completion, and after the third the last report stands. Building a report never changes the run.
+
+The run page shows the report in a Time section: one bar of the wall-clock buckets, the same rows as a list with each bucket's share of the run, and the counts. The report endpoint, `GET /api/jobs/<jobId>/report`, returns it as `timing` with the formatted `rows`. A ticket run also gets one Kanvil comment per completion with the same rows as a table. Its request ID comes from the job ID and `completedAt`, so a retry or rebuild cannot post it twice; `commentPostedAt` in the file records the post. Workspace cleanup refuses to remove a worktree that holds the timing file, as it does for the completion report.
+
 ## Review and merge
 
 The configured `factorySkill` is the delivery workflow. For every ticket dispatch, Factory reads that file and includes its complete current text in the prompt, along with its source path for resolving references. Skill edits apply to the next dispatch without restarting Factory. A missing or empty skill blocks dispatch.

@@ -17,6 +17,7 @@ import { readOperation, savedOperations } from './operations.ts';
 import { recoverOperation, runManualRequest } from './manual-request.ts';
 import { ReadContext, readPhase, waitFor, backgroundRead } from './read-context.ts';
 import { GitHub } from './github-client.ts';
+import { sweepTimeReports } from './time-report.ts';
 import { CowtailNotifier, cowtailSettings, type CowtailSettings } from './cowtail.ts';
 import { modelCatalog, sourceCatalog, applySchedule } from './settings.ts';
 import { admitTriage, inboxes, openReports, resolveReport, promotedTickets, triagePass, triageQueue, type Admission } from './triage.ts';
@@ -176,6 +177,7 @@ export class FactoryService {
       const c = this.configure(), tracker = await this.ensureTracker(c);
       await reconcile(c, this.store, this.runtime, tracker, (await this.runtime.snapshot()).runs, true, false);
       if (!this.stopped) this.scheduleAdmissions(reason, 'tickets');
+      await sweepTimeReports(c, this.store, this.runtime, tracker, this.github);
     });
     this.runLane('inventory', async () => {
       const c = this.configure();

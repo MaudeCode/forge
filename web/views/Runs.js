@@ -217,6 +217,27 @@ export function Runs({ id } = {}) {
   </div>`;
 }
 
+// Where a finished run's time went: one stacked bar of its wall-clock buckets, the same rows as a list, then the activity counts.
+// The scheduler's formatter writes the rows; the page only lays them out.
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+function TimeSection({ timing }) {
+  const { activity, errors = [] } = timing;
+  const swatch = (bucket) => html`<i class="time-swatch" data-bucket=${bucket.split(":")[0]} aria-hidden="true"></i>`;
+  const counts = [
+    ["Local tests", activity.localTests.runs ? `${plural(activity.localTests.runs, "run")}, ${activity.localTests.failures} failed` : null],
+    ...activity.ci.map((check) => [`CI: ${check.check}`, `${plural(check.runs, "run")}, ${check.failures} failed`]),
+    ...activity.reviews.map((review) => [`Review: ${review.reviewer}`, [plural(review.rounds, "round"), review.completed && `${review.completed} completed`, review.timedOut && `${review.timedOut} timed out`, review.rateLimited && `${review.rateLimited} rate limited`].filter(Boolean).join(", ")]),
+    ["Human requests", activity.humanRequests || null],
+  ];
+  return html`<${Section} class="run-time" title="Time" aside=${errors.length > 0 && html`<${Tag} tone="attention" title=${errors.join("\n")}>partial<//>`}>
+    <div class="time-bar" role="group" aria-label="Wall-clock time by bucket">
+      ${timing.rows.map((row) => html`<i key=${row.bucket} data-bucket=${row.bucket.split(":")[0]} style=${`flex-grow:${row.ms}`} role="img" aria-label=${`${row.label}: ${row.duration}, ${row.share}`} title=${`${row.label}: ${row.duration}, ${row.share}`}></i>`)}
+    </div>
+    <${Facts} items=${timing.rows.map((row) => [row.label, html`${swatch(row.bucket)}${row.duration} <span class="muted">${row.share}</span>`])} />
+    <${Facts} items=${counts} />
+  <//>`;
+}
+
 // `embedded` is the run inside the ticket panel: its title links to the run's own page and it offers no Ticket button.
 export function RunDetail({ id, embedded }) {
   const [detail, setDetail] = useState(null);
@@ -284,6 +305,7 @@ export function RunDetail({ id, embedded }) {
       ${!(waiting && report.reason === job.reason) && html`<p class="report">${report.reason}</p>`}
       ${report.createdTaskIds?.length > 0 && html`<p class="muted small">Created ${report.createdTaskIds.length} ticket${report.createdTaskIds.length === 1 ? "" : "s"}.</p>`}
     <//>`}
+    ${detail.timing && html`<${TimeSection} timing=${detail.timing} />`}
     </div>
     <${Section} title="Timeline">
       ${detail.events.length ? html`<${Timeline} events=${[...detail.events].reverse()} />` : html`<${Empty}>No events recorded for this run.<//>`}
