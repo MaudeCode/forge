@@ -52,7 +52,9 @@ export async function collectTimeline(runtime: Runtime, store: Store, job: Job, 
       // An item without completedAt is still open; it ends at completion.
       const end = item.completedAt ? Date.parse(item.completedAt) : windowEnd;
       if (item.runId) {
-        const last = Date.parse(item.completedAt ?? item.updatedAt ?? item.startedAt), turn = turns.get(item.runId);
+        // Unfinished work keeps its turn open; a message ends at its last update.
+        const work = item.type === 'command_execution' || item.type === 'dynamic_tool';
+        const last = work ? end : Date.parse(item.completedAt ?? item.updatedAt ?? item.startedAt), turn = turns.get(item.runId);
         turns.set(item.runId, turn ? { start: Math.min(turn.start, start), end: Math.max(turn.end, last) } : { start, end: last });
       }
       if (item.command) raw.push({ kind: classifyCommand(item.command.input, timing), start, end, label: item.command.input, threadId });
