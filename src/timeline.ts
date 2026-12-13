@@ -99,6 +99,9 @@ export async function collectTimeline(runtime: Runtime, store: Store, job: Job, 
 const REVIEW_REQUEST = /^@(codex|coderabbitai)\s+review\b/i;
 const REVIEWER_LOGINS: Record<string, string> = { codex: 'chatgpt-codex-connector', coderabbitai: 'coderabbitai' };
 const RATE_LIMITED = /usage limits|rate limit(ed| exceeded)|review limit/i;
+// Bots also comment while a review runs (Codex's summary, setup notice and security receipt, CodeRabbit's walkthrough). Only a
+// rate-limit reply or Codex's code review receipt answers a request; reviews, reactions and checks answer it too.
+const answers = (body: string) => RATE_LIMITED.test(body) || /codex-review-receipt:v1/.test(body) && !/Security Review/i.test(body);
 // The factory stops waiting on a reviewer ten minutes after its request.
 const REVIEW_DEADLINE_MS = 10 * 60_000;
 const login = (author: string | null) => author?.replace(/\[bot\]$/i, '').toLowerCase() ?? '';
@@ -137,22 +140,25 @@ export async function collectHosted(github: Pick<GitHub, 'prTimeline'>, job: Job
     }).sort((a, b) => a.at - b.at);
     for (const [index, request] of requests.entries()) {
       const head = heads.findLast(commit => commit.at <= request.at), bot = REVIEWER_LOGINS[request.reviewer];
-      // Evidence answers this request only until the reviewer is asked again; a comment carries no SHA, so it must also precede the next push.
-      const nextRequest = requests.slice(index + 1).find(next => next.reviewer === request.reviewer)?.at ?? Infinity;
+      // Evidence answers this request only before the factory's deadline and until the reviewer is asked again; a comment or
+      // reaction carries no SHA, so it must also precede the next push.
+      const deadline = request.at + REVIEW_DEADLINE_MS;
+      const answerBy = Math.min(deadline, requests.slice(index + 1).find(next => next.reviewer === request.reviewer)?.at ?? Infinity);
       const nextPush = heads.find(commit => commit.at > request.at)?.at ?? Infinity;
-      const after = (time: number, until: number) => time > request.at && time < until;
+      const after = (time: number, until: number) => time > request.at && time <= until;
       const evidence: { at: number; limited: boolean }[] = [
-        ...pr.comments.filter(comment => login(comment.author) === bot).map(comment => ({ at: Date.parse(comment.createdAt), limited: RATE_LIMITED.test(comment.body) }))
-          .filter(({ at }) => after(at, Math.min(nextRequest, nextPush))),
+        ...[...pr.comments.filter(comment => answers(comment.body)), ...pr.reactions.map(reaction => ({ ...reaction, body: '' }))].filter(answer => login(answer.author) === bot)
+          .map(answer => ({ at: Date.parse(answer.createdAt), limited: RATE_LIMITED.test(answer.body) }))
+          .filter(({ at }) => after(at, Math.min(answerBy, nextPush))),
         ...pr.reviews.filter(review => login(review.author) === bot && review.submittedAt && (!review.commit || review.commit.oid === head?.oid))
-          .map(review => ({ at: Date.parse(review.submittedAt!), limited: false })).filter(({ at }) => after(at, nextRequest)),
+          .map(review => ({ at: Date.parse(review.submittedAt!), limited: false })).filter(({ at }) => after(at, answerBy)),
         ...request.reviewer === 'coderabbitai' && head ? [
           ...head.suites.flatMap(suite => suite.runs.filter(run => run.completedAt && reviewCheck(run.name, suite.app) && run.name !== 'Review Gate').map(run => Date.parse(run.completedAt!))),
           ...head.statuses.filter(status => /coderabbit/i.test(status.context) && !/^(PENDING|EXPECTED)$/.test(status.state)).map(status => Date.parse(status.createdAt)),
-        ].filter(at => after(at, nextRequest)).map(at => ({ at, limited: false })) : [],
+        ].filter(at => after(at, answerBy)).map(at => ({ at, limited: false })) : [],
       ];
       const first = evidence.sort((a, b) => a.at - b.at)[0];
-      raw.push({ kind: 'hosted-review', start: request.at, end: first?.at ?? request.at + REVIEW_DEADLINE_MS, label: request.reviewer, sha: head?.oid ?? 'unknown',
+      raw.push({ kind: 'hosted-review', start: request.at, end: first?.at ?? deadline, label: request.reviewer, sha: head?.oid ?? 'unknown',
         outcome: !first ? 'timed-out' : first.limited ? 'rate-limited' : 'completed' });
     }
   }));

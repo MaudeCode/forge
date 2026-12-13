@@ -125,18 +125,28 @@ function hosted(failing?: number) {
           suite(10, 'coderabbitai', run('CodeRabbit', 10, 19)),
         ] },
         { oid: 'bbbb', committedDate: at(29), statuses: [], suites: [suite(30, 'github-actions', run('CI', 30, 40))] },
+        { oid: 'dddd', committedDate: at(43), statuses: [], suites: [suite(44, 'claude')] },
       ],
       comments: [
         said('kilian', 13, '@codex review'), said('kilian', 14, '@coderabbitai review'),
-        said('chatgpt-codex-connector', 18, 'Codex Review: here are some suggestions.'),
+        // Codex's running summary, its security receipt and its setup notice are not code review answers; its review receipt is.
+        said('chatgpt-codex-connector', 14, '<!-- codex-pull-request-review-summary --> <!-- codex-review-state:v1 {} --> Running'),
+        said('chatgpt-codex-connector', 15, '<!-- codex-review-receipt:v1 --> ### Codex Security Review: no security issues were found.'),
+        said('chatgpt-codex-connector', 16, 'To use Codex here, create an environment for this repo.'),
+        said('chatgpt-codex-connector', 18, '<!-- codex-review-receipt:v1 --> Codex Review: Didn\'t find any major issues.'),
         said('kilian', 31, '@codex review'), said('kilian', 32, '@coderabbitai review'),
         said('chatgpt-codex-connector', 33, 'You have reached your Codex usage limits for code reviews.'),
+        said('kilian', 45, '@codex review'),
       ],
       reviews: [],
+      // A clean Codex review answers with a PR-body thumbs-up alone.
+      reactions: [{ author: 'chatgpt-codex-connector', createdAt: at(47) }],
     },
     9: {
-      commits: [{ oid: 'cccc', committedDate: at(49), statuses: [], suites: [suite(50, 'github-actions', run('CI', 55, 95))] }],
-      comments: [said('kilian', 60, '@codex review')],
+      // CodeRabbit's walkthrough comment is not its answer; its check finishing at 75 is, four minutes after the deadline.
+      commits: [{ oid: 'cccc', committedDate: at(49), statuses: [], suites: [suite(50, 'github-actions', run('CI', 55, 95)), suite(61, 'coderabbitai', run('CodeRabbit', 61, 75))] }],
+      comments: [said('kilian', 60, '@codex review'), said('kilian', 61, '@coderabbitai review'), said('coderabbitai', 62, 'Walkthrough: one file changed.')],
+      reactions: [],
       reviews: [
         { author: 'chatgpt-codex-connector', submittedAt: at(65), body: 'Older head', commit: { oid: 'zzzz' } },
         { author: 'chatgpt-codex-connector', submittedAt: at(70), body: 'Looks good', commit: { oid: 'cccc' } },
@@ -165,19 +175,21 @@ test('collectHosted times each check run and its queue on every head, leaving re
   assert.deepEqual(f.calls, ['fixture/repo#7', 'fixture/repo#9'], 'each PR is read once');
 });
 
-test('collectHosted spans each review request on its head to completion, rate limit or the ten-minute deadline', async () => {
+test('collectHosted spans each review request on its head to its answer before the ten-minute deadline, or to the deadline', async () => {
   const { intervals } = await hosted().collect();
   assert.deepEqual(intervals.filter(i => i.kind === 'hosted-review').map(hostedRow), [
     ['hosted-review', 'codex', 'aaaa', '10:13', '10:18', 'completed'],
     ['hosted-review', 'coderabbitai', 'aaaa', '10:14', '10:19', 'completed'],
     ['hosted-review', 'codex', 'bbbb', '10:31', '10:33', 'rate-limited'],
     ['hosted-review', 'coderabbitai', 'bbbb', '10:32', '10:42', 'timed-out'],
+    ['hosted-review', 'codex', 'dddd', '10:45', '10:47', 'completed'],
     ['hosted-review', 'codex', 'cccc', '11:00', '11:10', 'completed'],
+    ['hosted-review', 'coderabbitai', 'cccc', '11:01', '11:11', 'timed-out'],
   ]);
 });
 
 test('collectHosted keeps what it gathered and reports a failed PR read without throwing', async () => {
   const { intervals, errors } = await hosted(9).collect();
-  assert.deepEqual([...new Set(intervals.map(i => i.sha))], ['aaaa', 'bbbb']);
+  assert.deepEqual([...new Set(intervals.map(i => i.sha))], ['aaaa', 'bbbb', 'dddd']);
   assert.equal(errors.length, 1); assert.match(errors[0], /^fixture\/repo#9: .*HTTP 502/);
 });

@@ -21,21 +21,26 @@ const commitSchema = z.object({
 });
 const comment = z.object({ author, createdAt: z.string(), body: z.string() });
 const review = z.object({ author, submittedAt: z.string().nullable(), body: z.string(), commit: z.object({ oid: z.string() }).nullable() });
+// Codex answers a clean review with a PR-body thumbs-up alone.
+const reaction = z.object({ user: author, createdAt: z.string() }).transform(({ user, createdAt }) => ({ author: user, createdAt }));
 const connection = <T extends z.ZodType>(node: T) => z.object({ nodes: z.array(node), pageInfo }).optional();
 const timelineSchema = z.object({ repository: z.object({ pullRequest: z.object({
-  commits: connection(z.object({ commit: commitSchema })), comments: connection(comment), reviews: connection(review),
+  commits: connection(z.object({ commit: commitSchema })), comments: connection(comment), reviews: connection(review), reactions: connection(reaction),
 }).nullable() }).nullable() });
+const TIMELINE_CONNECTIONS = ['commits', 'comments', 'reviews', 'reactions'] as const;
 // Each connection pages on its own cursor and drops out of the query once read. Nested sizes keep one page under GitHub's node limit.
-const timelineQuery = 'query($owner:String!,$repo:String!,$number:Int!,$commits:String,$comments:String,$reviews:String,$c:Boolean!,$m:Boolean!,$r:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){'
-  + 'commits(first:30,after:$commits)@include(if:$c){nodes{commit{oid committedDate checkSuites(first:20){nodes{createdAt app{slug}checkRuns(first:50){nodes{name startedAt completedAt conclusion}pageInfo{hasNextPage}}}pageInfo{hasNextPage}}status{contexts{context state createdAt}}}}pageInfo{hasNextPage endCursor}}'
-  + 'comments(first:100,after:$comments)@include(if:$m){nodes{author{login}createdAt body}pageInfo{hasNextPage endCursor}}'
-  + 'reviews(first:100,after:$reviews)@include(if:$r){nodes{author{login}submittedAt body commit{oid}}pageInfo{hasNextPage endCursor}}}}}';
+const timelineQuery = 'query($owner:String!,$repo:String!,$number:Int!,$commits:String,$comments:String,$reviews:String,$reactions:String,$commitsPage:Boolean!,$commentsPage:Boolean!,$reviewsPage:Boolean!,$reactionsPage:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){'
+  + 'commits(first:30,after:$commits)@include(if:$commitsPage){nodes{commit{oid committedDate checkSuites(first:20){nodes{createdAt app{slug}checkRuns(first:50){nodes{name startedAt completedAt conclusion}pageInfo{hasNextPage}}}pageInfo{hasNextPage}}status{contexts{context state createdAt}}}}pageInfo{hasNextPage endCursor}}'
+  + 'comments(first:100,after:$comments)@include(if:$commentsPage){nodes{author{login}createdAt body}pageInfo{hasNextPage endCursor}}'
+  + 'reviews(first:100,after:$reviews)@include(if:$reviewsPage){nodes{author{login}submittedAt body commit{oid}}pageInfo{hasNextPage endCursor}}'
+  + 'reactions(first:100,content:THUMBS_UP,after:$reactions)@include(if:$reactionsPage){nodes{user{login}createdAt}pageInfo{hasNextPage endCursor}}}}}';
 const TIMELINE_LIMIT = 1000;
 
 export interface PrTimeline {
   commits: { oid: string; committedDate: string; suites: { createdAt: string; app: string | null; runs: z.infer<typeof checkRun>[] }[]; statuses: { context: string; state: string; createdAt: string }[] }[];
   comments: z.infer<typeof comment>[];
   reviews: z.infer<typeof review>[];
+  reactions: z.infer<typeof reaction>[];
 }
 
 /** `https://github.com/owner/repo/pull/12` as a lowercased repository and number; anything else is undefined. */
@@ -101,25 +106,25 @@ export class GitHub {
       cursors.add(next); cursor = next;
     }
   }
-  /** A pull request's commits with their check runs and timestamped statuses, its top-level comments and its reviews, every page. */
+  /** A pull request's commits with their check runs and timestamped statuses, its top-level comments, reviews and thumbs-up reactions, every page. */
   async prTimeline(repository: string, number: number, signal = readContext()?.signal): Promise<PrTimeline> {
     const { owner, repo, stop } = this.read(repository, signal);
-    const result: PrTimeline = { commits: [], comments: [], reviews: [] }, seen = new Set<string>();
-    const cursors: Record<'commits' | 'comments' | 'reviews', string | null | false> = { commits: null, comments: null, reviews: null };
-    while (Object.values(cursors).some(cursor => cursor !== false)) {
-      const pr = timelineSchema.parse(await this.graphql(timelineQuery, {
-        owner, repo, number, commits: cursors.commits || null, comments: cursors.comments || null, reviews: cursors.reviews || null,
-        c: cursors.commits !== false, m: cursors.comments !== false, r: cursors.reviews !== false,
-      }, stop)).repository?.pullRequest;
+    const result: PrTimeline = { commits: [], comments: [], reviews: [], reactions: [] }, seen = new Set<string>();
+    // A cursor is null before the first page and false once its connection is read.
+    const cursors = Object.fromEntries(TIMELINE_CONNECTIONS.map(key => [key, null])) as Record<typeof TIMELINE_CONNECTIONS[number], string | null | false>;
+    while (TIMELINE_CONNECTIONS.some(key => cursors[key] !== false)) {
+      const pending = TIMELINE_CONNECTIONS.filter(key => cursors[key] !== false);
+      const pr = timelineSchema.parse(await this.graphql(timelineQuery, { owner, repo, number,
+        ...Object.fromEntries(TIMELINE_CONNECTIONS.flatMap(key => [[key, cursors[key] || null], [`${key}Page`, cursors[key] !== false]])) }, stop)).repository?.pullRequest;
       if (!pr) throw new Error('GitHub pull request not found');
+      if (pending.some(key => !pr[key])) throw new Error('GitHub pull request timeline returned partial or failed data');
       for (const { commit } of pr.commits?.nodes ?? []) {
         if (commit.checkSuites?.pageInfo.hasNextPage || commit.checkSuites?.nodes.some(suite => suite.checkRuns?.pageInfo.hasNextPage)) throw new Error('GitHub check runs exceed their verified limit');
         result.commits.push({ oid: commit.oid, committedDate: commit.committedDate, statuses: commit.status?.contexts ?? [], suites: (commit.checkSuites?.nodes ?? []).map(suite => ({ createdAt: suite.createdAt, app: suite.app?.slug ?? null, runs: suite.checkRuns?.nodes ?? [] })) });
       }
-      result.comments.push(...pr.comments?.nodes ?? []); result.reviews.push(...pr.reviews?.nodes ?? []);
-      for (const key of ['commits', 'comments', 'reviews'] as const) {
-        const page = pr[key];
-        if (!page) continue;
+      result.comments.push(...pr.comments?.nodes ?? []); result.reviews.push(...pr.reviews?.nodes ?? []); result.reactions.push(...pr.reactions?.nodes ?? []);
+      for (const key of pending) {
+        const page = pr[key]!;
         if (result[key].length > TIMELINE_LIMIT) throw new Error('GitHub pull request timeline exceeds its verified limit');
         const next = page.pageInfo.endCursor;
         if (!page.pageInfo.hasNextPage) { cursors[key] = false; continue; }
