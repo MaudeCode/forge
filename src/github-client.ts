@@ -6,8 +6,45 @@ import { readContext, waitFor } from './read-context.ts';
 
 const exec = promisify(execFile);
 export const pullRequestsSchema = z.array(z.object({ title: z.string(), headRefName: z.string(), body: z.string() }));
-const pageSchema = z.object({ errors: z.array(z.unknown()).optional(), data: z.object({ repository: z.object({ pullRequests: z.object({ nodes: pullRequestsSchema, pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }) }) }) }) });
+const pageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
+const pageSchema = z.object({ repository: z.object({ pullRequests: z.object({ nodes: pullRequestsSchema, pageInfo }) }) });
 const query = 'query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){pullRequests(states:OPEN,first:100,after:$cursor){nodes{title headRefName body}pageInfo{hasNextPage endCursor}}}}';
+
+const author = z.object({ login: z.string() }).nullable().transform(actor => actor?.login ?? null);
+const truncated = z.object({ hasNextPage: z.boolean() });
+const checkRun = z.object({ name: z.string(), startedAt: z.string().nullable(), completedAt: z.string().nullable(), conclusion: z.string().nullable() });
+const commitSchema = z.object({
+  oid: z.string(), committedDate: z.string(),
+  checkSuites: z.object({ nodes: z.array(z.object({ createdAt: z.string(), app: z.object({ slug: z.string() }).nullable(), checkRuns: z.object({ nodes: z.array(checkRun), pageInfo: truncated }).nullable() })), pageInfo: truncated }).nullable(),
+  // A status context carries one timestamp: when its current state was posted.
+  status: z.object({ contexts: z.array(z.object({ context: z.string(), state: z.string(), createdAt: z.string() })) }).nullable(),
+});
+const comment = z.object({ author, createdAt: z.string(), body: z.string() });
+const review = z.object({ author, submittedAt: z.string().nullable(), body: z.string(), commit: z.object({ oid: z.string() }).nullable() });
+const connection = <T extends z.ZodType>(node: T) => z.object({ nodes: z.array(node), pageInfo }).optional();
+const timelineSchema = z.object({ repository: z.object({ pullRequest: z.object({
+  commits: connection(z.object({ commit: commitSchema })), comments: connection(comment), reviews: connection(review),
+}).nullable() }).nullable() });
+// Each connection pages on its own cursor and drops out of the query once read. Nested sizes keep one page under GitHub's node limit.
+const timelineQuery = 'query($owner:String!,$repo:String!,$number:Int!,$commits:String,$comments:String,$reviews:String,$c:Boolean!,$m:Boolean!,$r:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){'
+  + 'commits(first:30,after:$commits)@include(if:$c){nodes{commit{oid committedDate checkSuites(first:20){nodes{createdAt app{slug}checkRuns(first:50){nodes{name startedAt completedAt conclusion}pageInfo{hasNextPage}}}pageInfo{hasNextPage}}status{contexts{context state createdAt}}}}pageInfo{hasNextPage endCursor}}'
+  + 'comments(first:100,after:$comments)@include(if:$m){nodes{author{login}createdAt body}pageInfo{hasNextPage endCursor}}'
+  + 'reviews(first:100,after:$reviews)@include(if:$r){nodes{author{login}submittedAt body commit{oid}}pageInfo{hasNextPage endCursor}}}}}';
+const TIMELINE_LIMIT = 1000;
+
+export interface PrTimeline {
+  commits: { oid: string; committedDate: string; suites: { createdAt: string; app: string | null; runs: z.infer<typeof checkRun>[] }[]; statuses: { context: string; state: string; createdAt: string }[] }[];
+  comments: z.infer<typeof comment>[];
+  reviews: z.infer<typeof review>[];
+}
+
+/** `https://github.com/owner/repo/pull/12` as a lowercased repository and number; anything else is undefined. */
+export function pullRequestRef(url: string) {
+  const parsed = new URL(url);
+  if (parsed.origin !== 'https://github.com' || parsed.username || parsed.password) return;
+  const match = /^\/([^/]+\/[^/]+)\/pull\/(\d+)$/i.exec(parsed.pathname);
+  if (match && githubRepoPattern.test(match[1])) return { repo: match[1].toLowerCase(), number: match[2] };
+}
 
 /** The service owns one authenticated HTTP session; standalone commands retain the CLI path. */
 export class GitHub {
@@ -30,25 +67,32 @@ export class GitHub {
     return this.credential;
   }
   close() { this.abort.abort(new Error('GitHub client closed')); this.credential = undefined; }
-  async pullRequests(repository: string, signal = readContext()?.signal) {
+  /** One paged read of a repository: its owner and name, and a signal bounding every page to 30 seconds in all. */
+  private read(repository: string, signal?: AbortSignal) {
     this.abort.signal.throwIfAborted();
     if (!githubRepoPattern.test(repository)) throw new Error('Invalid GitHub repository');
     const [owner, repo] = repository.split('/');
-    const stop = AbortSignal.any([this.abort.signal, AbortSignal.timeout(30000), ...signal ? [signal] : []]);
+    return { owner, repo, stop: AbortSignal.any([this.abort.signal, AbortSignal.timeout(30000), ...signal ? [signal] : []]) };
+  }
+  private async graphql(text: string, variables: Record<string, unknown>, stop: AbortSignal): Promise<unknown> {
+    let response: Response | undefined;
+    for (let attempt = 0; ; attempt++) {
+      const credential = this.connect(), token = await waitFor(credential, stop);
+      response = await this.request(this.endpoint, { method: 'POST', redirect: 'error', signal: stop, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 't3-factory' }, body: JSON.stringify({ query: text, variables }) });
+      if (response.status !== 401 || attempt) break;
+      await response.body?.cancel();
+      if (this.credential === credential) this.credential = undefined; // A sibling may already be refreshing it.
+    }
+    if (!response.ok) { await response.body?.cancel(); throw new Error(`GitHub read returned HTTP ${response.status}`); }
+    const payload = z.object({ errors: z.array(z.unknown()).optional(), data: z.unknown() }).parse(await response.json());
+    if (payload.errors?.length) throw new Error('GitHub query returned partial or failed data');
+    return payload.data;
+  }
+  async pullRequests(repository: string, signal = readContext()?.signal) {
+    const { owner, repo, stop } = this.read(repository, signal);
     const rows: z.infer<typeof pullRequestsSchema> = [], cursors = new Set<string>(); let cursor: string | null = null;
     for (;;) {
-      let response: Response | undefined;
-      for (let attempt = 0; ; attempt++) {
-        const credential = this.connect(), token = await waitFor(credential, stop);
-        response = await this.request(this.endpoint, { method: 'POST', redirect: 'error', signal: stop, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 't3-factory' }, body: JSON.stringify({ query, variables: { owner, repo, cursor } }) });
-        if (response.status !== 401 || attempt) break;
-        await response.body?.cancel();
-        if (this.credential === credential) this.credential = undefined; // A sibling may already be refreshing it.
-      }
-      if (!response.ok) { await response.body?.cancel(); throw new Error(`GitHub pull request read returned HTTP ${response.status}`); }
-      const payload = pageSchema.parse(await response.json());
-      if (payload.errors?.length) throw new Error('GitHub pull request query returned partial or failed data');
-      const page: z.infer<typeof pageSchema>['data']['repository']['pullRequests'] = payload.data.repository.pullRequests;
+      const page: z.infer<typeof pageSchema>['repository']['pullRequests'] = pageSchema.parse(await this.graphql(query, { owner, repo, cursor }, stop)).repository.pullRequests;
       rows.push(...page.nodes);
       if (rows.length > 1000 || page.pageInfo.hasNextPage && rows.length >= 1000) throw new Error('GitHub pull request inventory exceeds its verified limit');
       if (!page.pageInfo.hasNextPage) return rows;
@@ -56,5 +100,33 @@ export class GitHub {
       if (!next || cursors.has(next) || !page.nodes.length) throw new Error('GitHub returned an invalid pull request cursor');
       cursors.add(next); cursor = next;
     }
+  }
+  /** A pull request's commits with their check runs and timestamped statuses, its top-level comments and its reviews, every page. */
+  async prTimeline(repository: string, number: number, signal = readContext()?.signal): Promise<PrTimeline> {
+    const { owner, repo, stop } = this.read(repository, signal);
+    const result: PrTimeline = { commits: [], comments: [], reviews: [] }, seen = new Set<string>();
+    const cursors: Record<'commits' | 'comments' | 'reviews', string | null | false> = { commits: null, comments: null, reviews: null };
+    while (Object.values(cursors).some(cursor => cursor !== false)) {
+      const pr = timelineSchema.parse(await this.graphql(timelineQuery, {
+        owner, repo, number, commits: cursors.commits || null, comments: cursors.comments || null, reviews: cursors.reviews || null,
+        c: cursors.commits !== false, m: cursors.comments !== false, r: cursors.reviews !== false,
+      }, stop)).repository?.pullRequest;
+      if (!pr) throw new Error('GitHub pull request not found');
+      for (const { commit } of pr.commits?.nodes ?? []) {
+        if (commit.checkSuites?.pageInfo.hasNextPage || commit.checkSuites?.nodes.some(suite => suite.checkRuns?.pageInfo.hasNextPage)) throw new Error('GitHub check runs exceed their verified limit');
+        result.commits.push({ oid: commit.oid, committedDate: commit.committedDate, statuses: commit.status?.contexts ?? [], suites: (commit.checkSuites?.nodes ?? []).map(suite => ({ createdAt: suite.createdAt, app: suite.app?.slug ?? null, runs: suite.checkRuns?.nodes ?? [] })) });
+      }
+      result.comments.push(...pr.comments?.nodes ?? []); result.reviews.push(...pr.reviews?.nodes ?? []);
+      for (const key of ['commits', 'comments', 'reviews'] as const) {
+        const page = pr[key];
+        if (!page) continue;
+        if (result[key].length > TIMELINE_LIMIT) throw new Error('GitHub pull request timeline exceeds its verified limit');
+        const next = page.pageInfo.endCursor;
+        if (!page.pageInfo.hasNextPage) { cursors[key] = false; continue; }
+        if (!next || seen.has(`${key}:${next}`) || !page.nodes.length) throw new Error('GitHub returned an invalid pull request cursor');
+        seen.add(`${key}:${next}`); cursors[key] = next;
+      }
+    }
+    return result;
   }
 }

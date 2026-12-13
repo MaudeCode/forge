@@ -1,11 +1,17 @@
 import type { Project } from './config.ts';
+import { pullRequestRef, type GitHub, type PrTimeline } from './github-client.ts';
+import { safeError } from './scheduler.ts';
 import { subagentDescendants } from './policy.ts';
 import type { ConversationItem, Runtime } from './runtime.ts';
 import type { Job, Store } from './store.ts';
 
 export type IntervalKind = 'agent' | 'local-test' | 'local-build' | 'git' | 'github-cli' | 'command' | 'tool' | 'awaiting-human';
 /** One span of a run's local activity. Intervals may overlap; the report decides which bucket shared time goes to. */
-export interface Interval { kind: IntervalKind; start: string; end: string; label?: string; phase: string; threadId: string }
+export interface LocalInterval { kind: IntervalKind; start: string; end: string; label?: string; phase: string; threadId: string }
+export type ReviewOutcome = 'completed' | 'timed-out' | 'rate-limited';
+/** A span GitHub spent on a PR head the run pushed: a check run, its queue time, or a requested review. `label` is the check name or reviewer. */
+export interface HostedInterval { kind: 'hosted-ci' | 'hosted-ci-queue' | 'hosted-review'; start: string; end: string; label: string; sha: string; conclusion?: string | null; outcome?: ReviewOutcome }
+export type Interval = LocalInterval | HostedInterval;
 
 // Checked in order against the whole command and each part between shell separators, so `cd repo && git status` is git.
 const DEFAULT_COMMANDS: [RegExp, IntervalKind][] = [
@@ -26,6 +32,13 @@ function classifyCommand(input: string, timing?: Project['timing']): IntervalKin
   return rules.find(([pattern]) => parts.some(part => pattern.test(part)))?.[1] ?? 'command';
 }
 
+/** A job's window: createdAt to completedAt, or now while it runs. */
+function jobWindow(job: Job) { return { start: Date.parse(job.createdAt), end: job.completedAt ? Date.parse(job.completedAt) : Date.now() }; }
+function clip(start: number, end: number, window: { start: number; end: number }) {
+  const from = Math.max(start, window.start), to = Math.min(end, window.end);
+  return to > from ? { start: new Date(from).toISOString(), end: new Date(to).toISOString() } : undefined;
+}
+
 async function readAll(runtime: Runtime, threadId: string) {
   const items = new Map<string, ConversationItem>();
   let cursor: string | undefined;
@@ -41,8 +54,8 @@ async function readAll(runtime: Runtime, threadId: string) {
  * The job's local activity from its thread, every subagent thread under it and the journal, clipped to createdAt–completedAt
  * (now while it runs). Each interval carries the `job.phase` mark in effect at its start, or `unmarked` before the first.
  */
-export async function collectTimeline(runtime: Runtime, store: Store, job: Job, timing?: Project['timing']): Promise<Interval[]> {
-  const windowStart = Date.parse(job.createdAt), windowEnd = job.completedAt ? Date.parse(job.completedAt) : Date.now();
+export async function collectTimeline(runtime: Runtime, store: Store, job: Job, timing?: Project['timing']): Promise<LocalInterval[]> {
+  const window = jobWindow(job), windowEnd = window.end;
   const raw: { kind: IntervalKind; start: number; end: number; label?: string; threadId: string }[] = [];
   const threads = [job.threadId, ...subagentDescendants((await runtime.snapshot(true)).runs, job.threadId).map(run => run.id)];
   for (const threadId of threads) {
@@ -75,9 +88,77 @@ export async function collectTimeline(runtime: Runtime, store: Store, job: Job, 
   }
   const marks = events.filter(event => event.kind === 'job.phase').map(event => ({ at: Date.parse(event.time), phase: String(event.data.phase) }));
   return raw.flatMap(({ start, end, label, ...interval }) => {
-    const from = Math.max(start, windowStart), to = Math.min(end, windowEnd);
-    if (!(to > from)) return [];
-    const phase = marks.findLast(mark => mark.at <= from)?.phase ?? 'unmarked';
-    return [{ ...interval, start: new Date(from).toISOString(), end: new Date(to).toISOString(), ...label ? { label } : {}, phase }];
+    const span = clip(start, end, window);
+    if (!span) return [];
+    const phase = marks.findLast(mark => mark.at <= Date.parse(span.start))?.phase ?? 'unmarked';
+    return [{ ...interval, ...span, ...label ? { label } : {}, phase }];
   }).sort((a, b) => a.start.localeCompare(b.start) || a.threadId.localeCompare(b.threadId) || a.kind.localeCompare(b.kind));
+}
+
+// The software-factory request guard posts these as top-level PR comments; each reviewer answers as its own bot account.
+const REVIEW_REQUEST = /^@(codex|coderabbitai)\s+review\b/i;
+const REVIEWER_LOGINS: Record<string, string> = { codex: 'chatgpt-codex-connector', coderabbitai: 'coderabbitai' };
+const RATE_LIMITED = /usage limits|rate limit(ed| exceeded)|review limit/i;
+// The factory stops waiting on a reviewer ten minutes after its request.
+const REVIEW_DEADLINE_MS = 10 * 60_000;
+const login = (author: string | null) => author?.replace(/\[bot\]$/i, '').toLowerCase() ?? '';
+const reviewCheck = (name: string, app?: string | null) => /coderabbit/i.test(name) || /coderabbit/i.test(app ?? '') || name === 'Review Gate';
+
+/**
+ * Hosted CI and review time on every head of the run's PRs (`job.prUrls`, the report's `prUrls` and `supersededBy`), clipped to
+ * the job's window. A PR GitHub cannot read adds an `errors` entry; the other PRs' intervals are kept and nothing throws.
+ */
+export async function collectHosted(github: Pick<GitHub, 'prTimeline'>, job: Job, report: { prUrls?: string[]; supersededBy?: string }) {
+  const window = jobWindow(job), errors: string[] = [];
+  const raw: (Omit<HostedInterval, 'start' | 'end'> & { start: number; end: number })[] = [];
+  const urls = [...job.prUrls ?? [], ...report.prUrls ?? [], ...report.supersededBy ? [report.supersededBy] : []];
+  const prs = new Map<string, { repo: string; number: number }>();
+  for (const url of urls) {
+    let ref: ReturnType<typeof pullRequestRef>;
+    try { ref = pullRequestRef(url); } catch { ref = undefined; }
+    if (ref) prs.set(`${ref.repo}#${ref.number}`, { repo: ref.repo, number: Number(ref.number) });
+    else errors.push(`${url}: not a GitHub pull request`);
+  }
+  await Promise.all([...prs].map(async ([name, { repo, number }]) => {
+    let pr: PrTimeline;
+    try { pr = await github.prTimeline(repo, number); } catch (error) { errors.push(`${name}: ${safeError(error)}`); return; }
+    // A head counts from its first check suite, when GitHub saw the push; a head without one from its commit date.
+    const heads = pr.commits.map(commit => ({ ...commit, at: Math.min(...commit.suites.map(suite => Date.parse(suite.createdAt))) }))
+      .map(commit => ({ ...commit, at: Number.isFinite(commit.at) ? commit.at : Date.parse(commit.committedDate) })).sort((a, b) => a.at - b.at);
+    for (const head of heads) for (const suite of head.suites) for (const run of suite.runs) {
+      if (reviewCheck(run.name, suite.app)) continue;
+      const queued = Date.parse(suite.createdAt), started = run.startedAt ? Date.parse(run.startedAt) : undefined, completed = run.completedAt ? Date.parse(run.completedAt) : window.end;
+      if ((started ?? completed) > queued) raw.push({ kind: 'hosted-ci-queue', start: queued, end: started ?? completed, label: run.name, sha: head.oid });
+      if (started !== undefined) raw.push({ kind: 'hosted-ci', start: started, end: completed, label: run.name, sha: head.oid, conclusion: run.conclusion });
+    }
+    const requests = pr.comments.flatMap(comment => {
+      const match = REVIEW_REQUEST.exec(comment.body.trim());
+      return match && !Object.values(REVIEWER_LOGINS).includes(login(comment.author)) ? [{ reviewer: match[1].toLowerCase(), at: Date.parse(comment.createdAt) }] : [];
+    }).sort((a, b) => a.at - b.at);
+    for (const [index, request] of requests.entries()) {
+      const head = heads.findLast(commit => commit.at <= request.at), bot = REVIEWER_LOGINS[request.reviewer];
+      // Evidence answers this request only until the reviewer is asked again; a comment carries no SHA, so it must also precede the next push.
+      const nextRequest = requests.slice(index + 1).find(next => next.reviewer === request.reviewer)?.at ?? Infinity;
+      const nextPush = heads.find(commit => commit.at > request.at)?.at ?? Infinity;
+      const after = (time: number, until: number) => time > request.at && time < until;
+      const evidence: { at: number; limited: boolean }[] = [
+        ...pr.comments.filter(comment => login(comment.author) === bot).map(comment => ({ at: Date.parse(comment.createdAt), limited: RATE_LIMITED.test(comment.body) }))
+          .filter(({ at }) => after(at, Math.min(nextRequest, nextPush))),
+        ...pr.reviews.filter(review => login(review.author) === bot && review.submittedAt && (!review.commit || review.commit.oid === head?.oid))
+          .map(review => ({ at: Date.parse(review.submittedAt!), limited: false })).filter(({ at }) => after(at, nextRequest)),
+        ...request.reviewer === 'coderabbitai' && head ? [
+          ...head.suites.flatMap(suite => suite.runs.filter(run => run.completedAt && reviewCheck(run.name, suite.app) && run.name !== 'Review Gate').map(run => Date.parse(run.completedAt!))),
+          ...head.statuses.filter(status => /coderabbit/i.test(status.context) && !/^(PENDING|EXPECTED)$/.test(status.state)).map(status => Date.parse(status.createdAt)),
+        ].filter(at => after(at, nextRequest)).map(at => ({ at, limited: false })) : [],
+      ];
+      const first = evidence.sort((a, b) => a.at - b.at)[0];
+      raw.push({ kind: 'hosted-review', start: request.at, end: first?.at ?? request.at + REVIEW_DEADLINE_MS, label: request.reviewer, sha: head?.oid ?? 'unknown',
+        outcome: !first ? 'timed-out' : first.limited ? 'rate-limited' : 'completed' });
+    }
+  }));
+  const intervals = raw.flatMap(({ start, end, ...interval }): HostedInterval[] => {
+    const span = clip(start, end, window);
+    return span ? [{ ...interval, ...span }] : [];
+  }).sort((a, b) => a.start.localeCompare(b.start) || a.kind.localeCompare(b.kind) || a.label.localeCompare(b.label));
+  return { intervals, errors: errors.sort() };
 }

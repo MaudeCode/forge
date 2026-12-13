@@ -23,7 +23,7 @@ import { loadConfig, overridableLimits, providerDisplayName, providerKey, provid
 
 import { modelQuota, liveModelQuota, readModelQuota, readModelQuotas } from './models.ts';
 import { startedTickets, projectUnavailable, sessionTicketMetadata, sessionTicketStatus } from './session-tickets.ts';
-import { pullRequestsSchema, type GitHub } from './github-client.ts';
+import { pullRequestRef, pullRequestsSchema, type GitHub } from './github-client.ts';
 import { redactTokens } from './tokens.ts';
 
 const exec = promisify(execFile);
@@ -250,12 +250,6 @@ export async function pendingRepairs(c: Config, store: Store, jobs: RepairJobs, 
     return state.due && run ? { project, repair: { workflow, runId: run.id, runUrl: run.url, sha: run.sha, failedJobs: run.failedJobs ?? [] } } : undefined;
   }));
   return pending.filter((row): row is PendingReview => !!row);
-}
-function pullRequestRef(url: string) {
-  const parsed = new URL(url);
-  if (parsed.origin !== 'https://github.com' || parsed.username || parsed.password) return;
-  const match = /^\/([^/]+\/[^/]+)\/pull\/(\d+)$/i.exec(parsed.pathname);
-  if (match && githubRepoPattern.test(match[1])) return { repo: match[1].toLowerCase(), number: match[2] };
 }
 async function readMergedPullRequest(project: Project, ref: ReturnType<typeof pullRequestRef>, allowSupporting = false) {
   const primary = ref?.repo === project.githubRepo.toLowerCase();
