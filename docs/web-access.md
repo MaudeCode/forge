@@ -70,7 +70,7 @@ A new token can do nothing until it is granted permissions. Every token can list
 | Permission | Tools |
 |---|---|
 | `read` | `factory_status`, `get_ticket` |
-| `dispatch` | `dispatch` |
+| `dispatch` | `dispatch`, `mark_phase` |
 | `stop` | `stop_run` |
 | `dismiss` | `dismiss_run` |
 | `plans` | `cancel_plan`, `order_plans` |

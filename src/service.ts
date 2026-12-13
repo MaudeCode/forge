@@ -9,7 +9,7 @@ import { Store } from './store.ts';
 import { openRuntime, type Runtime } from './runtime.ts';
 import type { Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
-import { cycle, skips, reconcile, refreshInventory, pendingReviews, pendingRepairs, pruneActivityMarkers, cleanupNextWorkspace, log, verboseLog, quietDecision, nextDeadline, safeError, stopJob, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, orderPlans, refreshQuota, weeklyResets, TRIAGE_RESULTS, type CycleOptions, type Clients, type Decision } from './scheduler.ts';
+import { cycle, skips, reconcile, refreshInventory, pendingReviews, pendingRepairs, pruneActivityMarkers, cleanupNextWorkspace, log, verboseLog, quietDecision, nextDeadline, safeError, stopJob, markPhase, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, orderPlans, refreshQuota, weeklyResets, TRIAGE_RESULTS, type CycleOptions, type Clients, type Decision } from './scheduler.ts';
 import { collectSessionTickets, dismissSessionTicket, recordSessionTicketsFailure } from './session-tickets.ts';
 import { refuseRunCaller, serveControl, type ControlCommand, type ControlResult } from './control.ts';
 import { ticketDetail } from './ticket-detail.ts';
@@ -398,6 +398,8 @@ export class FactoryService {
       const c = this.configure(), detail = await ticketDetail(c, await this.ensureTracker(c), command.key, !command.agent);
       return detail ? { code: 0, data: detail } : { code: 1, data: { notFound: true, message: 'Ticket not found' } };
     }
+    // Stamped on receipt, not behind a pass in the queue: one synchronous check and journal write.
+    if (command.type === 'job-phase') return markPhase(this.store, command);
     if (command.type === 'job-stop') {
       const result = await this.enqueue(() => this.store.exclusive([`job:${command.jobId}`], () => stopJob(this.configure(), this.store, this.runtime, command.jobId)), true, { reason: 'job-stop' });
       this.wake('job-stop');

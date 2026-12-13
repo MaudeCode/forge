@@ -129,3 +129,22 @@ test('a Kanvil project receives byte-identical delivery, investigate and discove
     assert.equal(digest(promptFor({ ...job, kind: 'discovery' }, project, c)), 'a4604b3ce07e403c5ae9abc2b081591370d09403df1d0d5bc1f41284fc085e3e', 'discovery');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a run prompt carries its job ID and phase key with the mark_phase instruction', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-prompt-'));
+  const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+  c.factorySkill = join(dir, 'SKILL.md');
+  c.discovery.promptFile = join(dir, 'discovery.md');
+  const project = c.projects[0];
+  const job: Job = { id: 'job-7', kind: 'ticket', projectId: project.trackerProjectId, taskId: 'task', ticketKey: 'APP-1', threadId: 'thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', state: 'dispatching', reason: '', lastPersonalActivity: null, reportPath: join(dir, 'report.json'), command: null, prUrls: [], completedAt: null, phaseKey: 'Kx_7-key' };
+  try {
+    writeFileSync(c.factorySkill, '# Software factory\n'); writeFileSync(c.discovery.promptFile, 'Discover.\n');
+    for (const kind of ['ticket', 'discovery'] as const) {
+      const prompt = promptFor({ ...job, kind }, project, c);
+      assert.ok(prompt.includes('call the t3-factory MCP tool mark_phase with {"jobId":"job-7","phaseKey":"Kx_7-key","phase":"PHASE"}'), kind);
+      assert.ok(prompt.includes('run t3-factory phase job-7 Kx_7-key PHASE when the tool is missing'), kind);
+      assert.match(prompt, /\(implement, local-review, address-review, fix-ci, merge\).*Marks only label time; they never replace evidence, validation or gates\./);
+    }
+    assert.doesNotMatch(promptFor({ ...job, phaseKey: undefined }, project, c), /mark_phase/, 'a job without a key is not told to mark phases');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
