@@ -84,3 +84,39 @@ test('one cancelled reader leaves shared authentication and sibling reads intact
   assert.equal((await sibling).length, 1); assert.equal(auth, 1); assert.equal(f.requests(), 1);
   client.close(); await assert.rejects(client.pullRequests('fixture/repo'), /closed/);
 });
+
+const timelinePage = (more: Record<string, string | null>) => {
+  const info = (key: string) => ({ hasNextPage: !!more[key], endCursor: more[key] ?? null });
+  const commit = (oid: string) => ({ commit: { oid, committedDate: '2026-03-01T10:00:00Z', status: { contexts: [{ context: 'Review Gate', state: 'SUCCESS', createdAt: '2026-03-01T10:09:00Z' }] },
+    checkSuites: { pageInfo: { hasNextPage: false }, nodes: [{ createdAt: '2026-03-01T10:01:00Z', app: { slug: 'github-actions' }, checkRuns: { pageInfo: { hasNextPage: false }, nodes: [{ name: 'CI', startedAt: '2026-03-01T10:02:00Z', completedAt: '2026-03-01T10:08:00Z', conclusion: 'SUCCESS' }] } }] } } });
+  return { commits: { nodes: [commit(more.commits ? 'first' : 'second')], pageInfo: info('commits') },
+    comments: { nodes: [{ author: { login: 'kilian' }, createdAt: '2026-03-01T10:03:00Z', body: '@codex review' }], pageInfo: info('comments') },
+    reviews: { nodes: [{ author: null, submittedAt: null, body: '', commit: null }], pageInfo: info('reviews') },
+    reactions: { nodes: [{ user: { login: 'chatgpt-codex-connector' }, createdAt: '2026-03-01T10:07:00Z' }], pageInfo: info('reactions') } };
+};
+
+test('prTimeline pages each connection on its own cursor and drops finished ones from the query', async t => {
+  const variables: any[] = [];
+  const f = await fixture(t, body => {
+    variables.push(body.variables);
+    const pr = body.variables.commits ? timelinePage({}) : timelinePage({ commits: 'c2', reactions: 'x2' });
+    return { body: { data: { repository: { pullRequest: Object.fromEntries(Object.entries(pr).filter(([key]) => body.variables[`${key}Page`])) } } } };
+  });
+  const client = new GitHub(async () => 'fixture', undefined, f.endpoint); t.after(() => client.close());
+  const timeline = await client.prTimeline('fixture/repo', 7);
+  assert.deepEqual(variables.map(({ number, commits, comments, reviews, reactions, commitsPage, commentsPage, reviewsPage, reactionsPage }) => [number, commits, comments, reviews, reactions, commitsPage, commentsPage, reviewsPage, reactionsPage]),
+    [[7, null, null, null, null, true, true, true, true], [7, 'c2', null, null, 'x2', true, false, false, true]]);
+  assert.deepEqual(timeline.commits.map(commit => commit.oid), ['first', 'second']);
+  assert.deepEqual(timeline.commits[0].suites, [{ createdAt: '2026-03-01T10:01:00Z', app: 'github-actions', runs: [{ name: 'CI', startedAt: '2026-03-01T10:02:00Z', completedAt: '2026-03-01T10:08:00Z', conclusion: 'SUCCESS' }] }]);
+  assert.deepEqual(timeline.commits[0].statuses, [{ context: 'Review Gate', state: 'SUCCESS', createdAt: '2026-03-01T10:09:00Z' }]);
+  assert.deepEqual(timeline.comments, [{ author: 'kilian', createdAt: '2026-03-01T10:03:00Z', body: '@codex review' }]);
+  assert.deepEqual(timeline.reviews, [{ author: null, submittedAt: null, body: '', commit: null }]);
+  assert.deepEqual(timeline.reactions, [{ author: 'chatgpt-codex-connector', createdAt: '2026-03-01T10:07:00Z' }, { author: 'chatgpt-codex-connector', createdAt: '2026-03-01T10:07:00Z' }]);
+});
+
+test('prTimeline fails closed when a commit has more check runs than one page holds', async t => {
+  const pr = timelinePage({}); pr.commits.nodes[0].commit.checkSuites.nodes[0].checkRuns.pageInfo.hasNextPage = true;
+  const f = await fixture(t, () => ({ body: { data: { repository: { pullRequest: pr } } } }));
+  const client = new GitHub(async () => 'fixture', undefined, f.endpoint); t.after(() => client.close());
+  await assert.rejects(client.prTimeline('fixture/repo', 7), /exceed their verified limit/);
+});

@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { configSchema } from '../src/config.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Store, type Job } from '../src/store.ts';
-import { collectTimeline } from '../src/timeline.ts';
+import { collectHosted, collectTimeline, type HostedInterval } from '../src/timeline.ts';
+import type { PrTimeline } from '../src/github-client.ts';
 import { v2Thread } from './v2-fixture.ts';
 
 // Synthetic T3 turn items and journal events. No live T3, threads or jobs.
@@ -108,4 +109,87 @@ test('project timing patterns must be valid regular expressions', () => {
   });
   assert.deepEqual(configSchema.parse(config({ test: ['^make check$'] })).projects[0].timing, { test: ['^make check$'] });
   assert.throws(() => configSchema.parse(config({ build: ['npm run (build'] })), /Invalid regular expression/);
+});
+
+// Synthetic GitHub PR timelines: PR 7 is the job's own with two heads, PR 9 the one that superseded it.
+function hosted(failing?: number) {
+  const run = (name: string, start: number | null, end: number | null, conclusion: string | null = 'SUCCESS') => ({ name, startedAt: start === null ? null : at(start), completedAt: end === null ? null : at(end), conclusion });
+  const suite = (created: number, app: string, ...runs: ReturnType<typeof run>[]) => ({ createdAt: at(created), app, runs });
+  const said = (author: string, minute: number, body: string) => ({ author, createdAt: at(minute), body });
+  const prs: Record<number, PrTimeline> = {
+    7: {
+      commits: [
+        { oid: 'aaaa', committedDate: at(0), statuses: [{ context: 'Review Gate', state: 'SUCCESS', createdAt: at(25) }], suites: [
+          suite(0, 'github-actions', run('Lint', 0, 3)),
+          suite(10, 'github-actions', run('CI', 12, 20, 'FAILURE'), run('Review Gate', 10, 11)),
+          suite(10, 'coderabbitai', run('CodeRabbit', 10, 19)),
+        ] },
+        { oid: 'bbbb', committedDate: at(29), statuses: [], suites: [suite(30, 'github-actions', run('CI', 30, 40))] },
+        { oid: 'dddd', committedDate: at(43), statuses: [], suites: [suite(44, 'claude')] },
+      ],
+      comments: [
+        said('kilian', 13, '@codex review'), said('kilian', 14, '@coderabbitai review'),
+        // Codex's running summary, its security receipt and its setup notice are not code review answers; its review receipt is.
+        said('chatgpt-codex-connector', 14, '<!-- codex-pull-request-review-summary --> <!-- codex-review-state:v1 {} --> Running'),
+        said('chatgpt-codex-connector', 15, '<!-- codex-review-receipt:v1 --> ### Codex Security Review: no security issues were found.'),
+        said('chatgpt-codex-connector', 16, 'To use Codex here, create an environment for this repo.'),
+        said('chatgpt-codex-connector', 18, '<!-- codex-review-receipt:v1 --> Codex Review: Didn\'t find any major issues.'),
+        said('kilian', 31, '@codex review'), said('kilian', 32, '@coderabbitai review'),
+        said('chatgpt-codex-connector', 33, 'You have reached your Codex usage limits for code reviews.'),
+        said('kilian', 45, '@codex review'),
+      ],
+      reviews: [],
+      // A clean Codex review answers with a PR-body thumbs-up alone.
+      reactions: [{ author: 'chatgpt-codex-connector', createdAt: at(47) }],
+    },
+    9: {
+      // CodeRabbit's walkthrough comment is not its answer; its check finishing at 75 is, four minutes after the deadline.
+      commits: [{ oid: 'cccc', committedDate: at(49), statuses: [], suites: [suite(50, 'github-actions', run('CI', 55, 95)), suite(61, 'coderabbitai', run('CodeRabbit', 61, 75))] }],
+      comments: [said('kilian', 60, '@codex review'), said('kilian', 61, '@coderabbitai review'), said('coderabbitai', 62, 'Walkthrough: one file changed.')],
+      reactions: [],
+      reviews: [
+        { author: 'chatgpt-codex-connector', submittedAt: at(65), body: 'Older head', commit: { oid: 'zzzz' } },
+        { author: 'chatgpt-codex-connector', submittedAt: at(70), body: 'Looks good', commit: { oid: 'cccc' } },
+      ],
+    },
+  };
+  const calls: string[] = [];
+  const github = { prTimeline: async (repository: string, number: number) => { calls.push(`${repository}#${number}`); if (number === failing) throw new Error('GitHub read returned HTTP 502'); return prs[number]; } };
+  const job = { id: 'job-1', threadId: 'job', createdAt: at(1), completedAt: at(90), prUrls: ['https://github.com/fixture/repo/pull/7'] } as Job;
+  const report = { prUrls: ['https://github.com/fixture/repo/pull/7'], supersededBy: 'https://github.com/Fixture/Repo/pull/9' };
+  return { collect: () => collectHosted(github, job, report), calls };
+}
+const hostedRow = (i: HostedInterval) => [i.kind, i.label, i.sha, i.start.slice(11, 16), i.end.slice(11, 16), i.conclusion ?? i.outcome ?? ''];
+
+test('collectHosted times each check run and its queue on every head, leaving review checks to review', async () => {
+  const f = hosted(), { intervals, errors } = await f.collect();
+  assert.deepEqual(intervals.filter(i => i.kind !== 'hosted-review').map(hostedRow), [
+    ['hosted-ci', 'Lint', 'aaaa', '10:01', '10:03', 'SUCCESS'],
+    ['hosted-ci-queue', 'CI', 'aaaa', '10:10', '10:12', ''],
+    ['hosted-ci', 'CI', 'aaaa', '10:12', '10:20', 'FAILURE'],
+    ['hosted-ci', 'CI', 'bbbb', '10:30', '10:40', 'SUCCESS'],
+    ['hosted-ci-queue', 'CI', 'cccc', '10:50', '10:55', ''],
+    ['hosted-ci', 'CI', 'cccc', '10:55', '11:30', 'SUCCESS'],
+  ]);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(f.calls, ['fixture/repo#7', 'fixture/repo#9'], 'each PR is read once');
+});
+
+test('collectHosted spans each review request on its head to its answer before the ten-minute deadline, or to the deadline', async () => {
+  const { intervals } = await hosted().collect();
+  assert.deepEqual(intervals.filter(i => i.kind === 'hosted-review').map(hostedRow), [
+    ['hosted-review', 'codex', 'aaaa', '10:13', '10:18', 'completed'],
+    ['hosted-review', 'coderabbitai', 'aaaa', '10:14', '10:19', 'completed'],
+    ['hosted-review', 'codex', 'bbbb', '10:31', '10:33', 'rate-limited'],
+    ['hosted-review', 'coderabbitai', 'bbbb', '10:32', '10:42', 'timed-out'],
+    ['hosted-review', 'codex', 'dddd', '10:45', '10:47', 'completed'],
+    ['hosted-review', 'codex', 'cccc', '11:00', '11:10', 'completed'],
+    ['hosted-review', 'coderabbitai', 'cccc', '11:01', '11:11', 'timed-out'],
+  ]);
+});
+
+test('collectHosted keeps what it gathered and reports a failed PR read without throwing', async () => {
+  const { intervals, errors } = await hosted(9).collect();
+  assert.deepEqual([...new Set(intervals.map(i => i.sha))], ['aaaa', 'bbbb', 'dddd']);
+  assert.equal(errors.length, 1); assert.match(errors[0], /^fixture\/repo#9: .*HTTP 502/);
 });
