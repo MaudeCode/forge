@@ -147,13 +147,13 @@ async function build(c: Config, store: Store, runtime: Runtime, github: Pick<Git
 }
 
 /**
- * One pass over the newest completed runs, from the scheduler's reconcile lane. A run gets `reports/<id>.timing.json` when it has
+ * One pass over the 30 most recently completed runs, from the scheduler's reconcile lane. A run gets `reports/<id>.timing.json` when it has
  * none or one from an earlier completion, and a ticket run then gets one Kanvil comment per completion. A partial report is
  * written and built again on a later pass; each partial or failed attempt is journaled as `job.timing-failed`, at most three
  * per completion, and the last partial report stands. Job state is never written.
  */
-export async function sweepTimeReports(c: Config, store: Store, runtime: Runtime, tracker: Pick<Tracker, 'addComment'>, github: Pick<GitHub, 'prTimeline'> = noGitHub, limit = 30) {
-  for (const job of store.finishedJobs(limit)) {
+export async function sweepTimeReports(c: Config, store: Store, runtime: Runtime, tracker: Pick<Tracker, 'addComment'>, github: Pick<GitHub, 'prTimeline'> = noGitHub) {
+  for (const job of store.finishedJobs(30, 'completed')) {
     if (!job.completedAt) continue;
     const existing = readTiming(job), current = existing?.completedAt === job.completedAt ? existing : undefined;
     if (current && !current.errors.length && (current.commentPostedAt || !job.taskId)) continue;
@@ -162,7 +162,11 @@ export async function sweepTimeReports(c: Config, store: Store, runtime: Runtime
     const attempt = attempts + 1;
     try {
       let timing: TimingFile = current && !current.errors.length ? current : { ...await build(c, store, runtime, github, job), ...current?.commentPostedAt ? { commentPostedAt: current.commentPostedAt } : {} };
-      if (timing !== current) writeTiming(job, timing);
+      if (timing !== current) {
+        writeTiming(job, timing);
+        // A journal entry for the run is what makes an open run page read its report again.
+        if (!timing.errors.length) store.record('job.timing', `${jobLabel(job)} time report written`, { completedAt: job.completedAt }, job.id);
+      }
       // A partial report waits for a fuller one before it is posted, unless this is its last attempt.
       if (job.taskId && !timing.commentPostedAt && (!timing.errors.length || attempt === MAX_ATTEMPTS)) {
         const project = c.projects.find(p => p.trackerProjectId === job.projectId);

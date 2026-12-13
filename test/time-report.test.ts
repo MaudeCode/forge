@@ -8,7 +8,7 @@ import type { PrTimeline } from '../src/github-client.ts';
 import type { ConversationItem, Runtime } from '../src/runtime.ts';
 import { Store, type Job } from '../src/store.ts';
 import type { Interval } from '../src/timeline.ts';
-import { buildTimeReport, sweepTimeReports, timingDetail, timingPath } from '../src/time-report.ts';
+import { buildTimeReport, readTiming, sweepTimeReports, timingDetail, timingPath } from '../src/time-report.ts';
 
 // Fixed fixture intervals and a stub tracker, T3 and GitHub. No live services.
 const at = (minute: number) => new Date(Date.UTC(2026, 2, 1, 10, minute)).toISOString();
@@ -97,6 +97,8 @@ test('the sweep writes a partial report, completes it on a later pass, and comme
   await f.sweep();
   await f.sweep();
   assert.equal(f.comments.length, 1, 'later passes post nothing more for the same completion');
+  // The journal entry is what tells an open run page to read the report again.
+  assert.equal(f.store.events(100, job.id).filter(event => event.kind === 'job.timing').length, 1, 'a written full report is journaled once');
   assert.deepEqual(f.comments[0], { projectId: 'p', ticketId: 'task-1', requestId: f.comments[0].requestId, body: [
     '**Time report**', '', '| Bucket | Time | Share |', '| --- | ---: | ---: |',
     '| Local tests | 3 min | 10% |', '| Agent: unmarked | 7 min | 23% |', '| Dispatch | 2 min | 7% |', '| Idle | 18 min | 60% |',
@@ -113,6 +115,15 @@ test('the sweep writes a partial report, completes it on a later pass, and comme
   assert.equal(f.comments.length, 2);
   assert.notEqual(f.comments[1].requestId, f.comments[0].requestId);
   assert.equal(JSON.parse(readFileSync(timingPath(job), 'utf8')).completedAt, at(40));
+});
+
+test('the sweep picks the newest completions, not the newest starts', async t => {
+  const f = fixture(t);
+  // The first job started before thirty others and completed after all of them.
+  f.store.save(f.job('late', { taskId: null, completedAt: at(59) }));
+  for (let n = 0; n < 30; n++) f.store.save(f.job(`quick-${n}`, { taskId: null, createdAt: at(1), completedAt: at(10) }));
+  await f.sweep();
+  assert.equal(readTiming(f.job('late'))?.completedAt, at(59));
 });
 
 test('a failing comment is journaled and tried at most three times per completion', async t => {
