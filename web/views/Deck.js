@@ -1,6 +1,6 @@
 // Pieces shared by the pages that list runs and tickets: provider meters, the start bar, requests, rows.
-import { html, useLayoutEffect, useRef, useState } from "../lib/h.js";
-import { config, statusSection, needSection, live, busy, jobs, launchOperations, quotaFor, actions, startRun, pendingRun, retryRequest, showBlockedChoice, sessionOverrides, setSessionOverrides, sessionProvider, setSessionProvider, sessionModel, setSessionModel, instanceDriver, runtimeName, runtimeShortName } from "../lib/store.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
+import { config, statusSection, needSection, live, busy, jobs, launchOperations, quotaFor, actions, startRun, pendingRun, retryRequest, showBlockedChoice, sessionOverrides, setSessionOverrides, sessionProvider, setSessionProvider, sessionModel, setSessionModel, knownDriver, providers, catalog, runtimeName, runtimeShortName } from "../lib/store.js";
 import { useViewState, nativeOptionsEnabled, useRailCommand, route, follow, followRun, ticketClick, ticketPanel } from "../lib/router.js";
 import { confirmAction } from "../lib/confirmation.js";
 import {
@@ -311,8 +311,9 @@ export function TicketRow({ ticket: t, project, children, actions, secondaryActi
 }
 
 // Manual starts share independent provider, model and limit override choices.
-// Ticket lists share the choice. A model is one of the chosen provider's presets; a named preset carries its own provider.
-const providerModels = (provider) => provider === "auto" ? [] : config.value.models.filter(m => instanceDriver(m.model.instanceId) === provider);
+// Ticket lists share the choice. A model is one of the chosen provider's presets; a named preset carries its own provider,
+// so a preset on an instance T3's catalog has not named yet is offered under no provider.
+const providerModels = (provider) => provider === "auto" ? [] : config.value.models.filter(m => knownDriver(m.model.instanceId) === provider);
 const startModel = (provider, model) => providerModels(provider).some(m => m.id === model) ? model : "auto";
 export const startOptions = () => {
   const provider = sessionProvider.value === "auto" ? undefined : sessionProvider.value;
@@ -394,6 +395,9 @@ export function StartOptions({ limits, detail = false, dock = false } = {}) {
   const inRail = useRailCommand(!limits && !detail && nativeOptionsEnabled.value && route.value.path === "/queue",
     "options", "Start options · " + name, "slider.horizontal.3", () => setOpen(true),
     { value: name, badge: sessionOverrides.value.length, editFilters: editStartOptions });
+  // A preset on a custom instance needs T3's catalog to find its provider. A failed read leaves those presets unoffered.
+  const custom = config.value.models.some(m => !knownDriver(m.model.instanceId));
+  useEffect(() => { if (provider !== "auto" && custom && !providers.value.length) catalog().catch(() => {}); }, [provider, custom]);
   if (inRail) return null;
   if (limits) return html`<${OverrideChips} value=${sessionOverrides.value} onChange=${setSessionOverrides} limits=${limits} />`;
   const summary = `${name}, ${overrideText(sessionOverrides.value).toLowerCase()}`;

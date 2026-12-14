@@ -75,7 +75,9 @@ export const journal = computed(() => statusSection("journal").value ?? []);
 export const history = signal(null); // every job, newest first, loaded on demand
 export const providers = signal([]);
 // The driver behind a provider instance, from T3's catalog once loaded; an instance named after its driver needs no catalog.
-export const instanceDriver = (instanceId) => providers.value.find((p) => p.instanceId === instanceId)?.driver ?? (PROVIDERS.find((p) => p.driver === instanceId)?.driver ?? "claudeAgent");
+// `knownDriver` is undefined for an instance the catalog has not named yet; `instanceDriver` assumes Claude for display.
+export const knownDriver = (instanceId) => providers.value.find((p) => p.instanceId === instanceId)?.driver ?? PROVIDERS.find((p) => p.driver === instanceId)?.driver;
+export const instanceDriver = (instanceId) => knownDriver(instanceId) ?? "claudeAgent";
 export const sources = signal(null); // T3 projects, tracker projects with columns, and labels; loaded on demand
 // Runtime labels arrive with the state, independently of the on-demand project catalog.
 const runtimeLabels = signal({ name: "T3 Code", shortName: "T3" });
