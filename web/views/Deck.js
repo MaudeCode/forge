@@ -1,6 +1,6 @@
 // Pieces shared by the pages that list runs and tickets: provider meters, the start bar, requests, rows.
 import { html, useLayoutEffect, useRef, useState } from "../lib/h.js";
-import { config, statusSection, needSection, live, busy, jobs, launchOperations, quotaFor, actions, startRun, pendingRun, retryRequest, showBlockedChoice, sessionOverrides, setSessionOverrides, sessionProvider, setSessionProvider, runtimeName, runtimeShortName } from "../lib/store.js";
+import { config, statusSection, needSection, live, busy, jobs, launchOperations, quotaFor, actions, startRun, pendingRun, retryRequest, showBlockedChoice, sessionOverrides, setSessionOverrides, sessionProvider, setSessionProvider, sessionModel, setSessionModel, instanceDriver, runtimeName, runtimeShortName } from "../lib/store.js";
 import { useViewState, nativeOptionsEnabled, useRailCommand, route, follow, followRun, ticketClick, ticketPanel } from "../lib/router.js";
 import { confirmAction } from "../lib/confirmation.js";
 import {
@@ -44,7 +44,8 @@ import { Button, Page, Select, Segmented, Chips, Meter, Icon, Tag, Mark, Empty, 
 // UI confirmation belongs before enqueueing. Keep the store's replay and idempotency
 // boundary unchanged. A selection is one decision, even if it starts several tickets.
 export function requestStart(input, origin, accepted, tickets) {
-  const { overrideLimits: limits, provider } = input;
+  const { overrideLimits: limits, provider, model } = input;
+  const preset = config.value.models.find(m => m.id === model);
   const submit = () => {
     const inputs = tickets
       ? tickets.filter(t => !startHold(t) && !t.unavailable).map(t => ({ ...input, ticket: t.key }))
@@ -55,7 +56,7 @@ export function requestStart(input, origin, accepted, tickets) {
   if (limits !== true && !OVERRIDES.every(([id]) => Array.isArray(limits) && limits.includes(id))) return submit();
   const target = tickets ? tickets.map(t => t.key).join(", ") : input.ticket || input.upstream || (input.epic ? "the Epic" : "the next eligible ticket");
   confirmAction({ title: "Override all limits?", label: "Override and start",
-    message: `Start ${target}${provider ? " on " + providerName(provider) : ""} without idle, quota reserve, label or provider limits. This includes providers set to Off.` }, submit);
+    message: `Start ${target}${preset ? " on " + preset.name : provider ? " on " + providerName(provider) : ""} without idle, quota reserve, label or provider limits. This includes providers set to Off.` }, submit);
 }
 
 // The switch of a section with its own pause (queued runs, inbox triage, upstream reviews, CI repairs), for its page's actions.
@@ -173,8 +174,8 @@ export function PlanRows({ plan, show = () => true }) {
     if (ahead.length) return ["Waits", "", `after ${ahead.join(", ")}`];
     return [plan.queued ? "" : "Next", "attention", holdNote(t.note) ?? (plan.state ? "waiting for a slot" : "")];
   };
-  // A ticket a running chain or Epic keeps waiting can be started by name: every limit overridden, any model the
-  // page's provider choice allows. The plan stays as it is and goes on when the run finishes.
+  // A ticket a running chain or Epic keeps waiting can be started by name: every limit overridden, on the
+  // page's provider and model choice. The plan stays as it is and goes on when the run finishes.
   const startNow = (t) => forceStart(t.key);
   const reasons = (t) => [
     t.runnable === false && "Its project is not included in the factory",
@@ -194,7 +195,7 @@ export function PlanRows({ plan, show = () => true }) {
       <${Mark} tone=${label ? tone : ""} label=${label || "Queued"} /><${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>${html`<${Meta} automationReady=${t.automationReady}><span class="row-key">${t.key}</span>${label && html`<${Tag} tone=${tone}>${label}<//>`}${detail && html`<span class="meta-detail" title=${full || undefined}>${detail}</span>`}<//>`}<//>
     <//>${(blocked || waiting) && html`<span class=${`chain-fix${blocked && t.runnable !== false ? " multi" : ""}`} key=${`${t.id}-fix`}>${blocked
       ? html`${t.runnable !== false && html`<${Investigate} held=${{ ...blocked, key: t.key, id: t.id }} />`}<${DismissPlanTicket} planIds=${[plan.id]} ticket=${t} class="next-run" />`
-      : html`<${Button} size="sm" icon="play" class="next-run" label=${`Start ${t.key} now: any model, every limit overridden`} disabled=${busy.value || pendingRun(t.key)} onClick=${() => startNow(t)} />`}</span>`}`;
+      : html`<${Button} size="sm" icon="play" class="next-run" label=${`Start ${t.key} now: every limit overridden`} disabled=${busy.value || pendingRun(t.key)} onClick=${() => startNow(t)} />`}</span>`}`;
   });
 }
 export const planProgress = (plan) => {
@@ -309,12 +310,16 @@ export function TicketRow({ ticket: t, project, children, actions, secondaryActi
   </div>`;
 }
 
-// Manual starts share independent provider and limit override choices.
-// Ticket lists share the choice.
+// Manual starts share independent provider, model and limit override choices.
+// Ticket lists share the choice. A model is one of the chosen provider's presets; a named preset carries its own provider.
+const providerModels = (provider) => provider === "auto" ? [] : config.value.models.filter(m => instanceDriver(m.model.instanceId) === provider);
+const startModel = (provider, model) => providerModels(provider).some(m => m.id === model) ? model : "auto";
 export const startOptions = () => {
   const provider = sessionProvider.value === "auto" ? undefined : sessionProvider.value;
-  return { provider, overrideLimits: sessionOverrides.value };
+  const model = startModel(sessionProvider.value, sessionModel.value);
+  return { model, ...(provider && model === "auto" ? { provider } : {}), overrideLimits: sessionOverrides.value };
 };
+const startSummary = (provider, model) => provider === "auto" ? "Auto" : providerName(provider) + (model === "auto" ? "" : " · " + config.value.models.find(m => m.id === model).name);
 // The limits a manual start overrides, as chips. `limits` narrows them to the ones the caller's actions use;
 // `value` may be `true`, which is every limit.
 export function OverrideChips({ value, onChange, limits, disabled }) {
@@ -366,31 +371,36 @@ function editStartOptions({ values, apply } = {}) {
   const provider = values?.provider?.[0] ?? sessionProvider.value;
   const selected = values?.limits ?? sessionOverrides.value;
   if (!choices.some(([id]) => id === provider) || !Array.isArray(selected)) return null;
+  const model = startModel(provider, values?.model?.[0] ?? sessionModel.value);
   const limits = OVERRIDES.map(([id]) => id).filter(id => selected.includes(id));
   if (apply) {
     setSessionProvider(provider);
+    setSessionModel(model);
     setSessionOverrides(limits);
   }
   const options = list => list.map(([id, title]) => ({ id, title }));
+  const models = providerModels(provider);
   return { title: "Start options", text: "", searchLabel: "", fields: [
     { key: "provider", label: "Provider", options: options(choices), multiple: false, selected: [provider], reset: ["auto"] },
+    ...models.length ? [{ key: "model", label: "Model", options: options([["auto", "Auto"], ...models.map(m => [m.id, m.name])]), multiple: false, selected: [model], reset: ["auto"] }] : [],
     { key: "limits", label: "Override limits", options: options(OVERRIDES), multiple: true, selected: limits, reset: [] },
   ] };
 }
 // Details keep their own start control while the rail is showing Back.
 export function StartOptions({ limits, detail = false, dock = false } = {}) {
   const anchor = useRef(), [open, setOpen] = useState(false);
-  const provider = sessionProvider.value;
-  const name = provider === "auto" ? "Auto" : providerName(provider);
+  const provider = sessionProvider.value, model = startModel(provider, sessionModel.value), models = providerModels(provider);
+  const name = startSummary(provider, model);
   const inRail = useRailCommand(!limits && !detail && nativeOptionsEnabled.value && route.value.path === "/queue",
     "options", "Start options · " + name, "slider.horizontal.3", () => setOpen(true),
     { value: name, badge: sessionOverrides.value.length, editFilters: editStartOptions });
   if (inRail) return null;
   if (limits) return html`<${OverrideChips} value=${sessionOverrides.value} onChange=${setSessionOverrides} limits=${limits} />`;
-  const summary = `${provider === "auto" ? "Auto" : providerName(provider)}, ${overrideText(sessionOverrides.value).toLowerCase()}`;
+  const summary = `${name}, ${overrideText(sessionOverrides.value).toLowerCase()}`;
   const fields = html`
       <div class="field"><span class="field-label">Start on</span>
         <${Segmented} icons=${Object.fromEntries([["auto", "zap"], ...PROVIDERS.map(p => [p.driver, providerIcon(p.driver)])])} named=${dock} label="Start provider" value=${provider} onChange=${setSessionProvider} options=${[["auto", "Auto"], ...PROVIDERS.map(p => [p.driver, p.name])]} /></div>
+      ${models.length > 0 && html`<div class="field"><span class="field-label">Model</span><${Select} label="Start model" value=${model} onChange=${setSessionModel} options=${[["auto", "Auto"], ...models.map(m => [m.id, m.name])]} /></div>`}
       <div class="field"><span class="field-label">Override limits</span><${OverrideChips} value=${sessionOverrides.value} onChange=${setSessionOverrides} /></div>
   `;
   if (dock) return fields;
@@ -405,15 +415,15 @@ export const runOrderOptions = [["newest", "Newest first"], ["oldest", "Oldest f
 export const OrderChoice = ({ label, value, onChange, disabled }) => html`<${Segmented} named label=${label} value=${value} onChange=${onChange} disabled=${disabled} icons=${{ newest: "arrowDown", oldest: "arrowUp" }} options=${runOrderOptions} />`;
 
 // Icon-only start of one ticket through the ordinary checks; `hold` names why it is disabled, `origin` the page that started it.
-// A named start that passes every limit, for a ticket its queue, chain or Epic keeps waiting; the page's provider choice applies.
-export const forceStart = (key) => { const { provider } = startOptions(); return requestStart({ ticket: key, model: "auto", ...(provider ? { provider } : {}), overrideLimits: true }); };
-export const runNow = (t, hold, origin, { overrideLimits = true, provider } = {}) => !startHold(t) && !hold ? requestStart({ ticket: t.key, model: "auto", overrideLimits, ...(provider ? { provider } : {}) }, origin) : null;
-export function runSelected(tickets, origin, { overrideLimits, provider }, accepted) {
-  requestStart({ model: "auto", provider, overrideLimits }, origin, accepted, tickets);
+// A named start that passes every limit, for a ticket its queue, chain or Epic keeps waiting; the page's start options apply.
+export const forceStart = (key) => requestStart({ ticket: key, ...startOptions(), overrideLimits: true });
+export const runNow = (t, hold, origin, { overrideLimits = true, provider, model = "auto" } = {}) => !startHold(t) && !hold ? requestStart({ ticket: t.key, model, overrideLimits, ...(provider ? { provider } : {}) }, origin) : null;
+export function runSelected(tickets, origin, { overrideLimits, provider, model = "auto" }, accepted) {
+  requestStart({ model, provider, overrideLimits }, origin, accepted, tickets);
 }
-export const RunNow = ({ ticket: t, hold, origin, overrideLimits = true, provider }) => html`<${Button} size="sm" icon class="next-run" aria-label=${`Run ${t.key} now`} disabled=${!!hold}
+export const RunNow = ({ ticket: t, hold, origin, overrideLimits = true, provider, model }) => html`<${Button} size="sm" icon class="next-run" aria-label=${`Run ${t.key} now`} disabled=${!!hold}
   title=${hold ?? `${overrideText(overrideLimits)} and start this ticket now.`}
-  onClick=${() => runNow(t, hold, origin, { overrideLimits, provider })}><${Icon} name="play" /><//>`;
+  onClick=${() => runNow(t, hold, origin, { overrideLimits, provider, model })}><${Icon} name="play" /><//>`;
 
 // A ticket refused by the scheduler can be investigated in a new T3 run after confirmation.
 // An icon button named by its tooltip, offered wherever the hold is stated. `quiet` is for a list of several, where one
@@ -422,7 +432,7 @@ export const Investigate = ({ held: h, quiet, onStart }) => html`<${Button} size
   onClick=${() => confirmAction({ title: `Investigate ${h.key} in ${runtimeShortName()}?`, message: h.conflict === "artifacts"
     ? `A Factory run in a new ${runtimeShortName()} thread closes the ticket if its work already merged, delivers unmerged work, or removes clean abandoned branches, worktrees and threads so the ticket can start again. Active sessions are left alone.`
     : `A Factory run in a new ${runtimeShortName()} thread checks why the ticket cannot start and asks you if it needs a decision.`, label: "Start run" },
-    () => { if (startRun({ ticket: h.key, reconcile: true, model: "auto", ...startOptions() })) onStart?.(); })} />`;
+    () => { if (startRun({ ticket: h.key, reconcile: true, ...startOptions() })) onStart?.(); })} />`;
 
 // What the factory would start next, in order. The same list feeds the deck and the runs page.
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.

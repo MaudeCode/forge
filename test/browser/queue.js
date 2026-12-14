@@ -3,7 +3,7 @@ import { finishConfirmation } from "../../web/lib/confirmation.js";
 import { until, openSearch, checkPageHead, tickRenders, checkTickRendersTimesOnly } from "./search.js";
 import { html, render } from "../../web/lib/h.js";
 import "../../web/lib/theme.js";
-import { applyState, operations, status, history, setSessionProvider, setSessionOverrides, startRun, clock, projectUse } from "../../web/lib/store.js";
+import { applyState, operations, status, history, setSessionProvider, setSessionModel, setSessionOverrides, startRun, clock, projectUse } from "../../web/lib/store.js";
 import * as Deck from "../../web/views/Deck.js";
 import { Runs } from "../../web/views/Runs.js";
 import { Queue } from "../../web/views/Queue.js";
@@ -334,17 +334,28 @@ async function runsControls() {
   const limits = () => [...root.querySelectorAll('[role="group"][aria-label="Override limits"] button')];
   assert(providers(), "Runs exposes the shared Start provider header");
   assert(limits().length === 4, "Runs exposes all shared override choices");
+  const model = () => root.querySelector('[role="combobox"][aria-label^="Start model"]');
+  assert(!model(), "Auto offers no model choice");
   button(1).click(); await pause();
   assert(JSON.stringify(calls[0]) === JSON.stringify({ ticket: "APP-1", model: "auto", overrideLimits: ["labels"] }), "Auto captures selected overrides");
   [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Codex").click(); await pause();
   root.querySelector('[aria-label="Run WEB-2 now"]').click(); await pause();
   assert(calls[1]?.provider === "codex" && calls[1]?.overrideLimits.join() === "labels", "provider and selected overrides reach queue dispatch");
+  // A provider offers its own presets; a chosen preset is sent in place of the provider.
+  assert(model()?.getAttribute("aria-label") === "Start model: Auto", "a provider offers a model choice, Auto by default");
+  model().click(); await pause();
+  assert([...root.querySelectorAll('[role="option"]')].map(o => o.textContent.trim()).join() === "Auto,Sol", "the model choice lists the provider's presets");
+  [...root.querySelectorAll('[role="option"]')].find(o => o.textContent.trim() === "Sol").click(); await pause();
+  root.querySelector('[aria-label="Run APP-3 now"]').click(); await pause();
+  assert(JSON.stringify(calls[2]) === JSON.stringify({ ticket: "APP-3", model: "preset-sol", overrideLimits: ["labels"] }), `the chosen model reaches dispatch: ${JSON.stringify(calls[2])}`);
+  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Claude").click(); await pause();
+  assert(!model(), "a provider without presets offers no model choice");
   operations.value = [{ id: "pending", input: { ticket: "APP-1" }, state: "uncertain" }]; await pause();
   assert(!button(1), "pending duplicate leaves the queue with header choices");
   assert(queueKeys() === "WEB-2,APP-3", "remaining tickets preserve scheduler order");
   assert(heldKeys() === "APP-4,WEB-5", "held rows remain visible");
   assert(document.documentElement.scrollWidth <= innerWidth, "Runs controls fit viewport");
-  operations.value = []; setSessionProvider("auto"); setSessionOverrides(["idle", "reserve", "labels"]);
+  operations.value = []; setSessionProvider("auto"); setSessionModel("auto"); setSessionOverrides(["idle", "reserve", "labels"]);
   return { passed: true };
 }
 async function showRuns() {

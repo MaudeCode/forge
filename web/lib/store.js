@@ -503,7 +503,16 @@ export function setSessionOverrides(value) {
 let savedSessionProvider;
 try { savedSessionProvider = storage?.getItem("factorySessionProvider"); } catch {}
 export const sessionProvider = signal(PROVIDERS.some(p => p.driver === savedSessionProvider) ? savedSessionProvider : "auto");
+// A model preset narrows the provider choice to one model; "auto" lets the scheduler pick among the provider's automatic ones.
+let savedSessionModel;
+try { savedSessionModel = storage?.getItem("factorySessionModel"); } catch {}
+export const sessionModel = signal(savedSessionModel || "auto");
+export function setSessionModel(value) {
+  sessionModel.value = value;
+  storage?.setItem("factorySessionModel", value);
+}
 export function setSessionProvider(value) {
+  if (value !== sessionProvider.value) setSessionModel("auto");
   sessionProvider.value = value;
   storage?.setItem("factorySessionProvider", value);
 }
