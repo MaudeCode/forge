@@ -42,12 +42,12 @@ function matchEpics(list, filters, query) {
     return epic.tickets.some(show) || !narrowed ? [{ epic, show, narrowed }] : [];
   });
 }
-// The page's provider and override controls decide how an Epic starts; its model is automatic.
+// The page's start options (provider, model and overrides) decide how an Epic starts.
 // `panel` is the side panel's labelled button; a list row has the icon.
 function EpicStart({ epic, panel }) {
-  const { provider, overrideLimits } = startOptions();
+  const start = startOptions(), { overrideLimits } = start;
   const hold = epic.startBlock?.message ?? (pendingEpic(epic.id) ? "A request for this Epic is already pending." : null);
-  const run = () => requestStart({ epic: epic.id, model: "auto", ...(provider ? { provider } : {}), overrideLimits });
+  const run = () => requestStart({ epic: epic.id, ...start });
   return panel
     ? html`<${Button} variant="primary" icon="play" label=${hold ?? `Run Epic: ${overrideText(overrideLimits).toLowerCase()} and start it`} disabled=${!!hold} onClick=${run} />`
     : html`<${Button} size="sm" icon="play" class="next-run epic-run" label=${hold ?? `Run Epic ${epic.title}`} disabled=${!!hold} onClick=${run} />`;
@@ -146,12 +146,12 @@ function Queued() {
   const epics = epicLists().open;
   const move = (from, to) => { const ids = plans.map((p) => p.id); ids.splice(to, 0, ...ids.splice(from, 1)); actions.orderPlans(ids); };
   // A queued run waits on a limit or on its model's allowance. Starting it now asks again with every limit overridden and
-  // any model the page's provider choice allows; the scheduler replaces the queued run with that request.
+  // the page's provider and model choice; the scheduler replaces the queued run with that request.
   const startNow = (p) => forceStart(p.target.key);
   // Any item but the first can jump the line; a drag or the arrow keys on its handle place it exactly.
   const top = (p, i) => i > 0 && html`<${Button} variant="ghost" size="sm" icon="arrowUp" class="btn-icon next-run" label=${`Move ${planName(p)} to the top`} onClick=${() => move(i, 0)}><span class="next-action-label">Move to the top</span><//>`;
   const item = (p, i) => p.epic ? html`<${EpicRow} epic=${epics.find((e) => e.id === p.id)} show=${() => true} extra=${top(p, i)} />`
-    : p.queued ? html`<div class="queued-run"><${PlanRows} plan=${p} /><div class="next-actions"><${Button} size="sm" icon="play" class="next-run" label=${`Start ${p.target.key} now: any model, every limit overridden`} disabled=${busy.value || pendingRun(p.target.key)} onClick=${() => startNow(p)} />
+    : p.queued ? html`<div class="queued-run"><${PlanRows} plan=${p} /><div class="next-actions"><${Button} size="sm" icon="play" class="next-run" label=${`Start ${p.target.key} now: every limit overridden`} disabled=${busy.value || pendingRun(p.target.key)} onClick=${() => startNow(p)} />
         <${RowActions} label=${`More actions for ${p.target.key}`}><${CancelPlan} plan=${p} title=${`Cancel the queued run for ${p.target.key}?`} label="Cancel queued run" icon="x" class="next-run" />${top(p, i)}<//></div></div>`
     : html`<div class="queued-run"><div class="chain-row"><${Mark} label="Chain" /><${RowBody} title=${html`Chain to <b class="key">${p.target.key}</b>`}><${Meta}>${planProgress(p)}<//><//></div>
         <div class="next-actions"><${RowActions} label=${`More actions for the chain to ${p.target.key}`}><${CancelPlan} plan=${p} title=${`Cancel the chain to ${p.target.key}?`} label="Cancel chain" icon="x" class="next-run" />${top(p, i)}<//></div></div>

@@ -74,7 +74,7 @@ function Detail({ ticket: t, tab }) {
     ${!t.inbox && !current && blockedPlans.length > 0 && !pendingRun(t.key) && html`<${DismissPlanTicket} planIds=${blockedPlans.map((x) => x.plan.id)} ticket=${row} />`}
     ${!t.inbox && (current
       ? current.threadId && html`<a class="btn btn-icon btn-primary" href=${threadLink(current)} aria-label=${`Open in ${runtimeName()}`} title=${`Open in ${runtimeName()}`}><${Icon} name="commentDiscussion" /></a>`
-      : html`<${Button} variant=${block ? undefined : "primary"} icon="play" disabled=${!!hold} aria-label="Run now" title=${hold ?? (force ? "Run now: any model, every limit overridden" : `Run now: ${overrideText(start.overrideLimits).toLowerCase()} and start this ticket`)}
+      : html`<${Button} variant=${block ? undefined : "primary"} icon="play" disabled=${!!hold} aria-label="Run now" title=${hold ?? (force ? "Run now: every limit overridden" : `Run now: ${overrideText(start.overrideLimits).toLowerCase()} and start this ticket`)}
           onClick=${() => force ? forceStart(t.key) : runNow(row, hold, undefined, start)} />`)}
   <//>`;
   // A run link is ordinary navigation: it leaves the panel's address, which closes the panel without a second history step.
