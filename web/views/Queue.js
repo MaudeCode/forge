@@ -2,12 +2,12 @@
 // from T3 sessions and inbox reports. The automatic queue and the owner's own stay visibly apart.
 import { html, signal, useLayoutEffect } from "../lib/h.js";
 import { config, statusSection, needSection, sessionTicketCount, live, jobs, actions, busy, message, pendingEpic, pendingRun } from "../lib/store.js";
-import { providerName, isOpen, matchesRunFilters, hasRunFilters, overrideText, ticketStatusLabel, safeLink } from "../lib/format.js";
+import { providerName, isOpen, matchesRunFilters, hasRunFilters, overrideText, ticketStatusLabel, safeLink, orderBy } from "../lib/format.js";
 import { Button, Segmented, Tag, Mark, Icon, Empty, Facts, Section, RowBody, Meta, Text, SortableList, RelativeTime } from "../ui/index.js";
 import { QueuePage, swipeActions, requestStart, UpNext, Operations, StartOptions, OverrideChips, startOptions, forceStart, PlanRows, planProgress, CancelPlan, TicketRow, RowActions, SectionSwitch, PanelBar } from "./Deck.js";
 // How far through its tickets an Epic is, for its progress ring.
 const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tickets.filter((t) => t.done || epic.dismissed?.includes(t.id)).length) / epic.tickets.length) : 0);
-import { useListFilters, RunFilters } from "./Runs.js";
+import { useListFilters, useListOrder, carryListFilters, QUEUE_ORDERS, RunFilters } from "./Runs.js";
 import { SessionTickets } from "./SessionTickets.js";
 import { ReadyReports, readyReportCount } from "./Triage.js";
 import { search, navigate, visitView, epicClick, epicPanel } from "../lib/router.js";
@@ -30,9 +30,9 @@ const toggleEpic = (id) => {
   if (!next.delete(id)) next.add(id);
   openEpics.value = next;
 };
-// An Epic title matches the whole Epic; otherwise search and filters narrow its rows, and `narrowed` keeps the Epic
-// open so the rows that matched are visible. Hidden tickets are no rows, so an Epic made only of them stays until
-// something narrows the list.
+// An Epic title matches the whole Epic; otherwise search and filters narrow its rows. A narrowed Epic stays as the
+// owner left it, open or closed, and its row counts the tickets that matched. Hidden tickets are no rows, so an Epic
+// made only of them stays until something narrows the list.
 function matchEpics(list, filters, query) {
   const text = query.trim().toLowerCase();
   return list.flatMap((epic) => {
@@ -42,6 +42,11 @@ function matchEpics(list, filters, query) {
     return epic.tickets.some(show) || !narrowed ? [{ epic, show, narrowed }] : [];
   });
 }
+// What an Epic sorts by: its most urgent and its newest ticket still open, or of all its tickets once none is.
+const epicOrder = (order) => orderBy(order, ({ epic }) => {
+  const open = epic.tickets.filter((t) => !t.done), list = open.length ? open : epic.tickets;
+  return { priority: list.toSorted(orderBy("priority"))[0]?.priority, createdAt: list.map((t) => t.createdAt).sort().at(-1) };
+});
 // The page's start options (provider, model and overrides) decide how an Epic starts.
 // `panel` is the side panel's labelled button; a list row has the icon.
 function EpicStart({ epic, panel }) {
@@ -75,12 +80,13 @@ function EpicRow({ epic, show, narrowed, extra }) {
   const id = epicId(epic);
   const running = epic.state === "active", started = !!epic.state;
   const note = epicNote(epic);
-  const { label, tone, progress } = epicSummary(epic);
+  const summary = epicSummary(epic), { label, tone } = summary, matched = narrowed && epic.tickets.filter(show).length;
+  const progress = [summary.progress, narrowed && `${matched} matching`].filter(Boolean).join(" · ");
   // The symbol means one thing: the scheduler will refuse to start this Epic.
-  const block = !started && epic.startBlock?.message, opens = epic.tickets.length > 0 || !!note, open = opens && (narrowed || openEpics.value.has(id));
+  const block = !started && epic.startBlock?.message, opens = epic.tickets.length > 0 || !!note, open = opens && openEpics.value.has(id);
   return html`<div class="epic">
     <${TicketRow} ticket=${{ id, title: html`${epic.title}${block && html`<span class="epic-issue" title=${block}><${Icon} name="alert" label=${block} /></span>`}` }} plain meta=${{ project: undefined }}
-      toggle=${{ expanded: opens ? open : undefined, disabled: !opens || narrowed, onClick: () => toggleEpic(id), label: `${open ? "Hide" : "Show"} the tickets of ${epic.title}` }}
+      toggle=${{ expanded: opens ? open : undefined, disabled: !opens, onClick: () => toggleEpic(id), label: `${open ? "Hide" : "Show"} the tickets of ${epic.title}` }}
       link=${{ href: `?epic=${encodeURIComponent(id)}`, onClick: epicClick(id), "aria-current": epicPanel.value === id ? "true" : undefined }}
       mark=${html`<${Mark} tone=${tone} progress=${percentDone(epic)} label=${`${label}${progress ? `, ${progress}` : ""}`} />`}
       badge=${html`<${Tag} tone=${tone}>${label}<//>`}
@@ -121,17 +127,17 @@ export function EpicDetail({ epic, detail }) {
     </article>`) : html`<${Empty}>No comments yet.<//>`}`}`;
 }
 
-function Epics({ filters, query }) {
+function Epics({ filters, query, order }) {
   const { open, finished } = epicLists();
-  const shown = matchEpics(open, filters, query);
+  const shown = matchEpics(open, filters, query).toSorted(epicOrder(order));
   const section = (match) => html`<${EpicRow} key=${match.epic.id} ...${match} />`;
-  const done = matchEpics(finished, filters, query);
+  const done = matchEpics(finished, filters, query).toSorted(epicOrder(order));
   // Finished Epics stay out of the way until a search or filter could be looking for one.
   // Open Epics in three groups, in the order they ask for attention: running, ready to start, and those that cannot start.
   const groups = Object.entries(Object.groupBy(shown, ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready"));
-  const order = ["Running", "Ready", "Can't start"];
+  const groupOrder = ["Running", "Ready", "Can't start"];
   return html`<${Operations} />
-    ${shown.length ? groups.sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)).map(([name, list]) => html`<${Section} key=${name} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
+    ${shown.length ? groups.sort(([a], [b]) => groupOrder.indexOf(a) - groupOrder.indexOf(b)).map(([name, list]) => html`<${Section} key=${name} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
     ${done.length > 0 && html`<${Section} collapsible class="epic-finished" title="Finished" count=${done.length} open=${!!query.trim() || hasRunFilters(filters)}>${done.map(section)}<//>`}`;
 }
 
@@ -183,7 +189,7 @@ export function Queue() {
     navigate(`/queue?${q}`, true, true);
   }, [search.value]);
   const start = startOptions(), epics = epicLists(), up = needSection("upNext").value;
-  const tabs = html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v])}
+  const tabs = html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v], carryListFilters)}
     options=${[["next", "Up next", up?.tickets.length ?? 0], ["epics", "Epics", epics.open.length], ["sessions", "Sessions", sessionTicketCount()], ["reports", "Reports", readyReportCount()]]} />`;
   if (view === "sessions") return html`<${SessionTickets} lead=${tabs} />`;
   if (view === "reports") return html`<${ReadyReports} lead=${tabs} />`;
@@ -192,12 +198,13 @@ export function Queue() {
 
 function QueueList({ view, tabs, up, epics, start }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
+  const [order, setOrder] = useListOrder(QUEUE_ORDERS, "queue");
   const rows = [...(up?.tickets ?? []), ...(up?.held ?? []), ...[...epics.open, ...epics.finished].flatMap((epic) => epic.tickets)];
   // Both views have a count, so the title block keeps its shape and the toolbar stays put.
   const count = view === "next" ? (up?.tickets ?? []).filter((t) => matchesRunFilters(t, filters, query)).length : matchEpics(epics.open, filters, query).length;
-  return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} />`}>
+  return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: QUEUE_ORDERS }} />`}>
     ${view === "next"
-      ? html`<${Queued} /><${Operations} /><${UpNext} limit=${Infinity} filters=${filters} query=${query} start=${start} />`
-      : html`<${Epics} filters=${filters} query=${query} />`}
+      ? html`<${Queued} /><${Operations} /><${UpNext} limit=${Infinity} filters=${filters} query=${query} start=${start} order=${order} />`
+      : html`<${Epics} filters=${filters} query=${query} order=${order} />`}
   <//>`;
 }

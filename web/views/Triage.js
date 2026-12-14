@@ -1,10 +1,10 @@
 import { html, useEffect, useState } from "../lib/h.js";
 import { config, statusSection, live, busy, actions, launchOperations, TRIAGE_ORIGIN as ORIGIN } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { byNewest, trackerLink, matchesRunFilters, operationText, overrideText, projectLink, promotionLimit, providerName, streamReason, ticketKey, triageSummary } from "../lib/format.js";
+import { orderBy, trackerLink, matchesRunFilters, operationText, overrideText, projectLink, promotionLimit, providerName, streamReason, ticketKey, triageSummary } from "../lib/format.js";
 import { Button, Field, Input, Slots, Check, Tag, Icon, Empty, Link, Section, Page, RelativeTime } from "../ui/index.js";
 import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, StartOptions, startOptions, SectionSwitch } from "./Deck.js";
-import { useListFilters, RunFilters, TicketSelection } from "./Runs.js";
+import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
 import { useViewState, follow, ticketClick } from "../lib/router.js";
 
 const HINT = "Untrusted inbox reports are checked against each project's tickets and code in a read-only sandbox. Actionable reports that pass the promotion checks become ready tickets in the project, written by factory code without the report's text. Every open report is listed once by what it waits on: under Needs you until you make a ticket of it, send it through triage again or close it, and under In progress while triage or promotion will act on it.";
@@ -116,12 +116,12 @@ const narrowedBy = (filters, query) => query.trim() || Object.values(filters).so
 // launches or it leaves the ready statuses. `lead` is the Queue's view switch.
 export function ReadyReports({ lead }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
-  const [order, setOrder] = useViewState("reports.order", "newest");
+  const [order, setOrder] = useListOrder(TICKET_ORDERS, "newest"), sorted = orderBy(order);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState([]);
   const start = startOptions(), tickets = promotedTickets(config.value);
   const starting = (row) => !!pendingFor(row) || openRun(row);
-  const rows = tickets.filter((row) => matchesRunFilters(row, filters, query)).toSorted((a, b) => starting(b) - starting(a) || (order === "oldest" ? byNewest(b, a) : byNewest(a, b)));
+  const rows = tickets.filter((row) => matchesRunFilters(row, filters, query)).toSorted((a, b) => starting(b) - starting(a) || sorted(a, b));
   const visibleIds = JSON.stringify(rows.map((r) => r.id).toSorted());
   useEffect(() => {
     const visible = new Set(JSON.parse(visibleIds));
@@ -130,7 +130,7 @@ export function ReadyReports({ lead }) {
   const picked = rows.filter((r) => selected.includes(r.id));
   const held = picked.map((r) => startHold(r) ?? r.unavailable).find(Boolean);
   return html`<${QueuePage} class="queue" tabs=${lead} count=${rows.length}
-    filter=${html`<${RunFilters} rows=${tickets} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Promotion order", value: order, onChange: setOrder }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
+    filter=${html`<${RunFilters} rows=${tickets} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Promotion order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
     <${Section} class="list">
       ${selecting && !!rows.length && html`<div class="selection-bar">
         <${Check} label="Select visible" aria-label="Select visible promoted tickets" checked=${picked.length === rows.length} indeterminate=${picked.length > 0 && picked.length < rows.length} disabled=${busy.value} onChange=${() => setSelected(picked.length === rows.length ? [] : rows.map((r) => r.id))} />
@@ -161,7 +161,7 @@ export function Triage({ lead } = {}) {
   const attention = open.filter((row) => row.stage === "owner"), working = open.filter((row) => row.stage === "working");
   const triagingNow = (row) => row.event.data.outcome === "triaging";
   const activity = results.map((event) => report(event, `report-${event.id}`));
-  const shown = (list) => list.filter((row) => matchesRunFilters(row, filters, query)).toSorted((a, b) => order === "oldest" ? byNewest(b, a) : byNewest(a, b));
+  const shown = (list) => list.filter((row) => matchesRunFilters(row, filters, query)).toSorted(orderBy(order));
   const history = shown(activity), owed = shown(attention), moving = shown(working).toSorted((a, b) => triagingNow(b) - triagingNow(a));
   if (!c.triage && !streams.length)
     return html`<${Page} narrow title="Sources">

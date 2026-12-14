@@ -288,6 +288,17 @@ export const factoryTicket = (config, job) => {
 // Runs that are not ticket runs: the short name on a run row and the long one on a run's page.
 export const RUN_KINDS = { upstream: ["review", "Upstream review"], discovery: ["discovery", "Discovery run"], repair: ["repair", "CI repair"] };
 export const byNewest = (a, b) => String(b.createdAt).localeCompare(String(a.createdAt));
+// The sorts a ticket list offers: [name, icon]. `queue` is the list's own order, which every other sort keeps for ties.
+export const ORDERS = { queue: ["Queue order", "checklist"], priority: ["Priority", "alert"], newest: ["Newest first", "arrowDown"], oldest: ["Oldest first", "arrowUp"] };
+const PRIORITY_RANK = ["urgent", "high", "medium", "low", "none"];
+const priorityRank = (priority) => { const rank = PRIORITY_RANK.indexOf(priority); return rank < 0 ? PRIORITY_RANK.length : rank; };
+// A comparator for `order`; `of` maps a row to the ticket fields it sorts by (priority, createdAt).
+export function orderBy(order, of = (row) => row) {
+  if (order === "priority") return (a, b) => priorityRank(of(a).priority) - priorityRank(of(b).priority);
+  if (order === "newest") return (a, b) => byNewest(of(a), of(b));
+  if (order === "oldest") return (a, b) => byNewest(of(b), of(a));
+  return () => 0;
+}
 // The Runs page's rows: history merged with live jobs by ID (live wins), each tab's count, and the tab's
 // filtered, sorted list. Under Open, what waits on the owner comes first.
 export function runsList(history, jobs, { state = "open", filters = {}, query = "", order = "newest" } = {}) {
@@ -298,11 +309,11 @@ export function runsList(history, jobs, { state = "open", filters = {}, query = 
   // A run archived while it waited no longer needs the owner: it counts as waiting only while it is open, as on Now.
   const inState = (j, s) => j.state === s && (s !== "waiting" || isOpen(j));
   for (const j of all) { if (inState(j, j.state)) counts[j.state] = (counts[j.state] ?? 0) + 1; if (isOpen(j)) counts.open++; }
-  const list = all.filter((j) =>
+  const sorted = orderBy(order), list = all.filter((j) =>
     (state === "all" || (state === "open" ? isOpen(j) : inState(j, state))) &&
     matchesRunFilters(j, filters, query) &&
     (!filters.providers?.length || filters.providers.includes(providerOf(j))),
-  ).sort((a, b) => (state === "open" ? (b.state === "waiting") - (a.state === "waiting") : 0) || (order === "oldest" ? byNewest(b, a) : byNewest(a, b)));
+  ).sort((a, b) => (state === "open" ? (b.state === "waiting") - (a.state === "waiting") : 0) || sorted(a, b));
   return { all, counts, list };
 }
 

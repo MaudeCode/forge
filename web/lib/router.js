@@ -133,9 +133,10 @@ function rememberView(key, row) {
 }
 
 // Only explicit tab changes restore an address. Deep links always open as supplied.
-export function visitView(from, to, href = to) {
+// `carry` rewrites the destination's address, as the Queue views do to keep the filters they share.
+export function visitView(from, to, href = to, carry = (address) => address) {
   if (from) rememberView(from);
-  const saved = tabs.get(to), target = saved?.href ?? href;
+  const saved = tabs.get(to), target = carry(saved?.href ?? href);
   navigate(target);
   if (saved) requestAnimationFrame(() => { if (current() === target) restorePosition(saved.position); });
 }
