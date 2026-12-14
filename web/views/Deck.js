@@ -38,6 +38,8 @@ import {
   overrideText,
   operationText,
   RUN_KINDS,
+  ORDERS,
+  orderBy,
 } from "../lib/format.js";
 import { Button, Page, Select, Segmented, Chips, Meter, Icon, Tag, Mark, Empty, Meta, RowBody, Section, More, Popover, Switch, RelativeTime } from "../ui/index.js";
 
@@ -414,9 +416,9 @@ export function StartOptions({ limits, detail = false, dock = false } = {}) {
     <//>`;
 }
 
-// Newest or oldest first, for ticket and run lists. It sits in the list's filter panel, named `label`.
-export const runOrderOptions = [["newest", "Newest first"], ["oldest", "Oldest first"]];
-export const OrderChoice = ({ label, value, onChange, disabled }) => html`<${Segmented} named label=${label} value=${value} onChange=${onChange} disabled=${disabled} icons=${{ newest: "arrowDown", oldest: "arrowUp" }} options=${runOrderOptions} />`;
+// A list's sort, from `ORDERS`; newest or oldest first unless `options` names others. It sits in the list's filter panel, named `label`.
+export const orderOptions = (ids = ["newest", "oldest"]) => ids.map((id) => [id, ORDERS[id][0]]);
+export const OrderChoice = ({ label, value, onChange, disabled, options }) => html`<${Segmented} named label=${label} value=${value} onChange=${onChange} disabled=${disabled} icons=${Object.fromEntries(Object.entries(ORDERS).map(([id, [, icon]]) => [id, icon]))} options=${orderOptions(options)} />`;
 
 // Icon-only start of one ticket through the ordinary checks; `hold` names why it is disabled, `origin` the page that started it.
 // A named start that passes every limit, for a ticket its queue, chain or Epic keeps waiting; the page's start options apply.
@@ -441,13 +443,14 @@ export const Investigate = ({ held: h, quiet, onStart }) => html`<${Button} size
 // What the factory would start next, in order. The same list feeds the deck and the runs page.
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.
 const UP_NEXT_PAGE = 60;
-export function UpNext({ limit = 5, children, filters, query = "", start }) {
+// `order` sorts the ready and held tickets; the scheduler's order is the default.
+export function UpNext({ limit = 5, children, filters, query = "", start, order = "queue" }) {
   const [pages, setPages] = useViewState("next.pages", 1);
   const c = config.value,
     q = needSection("upNext").value,
     visible = t => !startHold(t) && matchesRunFilters(t, filters, query),
-    tickets = (q?.tickets ?? []).filter(visible),
-    held = (q?.held ?? []).filter(visible),
+    tickets = (q?.tickets ?? []).filter(visible).toSorted(orderBy(order)),
+    held = (q?.held ?? []).filter(visible).toSorted(orderBy(order)),
     all = limit === Infinity;
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
   return html`<${Section} title="Up next" count=${q ? tickets.length : null} aside=${children}>

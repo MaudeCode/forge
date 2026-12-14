@@ -1,12 +1,11 @@
 // Tickets that T3 sessions reported creating: start one through the ordinary checks, or take it off the list.
-import { useViewState } from "../lib/router.js";
 import { html, useEffect, useState } from "../lib/h.js";
 import { config, needSection, busy, serverNow, actions, issuesOpen, launchOperations, SESSION_ORIGIN, TRIAGE_ORIGIN, runtimeName, runtimeShortName } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { ago, byNewest, matchesRunFilters, threadLink, ticketKey, operationText, overrideText } from "../lib/format.js";
+import { ago, orderBy, matchesRunFilters, threadLink, ticketKey, operationText, overrideText } from "../lib/format.js";
 import { Button, Check, Icon, Empty, Section, RelativeTime } from "../ui/index.js";
 import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, Operations, startOptions } from "./Deck.js";
-import { useListFilters, RunFilters, TicketSelection } from "./Runs.js";
+import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
 
 const sessionHint = () => `Tickets that ${runtimeShortName()} sessions reported creating, confirmed against the tracker. Factory discovery and upstream release-review sessions are excluded. A ticket here still needs its readiness checks to start, and nothing starts on its own.`;
 
@@ -19,7 +18,7 @@ function SessionLink({ ticket: t, latest }) {
 // The Queue page's Sessions view; `lead` is the Queue's view switch.
 export function SessionTickets({ lead } = {}) {
   const [filters, setFilters, query, setQuery] = useListFilters();
-  const [order, setOrder] = useViewState("sessions.order", "newest");
+  const [order, setOrder] = useListOrder(TICKET_ORDERS, "newest"), sorted = orderBy(order);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState([]);
   const start = startOptions(), { overrideLimits } = start;
@@ -29,7 +28,7 @@ export function SessionTickets({ lead } = {}) {
   const requests = launchOperations.value;
   const progress = (t) => requests.find((op) => ["queued", "running"].includes(op.state) && ticketKey(op.input.ticket) === ticketKey(t.key));
   const starting = (t) => !!progress(t) || openRun({ ...t, id: t.taskId });
-  const rows = (s?.rows ?? []).filter((t) => matchesRunFilters(t, filters, query)).toSorted((a, b) => starting(b) - starting(a) || (order === "oldest" ? byNewest(b, a) : byNewest(a, b)));
+  const rows = (s?.rows ?? []).filter((t) => matchesRunFilters(t, filters, query)).toSorted((a, b) => starting(b) - starting(a) || sorted(a, b));
   const visibleIds = JSON.stringify(rows.map(t => t.taskId).toSorted());
   useEffect(() => {
     const visible = new Set(JSON.parse(visibleIds));
@@ -43,7 +42,7 @@ export function SessionTickets({ lead } = {}) {
     const ids = tickets.map(t => t.taskId), keys = tickets.map(t => t.key).join(", ");
     confirmAction({ title: `Remove ${tickets.length === 1 ? keys : `${tickets.length} tickets`} from the session list?`, message: `${keys}. Kanvil tickets, their runs and automatic scheduling are unchanged. Removed entries do not come back when a session reports them again.`, label: "Remove" }, () => actions.dismissSessionTicket(ids));
   };
-  return html`<${QueuePage} class="queue" tabs=${lead} count=${s ? rows.length : null} hint=${sessionHint()} filter=${html`<${RunFilters} rows=${s?.rows ?? []} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} sessions order=${{ label: "Creation order", value: order, onChange: setOrder }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
+  return html`<${QueuePage} class="queue" tabs=${lead} count=${s ? rows.length : null} hint=${sessionHint()} filter=${html`<${RunFilters} rows=${s?.rows ?? []} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} sessions order=${{ label: "Creation order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
     ${s?.error && html`<p class="hint tone-attention stale-list"><${Icon} name="alert" />${s.error.message} <${Button} variant="ghost" size="sm" icon="alert" label="See issues" onClick=${() => (issuesOpen.value = true)} /></p>`}
     <${Operations} list=${requests.filter((op) => op.origin !== SESSION_ORIGIN && op.origin !== TRIAGE_ORIGIN)} />
     <${Section} class="list">

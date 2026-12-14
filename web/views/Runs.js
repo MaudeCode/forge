@@ -5,11 +5,20 @@ import { useViewState, search, route, nativeFiltersEnabled, useRailCommand, back
 import { confirmAction } from "../lib/confirmation.js";
 import { duration, clockTime, PROVIDERS, stateLabel, toneOf, providerOf, providerName, providerIcon, isOpen, ticketLink, factoryTicket, projectLink, safeLink, prLabel, threadLink, modelName, projectOf, difficultyLabel, PENDING_KINDS, matchesRunFilters, projectsByUse, runsList, STOPS, stopOf, RUN_KINDS, runTitle } from "../lib/format.js";
 import { Button, Select, Segmented, Field, Dialog, Popover, Chips, Tag, Icon, Bars, Empty, Facts, Timeline, Page, Section, RelativeTime } from "../ui/index.js";
-import { RunList, OrderChoice, runOrderOptions } from "./Deck.js";
+import { RunList, OrderChoice, orderOptions } from "./Deck.js";
 
-// Shared by ticket, session, report and run lists. Keep only filter fields in the
+// Shared by ticket, session, report and run lists. Keep only filter fields and the sort in the
 // address. Never carry panel parameters or view choices across destinations.
 const facetsInAddress = ["projects", "tags", "tagsNot", "sessions", "priorities", "difficulties", "providers"];
+function writeAddress(values) {
+  const url = new URL(location.href);
+  for (const [key, list] of Object.entries(values)) {
+    url.searchParams.delete(key);
+    for (const item of list) if (item) url.searchParams.append(key, item);
+  }
+  window.history.replaceState(window.history.state, "", url);
+  search.value = url.search;
+}
 export function useListFilters() {
   const [filters, setFilters] = useState(() => {
     const params = new URLSearchParams(location.search);
@@ -18,19 +27,29 @@ export function useListFilters() {
     return initial;
   });
   const [query, setQuery] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
-  function write(values) {
-    const url = new URL(location.href);
-    for (const [key, list] of Object.entries(values)) {
-      url.searchParams.delete(key);
-      for (const item of list) if (item) url.searchParams.append(key, item);
-    }
-    window.history.replaceState(window.history.state, "", url);
-    search.value = url.search;
-  }
   return [filters, value => {
     setFilters(value);
-    write({ ...Object.fromEntries(facetsInAddress.map(k => [k, value[k] ?? []])), tagMode: [value.tagMode] });
-  }, query, value => { setQuery(value); write({ q: [value] }); }];
+    writeAddress({ ...Object.fromEntries(facetsInAddress.map(k => [k, value[k] ?? []])), tagMode: [value.tagMode] });
+  }, query, value => { setQuery(value); writeAddress({ q: [value] }); }];
+}
+// Up next and Epics have an order of their own to fall back on; Sessions and Reports list newest first.
+export const QUEUE_ORDERS = ["queue", "priority", "newest", "oldest"], TICKET_ORDERS = ["priority", "newest", "oldest"];
+// A Queue view's sort, one of `options` (ids in ORDERS). The address keeps it, so it carries across views; a sort
+// this view does not offer reads as `fallback`.
+export function useListOrder(options, fallback) {
+  const [order, setOrder] = useState(() => new URLSearchParams(location.search).get("order"));
+  return [options.includes(order) ? order : fallback, value => { setOrder(value); writeAddress({ order: [value] }); }];
+}
+// What a Queue view switch carries to the next view: search, the filters every view has, and the sort.
+// The Session facet stays with Sessions.
+const carried = ["q", "projects", "tags", "tagsNot", "tagMode", "priorities", "difficulties", "order"];
+export function carryListFilters(href) {
+  const from = new URLSearchParams(location.search), url = new URL(href, location.href);
+  for (const key of carried) {
+    url.searchParams.delete(key);
+    for (const value of from.getAll(key)) url.searchParams.append(key, value);
+  }
+  return url.pathname + url.search;
 }
 
 // One filter with search for every ticket and run list. `rows` are everything the list could
@@ -86,7 +105,7 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
         field(key, label, options, values?.[key] ?? [filters[key]], false, [options[0][0]]);
       }
     } else {
-      if (order) field("order", order.label, runOrderOptions, values?.order ?? [order.value], false, values?.order ?? [order.value]);
+      if (order) field("order", order.label, orderOptions(order.options), values?.order ?? [order.value], false, values?.order ?? [order.value]);
       if (sessions) field("sessions", "Session", options.sessionOptions);
       field("projects", "Project", options.projectOptions);
       field("tags", "Tags", options.tagOptions);
@@ -109,7 +128,7 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
       });
       if (changed) onFilters(next);
       if (text !== query) onQuery(text);
-      if (order && order.value !== values?.order?.[0] && runOrderOptions.some(([id]) => id === values?.order?.[0])) order.onChange(values.order[0]);
+      if (order && order.value !== values?.order?.[0] && orderOptions(order.options).some(([id]) => id === values?.order?.[0])) order.onChange(values.order[0]);
     }
     return { text, searchLabel, fields };
   }

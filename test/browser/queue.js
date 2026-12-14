@@ -486,6 +486,44 @@ async function queueTransitions() {
   } finally { window.fetch = oldFetch; }
   return { passed: true };
 }
+// Search, the shared filters and the sort carry across the Queue views; the Session facet stays with Sessions.
+const filterChips = () => [...root.querySelectorAll(".filter-chips button")].map(b => b.textContent.trim()).join();
+const sortChoice = () => dialog().querySelector('[role="radio"][aria-checked="true"][aria-label]')?.getAttribute("aria-label");
+async function queueViews() {
+  const oldUrl = location.href;
+  const sortBy = (name) => { const choice = byText('[role="radio"]', name, dialog()); assert(choice, `the Queue offers the ${name} sort`); choice.click(); return pause(); };
+  try {
+    await showProjects();
+    await openFilters();
+    await pickFilter("Project", "Alpha");
+    await closeFilters();
+    stateTab("Epics").click(); await pause();
+    assert(new URLSearchParams(location.search).getAll("projects").join() === "p" && filterChips() === "Alpha", `a filter carries to the next view: ${location.search}`);
+    stateTab("Up next").click(); await pause();
+    await openFilters();
+    await sortBy("Priority");
+    assert(queueKeys() === "APP-3,APP-1", `Priority sorts Up next, scheduler order breaking ties: ${queueKeys()}`);
+    await sortBy("Queue order");
+    assert(queueKeys() === "APP-1,APP-3", "Queue order restores the scheduler's order");
+    await sortBy("Priority");
+    await closeFilters();
+    for (const view of ["Epics", "Sessions", "Reports", "Up next"]) {
+      stateTab(view).click(); await pause();
+      const params = new URLSearchParams(location.search);
+      assert(params.getAll("projects").join() === "p" && params.get("order") === "priority", `${view} keeps the filter and sort in its address: ${location.search}`);
+      assert(filterChips() === "Alpha", `${view} shows the carried filter: ${filterChips()}`);
+      await openFilters();
+      assert(sortChoice() === "Priority", `${view} offers the carried sort: ${sortChoice()}`);
+      await closeFilters();
+    }
+    assert(queueKeys() === "APP-3,APP-1", `Up next keeps its filter and sort after a round trip: ${queueKeys()}`);
+    stateTab("Sessions").click(); await pause();
+    window.history.replaceState(null, "", `${location.pathname}${location.search}&sessions=thread-1`);
+    stateTab("Up next").click(); await pause();
+    assert(!new URLSearchParams(location.search).has("sessions"), "the Session facet stays with Sessions");
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { window.history.replaceState(null, "", oldUrl); }
+}
 async function phoneHeader() { await showProjects(); return checkPageHead(); }
 // The real Runs page on its Epics tab: start, block, run, cancel, search and filter, with synthetic status.
 const epicTicket = (n, extra = {}) => ({ id: `e${n}`, key: `APP-${n}`, title: `Epic ticket ${n}`, projectId: "p", priority: "medium", difficulty: "med", labels: [], blockedBy: [], done: false, runnable: true, automationReady: true, ...extra });
@@ -787,23 +825,26 @@ async function epics() {
     await epicSearch("ship");
     assert(finishedGroup().open && epicTitles() === "Shipped", "a search opens the finished group to show its matches");
     await epicSearch("APP-2");
-    assert(epicTitles() === "Launch" && epicKeys("Launch") === "APP-2", `a ticket key narrows to its row: ${epicTitles()}`);
-    assert(epicToggle("Launch").getAttribute("aria-expanded") === "true" && epicToggle("Launch").disabled, "a narrowed Epic stays open until the search clears");
+    assert(epicTitles() === "Launch" && !epicKeys("Launch") && epicToggle("Launch").getAttribute("aria-expanded") === "false" && !epicToggle("Launch").disabled, `a narrowed Epic stays collapsed and can open: ${epicTitles()}`);
+    assert(epicCount("Launch").includes("1 matching"), `a narrowed Epic counts its matches: ${epicCount("Launch")}`);
+    await setEpicOpen("Launch", true);
+    assert(epicKeys("Launch") === "APP-2", `an opened narrowed Epic shows only the matching rows: ${epicKeys("Launch")}`);
     assert(root.querySelector(".page-head h1 small").textContent === "1", "the title counts the Epics a search leaves");
     await epicSearch("nothing here");
     assert(!epicTitles() && root.textContent.includes("No Epics match.") && !root.textContent.includes("No open Epics."), "a search with no match says so");
     await epicSearch("");
     await openFilters();
     await pickFilter("Tags", "bug");
-    assert(epicTitles() === "Launch" && epicKeys("Launch") === "APP-1", `Filter narrows rows and hides Epics with none: ${epicTitles()}`);
+    assert(epicTitles() === "Launch" && epicKeys("Launch") === "APP-1", `Filter narrows an open Epic's rows and hides Epics with none: ${epicTitles()}`);
     await clearFilters();
+    await setEpicOpen("Launch", false);
     await pickFilter("Priority", "High");
-    assert(epicTitles() === "Launch" && epicKeys("Launch") === "APP-1" && !epicSection("Hidden"), "an Epic with no rows hides while a filter is on");
+    assert(epicTitles() === "Launch" && !epicKeys("Launch") && epicCount("Launch").includes("1 matching") && !epicSection("Hidden"), "a filter leaves a closed Epic closed and hides an Epic with no rows");
     await clearFilters();
     await closeFilters();
     assert(epicTitles() === "Moving,Launch,Paused,Hidden,Shipped,Stopped", "clearing restores every Epic");
     assert(!finishedGroup().open, "clearing closes the finished group again");
-    assert(!root.querySelector(".epic .chain-row"), "clearing a search or filter collapses what it opened");
+    assert(!root.querySelector(".epic .chain-row") && !epicCount("Launch")?.includes("matching"), "clearing a search or filter leaves Epics closed and drops the match count");
     // Up next lists the running Epic with the chain, under Queued.
     stateTab("Up next").click(); await pause();
     assert(root.querySelector(".queued .epic")?.textContent.includes("Moving"), "a running Epic is listed under Queued on Up next");
@@ -964,7 +1005,7 @@ async function investigate() {
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
 
-window.queueTests = { clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { queueViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 
