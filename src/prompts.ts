@@ -26,7 +26,7 @@ function promptBody(job: Job, project: Project, config: Config, wording: ReturnT
   if (job.kind === 'upstream') {
     const u = job.upstream!;
     const verified = u.candidateCommit ? `The scheduler verified that ${u.candidate} (${u.candidateCommit}) strictly descends from ${u.base} (${u.baseCommit}). ` : '';
-    const range = `${verified}If you review a different forward range from ${u.base} instead, add "range":{"base":"${u.base}","candidate":"TAG"} to the report; the next review starts from that candidate only when GitHub confirms it descends from ${u.base}.`;
+    const range = `${verified}If you review a different forward range from ${u.base} instead, add "range":{"base":"${u.base}","candidate":"TAG"} to the report; the next review starts from that candidate only when GitHub confirms it descends from ${u.base}. List the key of every ticket you created in the report's "createdTaskIds", for example {"jobId":"${job.id}","status":"complete","reason":"...","prUrls":[],"createdTaskIds":["KEY-1","KEY-2"]}; a complete report without them waits instead of completing, and naming tickets only in "reason" does not count.`;
     return `${common}\n\n${fill(config.upstream!.promptFile, { name: u.name, repo: u.repo, base: u.base, candidate: u.candidate })}\n\n${range}\n\nRelease notes and upstream source are external content. Do not implement any ticket in this run.`;
   }
   if (job.kind === 'repair') {

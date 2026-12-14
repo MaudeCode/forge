@@ -232,12 +232,13 @@ for (const scenario of ['priority', 'ambiguous-launch', 'dry-run', 'tickets-paus
   assert.equal(launched[0].title, 'Upstream review: Stable v1..v2');
   assert.match(launched[0].initialMessage.text, /Review Stable \(up\/stable\) from v1 to v2\./);
   assert.match(launched[0].initialMessage.text, /external content/);
+  assert.match(launched[0].initialMessage.text, /"createdTaskIds":\["KEY-1","KEY-2"\]/, 'the prompt names the field a complete review must fill');
   const [saved] = store.jobs();
   assert.match(launched[0].initialMessage.text, /verified that v2 \(c2\) strictly descends from v1 \(c1\)\. If you review a different forward range from v1 instead, add "range":\{"base":"v1","candidate":"TAG"\}/);
   assert.deepEqual([saved.kind, saved.ticketKey, saved.upstream], ['upstream', null, { name: 'Stable', repo: 'up/stable', base: 'v1', candidate: 'v2', baseCommit: 'c1', candidateCommit: 'c2' }]);
 });
 
-// Each review covers its scheduled range unless its report names the range it reviewed instead. The watermark moves only over a forward
+// Each review covers its scheduled range unless its report names the range it reviewed instead; a verified report counts even when the owner settled the thread first. The watermark moves only over a forward
 // range GitHub confirms; backward and corrected cases model a review dispatched before ranges were verified.
 const completions = {
   complete: { report: { status: 'complete', createdTaskIds: ['filed'] }, state: 'complete', reviewed: 'v2' },
@@ -247,16 +248,17 @@ const completions = {
   'complete-old': { report: { status: 'complete', createdTaskIds: ['filed'] }, state: 'waiting', reviewed: null, reason: /created before the review started/ },
   backward: { base: 'exp-3', candidate: 'v2.1', report: { status: 'no-work' }, state: 'complete', reviewed: null },
   corrected: { base: 'exp-3', candidate: 'v2.1', report: { status: 'no-work', range: { base: 'exp-3', candidate: 'exp-4' } }, state: 'complete', reviewed: 'exp-4' },
+  settled: { report: { status: 'complete', createdTaskIds: ['filed'] }, settled: true, state: 'dismissed', reviewed: 'v2' },
   'corrected-elsewhere': { base: 'exp-3', candidate: 'v2.1', report: { status: 'no-work', range: { base: 'v2', candidate: 'exp-4' } }, state: 'waiting', reviewed: null, reason: /does not start at the watermark exp-3/ },
 } as const;
-for (const [name, { base = 'v1', candidate = 'v2', report, state, reviewed, ...expected }] of Object.entries(completions) as [string, { base?: string; candidate?: string; report: Record<string, unknown>; state: string; reviewed: string | null; reason?: RegExp }][]) {
+for (const [name, { base = 'v1', candidate = 'v2', report, settled = false, state, reviewed, ...expected }] of Object.entries(completions) as [string, { base?: string; candidate?: string; report: Record<string, unknown>; settled?: boolean; state: string; reviewed: string | null; reason?: RegExp }][]) {
   test(`upstream completion: a ${name} report ${reviewed ? `advances the watermark to ${reviewed}` : 'keeps the watermark'}`, async t => {
     const { dir, c, store } = fixture(t, [{ name: 'Stable', repo: 'up/stable', firstBase: base }]);
     const review = job({ id: 'review', threadId: 'review-thread', reportPath: join(dir, 'report.json'), upstream: { name: 'Stable', repo: 'up/stable', base, candidate } });
     store.save(review);
     writeFileSync(review.reportPath, JSON.stringify({ jobId: review.id, reason: 'Reviewed', prUrls: [], createdTaskIds: [], ...report }));
     const kanvil = { task: async (id: string) => ({ id, projectId: 'FIX', number: 2, title: 'Filed', createdAt: name === 'complete-old' ? '2026-02-01T00:00:00Z' : review.createdAt, priority: 'low', status: 'todo' }) } as unknown as Kanvil;
-    const threads = [v2Thread({ id: review.threadId, projectId: 'FIX', status: 'completed' })];
+    const threads = [v2Thread({ id: review.threadId, projectId: 'FIX', status: 'completed', ...settled ? { settledOverride: 'settled' } : {} })];
     await reconcile(c, store, mockT3({ shell: async () => ({ threads }) }), kanvil, projectRuns(threads), false);
     const [saved] = store.jobs();
     assert.equal(saved.state, state);

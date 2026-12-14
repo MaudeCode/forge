@@ -398,6 +398,14 @@ export async function verifyCompletionReport(c: Config, tracker: Tracker, job: J
     }
   }
 }
+// What a verified report records, whether its run completes or the owner settled its thread first.
+async function recordVerifiedReport(c: Config, store: Store, job: Job, report: z.infer<typeof reportSchema>) {
+  // Its merge starts a run of each watched workflow, so the next pass reads them.
+  if (report.prUrls.length) store.set(`repairExpect:${job.projectId}`, new Date().toISOString());
+  if (job.kind === 'repair') job.repair = { ...job.repair!, repaired: report.repairedJobs, unrepaired: report.unrepairedJobs };
+  if (job.kind === 'upstream') { const reviewed = await reviewedCandidate(job, report); if (reviewed) store.set(`upstreamReviewed:${job.upstream!.repo}`, reviewed); }
+  else if (job.kind === 'discovery' && !report.createdTaskIds.length) store.set(`discoveryAfter:${job.projectId}`, String(Date.now() + c.discovery.emptyCooldownHours * 3_600_000));
+}
 // Dismissal keeps the workspace's branch, path and head so cleanup can still verify it.
 export { UNCONFIRMED_LAUNCH };
 const unconfirmedLaunchDismissed = (job: Pick<Job, 'state' | 'reason'>) =>
@@ -442,7 +450,7 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
         if (job.state !== 'complete' || existsSync(job.reportPath)) {
           const report = readCompletionReport(job);
           if (report.status === 'awaiting-human') throw new Error(report.reason);
-          if (job.state !== 'complete') await verifyCompletionReport(c, tracker, job, t, report);
+          if (job.state !== 'complete') { await verifyCompletionReport(c, tracker, job, t, report); await recordVerifiedReport(c, store, job, report); }
         }
       } catch (error) { waitForReport(job, t, store, error); store.save(job); return; }
       await dismissJob(store, job, 'Dismissed by settling the task in T3', t); return;
@@ -511,11 +519,7 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
         if (report.status === 'awaiting-human') { job.state = 'waiting'; job.reason = report.reason; }
         else {
           await verifyCompletionReport(c, tracker, job, t, report);
-          // Its merge starts a run of each watched workflow, so the next pass reads them.
-          if (report.prUrls.length) store.set(`repairExpect:${job.projectId}`, new Date().toISOString());
-          if (job.kind === 'repair') job.repair = { ...job.repair!, repaired: report.repairedJobs, unrepaired: report.unrepairedJobs };
-          if (job.kind === 'upstream') { const reviewed = await reviewedCandidate(job, report); if (reviewed) store.set(`upstreamReviewed:${job.upstream!.repo}`, reviewed); }
-          else if (job.kind === 'discovery' && !report.createdTaskIds.length) store.set(`discoveryAfter:${job.projectId}`, String(Date.now() + c.discovery.emptyCooldownHours * 3_600_000));
+          await recordVerifiedReport(c, store, job, report);
           job.state = 'complete'; job.reason = report.reason; job.completedAt = new Date().toISOString();
           log('job-complete', { jobId: job.id, ticket: job.ticketKey, prUrls: job.prUrls });
         }
