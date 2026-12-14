@@ -58,6 +58,8 @@ final class RailNavigationTests: XCTestCase {
         tap(app.buttons["BackButton"].firstMatch)
         tap(app.buttons["Apply options"].firstMatch)
         XCTAssertTrue(app.buttons["Start options · Codex"].firstMatch.waitForExistence(timeout: timeout))
+        // The page runs under the floating toolbar and tab bar instead of stopping above them.
+        XCTAssertEqual(app.webViews.firstMatch.frame.maxY, app.windows.firstMatch.frame.maxY, accuracy: 0.5)
         tap(app.buttons["Filter"].firstMatch)
         let search = app.textFields["Find a ticket"].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: timeout))
