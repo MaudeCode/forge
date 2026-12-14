@@ -485,6 +485,8 @@ The native tab bar reads its destinations from the deployed web router. All tabs
 
 The system launch screen uses the named `LaunchBackground` color to match Factory's default dark canvas. The window restores the site's saved appearance before the web view loads. WebKit's transparent backing shows the native background until the document paints. The native canvas then follows the page's theme color, including palette changes. For launch-color changes, record a cold start through the first visible page and inspect the frames between the app icon and the loaded UI.
 
+The web view runs under the native toolbar and tab bar, so they float over the page. WebKit reports no bottom safe-area inset to the page there, so CSS cannot clear the bars. The native side does instead: the scroll view's automatic content inset lets the last row scroll above them, and `obscuredContentInsets`, kept equal to the web view's bottom safe area, keeps fixed elements such as toasts and the save bar above them.
+
 Ticket and epic details use that same canvas beside the rail. In full-screen detail, the native bar shows the title and Back. The web pane keeps the Ticket and Runs tabs, actions and content. When both panes fit, the detail keeps its own header and Close control.
 
 If the private site cannot load, the native shell offers Retry connection and attempts the original page again when the app returns to the foreground. The web client owns recovery once its scripts are running.

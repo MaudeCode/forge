@@ -99,6 +99,15 @@ private struct RailState: Decodable, Equatable {
     let back: Bool
 }
 
+// The page runs under the floating toolbar and tab bar. Telling WebKit they cover its bottom edge keeps fixed toasts
+// and the save bar above them.
+private final class FactoryWebView: WKWebView {
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        obscuredContentInsets = UIEdgeInsets(top: 0, left: 0, bottom: safeAreaInsets.bottom, right: 0)
+    }
+}
+
 final class FactoryController: UITabBarController, UITabBarControllerDelegate, WKNavigationDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     private let host = Bundle.main.object(forInfoDictionaryKey: "FactoryHost") as! String
     private var signInTask: Task<Void, Never>?
@@ -165,7 +174,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         let expected = String(decoding: try! JSONEncoder().encode(origin.absoluteString), as: UTF8.self)
         configuration.userContentController.addUserScript(WKUserScript(
             source: "if (location.origin === \(expected)) {\n\(script)\n}", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        web = WKWebView(frame: .zero, configuration: configuration)
+        web = FactoryWebView(frame: .zero, configuration: configuration)
         themeObservation = web.observe(\.themeColor) { [weak self] _, _ in self?.updateCanvas() }
         // Let the native canvas show through until the first document paints.
         web.isOpaque = false
@@ -173,7 +182,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         web.scrollView.backgroundColor = .clear
         web.underPageBackgroundColor = .clear
         web.navigationDelegate = self
-        web.scrollView.contentInsetAdjustmentBehavior = .never
+        // Scroll room for the bars the page runs under, so its last row can rise above the floating toolbar and tab bar.
+        web.scrollView.contentInsetAdjustmentBehavior = .always
         web.translatesAutoresizingMaskIntoConstraints = false
         showLogin()
         loadPage(launchURL ?? origin)
@@ -219,7 +229,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             let area = content.view.safeAreaLayoutGuide
             NSLayoutConstraint.activate([web.leadingAnchor.constraint(equalTo: area.leadingAnchor),
                 web.trailingAnchor.constraint(equalTo: area.trailingAnchor), web.topAnchor.constraint(equalTo: area.topAnchor),
-                web.bottomAnchor.constraint(equalTo: area.bottomAnchor)])
+                // Run under the toolbar and tab bar so they float over the page.
+                web.bottomAnchor.constraint(equalTo: content.view.bottomAnchor)])
         }
         guard let rail else { return }
         let hasControls = rail.tabs.contains { $0.path == "/controls" }
