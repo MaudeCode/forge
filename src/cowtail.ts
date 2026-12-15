@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Config } from './config.ts';
 import type { FactoryEvent, Store } from './store.ts';
 import { log, safeError, UNCONFIRMED_LAUNCH } from './scheduler.ts';
@@ -36,7 +37,8 @@ function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof Cowtail
   if (event.kind === 'quota.hold') return { key: 'quotaHold' };
   if (event.kind === 'plan.state' && state === 'done' && event.text.endsWith('finished')) return { key: 'finished' };
   // Intake: a closed report settles without the owner, and spam is cancelled on triage.
-  if (event.kind === 'triage.hold') return { key: 'intakeHeld' };
+  // A hold because the tracker refuses the factory's writes needs the owner to fix the key; a quota pause ends by itself.
+  if (event.kind === 'triage.hold') return { key: event.data.cause === 'tracker' ? 'intakeProblems' : 'intakeHeld' };
   if (event.kind === 'triage') {
     const key = TRIAGE[String(event.data.outcome)];
     if (key && !(key === 'intake' && event.data.verdict === 'spam')) return { key };
@@ -46,6 +48,10 @@ const TRIAGE: Record<string, keyof CowtailEvents> = {
   triaged: 'intake', 'needs-owner': 'intakeNeedsYou', promoted: 'intakePromoted', 'promotion-queued': 'intakeHeld',
   'triage-failed': 'intakeProblems', 'promotion-blocked': 'intakeProblems', 'promotion-failed': 'intakeProblems', error: 'intakeProblems',
 };
+
+// A report's failure is keyed on its reason too: the same failure again posts nothing, a different one posts.
+const failureReason = (event: FactoryEvent) => event.kind === 'triage' && ['triage-failed', 'error'].includes(String(event.data.outcome)) && typeof event.data.reason === 'string'
+  ? `:${createHash('sha256').update(event.data.reason).digest('hex').slice(0, 16)}` : '';
 
 export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => string[], events: CowtailEvents, origin = process.env.FACTORY_PUBLIC_ORIGIN): CowtailItem | undefined {
   const { reason, projectId } = event.data, ticketKey = event.data.ticketKey ?? event.data.ticket, state = event.data.state ?? event.data.outcome;
@@ -65,7 +71,7 @@ export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => stri
     kind: approval ? 'approval' : KINDS[setting.key], urgency, title: (setting.title ?? event.text).slice(0, 500),
     ...typeof body === 'string' && body ? { body: body.slice(0, 20_000) } : {},
     ...links.length ? { links: links.slice(0, 20) } : {},
-    dedupeKey: requestId ? `t3-factory:input:${id}:${requestId}` : `t3-factory:${event.kind}:${id}:${state}`,
+    dedupeKey: requestId ? `t3-factory:input:${id}:${requestId}` : `t3-factory:${event.kind}:${id}:${state}${failureReason(event)}`,
     ...Object.keys(context).length ? { context } : {},
   };
 }

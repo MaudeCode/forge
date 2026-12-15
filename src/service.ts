@@ -68,6 +68,8 @@ export class FactoryService {
   private readonly passLog = new Map<string, string>();
   // true forces the next pass for every waiting report; a set forces it for those reports alone.
   private forceTriage: boolean | Set<string> = false;
+  // Inboxes the tracker refused writes for; a restart starts empty and a config reload clears them, so either tries again.
+  private readonly triageHolds = new Map<string, string>();
   private statusTimer?: NodeJS.Timeout;
   private storedWork?: string;
   private readonly eventLoop = monitorEventLoopDelay({ resolution: 20 });
@@ -170,7 +172,7 @@ export class FactoryService {
   // Each domain coalesces only its own wake bursts. No domain owns another domain's worker.
   wake(reason: string) {
     if (this.stopped) return;
-    if (reason === 'config') { clearTimeout(this.timer); this.timer = undefined; }
+    if (reason === 'config') { clearTimeout(this.timer); this.timer = undefined; this.triageHolds.clear(); }
     // Maintenance cadence belongs to the service, even when no admission can run.
     // Ordinary events cannot postpone this fallback indefinitely.
     this.timer ??= setTimeout(() => { this.timer = undefined; this.wake('timer'); }, this.pollSeconds * 1000);
@@ -225,7 +227,7 @@ export class FactoryService {
         providers = admission.providers;
         return admission;
       };
-      const results = await triagePass(c, this.store, tracker, { force, only, budget, signal: this.abort.signal, onRun: publish });
+      const results = await triagePass(c, this.store, tracker, { force, only, budget, holds: this.triageHolds, signal: this.abort.signal, onRun: publish });
       if (results.length) { this.store.set('triageDecision', JSON.stringify({ at: new Date().toISOString(), results, providers })); }
       // What the owner sent by hand goes on to promotion past the same limits: a forced pass that leaves an actionable report forces the next.
       if (force && results.some(r => r.outcome === 'triaged' && r.verdict === 'actionable')) { this.forceTriagePass(only); this.triage(); }

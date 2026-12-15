@@ -1985,3 +1985,52 @@ test('an inbox without reproUrls enabled ignores the reproduction URL', async t 
   assert.ok(!current(f, 'TAL-100').description!.includes('Reproduce at'));
   assert.deepEqual([stubs.calls, urlCalls(f).length], [[], 0]);
 });
+
+// A tracker that refuses writes ---------------------------------------------------
+// The factory's key lost its write scope: every write to the inbox fails the same way until the owner fixes the key.
+const refused = () => Object.assign(new Error('Kanvil request failed (HTTP 403, insufficient_scope)'), { status: 403, code: 'insufficient_scope' });
+const refuseWrites = (f: ReturnType<typeof fixture>) => {
+  const accept = { updateTicket: f.kanvil.updateTicket, addComment: f.kanvil.addComment }, gate = { refusing: true };
+  f.kanvil.updateTicket = async (...args) => { if (gate.refusing) throw refused(); return accept.updateTicket(...args); };
+  f.kanvil.addComment = async (...args) => { if (gate.refusing) throw refused(); return accept.addComment(...args); };
+  return gate;
+};
+
+test('a tracker refusing writes holds the inbox once per start and never triages the report again until the owner retries', async t => {
+  const f = fixture(t), gate = refuseWrites(f), holds = new Map<string, string>();
+  for (let i = 0; i < 3; i++) await pass(f, { holds });
+  assert.equal(f.calls().length, 1, 'three passes run the model once');
+  const held = f.journal.filter(e => e.kind === 'triage.hold');
+  assert.equal(held.length, 1, 'one hold for the inbox, not one failure per report per pass');
+  assert.match(held[0].text, /insufficient_scope/);
+  assert.equal(held[0].data?.inboxId, 'TALIN');
+  assert.deepEqual([...holds.keys()], ['TALIN'], 'the other inbox is not held');
+  assert.equal(f.journal.filter(e => e.kind === 'triage').length, 0);
+  // Each restart tries again: the saved plan runs out of attempts, then the failure is kept in the factory's own store.
+  for (let i = 0; i < 5; i++) { holds.clear(); await pass(f, { holds }); }
+  assert.equal(f.calls().length, 1, 'the report is not triaged again');
+  assert.equal(f.journal.filter(e => e.kind === 'triage').length, 0);
+  // The owner fixes the key: the next start labels the report with its kept failure, still without a model run.
+  gate.refusing = false; holds.clear();
+  assert.deepEqual((await pass(f, { holds })).map(r => [r.outcome, r.reason]), [['triage-failed', 'Applying triage failed: [insufficient_scope]: Kanvil request failed (HTTP 403, insufficient_scope)']]);
+  assert.ok(labelsOf(current(f, 'TALIN-5')).includes('triage-failed'));
+  assert.deepEqual(await pass(f, { holds }), []);
+  assert.equal(f.calls().length, 1);
+  // The owner's retry makes it eligible again.
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'retry');
+  assert.equal((await pass(f, { holds }))[0].outcome, 'triaged');
+  assert.equal(f.calls().length, 2);
+});
+
+test('a failure the refusing tracker could not label is kept until the report text changes', async t => {
+  const f = fixture(t), holds = new Map<string, string>();
+  refuseWrites(f);
+  f.mode({ stdout: reply({ verdict: 'nonsense' }) });
+  await pass(f, { holds });
+  for (let i = 0; i < 2; i++) { holds.clear(); await pass(f, { holds }); }
+  assert.equal(f.calls().length, 1, 'the failed report is not triaged again');
+  const at = f.projects.TALIN.findIndex(t => t.key === 'TALIN-5');
+  f.projects.TALIN[at] = { ...f.projects.TALIN[at], description: 'It crashes on launch, every time.', version: ++version };
+  holds.clear(); await pass(f, { holds });
+  assert.equal(f.calls().length, 2, 'the changed report is triaged again');
+});
