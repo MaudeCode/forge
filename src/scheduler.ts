@@ -355,6 +355,7 @@ function currentReport(job: Job, t: RuntimeRun): boolean {
   try { return JSON.parse(readFileSync(job.reportPath, 'utf8')).status !== 'awaiting-human'; } catch { return true; }
 }
 class MissingCompletionReport extends Error {}
+const TURN_END_GRACE_MS = 60_000;
 function waitForReport(job: Job, thread: RuntimeRun, store: Store, error: unknown) {
   job.state = 'waiting';
   job.reason = safeError(error);
@@ -512,6 +513,9 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
     }
     // An unfinished turn yielded to its commands; their notification resumes it. A current report is still verified below.
     else if (t.waitingForCommands(c.monitoringTimeoutMinutes) && !currentReport(job, t)) { job.state = 'running'; job.reason = 'Waiting for background commands'; }
+    // A provider can end a turn and start the next moments later (T3 lists background work only once the run settles),
+    // so a turn that just ended without a report is not yet a human wait. The poll after the grace decides.
+    else if (!existsSync(job.reportPath) && Date.now() - Date.parse(t.latestRunCompletedAt ?? '') < TURN_END_GRACE_MS) { job.state = 'running'; job.reason = 'Turn just ended; waiting to see whether it resumes'; }
     else {
       try {
         const report = readCompletionReport(job);
