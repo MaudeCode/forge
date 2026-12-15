@@ -16,6 +16,7 @@ import { stableRequestId, type Ticket, type Tracker } from './tracker.ts';
 import { readModelQuota } from './models.ts';
 import type { Reservations } from './store.ts';
 import { log, safeError } from './scheduler.ts';
+import { runtimeVersion } from './version.ts';
 import { runSandboxed, triageCanary, type SandboxVerification } from './triage-sandbox.ts';
 
 const exec = promisify(execFile);
@@ -75,6 +76,15 @@ export const needsTriage = (t: Ticket, inbox: Inbox['inbox']) => open(t, inbox) 
 const failed = (t: Ticket, inbox: Inbox['inbox']) => open(t, inbox) && names(t).includes('triage-failed');
 // Promotion outcomes on the inbox ticket. `promotion-queued` waits on the inbox's daily limit; the rest are final.
 const FINAL_PROMOTION_LABELS = ['promoted', 'promotion-blocked', 'needs-owner', 'promotion-failed'], PROMOTION_LABELS = [...FINAL_PROMOTION_LABELS, 'promotion-queued'];
+// Outcomes a change of triage rules sends through triage once more: a fixed rule then reaches reports it already decided.
+const DEAD_ENDS = ['triage-failed', 'promotion-blocked', 'promotion-failed'];
+const deadEnd = (t: Ticket, inbox: Inbox['inbox']) => open(t, inbox) && (DEAD_ENDS.some(label => names(t).includes(label)) || names(t).includes('triaged') && names(t).includes('verdict:needs-info'));
+// The rules a triage or promotion outcome was decided under: the installed factory and the triage prompt it used.
+// Recorded per report on every outcome and on a requeue, so each report is requeued at most once per rules version.
+let installed: { version?: string } | undefined;
+export const triageRulesVersion = (promptFile: string, factory = (installed ??= { version: runtimeVersion(join(import.meta.dirname, '..')) }).version) =>
+  createHash('sha256').update(`${factory ?? ''}\0${readFileSync(promptFile, 'utf8')}`).digest('hex');
+const rulesKey = (t: Ticket) => `triageRules:${t.id}`;
 /** A triaged actionable report with no final promotion outcome, including ones triaged before proposals existed. */
 // An operator's hold on the report keeps it out of promotion; the intake's standard hold on every report does not.
 export const awaitingPromotion = (t: Ticket, inbox: Inbox['inbox']) => open(t, inbox) && (!t.holdReason || t.holdReason === inbox.intakeHold) && names(t).includes('triaged') && names(t).includes('verdict:actionable')
@@ -731,13 +741,15 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   const read = await Promise.all(all.map(async target => ({ target, tickets: (await Promise.all([tracker.tasks(target.inbox.trackerProjectId, undefined, true), tracker.tasks(target.project.trackerProjectId, undefined, true)]))[0] })));
   options.onRun?.([]);
   if (!c.triage || !c.triage.enabled && !options.force) return [];
-  // What a report needs next: a first triage (no saved output), promotion of its saved output, or a source follow-up run on it.
+  const rules = triageRulesVersion(c.triage.promptFile);
+  // What a report needs next: a first triage (no saved output), promotion of its saved output, a source follow-up run on it,
+  // or a requeue of a dead end decided under other rules.
   const stage = (ticket: Ticket, inbox: Inbox['inbox']) => {
     // A failure the tracker refused to label gets its label now, with no model run.
     const failure = needsTriage(ticket, inbox) ? keptFailure(store, ticket) : null;
     if (failure) return { saved: null, followUp: false, failure };
     const saved = needsTriage(ticket, inbox) ? null : awaitingPromotion(ticket, inbox) ? savedTriage(store, ticket) : undefined;
-    if (saved === undefined) return undefined;
+    if (saved === undefined) return deadEnd(ticket, inbox) && store.get(rulesKey(ticket)) !== rules ? { saved: null, followUp: false, failure: null, requeue: true } : undefined;
     const followUp = !!saved && !stillApproved(store, ticket, saved) && !saved.validationReviewed && saved.output.verdict === 'actionable' && saved.output.kind === 'bug'
       && saved.output.validation === 'plausible' && !saved.output.injectionSuspected && !saved.output.duplicateOf && saved.evidence.length > 0;
     return { saved, followUp, failure: null };
@@ -754,7 +766,9 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
     return undefined;
   };
   // A kept failure is labelled only while it is still kept: the owner's Triage again during the pass clears it and wins.
-  const relabel = (ticket: Ticket, kept: Failure) => fail(store, tracker, ticket, kept.reason, kept.provider, fresh => !!keptFailure(store, fresh));
+  // No run decided it under these rules, so its label leaves the recorded rules as they were.
+  const relabelled = new Set<string>();
+  const relabel = (ticket: Ticket, kept: Failure) => relabelled.add(ticket.id) && fail(store, tracker, ticket, kept.reason, kept.provider, fresh => !!keptFailure(store, fresh));
   const failure = (target: Inbox, ticket: Ticket, error: unknown): Result | undefined => trackerRefused(error) ? hold(target, error) : { ticket: ticket.key, outcome: 'error', reason: safeError(error) };
   const queue = read.flatMap(({ target, tickets }) => tickets.flatMap(ticket => { const next = (!options.only || options.only.has(ticket.id)) && !holds.has(target.inbox.trackerProjectId) && stage(ticket, target.inbox); return next ? [{ target, ticket, ...next }] : []; }))
     .toSorted((a, b) => oldestFirst(a.ticket, b.ticket));
@@ -768,6 +782,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   const settled = (ticket: Ticket) => { running.delete(ticket.id); publish(); };
   const record = (index: number, ticket: Ticket, target: Inbox, result?: Result) => {
     results[index] = result;
+    if (result && !['waiting', 'error'].includes(result.outcome) && !relabelled.has(ticket.id)) store.set(rulesKey(ticket), rules);
     if (result?.admission && result.providers?.length && result.providers.every(p => QUOTA_PAUSES.includes(p.reason))) pauseForQuota(result.reason!);
     else if (result && result.outcome !== 'waiting') endQuotaPause();
     if (result && result.outcome !== 'waiting') store.record?.('triage', outcomeText(result), { ...result, ticketId: ticket.id, inboxId: ticket.projectId, projectId: target.project.trackerProjectId, project: target.project.name });
@@ -808,8 +823,16 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
         const work = (async () => {
           // The pass read may be stale: another pass may have triaged or promoted the report since. The fresh ticket decides the run,
           // so a report triaged since the read is promoted on this admission, which keeps a forced pass going past the reserve.
-          const fresh = await tracker.task(ticket.id, ticket.projectId), next = stage(fresh, target.inbox);
+          let fresh = await tracker.task(ticket.id, ticket.projectId), next = stage(fresh, target.inbox);
           if (!next || holds.has(target.inbox.trackerProjectId)) return;
+          if ('requeue' in next) {
+            // The owner's retry, on the factory's own decision; this rules version does not requeue the report again.
+            if (await reopenReport(store, tracker, target.inbox, fresh, 'rules-retry') !== 'written') return;
+            store.set(rulesKey(fresh), rules);
+            fresh = await tracker.task(ticket.id, ticket.projectId);
+            next = stage(fresh, target.inbox);
+            if (!next || 'requeue' in next) return;
+          }
           if (next.failure) return relabel(fresh, next.failure);
           options.signal?.throwIfAborted();
           started(fresh);
@@ -971,6 +994,21 @@ export function openReports(c: Pick<Config, 'projects'>, tracker: Pick<TriageTra
   }));
 }
 
+/**
+ * Clears a report's triage and promotion outcome so the next pass triages it from the start: the owner's retry, and a
+ * dead end requeued after the triage rules changed. A plan or kept failure from before is not reused.
+ */
+async function reopenReport(store: Pick<Store, 'set'>, tracker: TriageTracker, inbox: Inbox['inbox'], ticket: Ticket, step: string) {
+  const state = await updateWithReconcile(tracker, ticket, step, current => ({
+    labels: names(current).filter(name => !['triaged', 'triage-failed', ...PROMOTION_LABELS].includes(name) && !/^(verdict|validation):/.test(name)),
+    // The hold promotion placed goes with its label; an operator's own hold stays.
+    ...(current.holdReason?.startsWith('Promotion needs the owner: ') ? { holdReason: inbox.intakeHold ?? null } : {}),
+  }), false, fresh => open(fresh, inbox));
+  store.set(`triagePlan:${ticket.id}`, '');
+  store.set(failedKey(ticket), '');
+  return state;
+}
+
 export type OwnerAction = 'retry' | 'close' | 'promote';
 /**
  * The owner's decision on an open report: `retry` clears its triage and promotion labels so the next pass triages it
@@ -982,15 +1020,10 @@ export async function resolveReport(c: Pick<Config, 'projects'>, store: Pick<Sto
   for (const { inbox } of inboxes(c)) {
     const ticket = tracker.cachedTickets?.(inbox.trackerProjectId)?.find(t => t.id === ticketId);
     if (!ticket || !open(ticket, inbox)) continue;
-    const state = await updateWithReconcile(tracker, ticket, `owner-${action}`, current => action === 'close' ? { status: 'cancelled' } : {
-      labels: names(current).filter(name => !['triaged', 'triage-failed', ...PROMOTION_LABELS].includes(name) && !/^(verdict|validation):/.test(name)),
-      // The hold promotion placed goes with its label; an operator's own hold stays.
-      ...(current.holdReason?.startsWith('Promotion needs the owner: ') ? { holdReason: inbox.intakeHold ?? null } : {}),
-    }, false, fresh => open(fresh, inbox));
-    // The approval is for the text the owner was shown; a plan made before the decision is not reused.
+    const state = action === 'close' ? await updateWithReconcile(tracker, ticket, 'owner-close', () => ({ status: 'cancelled' }), false, fresh => open(fresh, inbox))
+      : await reopenReport(store, tracker, inbox, ticket, `owner-${action}`);
+    // The approval is for the text the owner was shown.
     store.set(approvalKey(ticket), state === 'written' && action === 'promote' ? reportHash(ticket) : '');
-    store.set(`triagePlan:${ticket.id}`, '');
-    store.set(failedKey(ticket), '');
     log('triage-owner', { ticket: ticket.key, action, state });
     // A report archived, closed or moved out of the inbox since the projection was read is no longer the owner's to decide here.
     return state === 'written' ? { ticket: ticket.key, action, state } : null;

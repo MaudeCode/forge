@@ -9,7 +9,7 @@ import { configSchema } from '../src/config.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import type { Ticket } from '../src/tracker.ts';
 import { commandFor } from '../src/control.ts';
-import { admitTriage as admit, checkReproUrl, inboxes, lintProposal, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, triagePass, triagePrompt, triageQueue, triageTicket, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
+import { admitTriage as admit, checkReproUrl, inboxes, lintProposal, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, triagePass, triagePrompt, triageQueue, triageTicket, triageRulesVersion, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
 import { log, triageResults, triageRows } from '../src/scheduler.ts';
 import { FactoryService } from '../src/service.ts';
 import { Store } from '../src/store.ts';
@@ -2096,4 +2096,63 @@ test('a failure the refusing tracker could not label is kept until the report te
   f.projects.TALIN[at] = { ...f.projects.TALIN[at], description: 'It crashes on launch, every time.', version: ++version };
   holds.clear(); await pass(f, { holds });
   assert.equal(f.calls().length, 2, 'the changed report is triaged again');
+});
+
+test('a dead end decided under older triage rules is triaged once more after the rules change, and only once', async t => {
+  const f = fixture(t), file = join(f.dir, 'inbox-triage.md'), labels = (...names: string[]) => names.map(name => ({ name }));
+  writeFileSync(file, readFileSync(promptFile, 'utf8'));
+  const c = { ...f.c, triage: { ...f.c.triage!, promptFile: file } };
+  // Under rules A: TALIN-5 ends in needs-info, then TALIN-1 is triaged actionable and its promotion is blocked.
+  f.mode({ stdout: reply(output({ verdict: 'needs-info' })) });
+  assert.deepEqual((await pass(f, {}, c)).map(r => [r.ticket, r.verdict]), [['TALIN-5', 'needs-info']]);
+  f.projects.TALIN.push(task('TALIN-1', { labels: labels('intake'), title: 'Settings crash', description: 'Settings crash on open.' }));
+  f.mode({ stdout: reply(promotable()), review: reply({ safe: false, reason: 'The ticket asks to change the release script.' }) });
+  await pass(f, {}, c);
+  assert.deepEqual((await pass(f, {}, c)).map(r => [r.ticket, r.outcome]), [['TALIN-1', 'promotion-blocked']]);
+  // Decided before rules were recorded: a needs-info report, and outcomes that stay where they are.
+  const untouched = [task('TALIN-7', { labels: labels('intake', 'triaged', 'verdict:actionable', 'promoted') }),
+    task('TALIN-8', { labels: labels('intake', 'triaged', 'verdict:actionable', 'needs-owner'), holdReason: 'Promotion needs the owner: research' }),
+    task('TALIN-9', { labels: labels('intake', 'triaged', 'verdict:duplicate') })];
+  f.projects.TALIN.push(task('TALIN-6', { labels: labels('intake', 'triaged', 'verdict:needs-info') }), ...untouched);
+  const runs = f.calls().length, before = named(f, 'updateTicket').length;
+
+  // Rules B: each dead end is requeued and triaged once, and the same verdict again leaves it there.
+  appendFileSync(file, '\nA revised rule.\n');
+  f.mode({ stdout: reply(output({ verdict: 'needs-info' })) });
+  const rerun = await pass(f, {}, c);
+  assert.deepEqual(rerun.map(r => [r.ticket, r.outcome, r.verdict]).toSorted(), [['TALIN-1', 'triaged', 'needs-info'], ['TALIN-5', 'triaged', 'needs-info'], ['TALIN-6', 'triaged', 'needs-info']]);
+  assert.equal(f.calls().length, runs + 3, 'one model run per requeued report');
+  assert.ok(!labelsOf(current(f, 'TALIN-1')).includes('promotion-blocked'), 'the blocked promotion is cleared with its verdict');
+  const touched = new Set(named(f, 'updateTicket').slice(before).map(e => e.args[1]));
+  for (const t of [...untouched, current(f, 'TALIN-3'), current(f, 'TALIN-2')]) assert.ok(!touched.has(t.id), `${t.key} is left alone`);
+  assert.deepEqual(await pass(f, {}, c), [], 'a second pass under the same rules requeues nothing');
+  assert.equal(f.calls().length, runs + 3);
+});
+
+test('the triage rules version follows the prompt content and the installed factory, and nothing else', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-triage-rules-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'inbox-triage.md');
+  writeFileSync(file, 'Triage the report.\n');
+  const a = triageRulesVersion(file, 'v1.0.0');
+  assert.equal(triageRulesVersion(file, 'v1.0.0'), a, 'a restart with the same factory and prompt keeps the version');
+  assert.notEqual(triageRulesVersion(file, 'v1.0.1'), a, 'a new factory version changes it');
+  writeFileSync(file, 'Triage the report carefully.\n');
+  assert.notEqual(triageRulesVersion(file, 'v1.0.0'), a, 'new prompt content changes it');
+});
+
+test('a failure labelled after the triage rules changed is still triaged once under the new rules', async t => {
+  const f = fixture(t), gate = refuseWrites(f), holds = new Map<string, string>(), file = join(f.dir, 'inbox-triage.md');
+  writeFileSync(file, readFileSync(promptFile, 'utf8'));
+  const c = { ...f.c, triage: { ...f.c.triage!, promptFile: file } };
+  f.mode({ stdout: reply({ verdict: 'nonsense' }) });
+  await pass(f, { holds }, c);
+  // Writes come back after an upgrade: the failure decided under the old rules is labelled without a run, then triaged once.
+  gate.refusing = false; holds.clear();
+  appendFileSync(file, '\nA revised rule.\n');
+  f.mode({ stdout: reply(output({ verdict: 'needs-info' })) });
+  assert.deepEqual((await pass(f, { holds }, c)).map(r => r.outcome), ['triage-failed']);
+  assert.equal(f.calls().length, 1);
+  assert.deepEqual((await pass(f, { holds }, c)).map(r => [r.outcome, r.verdict]), [['triaged', 'needs-info']]);
+  assert.equal(f.calls().length, 2);
+  assert.deepEqual(await pass(f, { holds }, c), []);
 });
