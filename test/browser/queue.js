@@ -7,7 +7,7 @@ import { applyState, operations, status, history, config, providers as catalog, 
 import * as Deck from "../../web/views/Deck.js";
 import { Runs } from "../../web/views/Runs.js";
 import { Queue } from "../../web/views/Queue.js";
-import { navigate, route, ticketPanel, openTicket, closeTicket, epicPanel, closeEpic } from "../../web/lib/router.js";
+import { navigate, visitTab, route, ticketPanel, openTicket, closeTicket, epicPanel, closeEpic } from "../../web/lib/router.js";
 import { TicketPanel } from "../../web/views/TicketPanel.js";
 // Up next and Epics are on the Queue page, run history on Runs; the fixture shows whichever the address names.
 const Views = () => (route.value.page === "/queue" ? html`<${Queue} />` : html`<${Runs} />`);
@@ -524,6 +524,36 @@ async function queueViews() {
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { window.history.replaceState(null, "", oldUrl); }
 }
+// A reload keeps each list as it was left: a tab's last address and a view's own state. The runner reloads the page
+// between keepViews and keptViews, so only what the browser stored can carry them.
+const runsState = () => [...root.querySelectorAll('[role="radiogroup"][aria-label="State"] [role="radio"]')];
+async function keepViews() {
+  const fixtureUrl = location.href;
+  try {
+    await showProjects();
+    await openFilters();
+    await pickFilter("Project", "Alpha");
+    await closeFilters();
+    visitTab("/runs"); await pause();
+    runsState().find(b => b.textContent.startsWith("Finished")).click(); await pause();
+    return { passed: true };
+  } finally { window.history.replaceState(null, "", fixtureUrl); }
+}
+async function keptViews() {
+  const fixtureUrl = location.href;
+  try {
+    history.value = filterJobs;
+    applyState({ ...filterState, status: { ...filterState.status, jobs: filterJobs } }, true);
+    navigate("/runs", true);
+    render(html`<${Views} />`, root);
+    await pause();
+    const selected = runsState().find(b => b.getAttribute("aria-checked") === "true");
+    assert(selected?.textContent.startsWith("Finished"), `Runs reopens on the state it was left on: ${selected?.textContent}`);
+    visitTab("/queue"); await pause();
+    assert(new URLSearchParams(location.search).getAll("projects").join() === "p" && filterChips() === "Alpha", `the Queue tab reopens with its filter: ${location.search}`);
+    return { passed: true };
+  } finally { window.history.replaceState(null, "", fixtureUrl); }
+}
 async function phoneHeader() { await showProjects(); return checkPageHead(); }
 // The real Runs page on its Epics tab: start, block, run, cancel, search and filter, with synthetic status.
 const epicTicket = (n, extra = {}) => ({ id: `e${n}`, key: `APP-${n}`, title: `Epic ticket ${n}`, projectId: "p", priority: "medium", difficulty: "med", labels: [], blockedBy: [], done: false, runnable: true, automationReady: true, ...extra });
@@ -1005,7 +1035,7 @@ async function investigate() {
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
 
-window.queueTests = { queueViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { queueViews, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

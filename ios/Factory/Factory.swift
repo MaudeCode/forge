@@ -10,6 +10,7 @@ final class FactoryApp: UIResponder, UIApplicationDelegate {}
 final class FactoryScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     static let appearanceKey = "factoryWebAppearance"
+    static let lastPageKey = "factoryLastPage"
     static let canvas = UIColor { traits in
         traits.userInterfaceStyle == .dark ? (UIColor(named: "LaunchBackground") ?? .black) : .systemBackground.resolvedColor(with: traits)
     }
@@ -127,6 +128,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
     private var web: WKWebView!
     private var themeObservation: NSKeyValueObservation?
+    private var pageObservation: NSKeyValueObservation?
     private var rail: RailState?
     private weak var filterSheet: UIViewController?
     private var filterPath: String?
@@ -176,6 +178,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             source: "if (location.origin === \(expected)) {\n\(script)\n}", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         web = FactoryWebView(frame: .zero, configuration: configuration)
         themeObservation = web.observe(\.themeColor) { [weak self] _, _ in self?.updateCanvas() }
+        pageObservation = web.observe(\.url) { [weak self] web, _ in self?.rememberPage(web.url) }
         // Let the native canvas show through until the first document paints.
         web.isOpaque = false
         web.backgroundColor = .clear
@@ -186,8 +189,23 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         web.scrollView.contentInsetAdjustmentBehavior = .always
         web.translatesAutoresizingMaskIntoConstraints = false
         showLogin()
-        loadPage(launchURL ?? origin)
+        loadPage(launchURL ?? lastPage ?? origin)
         launchURL = nil
+    }
+
+    // A cold launch reopens the page last shown, filters and open panel included. A link opens as supplied.
+    // The composer holds a draft, so its parent page is kept instead.
+    private func keepsPage(_ url: URL) -> Bool {
+        isFactory(url) && Self.isPagePath(url.path) && !url.path.hasPrefix("/start")
+    }
+
+    private var lastPage: URL? {
+        UserDefaults.standard.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:)).flatMap { keepsPage($0) ? $0 : nil }
+    }
+
+    private func rememberPage(_ url: URL?) {
+        guard let url, keepsPage(url) else { return }
+        UserDefaults.standard.set(url.absoluteString, forKey: FactoryScene.lastPageKey)
     }
 
     func disconnect() {

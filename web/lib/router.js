@@ -84,12 +84,25 @@ export const route = signal(match(globalThis.location ? settle() : "/"));
 export const search = signal(globalThis.location?.search ?? "");
 
 // Remember presentation state, never drafts, outstanding actions or selection for a bulk operation.
-// The shell clears these on sign-out. Switching tabs still mounts only one data consumer.
-const views = new Map(), tabs = new Map();
-export function forgetViews() { views.clear(); tabs.clear(); panelOrigin = undefined; }
+// Each view's state and each tab's last address outlive a reload, so the installed app reopens its lists as they
+// were left. Reading positions stay in memory. The shell clears both on sign-out. Switching tabs still mounts only
+// one data consumer.
+const VIEWS = "factoryViews";
+const saved = (() => { try { return JSON.parse(globalThis.localStorage?.getItem(VIEWS) ?? "null"); } catch { return null; } })();
+const entries = (value) => value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+const views = new Map(entries(saved?.views));
+const tabs = new Map(entries(saved?.tabs).filter(([, href]) => typeof href === "string" && /^\/(?!\/)/.test(href)).map(([key, href]) => [key, { href }]));
+const saveViews = () => {
+  const value = { views: Object.fromEntries(views), tabs: Object.fromEntries([...tabs].map(([key, { href }]) => [key, href])) };
+  try { globalThis.localStorage?.setItem(VIEWS, JSON.stringify(value)); } catch { /* private window: the views last until reload */ }
+};
+export function forgetViews() {
+  views.clear(); tabs.clear(); panelOrigin = undefined;
+  try { globalThis.localStorage?.removeItem(VIEWS); } catch { /* nothing stored */ }
+}
 export function useViewState(key, initial, { restore = true } = {}) {
   const [value, set] = useState(() => restore && views.has(key) ? views.get(key) : initial);
-  useLayoutEffect(() => { views.set(key, value); }, [key, value]);
+  useLayoutEffect(() => { views.set(key, value); saveViews(); }, [key, value]);
   return [value, set];
 }
 
@@ -130,6 +143,7 @@ function rememberView(key, row) {
   const url = new URL(location.href);
   for (const param of ["ticket", "epic", "open"]) url.searchParams.delete(param);
   tabs.set(key, { href: url.pathname + url.search, position: readingPosition(row) });
+  saveViews();
 }
 
 // Only explicit tab changes restore an address. Deep links always open as supplied.

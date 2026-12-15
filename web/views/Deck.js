@@ -130,10 +130,14 @@ export function Composer({ initialTicket } = {}) {
   // Every configured project: automatic work off does not stop a named start.
   const keys = [...new Set(config.value.projects.filter((p) => p.key).map((p) => p.key))];
   const [linkKey = "", linkNumber = ""] = (ticketKey(initialTicket ?? "") || "").split("-");
-  const [project, setProject] = useState(linkKey || keys[0] || "");
+  // The project, model and overrides are kept between starts and restarts; a launch link names its own project.
+  const [lastProject, setProject] = useViewState("start.project", linkKey || keys[0] || "", { restore: !linked });
+  const project = linked || keys.includes(lastProject) ? lastProject : keys[0] || "";
   const [number, setNumber] = useState(linkNumber);
-  const [model, setModel] = useState("auto");
-  const [overrides, setOverrides] = useState(() => OVERRIDES.map(([v]) => v));
+  const [savedModel, setModel] = useViewState("start.model", "auto");
+  const model = modelOptions().some(([id]) => id === savedModel) ? savedModel : "auto";
+  const [savedOverrides, setOverrides] = useViewState("start.overrides", OVERRIDES.map(([v]) => v));
+  const overrides = Array.isArray(savedOverrides) ? savedOverrides.filter(v => OVERRIDES.some(([id]) => id === v)) : OVERRIDES.map(([v]) => v);
   const ticket = number.trim() ? `${project}-${number.trim()}` : "";
   const key = ticketKey(ticket);
   // A bad launch link starts invalid, but picking a project and typing a number repairs it.

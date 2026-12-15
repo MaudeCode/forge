@@ -281,6 +281,34 @@ async function duoLayout() {
   return { passed: true, viewport: [innerWidth, innerHeight], phone, coarse };
 }
 // Run in a fresh page. A cached navigation must not create a second module graph.
+// The start bar keeps the project, model and overrides it was last left with; a launch link still names its own project.
+async function remembers() {
+  const models = state.config.models;
+  state.config.models = [{ id: 'preset-sol', name: 'Sol', model: { instanceId: 'codex', model: 'sol' } }];
+  const pick = async (label, name) => {
+    const picker = root.querySelector(`.composer [aria-label^="${label}"]`);
+    picker.click(); await pause();
+    [...document.getElementById(picker.getAttribute('aria-controls')).children].find(li => li.textContent === name).click(); await pause();
+    if (picker.getAttribute('aria-expanded') === 'true') { picker.click(); await pause(); }
+  };
+  const shown = (label) => root.querySelector(`.composer [aria-label^="${label}"] span`).textContent;
+  try {
+    await show('/runs');
+    await openStart();
+    await pick('Ticket project', 'T3F');
+    await pick('Model', 'Sol');
+    await pick('Override limits', 'Label limits');
+    root.querySelector('.start-btn').click(); await pause();
+    assert(!root.querySelector('.composer'), 'closing the panel removes the start bar');
+    await openStart();
+    assert(shown('Ticket project') === 'T3F' && shown('Model') === 'Sol' && shown('Override limits') === 'Override 3 of 4',
+      `the start bar reopens as it was left: ${shown('Ticket project')}, ${shown('Model')}, ${shown('Override limits')}`);
+    root.querySelector('.start-btn').click(); await pause();
+    navigate('/start?ticket=APP-5'); await pause();
+    assert(named() === 'APP-5', `a launch link names its own project: ${named()}`);
+    return { passed: true };
+  } finally { state.config.models = models; }
+}
 async function secondaryRoutes() {
   const requests = () => performance.getEntriesByType("resource").map(entry => new URL(entry.name).pathname)
     .filter(path => /\/views\/(Settings|Cleanup|Activity)\.js$/.test(path));
@@ -300,5 +328,5 @@ async function secondaryRoutes() {
   }
   assert(requests().map(path => path.split("/").at(-1)).join() === "Activity.js,Settings.js", "each visited module loads once");
 }
-window.startTests = { secondaryRoutes, show, run, whitespace, paste, showDecision, statusLayout, duoLayout, openStart };
+window.startTests = { remembers, secondaryRoutes, show, run, whitespace, paste, showDecision, statusLayout, duoLayout, openStart };
 await show();
