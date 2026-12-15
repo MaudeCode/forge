@@ -2,7 +2,7 @@ import type { Config } from './config.ts';
 import type { FactoryEvent, Store } from './store.ts';
 import { log, safeError, UNCONFIRMED_LAUNCH } from './scheduler.ts';
 
-// The body of Cowtail's POST /api/items: a source token sets the source, so the item does not name one.
+// The body of Cowtail's POST /actions/api/items (its HTTP actions sit under /actions on the public origin): a source token sets the source, so the item does not name one.
 export interface CowtailItem {
   kind: 'alert' | 'failure' | 'approval' | 'question' | 'fyi' | 'done'; urgency: 'now' | 'today' | 'whenever'; title: string; body?: string;
   links?: { label: string; url: string }[]; dedupeKey: string; context?: Record<string, string>;
@@ -80,7 +80,7 @@ export class CowtailNotifier {
   };
   private async post({ url, token }: CowtailSettings, item: CowtailItem): Promise<{ ok: true } | { ok: false; status?: number; message: string }> {
     try {
-      const response = await this.request(new URL('/api/items', url), {
+      const response = await this.request(new URL('/actions/api/items', url), {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 't3-factory' }, body: JSON.stringify(item),
       });

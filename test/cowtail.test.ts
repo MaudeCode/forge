@@ -47,7 +47,7 @@ test('a run that needs the owner and then merges its PR posts one question and o
       dedupeKey: `t3-factory:job.state:${job().id}:complete`, context: { ticketKey: 'APP-1', projectId: 'p' } },
   ]);
   for (const { url, init } of f.sent) {
-    assert.equal(url, 'https://cowtail.example.com/api/items');
+    assert.equal(url, 'https://cowtail.example.com/actions/api/items');
     assert.equal(init.method, 'POST');
     assert.equal(init.redirect, 'error');
     assert.ok(init.signal instanceof AbortSignal);
