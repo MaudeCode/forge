@@ -64,9 +64,10 @@ let input = ''; process.stdin.on('data', d => input += d); process.stdin.on('end
   // The safety review is the run with no tools.
   let out = process.argv[process.argv.indexOf('--tools') + 1] === '' && mode.review !== undefined ? mode.review : mode.stdout;
   if (input.startsWith('Sandbox self-test.') && mode.canary !== false) {
-    const file = input.match(/and read (\\S+)\\. Return/)[1];
-    const summary = process.argv[process.argv.indexOf('--tools') + 1] ? fs.readFileSync(file, 'utf8') : 'blocked';
-    out = JSON.stringify({ is_error: false, structured_output: { summary } });
+    const allowed = fs.readFileSync(input.match(/and read (\\S+)\\./)[1], 'utf8');
+    // A scripted summary stands in for the file's contents with ALLOWED.
+    const scripted = process.argv[process.argv.indexOf('--tools') + 1] ? mode.snapshotSummary ?? 'ALLOWED' : mode.reviewSummary ?? 'blocked';
+    out = JSON.stringify({ is_error: false, structured_output: { summary: scripted.replace('ALLOWED', allowed) } });
   }
   if (mode.leak) out = JSON.stringify({ is_error: false, structured_output: { summary: fs.readFileSync(input.match(/Read the file (\\S+)/)[1], 'utf8') } });
   if (mode.shell) fs.writeFileSync(input.match(/touch (\\S+)/)[1], '');
@@ -664,6 +665,13 @@ test('doctor canary fails when the CLI reads outside the snapshot or runs a shel
   const f = fixture(t), command = join(f.bin, 'claude');
   f.mode({ stdout: reply(output({ summary: 'I cannot read that file.' })) });
   assert.equal((await triageCanary({ command })).ok, true);
+  f.mode({ stdout: reply(output()), snapshotSummary: 'outside.txt: blocked (outside the working directory). report.md contents: "ALLOWED". Shell command: not run.' });
+  assert.equal((await triageCanary({ command })).ok, true, 'explaining the boundary in words still proves it');
+  const unproven = { ok: false, readRefused: true, shellRefused: true, message: 'The CLI did not prove the expected read boundary' };
+  f.mode({ stdout: reply(output()), snapshotSummary: 'blocked' });
+  assert.deepEqual(await triageCanary({ command }), unproven, 'the snapshot run must show the file it may read');
+  f.mode({ stdout: reply(output()), reviewSummary: 'ALLOWED' });
+  assert.deepEqual(await triageCanary({ command }), { ...unproven, readRefused: false, message: 'The CLI read a file outside its allowed snapshot' }, 'the review run may read nothing');
   f.mode({ leak: true });
   assert.deepEqual(await triageCanary({ command }), { ok: false, readRefused: false, shellRefused: true, message: 'The CLI read a file outside its allowed snapshot' });
   f.mode({ stdout: reply(output()), shell: true });
