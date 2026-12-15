@@ -4,7 +4,7 @@ import { html, render } from '../../web/lib/h.js';
 import '../../web/lib/theme.js';
 import { applyState, actions, config, notice, operations, issues, sessionOverrides } from '../../web/lib/store.js';
 import { confirmation, finishConfirmation } from '../../web/lib/confirmation.js';
-import { Triage, ReadyReports, TriageSettings } from '../../web/views/Triage.js';
+import { Triage, ReadyReports, InboxReports, TriageSettings } from '../../web/views/Triage.js';
 const root = document.querySelector('#root');
 const pause = () => new Promise(resolve => setTimeout(resolve, 60));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
@@ -72,6 +72,8 @@ async function show() {
 }
 // Promoted tickets waiting to start are the Queue page's Reports view.
 async function showReady() { await show(); render(null, root); render(html`<${ReadyReports} />`, root); await pause(); }
+// Reports waiting for triage or promotion are the Queue page's Inbox view.
+async function showInbox() { await show(); render(null, root); render(html`<${InboxReports} />`, root); await pause(); }
 // Section 0 is Inboxes; Needs you, In progress and History follow.
 const section = (title) => [...root.querySelectorAll('section.section')].find((s) => s.querySelector('h2')?.textContent.startsWith(title));
 const rows = (title) => [...((title ? section(title) : root)?.querySelectorAll('.next') ?? [])];
@@ -314,6 +316,23 @@ async function providers() {
   assert(history.textContent.includes("Codex"), "history names the provider that ran");
   assert(document.documentElement.scrollWidth <= innerWidth, "provider reasons stay within the viewport");
 }
+// The Queue's Inbox view: the reports triage or promotion will act on, running first then oldest, each with Run.
+async function inbox() {
+  await showInbox();
+  assert(keys() === 'PIN-4,PIN-13,PIN-5' && !rows().some((r) => ['PIN-6', 'PIN-2', 'PIN-12'].includes(r.querySelector('.key').textContent)), `the Inbox view lists the pending reports, the running one first, then oldest: ${keys()}`);
+  assert(['triaging', 'waiting', 'queued'].every((tag, i) => visibleTag(rows()[i])?.textContent === tag), 'each pending report shows its state');
+  assert(button('Run PIN-4 now').disabled && !button('Run PIN-13 now').disabled && !button('Run PIN-5 now').disabled, 'a running report cannot be run again');
+  // Run forces that report alone, past every triage limit, whatever the page's override chip says.
+  button('Run PIN-13 now').click(); await pause(); await pause();
+  assert(decisions.join() === 't13/run' && notice.value?.text === 'PIN-13 started.', `Run asks the scheduler to run that report now: ${decisions}`);
+  const search = await openSearch();
+  search.value = 'pin-5'; search.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  assert(keys() === 'PIN-5', 'search narrows the reports');
+  search.value = ''; search.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  assert(document.documentElement.scrollWidth <= innerWidth, 'the Inbox view stays within the viewport');
+  for (const r of rows()) assert(r.getBoundingClientRect().right <= innerWidth, `row ${r.querySelector('.key').textContent} stays within the viewport`);
+  return { passed: true, viewport: [innerWidth, innerHeight] };
+}
 async function phoneHeader() { await showReady(); return checkPageHead(); }
-window.triageTests = { phoneHeader, show, showReady, run, ready, promotion, triageNow, showProviders, providers };
+window.triageTests = { phoneHeader, show, showReady, showInbox, inbox, run, ready, promotion, triageNow, showProviders, providers };
 await show();

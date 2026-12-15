@@ -66,7 +66,8 @@ export class FactoryService {
   // Per admission lane: its last quiet decision with the inputs and deadline it holds for, and its last logged wake reason and outcome.
   private readonly quiet = new Map<string, { inputs: AdmissionInputs; decision: Decision; dueAt: number }>();
   private readonly passLog = new Map<string, string>();
-  private forceTriage = false;
+  // true forces the next pass for every waiting report; a set forces it for those reports alone.
+  private forceTriage: boolean | Set<string> = false;
   private statusTimer?: NodeJS.Timeout;
   private storedWork?: string;
   private readonly eventLoop = monitorEventLoopDelay({ resolution: 20 });
@@ -206,7 +207,7 @@ export class FactoryService {
   // Triage now marks the next pass forced; a request during a pass forces the coalesced follow-up.
   private triage() {
     this.runLane('inbox-triage', async () => {
-      const force = this.forceTriage;
+      const forced = this.forceTriage, force = !!forced, only = forced instanceof Set ? forced : undefined;
       this.forceTriage = false;
       const c = this.configure();
       if (!inboxes(c).length) { this.store.set('triageStreams', '[]'); this.store.set('triageReports', '[]'); return; }
@@ -224,11 +225,16 @@ export class FactoryService {
         providers = admission.providers;
         return admission;
       };
-      const results = await triagePass(c, this.store, tracker, { force, budget, signal: this.abort.signal, onRun: publish });
+      const results = await triagePass(c, this.store, tracker, { force, only, budget, signal: this.abort.signal, onRun: publish });
       if (results.length) { this.store.set('triageDecision', JSON.stringify({ at: new Date().toISOString(), results, providers })); }
       // What the owner sent by hand goes on to promotion past the same limits: a forced pass that leaves an actionable report forces the next.
-      if (force && results.some(r => r.outcome === 'triaged' && r.verdict === 'actionable')) { this.forceTriage = true; this.triage(); }
+      if (force && results.some(r => r.outcome === 'triaged' && r.verdict === 'actionable')) { this.forceTriagePass(only); this.triage(); }
     });
+  }
+
+  // A request for every waiting report covers any single ones already asked for.
+  private forceTriagePass(only?: ReadonlySet<string>) {
+    this.forceTriage = !only || this.forceTriage === true ? true : new Set([...this.forceTriage || [], ...only]);
   }
 
   private scheduleAdmissions(reason: string, workKind: NonNullable<Clients['workKind']>) {
@@ -387,11 +393,11 @@ export class FactoryService {
     }
     if (this.stopped) return { code: 1, data: { message: 'The scheduler is stopping' } };
     if (command.type === 'wake') { this.wake(command.reason ?? 'command'); return { code: 0, data: { ok: true } }; }
-    if (command.type === 'triage-run') { this.forceTriage = true; this.triage(); return { code: 0, data: { queued: true } }; }
+    if (command.type === 'triage-run') { this.forceTriagePass(command.ticketId ? new Set([command.ticketId]) : undefined); this.triage(); return { code: 0, data: { queued: true } }; }
     if (command.type === 'triage-report') {
       const c = this.configure(), result = await resolveReport(c, this.store, await this.ensureTracker(c), command.ticketId, command.action);
       // A decision that was written and sent with the override is forced like Triage now, so the report reaches its ticket past the pause and the reserve.
-      if (result && command.override && command.action !== 'close') this.forceTriage = true;
+      if (result && command.override && command.action !== 'close') this.forceTriagePass();
       this.triage();
       return result ? { code: 0, data: result } : { code: 1, data: { message: 'That report is not open in a configured inbox' } };
     }

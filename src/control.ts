@@ -24,7 +24,7 @@ export type ControlCommand =
   | { type: 'plan-override'; planId: string; overrideLimits: OverrideLimits }
   | { type: 'plan-order'; planIds: string[] }
   | { type: 'session-dismiss'; taskId: string }
-  | { type: 'triage-run' }
+  | { type: 'triage-run'; ticketId?: string }
   | { type: 'triage-report'; ticketId: string; action: 'retry' | 'close' | 'promote'; override?: true }
   | { type: 'ticket'; key: string; agent?: true }
   | { type: 'cleanup'; input: CleanupRequest; operator?: string }
@@ -98,7 +98,7 @@ export function commandFor(args: string[]): ControlCommand | undefined {
   if (args[0] === 'plan-order' && args[1]) return { type: 'plan-order', planIds: args.slice(1) };
   if (args[0] === 'cleanup-cancel' && args[1]) return { type: 'cleanup-cancel', inspectionId: args[1] };
   if (args[0] === 'session-dismiss' && args[1]) return { type: 'session-dismiss', taskId: args[1] };
-  if (args[0] === 'triage-run') return { type: 'triage-run' };
+  if (args[0] === 'triage-run') return { type: 'triage-run', ...args[1] ? { ticketId: args[1] } : {} };
   if (args[0] === 'ticket' && args[1]) return { type: 'ticket', key: args[1] };
   const owner = /^triage-(retry|close|promote)$/.exec(args[0] ?? '');
   if (owner && args[1]) return { type: 'triage-report', ticketId: args[1], action: owner[1] as 'retry' | 'close' | 'promote', ...args.includes('--override-limits') ? { override: true as const } : {} };

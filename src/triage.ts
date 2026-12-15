@@ -49,7 +49,7 @@ export type TriageTracker = Pick<Tracker, 'project' | 'tasks' | 'cachedTickets' 
 // `budget` admits each model run: a switch flipped mid-pass stops the next run, and the run uses the model whose allowance was checked.
 type TriageProviderStatus = { provider: ProviderDriver; reason: string };
 export type Admission = ({ blocked: string } | { provider?: ProviderDriver; model?: string; command?: string; settled?: () => void }) & { providers?: TriageProviderStatus[] };
-export interface TriageOptions { force?: boolean; provider?: ProviderDriver; command?: string; timeoutMs?: number; budget?: (inFlight: number) => Promise<Admission>; model?: string; signal?: AbortSignal; onRun?: (running: Ticket[]) => void; now?: () => number }
+export interface TriageOptions { force?: boolean; /** Ticket IDs a forced pass is limited to: the reports the owner started by hand. */ only?: ReadonlySet<string>; provider?: ProviderDriver; command?: string; timeoutMs?: number; budget?: (inFlight: number) => Promise<Admission>; model?: string; signal?: AbortSignal; onRun?: (running: Ticket[]) => void; now?: () => number }
 /** An inbox and the delivery project it feeds; the project supplies the repository and scopes. */
 export type Inbox = { project: Project; inbox: NonNullable<Project['inbox']>; scopes: string[] };
 export const inboxes = (c: Pick<Config, 'projects'>): Inbox[] => c.projects.flatMap(project => project.inbox ? [{ project, inbox: project.inbox, scopes: project.scopes ?? [] }] : []);
@@ -505,8 +505,8 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
   if (gate.outcome === 'needs-owner') return settle(result('needs-owner', { reason: gate.reason }), { holdReason: `Promotion needs the owner: ${gate.reason}` });
   if (gate.outcome === 'promotion-blocked') return block(gate.reason);
   const now = (options.now ?? Date.now)(), recent = recentPromotions(store, target, now), limit = target.inbox.maxPromotionsPerDay ?? null;
-  // The daily limit paces automatic promotion; a ticket the owner asked for is counted but never queued behind it.
-  if (!approved && !(ticket.id in recent) && limit !== null && Object.keys(recent).length >= limit) {
+  // The daily limit paces automatic promotion; a ticket the owner asked for, or started by hand, is counted but never queued behind it.
+  if (!approved && !options.only?.has(ticket.id) && !(ticket.id in recent) && limit !== null && Object.keys(recent).length >= limit) {
     if (names(ticket).includes('promotion-queued')) return undefined;
     return settle(result('promotion-queued', { reason: limitText(limit) }));
   }
@@ -555,7 +555,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
       && saved.output.validation === 'plausible' && !saved.output.injectionSuspected && !saved.output.duplicateOf && saved.evidence.length > 0;
     return { saved, followUp };
   };
-  const queue = read.flatMap(({ target, tickets }) => tickets.flatMap(ticket => { const next = stage(ticket, target.inbox); return next ? [{ target, ticket, ...next }] : []; }))
+  const queue = read.flatMap(({ target, tickets }) => tickets.flatMap(ticket => { const next = (!options.only || options.only.has(ticket.id)) && stage(ticket, target.inbox); return next ? [{ target, ticket, ...next }] : []; }))
     .toSorted((a, b) => oldestFirst(a.ticket, b.ticket));
   const results: (Result | undefined)[] = [], pending = new Set<Promise<void>>(), running = new Map<string, Ticket>();
   let failure: { error: unknown } | undefined;

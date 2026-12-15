@@ -203,6 +203,8 @@ test("web controls require pairing, reject cross-origin requests and deduplicate
     assert.deepEqual(calls.at(-1)?.args, ["triage-retry", "t-6"], "the owner's decision on a report names the report and the action");
     assert.equal((await request("/api/triage/reports/t-6/promote", { method: "POST", headers: { Cookie: cookie }, body: '{"override":true}' })).status, 200);
     assert.deepEqual(calls.at(-1)?.args, ["triage-promote", "t-6", "--override-limits"], "making a ticket of a report is the owner's third decision, and carries the page's override");
+    assert.equal((await request("/api/triage/reports/t-6/run", { method: "POST", headers: { Cookie: cookie }, body: '{"override":true}' })).status, 200);
+    assert.deepEqual(calls.at(-1)?.args, ["triage-run", "t-6"], "running one report asks for a forced pass for that report alone");
     assert.equal((await request("/api/plans/p-1/overrides", { method: "POST", headers: { Cookie: cookie }, body: '{"overrideLimits":["reserve","labels"]}' })).status, 200);
     assert.deepEqual(calls.at(-1)?.args, ["plan-override", "p-1", "--override", "reserve,labels"], "a running plan's overrides go to the scheduler by plan");
     assert.equal((await request("/api/plans/p-1/overrides", { method: "POST", headers: { Cookie: cookie }, body: '{"overrideLimits":[]}' })).status, 200);
@@ -217,7 +219,7 @@ test("web controls require pairing, reject cross-origin requests and deduplicate
     assert.deepEqual(calls.at(-1)?.args, ["plan-dismiss", "p-1", "t-9"], "dismissing a plan ticket forwards the plan and ticket IDs");
     assert.notEqual((await request("/api/plans/p-1/dismiss", { method: "POST", headers: { Cookie: cookie }, body: '{"taskId":"--reset"}' })).status, 200, "a flag-like taskId is refused");
     assert.equal(calls.at(-1)?.args[0], "plan-dismiss", "and never reaches the scheduler");
-    assert.equal((await request("/api/triage/reports/t-6/delete", { method: "POST", headers: { Cookie: cookie }, body: "{}" })).status, 404, "only retry, promote and close are decisions");
+    assert.equal((await request("/api/triage/reports/t-6/delete", { method: "POST", headers: { Cookie: cookie }, body: "{}" })).status, 404, "only retry, promote, close and run act on a report");
     const read = await request("/api/tickets/app-8", { headers: { Cookie: cookie } });
     assert.equal(read.status, 200);
     assert.deepEqual(await read.json(), { key: "APP-8", title: "Fixture ticket" }, "the ticket read returns the scheduler's allowlisted detail");
