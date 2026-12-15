@@ -234,8 +234,8 @@ if (command === 'web') {
     else { const store = new Store(c.stateDir); console.log(JSON.stringify(dismissSessionTicket(store, process.argv[3] ?? ''))); store.close(); }
   } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
 } else if (command === 'triage-run') {
-  // Triage now: one forced pass in the running scheduler, past the pause and the quota reserve.
-  const forwarded = await callControl(loadConfig(configPath).stateDir, { type: 'triage-run' });
+  // Triage now: one forced pass in the running scheduler, past the pause and the quota reserve; with a ticket ID, for that report alone.
+  const forwarded = await callControl(loadConfig(configPath).stateDir, commandFor(process.argv.slice(2))!);
   console.log(JSON.stringify(forwarded?.data ?? { message: 'The scheduler is not running. Start it to triage reports.' }));
   process.exitCode = forwarded?.code ?? 1;
 } else if (command === 'triage-retry' || command === 'triage-close' || command === 'triage-promote') {
@@ -353,6 +353,6 @@ if (command === 'web') {
   } finally { store?.close(); }
   }
 } else {
-  console.error('Usage: t3-factory status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | session-dismiss TASK_ID | dispatch [--ticket KEY | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
+  console.error('Usage: t3-factory status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run [TICKET_ID] | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | session-dismiss TASK_ID | dispatch [--ticket KEY | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
   process.exitCode = 2;
 }

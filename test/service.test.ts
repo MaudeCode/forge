@@ -40,6 +40,8 @@ test('commands reach the running scheduler over its socket and fall back without
     assert.deepEqual(commandFor(['job-dismiss', 'j1', '--reset-ticket']), { type: 'job-dismiss', jobId: 'j1', resetTicket: true });
     assert.throws(() => commandFor(['job-dismiss', 'j1', '--force']), /Unknown job-dismiss argument/);
     assert.deepEqual(commandFor(['session-dismiss', 'task-1']), { type: 'session-dismiss', taskId: 'task-1' });
+    assert.deepEqual(commandFor(['triage-run']), { type: 'triage-run' });
+    assert.deepEqual(commandFor(['triage-run', 't-6']), { type: 'triage-run', ticketId: 't-6' }, 'a report ID limits the forced pass to that report');
     assert.deepEqual(commandFor(['dispatch', '--upstream', 'UP/Stable']), { type: 'dispatch', options: { manual: true, upstream: 'up/stable' } });
     assert.throws(() => commandFor(['dispatch', '--upstream', 'no-slash']), /requires owner\/repo/);
     for (const args of [['--ticket', 'APP-1'], ['--chain', 'all']]) assert.throws(() => commandFor(['dispatch', '--upstream', 'up/stable', ...args]), /cannot be combined/);
