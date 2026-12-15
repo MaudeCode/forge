@@ -802,7 +802,7 @@ test('an actionable, confirmed bug becomes one templated, factory-ready ticket a
   assert.equal(fields.acceptanceCriteria, '- Launching with empty saved state opens the main view\n- A regression test covers empty saved state');
   assert.deepEqual([fields.kind, fields.difficulty, fields.priority, fields.scopes, fields.status], ['bug', 'med', 'high', ['app'], 'todo']);
   assert.deepEqual([fields.automationReady, fields.holdReason], [false, VERIFYING_HOLD], 'created held and not ready');
-  assert.deepEqual(fields.labels, ['bug', 'med', 'app', 'from-user-report']);
+  assert.deepEqual(fields.labels, ['bug', 'med', 'app', 'from-user-report', 'auto-promoted']);
   assert.ok(named(f, 'task').some(e => e.args[0] === current(f, 'TAL-100').id), 'the created ticket is read back');
   // Released only after the readback matched.
   const release = named(f, 'updateTicket').find(e => e.args[0] === 'TAL')!;
@@ -846,7 +846,7 @@ test('a promotion resumed after a failed write creates no second ticket', async 
   assert.equal(creates.length, 2);
   assert.equal(creates[0].args[2], creates[1].args[2], 'the same derived request ID');
   assert.equal(f.created.size, 1);
-  assert.equal(f.projects.TAL.filter(t => labelsOf(t).includes('from-user-report')).length, 1);
+  assert.equal(f.projects.TAL.filter(t => ['from-user-report', 'auto-promoted'].every(l => labelsOf(t).includes(l))).length, 1);
   assert.equal(f.calls().length, 2, 'one triage and one safety review');
 });
 
