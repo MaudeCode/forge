@@ -241,7 +241,8 @@ export class Store {
     const path = join(dir, 'state.sqlite');
     this.db = new DatabaseSync(path);
     chmodSync(path, 0o600);
-    this.db.exec(`PRAGMA busy_timeout=1000; PRAGMA journal_mode=WAL;
+    // Setup waits as long as a migration another process may be running; ordinary writes go back to 1 s at the end.
+    this.db.exec(`PRAGMA busy_timeout=60000; PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, task_id TEXT UNIQUE, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS job_history(id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS cleanup_actions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -292,7 +293,7 @@ export class Store {
     // The web, MCP and scheduler processes can open an old database together; the first to take the write lock migrates,
     // and the others wait for it, then see it done. No VACUUM: the freed pages are reused.
     if (this.get('jobCommandsVersion') !== '1') {
-      this.db.exec('PRAGMA busy_timeout=60000; BEGIN IMMEDIATE');
+      this.db.exec('BEGIN IMMEDIATE');
       try {
         if (this.get('jobCommandsVersion') !== '1') {
           for (const table of ['jobs', 'job_history']) this.db.exec(`
@@ -304,7 +305,6 @@ export class Store {
         }
         this.db.exec('COMMIT');
       } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error; }
-      finally { this.db.exec('PRAGMA busy_timeout=1000'); }
     }
     this.db.exec('CREATE TABLE IF NOT EXISTS revisions(section TEXT PRIMARY KEY, n INTEGER NOT NULL)');
     for (const action of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -377,6 +377,7 @@ export class Store {
         this.db.exec('COMMIT');
       } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error; }
     }
+    this.db.exec('PRAGMA busy_timeout=1000');
   }
   // List reads return jobs without their commands, which stay in job_commands; `job(id)` returns one with its command.
   jobs(): Omit<Job, 'command'>[] { return this.jobSummaries(); }
