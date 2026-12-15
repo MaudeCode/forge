@@ -119,6 +119,22 @@ test('two stores opening an old database at once leave one migrated result', asy
   assert.equal(reader.get('jobCommandsVersion'), '1');
 });
 
+test('a store opened while another connection holds the migration lock for over a second waits for it', async t => {
+  const dir = fixture(t);
+  oldDatabase(dir);
+  const holder = new DatabaseSync(join(dir, 'state.sqlite'));
+  t.after(() => holder.close());
+  holder.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE');
+  const source = `const { parentPort, workerData } = require('node:worker_threads');
+    import(workerData.store).then(({ Store }) => { parentPort.postMessage('opening'); new Store(workerData.dir).close(); });`;
+  const worker = new Worker(source, { eval: true, workerData: { store: new URL('../src/store.ts', import.meta.url).href, dir } });
+  const exit = new Promise((resolve, reject) => { worker.once('error', reject); worker.once('exit', resolve); });
+  await new Promise(resolve => worker.once('message', resolve));
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  holder.exec('COMMIT');
+  assert.equal(await exit, 0);
+});
+
 test('reopening a legacy job source trigger lets save update the indexed source', t => {
   const dir = fixture(t);
   const old = new Store(dir);
