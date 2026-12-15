@@ -1034,3 +1034,35 @@ test('dismissing a ticket from an active plan skips it, unblocks dependents, sur
   const standalone = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-10', model: 'sol', overrideLimits: true }, { runtime: f.t3, tracker: f.kanvil });
   assert.equal(standalone.reason, 'blocked-ticket-plan-required', 'a standalone dispatch still sees the unfinished blocker');
 });
+
+// A blocked ticket whose blockers already run, or already wait in an active plan, needs no chain choice: it queues behind them.
+const startDependent = (f: ReturnType<typeof dispatchFixture>, options: Record<string, unknown> = {}) => cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', model: 'auto', overrideLimits: true, ...options }, { runtime: f.t3, tracker: f.kanvil });
+test('a ticket whose blockers already run or wait queues behind them without asking', async t => {
+  const f = dispatchFixture(t);
+  f.tasks[1].status = 'todo';
+  assert.equal((await startDependent(f)).reason, 'blocked-ticket-plan-required', 'a blocker nobody started still asks');
+  assert.equal((await cycle(f.c, f.store, { manual: true, ticket: 'FIX-2', model: 'auto', overrideLimits: true }, { runtime: f.t3, tracker: f.kanvil })).reason, 'dispatched');
+  assert.match(String((await startDependent(f, { dryRun: true })).message), /FIX-1 queued behind FIX-2/, 'a dry run previews the queued chain');
+  assert.equal(f.store.plans().length, 0, 'a dry run saves nothing');
+  const queued = await startDependent(f);
+  assert.equal(queued.reason, 'plan-started', JSON.stringify(queued));
+  assert.match(String(queued.message), /FIX-1 queued behind FIX-2/);
+  assert.equal((await startDependent(f)).reason, 'blocked-ticket-plan-required', 'a target already in a plan gets no second chain');
+  assert.equal(f.store.plans('active').length, 1);
+  assert.deepEqual(titles(f), ['FIX-2'], 'nothing starts while the blocker runs');
+  finishBlocker(f);
+  await advance(f);
+  assert.deepEqual(titles(f), ['FIX-1', 'FIX-2'], 'the dependent starts once its blocker is done');
+});
+
+test('a chain leaves a ticket another queued run targets to that run', async t => {
+  const f = dispatchFixture(t);
+  f.tasks[1].status = 'todo';
+  const blocker = { id: 'blocker', key: 'FIX-2', title: 'Fixture', projectId: 'FIX', status: 'todo', priority: 'high', createdAt: '2026-01-01', difficulty: 'med' as const, runnable: true, blockedBy: [], done: false };
+  f.store.savePlan({ id: 'queued-blocker', queued: true, createdAt: new Date().toISOString(), target: blocker, tickets: [], model: 'auto', overrideLimits: [], state: 'active' });
+  const queued = await startDependent(f);
+  assert.equal(queued.reason, 'plan-started', JSON.stringify(queued));
+  const chain = f.store.plan(queued.planId as string)!;
+  assert.equal(chain.tickets.find(ticket => ticket.key === 'FIX-2')?.note, 'Waits for its queued run');
+  assert.equal(titles(f).includes('FIX-1'), false);
+});
