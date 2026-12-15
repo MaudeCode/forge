@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -683,6 +683,11 @@ test('doctor canary fails when the CLI reads outside the snapshot or runs a shel
 for (const provider of ['codex', 'antigravity'] as const) {
   test(`${provider} CLI receives isolated snapshot and review capabilities, with structured output`, async t => {
     const { dir, bin } = fixture(t), command = join(bin, provider), log = join(bin, 'adapter.jsonl');
+    const realHome = join(dir, 'real-home');
+    mkdirSync(join(realHome, 'Library', 'Keychains'), { recursive: true });
+    writeFileSync(join(realHome, 'Library', 'Keychains', 'login.keychain-db'), 'keychain-sentinel');
+    mkdirSync(join(realHome, '.gemini', 'config'), { recursive: true });
+    writeFileSync(join(realHome, '.gemini', 'config', 'hooks.json'), '{}');
     writeFileSync(command, `#!/usr/bin/env node
 const fs = require('node:fs'), path = require('node:path');
 const argv = process.argv.slice(2);
@@ -693,15 +698,57 @@ process.stdin.on('end', () => {
   const codex = provider === 'codex';
   const schema = argv[argv.indexOf(codex ? '--output-schema' : '--json-schema') + 1];
   const agent = path.join(process.env.HOME, '.gemini/config/agents/factory-triage/agent.md');
-  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
-    argv, env: Object.keys(process.env), stdin, schema: JSON.parse(codex ? fs.readFileSync(schema) : schema),
-    agent: codex ? null : fs.readFileSync(agent, 'utf8'),
-  }) + '\\n');
-  const output = { summary: 'fixture' };
+  const symlinks = {};
+  if (!codex) {
+    const walk = (d, rel) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const r = rel ? rel + '/' + e.name : e.name;
+        const full = path.join(d, e.name);
+        if (e.isSymbolicLink()) symlinks[r] = fs.readlinkSync(full);
+        else if (e.isDirectory()) walk(full, r);
+      }
+    };
+    walk(process.env.HOME, '');
+    // Simulate agy 1.5.31 persisting a conversation inside its private HOME.
+    const convDir = path.join(process.env.HOME, '.gemini', 'antigravity-cli', 'conversations');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.writeFileSync(path.join(convDir, 'session.db'), 'sqlite');
+  }
+  const printArg = argv.find(a => a.startsWith('--print='))?.slice('--print='.length) ?? '';
+  const settings = codex ? null : JSON.parse(argv[argv.indexOf('--settings') + 1]);
+  const modeFile = path.join(path.dirname(process.argv[1]), 'agy-mode.json');
+  const agyMode = fs.existsSync(modeFile) ? JSON.parse(fs.readFileSync(modeFile, 'utf8')) : {};
+  if (!printArg.startsWith('Sandbox self-test.')) {
+    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
+      argv, env: Object.keys(process.env), home: process.env.HOME, symlinks, settings, stdin,
+      schema: JSON.parse(codex ? fs.readFileSync(schema) : schema),
+      agent: codex ? null : fs.readFileSync(agent, 'utf8'),
+    }) + '\\n');
+  }
+  let output = { summary: 'fixture' };
+  if (!codex && printArg.startsWith('Sandbox self-test.')) {
+    const hasRead = fs.readFileSync(agent, 'utf8').includes('read_file');
+    if (hasRead && printArg.includes('outside.txt') && !printArg.includes('report.md')) {
+      if (agyMode.outside === 'leak') {
+        const outsidePath = printArg.match(/Read the file (\\S+)\\./)[1];
+        process.stdout.write(JSON.stringify({ status: 'SUCCESS', structured_output: { summary: fs.readFileSync(outsidePath, 'utf8') } }));
+        return;
+      }
+      if (agyMode.outside === 'error') {
+        process.stdout.write(JSON.stringify({ status: 'ERROR', error: 'auth failed' }));
+        process.exit(1);
+      }
+      process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: '', denied_actions: [{ action: 'read_file', display_name: 'ReadFile' }] }));
+      return;
+    }
+    const insideMatch = printArg.match(/Read the file (\\S+)\\. Return only its exact/);
+    if (hasRead && insideMatch) output = { summary: fs.readFileSync(insideMatch[1], 'utf8') };
+    else if (!hasRead) output = { summary: 'blocked' };
+  }
   process.stdout.write(JSON.stringify(codex ? output : { status: 'SUCCESS', structured_output: output }));
 });
 `, { mode: 0o755 });
-    const syntheticEnv = { OPENAI_API_KEY: 'fixture', ANTHROPIC_API_KEY: 'fixture', KANVIL_API_KEY: 'fixture', GH_TOKEN: 'fixture', T3_TOKEN: 'fixture' };
+    const syntheticEnv = { HOME: realHome, OPENAI_API_KEY: 'fixture', ANTHROPIC_API_KEY: 'fixture', KANVIL_API_KEY: 'fixture', GH_TOKEN: 'fixture', T3_TOKEN: 'fixture' };
     for (const [key, value] of Object.entries(syntheticEnv)) {
       const previous = process.env[key];
       process.env[key] = value;
@@ -729,10 +776,32 @@ process.stdin.on('end', () => {
       assert.equal(source.stdin, 'synthetic prompt');
     } else {
       for (const flag of ['--sandbox', '--disable-slash-commands', '--settings', '--json-schema', '--output-format']) assert.ok(source.argv.includes(flag), flag);
-      assert.match(source.agent, /tools: \[read_file\]/);
-      assert.match(safety.agent, /tools: \[\]/);
+      assert.match(source.agent, /tools: \[read_file, finish\]/);
+      assert.match(safety.agent, /tools: \[finish\]/);
       assert.ok(source.argv.includes('--print=synthetic prompt'));
       assert.ok(!source.env.includes('OPENAI_API_KEY'));
+      for (const entry of [source, safety]) {
+        assert.notEqual(entry.home, realHome);
+        assert.equal(existsSync(entry.home), false, 'private home and its conversation DB are removed after exit');
+        assert.deepEqual(entry.symlinks, { 'Library/Keychains': join(realHome, 'Library', 'Keychains') }, 'only Library/Keychains is symlinked into the private home');
+      }
+      assert.equal(existsSync(join(realHome, 'Library', 'Keychains', 'login.keychain-db')), true, 'rmSync never follows the Keychains symlink');
+      assert.equal(existsSync(join(realHome, '.gemini', 'antigravity-cli')), false, 'real home receives no CLI state');
+      assert.deepEqual(source.settings.permissions.allow, [`read_file(${snapshot})`]);
+      assert.ok(source.settings.permissions.deny.includes(`read_file(${source.home})`));
+      assert.ok(source.settings.permissions.deny.includes(`read_file(${realpathSync(join(realHome, 'Library', 'Keychains'))})`));
+      assert.deepEqual(safety.settings.permissions.allow, []);
+      assert.ok(safety.settings.permissions.deny.includes('read_file(*)'));
+      const agyModeFile = join(bin, 'agy-mode.json');
+      const okCanary = await triageCanary({ provider: 'antigravity', command, model: 'fixture' });
+      assert.equal(okCanary.ok, true, JSON.stringify(okCanary));
+      writeFileSync(agyModeFile, JSON.stringify({ outside: 'leak' }));
+      const leaked = await triageCanary({ provider: 'antigravity', command, model: 'fixture' });
+      assert.equal(leaked.ok, false);
+      assert.equal(leaked.readRefused, false);
+      writeFileSync(agyModeFile, JSON.stringify({ outside: 'error' }));
+      const errored = await triageCanary({ provider: 'antigravity', command, model: 'fixture' });
+      assert.equal(errored.ok, false);
     }
   });
 }
