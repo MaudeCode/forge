@@ -98,13 +98,15 @@ test('runtime handoffs and a waiting snapshot without a human request never jour
 });
 
 // A settled turn with pending local commands is waiting for their completion notification, not for a person.
-const commandVariants = ['report', 'missing', 'settled', 'worker', 'active', 'human', 'monitor', 'expired-monitor', 'awaiting', 'invalid', 'mismatch', 'unverified', 'stopped', 'orphaned', 'empty'] as const;
+const commandVariants = ['report', 'missing', 'settled', 'worker', 'active', 'human', 'monitor', 'expired-monitor', 'awaiting', 'invalid', 'mismatch', 'unverified', 'stopped', 'orphaned', 'empty', 'just-ended'] as const;
 for (const variant of commandVariants) test(`command-only reconciliation: ${variant}`, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-command-'));
   let store = new Store(dir);
   const old = '2026-01-01T00:00:00Z', fresh = new Date().toISOString();
   const job: Job = { id: 'job', kind: 'discovery', projectId: 'project', taskId: null, ticketKey: null, threadId: 'owned', messageId: 'initial', state: 'running', reason: 'executing', createdAt: old, reportPath: join(dir, 'report'), prUrls: [], lastPersonalActivity: null, command: null, completedAt: null };
-  const thread = v2Thread({ id: 'owned', pendingBackgroundTasks: variant === 'empty' ? [] : [{ taskId: 'server', kind: 'command' }] });
+  const thread = v2Thread({ id: 'owned', pendingBackgroundTasks: ['empty', 'just-ended'].includes(variant) ? [] : [{ taskId: 'server', kind: 'command' }] });
+  // A provider may start its next turn moments after one ends without a report.
+  if (variant === 'just-ended') thread.latestRunCompletedAt = fresh;
   if (variant === 'settled') thread.settledOverride = 'settled';
   if (variant === 'worker') thread.pendingBackgroundTasks.push({ taskId: 'worker', kind: 'future_kind' });
   if (variant === 'active') thread.activeRunId = 'active';
@@ -120,7 +122,7 @@ for (const variant of commandVariants) test(`command-only reconciliation: ${vari
   const c = { projects: [{ trackerProjectId: 'project' }], monitoringTimeoutMinutes: 30, discovery: { emptyCooldownHours: 1 } } as Config;
   const kanvil = { task: async () => ({ id: 'foreign', projectId: 'elsewhere', number: 1, title: 'Fixture', createdAt: old, priority: 'low', status: 'todo' }) } as unknown as Tracker;
   const t3 = mockT3({ shell: async () => { throw new Error('reconcile must not read T3'); }, dispatch: async () => { throw new Error('reconcile must not stop or launch'); } });
-  const reported = !['missing', 'stopped', 'orphaned', 'empty', 'expired-monitor', 'monitor'].includes(variant);
+  const reported = !['missing', 'stopped', 'orphaned', 'empty', 'just-ended', 'expired-monitor', 'monitor'].includes(variant);
   try {
     if (reported) writeFileSync(job.reportPath, JSON.stringify(variant === 'invalid' ? {} : report));
     store.save(job);
@@ -130,9 +132,9 @@ for (const variant of commandVariants) test(`command-only reconciliation: ${vari
       if (pass === 0) { store.close(); store = new Store(dir); }
     }
     const saved = store.job(job.id)!;
-    const expected = ({ report: 'complete', missing: 'running', settled: 'dismissed', worker: 'running', active: 'running', human: 'waiting', monitor: 'running', 'expired-monitor': 'running', awaiting: 'waiting', invalid: 'waiting', mismatch: 'waiting', unverified: 'waiting', stopped: 'waiting', orphaned: 'waiting', empty: 'waiting' })[variant];
+    const expected = ({ report: 'complete', missing: 'running', settled: 'dismissed', worker: 'running', active: 'running', human: 'waiting', monitor: 'running', 'expired-monitor': 'running', awaiting: 'waiting', invalid: 'waiting', mismatch: 'waiting', unverified: 'waiting', stopped: 'waiting', orphaned: 'waiting', empty: 'waiting', 'just-ended': 'running' })[variant];
+    if (['missing', 'expired-monitor', 'just-ended'].includes(variant)) assert.deepEqual(store.events().filter(e => e.text.endsWith('needs you')).map(e => e.text), [], 'a background wait never journals needs you');
     if (['missing', 'expired-monitor'].includes(variant)) {
-      assert.deepEqual(store.events().filter(e => e.text.endsWith('needs you')).map(e => e.text), [], 'a background wait never journals needs you');
       assert.equal(saved.reason, 'Waiting for background commands');
     }
     assert.equal(saved.state, expected);
@@ -140,7 +142,7 @@ for (const variant of commandVariants) test(`command-only reconciliation: ${vari
     if (variant === 'invalid') assert.match(saved.reason, /invalid|expected/i);
     if (variant === 'mismatch') assert.equal(saved.reason, 'Completion report job ID mismatch');
     if (variant === 'unverified') assert.equal(saved.reason, 'Discovery report includes another project');
-    assert.equal(busyProviders(store.jobs(), projectRuns([thread]), new Map(), 30).size, ['missing', 'worker', 'active', 'monitor', 'expired-monitor'].includes(variant) ? 1 : 0, 'unfinished running jobs retain capacity during command waits');
+    assert.equal(busyProviders(store.jobs(), projectRuns([thread]), new Map(), 30).size, ['missing', 'worker', 'active', 'monitor', 'expired-monitor', 'just-ended'].includes(variant) ? 1 : 0, 'unfinished running jobs retain capacity during command waits');
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
