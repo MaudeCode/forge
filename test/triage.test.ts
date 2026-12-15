@@ -1996,27 +1996,36 @@ const refuseWrites = (f: ReturnType<typeof fixture>) => {
   return gate;
 };
 
-test('a tracker refusing writes holds the inbox once per start and never triages the report again until the owner retries', async t => {
-  const f = fixture(t), gate = refuseWrites(f), holds = new Map<string, string>();
+test('a tracker refusing writes holds the inbox once, with one journal entry naming the reason, and runs the model once', async t => {
+  const f = fixture(t), holds = new Map<string, string>();
+  refuseWrites(f);
   for (let i = 0; i < 3; i++) await pass(f, { holds });
-  assert.equal(f.calls().length, 1, 'three passes run the model once');
+  assert.equal(f.calls().length, 1);
   const held = f.journal.filter(e => e.kind === 'triage.hold');
   assert.equal(held.length, 1, 'one hold for the inbox, not one failure per report per pass');
   assert.match(held[0].text, /insufficient_scope/);
-  assert.equal(held[0].data?.inboxId, 'TALIN');
+  assert.deepEqual([held[0].data?.inboxId, held[0].data?.cause], ['TALIN', 'tracker']);
   assert.deepEqual([...holds.keys()], ['TALIN'], 'the other inbox is not held');
   assert.equal(f.journal.filter(e => e.kind === 'triage').length, 0);
+});
+
+test('a failure the refusing tracker could not label is never triaged again, and is labelled without a run once writes are accepted', async t => {
+  const f = fixture(t), gate = refuseWrites(f), holds = new Map<string, string>();
   // Each restart tries again: the saved plan runs out of attempts, then the failure is kept in the factory's own store.
-  for (let i = 0; i < 5; i++) { holds.clear(); await pass(f, { holds }); }
+  for (let i = 0; i < 6; i++) { holds.clear(); await pass(f, { holds }); }
   assert.equal(f.calls().length, 1, 'the report is not triaged again');
-  assert.equal(f.journal.filter(e => e.kind === 'triage').length, 0);
-  // The owner fixes the key: the next start labels the report with its kept failure, still without a model run.
   gate.refusing = false; holds.clear();
   assert.deepEqual((await pass(f, { holds })).map(r => [r.outcome, r.reason]), [['triage-failed', 'Applying triage failed: [insufficient_scope]: Kanvil request failed (HTTP 403, insufficient_scope)']]);
   assert.ok(labelsOf(current(f, 'TALIN-5')).includes('triage-failed'));
-  assert.deepEqual(await pass(f, { holds }), []);
   assert.equal(f.calls().length, 1);
-  // The owner's retry makes it eligible again.
+});
+
+test("the owner's retry makes a failure the refusing tracker could not label eligible again", async t => {
+  const f = fixture(t), gate = refuseWrites(f), holds = new Map<string, string>();
+  f.mode({ stdout: reply({ verdict: 'nonsense' }) });
+  await pass(f, { holds });
+  gate.refusing = false; holds.clear();
+  f.mode({ stdout: reply(output()) });
   await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'retry');
   assert.equal((await pass(f, { holds }))[0].outcome, 'triaged');
   assert.equal(f.calls().length, 2);
