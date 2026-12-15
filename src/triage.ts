@@ -507,8 +507,19 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   const settled = (ticket: Ticket) => { running.delete(ticket.id); publish(); };
   const record = (index: number, ticket: Ticket, target: Inbox, result?: Result) => {
     results[index] = result;
+    if (result?.admission && result.providers?.length && result.providers.every(p => QUOTA_PAUSES.includes(p.reason))) pauseForQuota(result.reason!);
+    else if (result && result.outcome !== 'waiting') endQuotaPause();
     if (result && result.outcome !== 'waiting') store.record?.('triage', outcomeText(result), { ...result, ticketId: ticket.id, inboxId: ticket.projectId, projectId: target.project.trackerProjectId, project: target.project.name });
   };
+  // A quota pause journals once, when it starts. A pass that triages or promotes again, or finds nothing to do, ends it.
+  const pauseForQuota = (reason: string) => {
+    if (store.get(QUOTA_PAUSE_KEY)) return;
+    const at = new Date((options.now ?? Date.now)()).toISOString();
+    store.set(QUOTA_PAUSE_KEY, at);
+    store.record?.('triage.hold', `Inbox triage paused for quota: ${reason}`, { holdId: at, reason, state: 'held' });
+  };
+  const endQuotaPause = () => { if (store.get(QUOTA_PAUSE_KEY)) store.set(QUOTA_PAUSE_KEY, ''); };
+  if (!queue.length) endQuotaPause();
   try {
     for (const [index, { target, ticket, saved, followUp }] of queue.entries()) {
       if (pending.size >= c.triage.concurrency) await Promise.race(pending);
@@ -550,6 +561,9 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   if (failure) throw failure.error;
   return results.filter((result): result is Result => !!result);
 }
+
+// Admission reasons that mean a provider's quota is spent, not that triage is broken or waiting for a fresher reading.
+const QUOTA_PAUSES = ['quota-budget', 'quota-exhausted'], QUOTA_PAUSE_KEY = 'triageQuotaPause';
 
 function modelOptions(options: TriageOptions, admission: Exclude<Admission, { blocked: string }>): TriageOptions {
   return { ...options, provider: admission.provider ?? options.provider, model: admission.model ?? options.model, command: admission.command ?? options.command };
