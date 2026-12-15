@@ -221,3 +221,20 @@ test('a delivery choice saved from Settings lands in config.jsonc', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a report failing twice for the same reason posts once; another reason posts again', () => {
+  using f = fixture();
+  const failed = (reason: string) => f.store.record('triage', `INB-1 triage error: ${reason}`, { ticket: 'INB-1', outcome: 'error', reason, ticketId: 'report-1', inboxId: 'inbox', projectId: 'p', project: 'App' });
+  failed('Kanvil request failed (HTTP 403, insufficient_scope)');
+  failed('Kanvil request failed (HTTP 403, insufficient_scope)');
+  failed('Kanvil connection failed');
+  const [first, second, third] = f.sent.map(s => s.body.dedupeKey);
+  assert.equal(first, second);
+  assert.notEqual(first, third);
+});
+
+test('an inbox held because the tracker refuses writes posts one intake problem', () => {
+  using f = fixture();
+  f.store.record('triage.hold', 'Inbox INB triage held: Kanvil request failed (HTTP 403, insufficient_scope)', { holdId: 'tracker:inbox:2026-01-01T03:00:00.000Z', reason: 'Kanvil request failed (HTTP 403, insufficient_scope)', state: 'held', inboxId: 'inbox', cause: 'tracker' });
+  assert.deepEqual(f.sent.map(s => [s.body.kind, s.body.urgency]), [['failure', 'today']]);
+});
