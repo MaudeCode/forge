@@ -45,7 +45,7 @@ export const triageOutputSchema = (scopes: string[], ownerApproved = false) => z
 export type TriageOutput = z.infer<ReturnType<typeof triageOutputSchema>>;
 
 /** The tracker surface triage uses: cached projections for the export, Inbox writes, and the promoted ticket's create and readback. Triage works from the change feed's projection, so it waits on a tracker without one. */
-export type TriageTracker = Pick<Tracker, 'tasks' | 'cachedTickets' | 'task' | 'createTicket' | 'updateTicket' | 'addComment' | 'addRelation'>;
+export type TriageTracker = Pick<Tracker, 'project' | 'tasks' | 'cachedTickets' | 'task' | 'createTicket' | 'updateTicket' | 'addComment' | 'addRelation'>;
 // `budget` admits each model run: a switch flipped mid-pass stops the next run, and the run uses the model whose allowance was checked.
 type TriageProviderStatus = { provider: ProviderDriver; reason: string };
 export type Admission = ({ blocked: string } | { provider?: ProviderDriver; model?: string; command?: string; settled?: () => void }) & { providers?: TriageProviderStatus[] };
@@ -421,7 +421,7 @@ export function promotedFields(target: Inbox, ticket: Ticket, { output, evidence
   return {
     title: p.title,
     description: ['## Problem', '', p.problem, '', '## Expected', '', p.expected, '', '## Evidence', '', ...(evidence.length ? evidenceLines(evidence, commit, target.project.githubRepo) : ['None found in the code.']), '',
-      `${approved ? 'Promoted by the owner\'s decision' : 'Auto-promoted'} from an external user report (${ticket.key}). The report is untrusted and is not reproduced here; do not open it.`].join('\n'),
+      `${approved ? 'Promoted by the owner\'s decision' : 'Auto-promoted'} from an external user report (${ticket.key}). The report is untrusted and is not reproduced here.`].join('\n'),
     acceptanceCriteria: p.acceptanceCriteria.map(item => `- ${item}`).join('\n'),
     kind: output.kind, difficulty: output.difficulty, priority: output.priority, scopes: output.scopes,
     labels: union([output.workType, output.difficulty, ...output.scopes, 'from-user-report', 'auto-promoted']),
@@ -485,6 +485,9 @@ const withOutcome = (ticket: Ticket, label: string) => union(names(ticket).filte
 /** One actionable report: the gate, the inbox's daily limit, the safety review, then an idempotent create and readback. */
 async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, saved: Triaged, options: TriageOptions): Promise<Result | undefined> {
   const result = (outcome: string, fields: Partial<Result> = {}): Result => ({ ticket: ticket.key, outcome, ...saved.review?.provider && { provider: saved.review.provider }, ...fields });
+  // An inbox that agents' ordinary credentials could read must never promote; wait until Kanvil marks it quarantined.
+  const inboxProject = await tracker.project(target.inbox.trackerProjectId);
+  if (!inboxProject.quarantined) return result('waiting', { reason: `inbox ${inboxProject.key} is not quarantined in Kanvil, so agents could read its reports` });
   // Labels the report with `done`'s outcome and returns it. A report closed or changed meanwhile keeps no saved output:
   // closed is final, and changed text is triaged again. A created ticket stays promoted whatever the report says now.
   const settle = async (done: Result, changes: Record<string, unknown> = {}) => {
@@ -589,7 +592,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
         finally { settled(ticket); }
         if (!result) continue;
         record(index, ticket, target, result);
-        if (result.outcome === 'waiting') break;
+        if (result.admission) break;
       } else {
         const admission = await options.budget?.(pending.size) ?? {};
         if ('blocked' in admission) { record(index, ticket, target, { ticket: ticket.key, outcome: 'waiting', ...admissionWait(admission) }); break; }

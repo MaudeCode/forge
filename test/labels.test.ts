@@ -86,13 +86,14 @@ test('malformed payloads and project or workspace mismatches fail closed', async
 });
 
 test('configured workspaces supply projects, ticket reads and Epics without accepting a moved project', async t => {
-  let moved = false;
-  const project = { id: 'second', workspaceId: 'other', name: 'Second', key: 'SEC' };
-  const sibling = { ...project, id: 'sibling', name: 'Unmapped sibling', key: 'SIB' };
+  let moved = false, quarantined = true;
+  const project = { id: 'second', workspaceId: 'other', name: 'Second', key: 'SEC', quarantined: true };
+  const sibling = { id: 'sibling', workspaceId: 'other', name: 'Unmapped sibling', key: 'SIB' };
   const f = fixture(t, url => {
     if (url.pathname === '/api/v1/workspaces') return json([{ id: 'workspace', name: 'First' }, { id: 'other', name: 'Other' }]);
-    if (url.pathname === '/api/v1/projects') return json(!url.searchParams.has('workspaceId') ? [project, sibling, { ...project, id: 'extra', workspaceId: 'unconfigured' }] : url.searchParams.get('workspaceId') === 'workspace' ? [] : [project, sibling]);
-    if (url.pathname === '/api/v1/projects/second') return json({ ...project, workspaceId: moved ? 'unexpected' : 'other' });
+    if (url.pathname === '/api/v1/projects') return json(!url.searchParams.has('workspaceId') ? [project, sibling, { ...project, id: 'extra', workspaceId: 'unconfigured', quarantined: false }] : url.searchParams.get('workspaceId') === 'workspace' ? [] : [project, sibling]);
+    if (url.pathname === '/api/v1/projects/second') return json({ ...project, workspaceId: moved ? 'unexpected' : 'other', quarantined });
+    if (url.pathname === '/api/v1/projects/sibling') return json(sibling);
     if (url.pathname === '/api/v1/tickets/resolve') return json({ ticket: ticket({ projectId: 'second' }) });
     if (url.pathname === '/api/v1/projects/second/tickets/ticket') return json({ ticket: ticket({ projectId: 'second' }), readiness: { ready: true, reasons: [] } });
     if (url.pathname === '/api/v1/snapshot') {
@@ -106,9 +107,13 @@ test('configured workspaces supply projects, ticket reads and Epics without acce
   const client = new Kanvil(f.client.config, [{ trackerProjectId: 'second', trackerWorkspaceId: 'other' }]);
   t.after(() => client.close());
   assert.deepEqual((await client.workspaces()).map(w => w.id), ['workspace', 'other']);
-  assert.deepEqual((await client.projects()).map(p => p.id), ['second', 'sibling']);
+  assert.deepEqual((await client.projects()).map(p => [p.id, p.quarantined]), [['second', true], ['sibling', false]]);
   await assert.doesNotReject(client.tasks('sibling', undefined, true), 'historical import scans can read an unmapped sibling in a discovered workspace');
-  assert.deepEqual((await client.projects(true)).map(p => p.id), ['second', 'sibling', 'extra'], 'the picker can discover a workspace before a project there is configured');
+  assert.deepEqual((await client.projects(true)).map(p => [p.id, p.quarantined]), [['second', true], ['sibling', false], ['extra', false]], 'the picker can discover a workspace before a project there is configured and defaults missing quarantined to false');
+  assert.equal((await client.project('second')).quarantined, true);
+  assert.equal((await client.project('sibling')).quarantined, false, 'a missing quarantined field reads as false');
+  quarantined = false;
+  assert.equal((await client.project('second')).quarantined, false, 'single-project reads stay fresh when quarantine changes');
   assert.equal((await listTickets(client, 'second'))[0].projectId, 'second');
   assert.equal((await client.findTask('APP-1', 'second')).projectId, 'second');
   assert.deepEqual((await client.epics()).map(e => e.workspaceId), ['workspace', 'other']);

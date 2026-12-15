@@ -44,7 +44,7 @@ test('the first settings save rewrites a legacy file to the tracker keys', t => 
 
 // The core tracker surface alone: no push feed, no claims, no Epics, and tickets without versions.
 function bareTracker(full: Tracker, extra: Partial<Tracker> = {}): Tracker {
-  const core = ['workspaces', 'projects', 'columns', 'labels', 'task', 'tasks', 'findTask', 'eligibleTask', 'relations', 'createTicket', 'updateTicket', 'addComment', 'addRelation'] as const;
+  const core = ['workspaces', 'project', 'projects', 'columns', 'labels', 'task', 'tasks', 'findTask', 'eligibleTask', 'relations', 'createTicket', 'updateTicket', 'addComment', 'addRelation'] as const;
   return { name: 'Bare', connect: async () => {}, close: async () => {}, ...Object.fromEntries(core.map(name => [name, (...args: unknown[]) => (full[name] as (...a: unknown[]) => unknown)(...args)])), ...extra } as Tracker;
 }
 

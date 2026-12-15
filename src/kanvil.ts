@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { ticketStatuses } from './policy.ts';
 import type { Config, Project } from './config.ts';
 import { ReadContext, waitFor, readAll, readPhase } from './read-context.ts';
-import { ticketSchema, TicketNotFound, type Ticket, type TicketRelation, type Tracker, type TrackerChange, type TrackerRules } from './tracker.ts';
+import { ticketSchema, TicketNotFound, type Ticket, type TicketRelation, type Tracker, type TrackerChange, type TrackerProject, type TrackerRules } from './tracker.ts';
 
 // The Kanvil tracker: Factory's Tracker over Kanvil's HTTP API and durable SSE feed. Nothing outside this module
 // sees Kanvil's wire schemas; tickets leave it as Factory's `Ticket`.
@@ -28,7 +28,7 @@ const epicSchema = z.object({
 const epicCommentSchema = z.object({ id: z.string(), workspaceId: z.string(), epicId: z.string(), actorId: z.string(), body: z.string(), createdAt: z.string() });
 type KanvilEpic = z.infer<typeof epicSchema>;
 const EPIC_READ_MS = 60_000;
-const projectSchema = z.object({ id: z.string(), workspaceId: z.string(), name: z.string(), key: z.string(), description: z.string().optional(), archivedAt: z.string().nullish() }).passthrough();
+const projectSchema = z.object({ id: z.string(), workspaceId: z.string(), name: z.string(), key: z.string(), description: z.string().optional(), archivedAt: z.string().nullish(), quarantined: z.boolean().default(false) }).passthrough();
 const snapshotSchema = z.object({ project: projectSchema, tickets: z.array(nativeTicket), cursor: z.string().regex(/^\d+$/) });
 type Snapshot = z.infer<typeof snapshotSchema>;
 type SnapshotRead = { pending: Promise<Snapshot>; value?: Snapshot };
@@ -235,22 +235,24 @@ export class Kanvil implements Tracker {
     if (!this.dependents.has(ticketId)) this.dependents.set(ticketId, new Set());
     this.dependents.get(ticketId)!.add(projectId);
   }
-  private async project(projectId: string): Promise<void> {
+  async project(projectId: string): Promise<TrackerProject> {
+    const project = projectSchema.parse(await this.request(`/projects/${encodeURIComponent(projectId)}`));
+    if (project.id !== projectId || project.workspaceId !== this.workspaceId(projectId)) throw new Error('Kanvil project workspace mismatch');
+    return { ...project, slug: project.key };
+  }
+  private async ownedProject(projectId: string): Promise<void> {
     if (this.watching) await this.ensureProjectStream(projectId);
     if (!this.ownedProjects.has(projectId)) {
-      const pending = new ReadContext().run(async () => {
-        const project = projectSchema.parse(await this.request(`/projects/${encodeURIComponent(projectId)}`));
-        if (project.id !== projectId || project.workspaceId !== this.workspaceId(projectId)) throw new Error('Kanvil project workspace mismatch');
-      });
+      const pending = new ReadContext().run(async () => { await this.project(projectId); });
       this.ownedProjects.set(projectId, pending);
       void pending.catch(() => { if (this.ownedProjects.get(projectId) === pending) this.ownedProjects.delete(projectId); });
     }
     const pending = this.ownedProjects.get(projectId)!;
     await readPhase('kanvil.project', signal => waitFor(pending, signal));
-    if (this.ownedProjects.get(projectId) !== pending) return this.project(projectId);
+    if (this.ownedProjects.get(projectId) !== pending) return this.ownedProject(projectId);
   }
   private async eligibleTasks(projectId: string): Promise<Ticket[]> {
-    await this.project(projectId);
+    await this.ownedProject(projectId);
     if (!this.eligibility.has(projectId)) {
       const generation = this.generations();
       const pending = new ReadContext().run(async () => {
@@ -278,7 +280,7 @@ export class Kanvil implements Tracker {
     const pending = this.eligibility.get(projectId)!;
     return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
   }
-  async findTask(key: string, projectId: string) { await this.project(projectId); return this.task(key, projectId); }
+  async findTask(key: string, projectId: string) { await this.ownedProject(projectId); return this.task(key, projectId); }
   private async snapshot(projectId: string): Promise<Snapshot> {
     const read = async () => {
       const revision = this.generations();

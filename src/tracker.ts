@@ -29,7 +29,7 @@ export interface Epic {
   id: string; workspaceId: string; title: string; archived: boolean; description: string; acceptanceCriteria: string;
   status: string; priority: Ticket['priority']; assigneeId: string | null;
 }
-export interface TrackerProject { id: string; workspaceId: string; name: string; key: string; slug: string; description?: string }
+export interface TrackerProject { id: string; workspaceId: string; name: string; key: string; slug: string; description?: string; quarantined?: boolean }
 export interface TrackerColumn { slug: string; name: string; isFinal: boolean; position: number }
 /** A change the push feed reports; `ticketId` is null for project-level changes and stream (dis)connection. */
 export interface TrackerChange { id: string; projectId: string; ticketId: string | null; type: string; data?: Record<string, unknown> }
@@ -84,6 +84,7 @@ export interface Tracker extends Partial<ChangeFeed>, Partial<Claims>, Partial<E
   connect(signal?: AbortSignal): Promise<void>;
   close(): Promise<void>;
   workspaces(): Promise<{ id: string; name: string }[]>;
+  project(projectId: string): Promise<TrackerProject>;
   projects(all?: boolean): Promise<TrackerProject[]>;
   columns(projectId: string): Promise<TrackerColumn[]>;
   labels(projects?: { id: string }[]): Promise<string[]>;
