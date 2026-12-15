@@ -18,7 +18,7 @@ const outcomeTag = {
 // A verdict in the owner's words; the journal's own wording covers the rest.
 const verdictTitle = { "needs-info": () => "Needs more information", duplicate: (d) => (d.duplicateOf ? `Duplicate of ${d.duplicateOf}` : "Duplicate"), "already-exists": () => "Already in the code" };
 // The outcomes a second triage can change. The others repeat until the owner acts in the tracker.
-const RETRY = ["triaged", "triage-failed", "promotion-blocked"];
+const RETRY = ["triaged", "triage-failed", "promotion-blocked", "needs-owner"];
 
 // One inbox's queue on one line: its project, label, state and daily limit.
 function InboxLine({ row, owed }) {
