@@ -228,10 +228,10 @@ const keptFailure = (store: Pick<Store, 'get'>, ticket: Ticket) => {
   const kept = JSON.parse(store.get(failedKey(ticket)) || 'null') as Failure | null;
   return kept?.report === reportHash(ticket) ? kept : null;
 };
-async function fail(store: Pick<Store, 'set'>, tracker: TriageTracker, ticket: Ticket, reason: string, provider?: ProviderDriver): Promise<Result> {
+async function fail(store: Pick<Store, 'set'>, tracker: TriageTracker, ticket: Ticket, reason: string, provider?: ProviderDriver, still?: (fresh: Ticket) => boolean): Promise<Result> {
   log('triage-failed', { ticket: ticket.key, reason });
   store.set(failedKey(ticket), JSON.stringify({ report: reportHash(ticket), reason, provider } satisfies Failure));
-  const state = await updateWithReconcile(tracker, ticket, 'failed', current => ({ labels: union(names(current), ['triage-failed']) }));
+  const state = await updateWithReconcile(tracker, ticket, 'failed', current => ({ labels: union(names(current), ['triage-failed']) }), true, still);
   // Once the tracker took the write, the report carries the failure as it always did.
   store.set(failedKey(ticket), '');
   return state === 'written' ? { ticket: ticket.key, outcome: 'triage-failed', reason, ...provider && { provider } } : unwritten(ticket, state);
@@ -726,6 +726,8 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
     store.record?.('triage.hold', `Inbox triage for ${target.project.name} held: ${reason}`, { holdId: `tracker:${inboxId}:${new Date((options.now ?? Date.now)()).toISOString()}`, reason, state: 'held', inboxId, cause: 'tracker' });
     return undefined;
   };
+  // A kept failure is labelled only while it is still kept: the owner's Triage again during the pass clears it and wins.
+  const relabel = (ticket: Ticket, kept: Failure) => fail(store, tracker, ticket, kept.reason, kept.provider, fresh => !!keptFailure(store, fresh));
   const failure = (target: Inbox, ticket: Ticket, error: unknown): Result | undefined => trackerRefused(error) ? hold(target, error) : { ticket: ticket.key, outcome: 'error', reason: safeError(error) };
   const queue = read.flatMap(({ target, tickets }) => tickets.flatMap(ticket => { const next = (!options.only || options.only.has(ticket.id)) && !holds.has(target.inbox.trackerProjectId) && stage(ticket, target.inbox); return next ? [{ target, ticket, ...next }] : []; }))
     .toSorted((a, b) => oldestFirst(a.ticket, b.ticket));
@@ -760,7 +762,9 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
       if (holds.has(target.inbox.trackerProjectId)) continue;
       let result: Result | undefined;
       if (kept) {
-        try { result = await fail(store, tracker, ticket, kept.reason, kept.provider); }
+        const still = keptFailure(store, ticket);
+        if (!still) continue;
+        try { result = await relabel(ticket, still); }
         catch (error) { result = failure(target, ticket, error); }
         record(index, ticket, target, result);
       } else if (saved && !followUp) {
@@ -779,7 +783,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
           // so a report triaged since the read is promoted on this admission, which keeps a forced pass going past the reserve.
           const fresh = await tracker.task(ticket.id, ticket.projectId), next = stage(fresh, target.inbox);
           if (!next || holds.has(target.inbox.trackerProjectId)) return;
-          if (next.failure) return fail(store, tracker, fresh, next.failure.reason, next.failure.provider);
+          if (next.failure) return relabel(fresh, next.failure);
           options.signal?.throwIfAborted();
           started(fresh);
           if (next.saved && !next.followUp) return promote(store, tracker, target, fresh, next.saved, { ...options, budget: async () => ({ provider: admission.provider, command: admission.command, model: admission.model }), onRun: () => {} });

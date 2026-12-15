@@ -2031,6 +2031,24 @@ test("the owner's retry makes a failure the refusing tracker could not label eli
   assert.equal(f.calls().length, 2);
 });
 
+test("the owner's retry during a pass wins over the kept failure that pass queued", async t => {
+  const f = fixture(t), gate = refuseWrites(f), holds = new Map<string, string>();
+  f.mode({ stdout: reply({ verdict: 'nonsense' }) });
+  await pass(f, { holds });
+  gate.refusing = false; holds.clear();
+  f.mode({ stdout: reply(output()) });
+  // An older report is admitted first; the owner retries the failed one while that admission is pending.
+  f.projects.TALIN.push(task('TALIN-1', { labels: [{ name: 'intake' }], createdAt: '2025-01-01T00:00:00Z' }));
+  let retried = false;
+  const budget = async () => {
+    if (!retried) { retried = true; await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'retry'); }
+    return {};
+  };
+  await pass(f, { holds, budget });
+  assert.ok(!labelsOf(current(f, 'TALIN-5')).includes('triage-failed'), 'the queued failure is not written back over the retry');
+  assert.equal((await pass(f, { holds })).find(r => r.ticket === 'TALIN-5')?.outcome, 'triaged', 'the next pass triages it again');
+});
+
 test('a failure the refusing tracker could not label is kept until the report text changes', async t => {
   const f = fixture(t), holds = new Map<string, string>();
   refuseWrites(f);
