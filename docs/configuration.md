@@ -156,9 +156,9 @@ Outcomes on the inbox ticket:
 | --- | --- | --- |
 | `promoted` | Created and verified | Factory delivers the new ticket |
 | `promotion-queued` | Daily limit reached, or `0` | Promotes automatically when allowed |
-| `promotion-blocked` | Gate, lint or validity failure, or an unsafe review; a comment names the reason | None; the report stays in the inbox |
+| `promotion-blocked` | Gate, lint or validity failure, or an unsafe review; a comment names the reason | The report stays in the inbox until the owner decides or the triage rules change |
 | `needs-owner` | `research`, `sec`, a sensitive path, flagged prose the safety review found unsafe, or a reproduction URL that failed a check or its review; `holdReason` names the check | The owner decides |
-| `promotion-failed` | The readback did not match; the created ticket keeps its verification hold and is not ready | Never retried automatically |
+| `promotion-failed` | The readback did not match; the created ticket keeps its verification hold and is not ready | Not retried until the owner decides or the triage rules change |
 
 #### Reproduction URLs
 
@@ -170,6 +170,8 @@ Browser reports are usually about one site. Triage returns `reproUrl`, the singl
 4. **Render.** A cleared URL becomes the ticket's `## Reproduce at` section. The safety review reads the ticket without that section, so its rule against fetching URLs still applies to the text the model wrote, and the readback checks the full description.
 
 Nothing fetches or reviews the page's content. A compromised but established site is the residual risk.
+
+When the triage rules change, reports they already sent to a dead end are reconsidered once. The rules version is a SHA-256 of the installed factory version (`VERSION`, else Git) and the triage prompt file's content; the scheduler records it in its own state (`triageRules:<ticket id>`) with every triage and promotion outcome. A pass requeues an open report whose outcome is `needs-info`, `triage-failed`, `promotion-blocked` or `promotion-failed` and whose recorded version differs from the current one or is missing: it clears the report as Triage again does, keeping any owner approval, records the current version, and triages it on an admission like any other run. A second dead end under the same rules stays until the next change. `promoted`, `needs-owner`, `duplicate`, `already-exists` and spam outcomes are never requeued.
 
 An actionable report triaged before proposals existed, or whose report text has changed since, has no usable saved output, so it is triaged again first, replacing its earlier `verdict:` and `validation:` labels. Promotion runs in the triage passes, so the triage switch pauses it for every inbox.
 
