@@ -19,7 +19,7 @@ export function cowtailSettings(c: Pick<Config, 'cowtail'>, token = process.env.
 const prLinks = (urls: string[]) => urls.map(url => ({ label: url.replace(/^https:\/\/github\.com\//, ''), url }));
 
 // Each setting in cowtail.events, with the fixed kind of the items it covers. The setting picks their urgency or turns them off.
-const KINDS = { needsYou: 'question', failed: 'failure', quotaHold: 'fyi', noPr: 'done', finished: 'done' } as const satisfies Record<keyof CowtailEvents, CowtailItem['kind']>;
+const KINDS = { needsYou: 'question', failed: 'failure', quotaHold: 'fyi', noPr: 'done', finished: 'done', intake: 'fyi', intakeProblems: 'failure', intakePromoted: 'done', intakeHeld: 'fyi' } as const satisfies Record<keyof CowtailEvents, CowtailItem['kind']>;
 
 // The journal events that reach the owner's phone and the setting each one belongs to. Every other event posts nothing.
 function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof CowtailEvents; title?: string; body?: string } | undefined {
@@ -35,10 +35,21 @@ function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof Cowtail
   if (event.kind === 'dispatch.failed') return { key: 'failed', body: `${stage}: ${message}` };
   if (event.kind === 'quota.hold') return { key: 'quotaHold' };
   if (event.kind === 'plan.state' && state === 'done' && event.text.endsWith('finished')) return { key: 'finished' };
+  // Intake: a closed report settles without the owner, and spam is cancelled on triage.
+  if (event.kind === 'triage.hold') return { key: 'intakeHeld' };
+  if (event.kind === 'triage') {
+    const key = TRIAGE[String(event.data.outcome)];
+    if (key && !(key === 'intake' && event.data.verdict === 'spam')) return { key };
+  }
 }
+const TRIAGE: Record<string, keyof CowtailEvents> = {
+  triaged: 'intake', 'needs-owner': 'needsYou', promoted: 'intakePromoted', 'promotion-queued': 'intakeHeld',
+  'triage-failed': 'intakeProblems', 'promotion-blocked': 'intakeProblems', 'promotion-failed': 'intakeProblems', error: 'intakeProblems',
+};
 
 export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => string[], events: CowtailEvents, origin = process.env.FACTORY_PUBLIC_ORIGIN): CowtailItem | undefined {
-  const { state, reason, ticketKey, projectId } = event.data, id = event.jobId ?? event.data.planId ?? event.data.requestId ?? event.data.holdId;
+  const { reason, projectId } = event.data, ticketKey = event.data.ticketKey ?? event.data.ticket, state = event.data.state ?? event.data.outcome;
+  const id = event.jobId ?? event.data.planId ?? event.data.requestId ?? event.data.holdId ?? event.data.ticketId;
   const urls = event.jobId ? prUrls(event.jobId) : [], setting = eventSetting(event, urls), urgency = setting && events[setting.key];
   if (!setting || !urgency || urgency === 'off' || typeof id !== 'string') return undefined;
   const requestId = setting.key === 'needsYou' && typeof event.data.requestId === 'string' ? event.data.requestId : undefined;

@@ -9,7 +9,7 @@ import { configSchema } from '../src/config.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import type { Ticket } from '../src/tracker.ts';
 import { commandFor } from '../src/control.ts';
-import { admitTriage as admit, inboxes, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, triagePass, triagePrompt, triageQueue, triageTicket, type TriageTracker, type TriageOutput } from '../src/triage.ts';
+import { admitTriage as admit, inboxes, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, triagePass, triagePrompt, triageQueue, triageTicket, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
 import { log, triageResults, triageRows } from '../src/scheduler.ts';
 import { FactoryService } from '../src/service.ts';
 import { Store } from '../src/store.ts';
@@ -238,6 +238,22 @@ test('an exhausted Claude budget holds every run', async t => {
   assert.deepEqual(await triagePass(f.c, f.store, f.kanvil, { command: join(f.bin, 'claude'), budget: async () => ({ blocked: 'quota-budget' }) }), [{ ticket: 'TALIN-5', outcome: 'waiting', reason: 'quota-budget', admission: true }]);
   assert.equal(f.calls().length, 0);
   assert.deepEqual(writes(f.log), []);
+});
+
+test('a quota pause journals once when it starts, and a pass that triages again ends it', async t => {
+  const f = fixture(t), pass = (budget: () => Promise<Admission>) => triagePass(f.c, f.store, f.kanvil, { command: join(f.bin, 'claude'), budget });
+  const quota = async (): Promise<Admission> => ({ blocked: 'quota-budget', providers: [{ provider: 'claudeAgent', reason: 'quota-budget' }] });
+  const holds = () => f.journal.filter(e => e.kind === 'triage.hold');
+  await pass(async () => ({ blocked: 'No triage provider is configured in T3' }));
+  assert.deepEqual(holds(), [], 'a block that is not quota is not a quota pause');
+  await pass(quota); await pass(quota);
+  assert.equal(holds().length, 1, 'a pause posts when it starts, not on every pass');
+  assert.match(holds()[0]!.text, /^Inbox triage paused for quota: quota-budget$/);
+  assert.equal(holds()[0]!.data?.reason, 'quota-budget');
+  await pass(async () => ({}));
+  assert.ok(f.journal.some(e => e.data?.outcome === 'triaged'), 'triage ran');
+  await pass(async () => ({ blocked: 'Claude: quota-exhausted · Codex: quota-budget', providers: [{ provider: 'claudeAgent', reason: 'quota-exhausted' }, { provider: 'codex', reason: 'quota-budget' }] }));
+  assert.equal(holds().length, 2, 'the next pause after a run posts again');
 });
 
 test('triage calls become visible only after the terminating newline', t => {

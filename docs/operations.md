@@ -212,15 +212,19 @@ T3 retains recent milestones in memory. After a disconnect Factory resumes from 
 
 ## Phone notifications through Cowtail
 
-Factory can post to a Cowtail instance so the owner's phone hears about the runs that matter. Each event type has a fixed Cowtail kind and a delivery the owner picks in Settings → Limits → Phone notifications, saved as `cowtail.events` in `config.jsonc`:
+Factory can post to a Cowtail instance so the owner's phone hears about the runs that matter. Each event type has a fixed Cowtail kind and a delivery the owner picks in Settings → Notifications, saved as `cowtail.events` in `config.jsonc`:
 
 | Setting | Event | Cowtail kind | Default |
 | --- | --- | --- | --- |
-| Run needs you (`needsYou`) | A run is waiting on the owner | `approval` or `question` | `today` |
+| Run needs you (`needsYou`) | A run is waiting on the owner, or an intake report's promotion needs the owner's approval (`needs-owner`) | `approval` or `question` | `today` |
 | Failures (`failed`) | A turn ended without a completion report, T3 never confirmed a launch, so the run was dismissed and its ticket returned to ready; or a manual dispatch request failed (`dispatch.failed` in the journal) | `failure` | `today` |
 | Quota holds (`quotaHold`) | Automatic admission first holds eligible work for quota (`quota-budget`, `quota-reserve` or `quota-exhausted`; `quota.hold` in the journal). It posts again only after that provider admits work, holds for another reason, or has nothing waiting; a provider under quota with an empty queue posts nothing. A manual start or an unreadable allowance neither starts nor ends a hold. | `fyi` | `today` |
 | Finished without a PR (`noPr`) | A run finished without opening a PR; the body is its report reason | `done` | `today` |
 | Finished runs (`finished`) | A run finished with at least one PR, or an Epic, chain or queued run finished | `done` | `whenever` |
+| New intake (`intake`) | Triage judged a report (`triaged`); the title carries the verdict. Spam, which triage cancels, posts nothing. | `fyi` | `whenever` |
+| Intake problems (`intakeProblems`) | A report failed triage (`triage-failed` or `error`) or could not be promoted (`promotion-blocked` or `promotion-failed`); the body is the reason | `failure` | `today` |
+| Intake promoted (`intakePromoted`) | A report became a ticket (`promoted`) | `done` | `whenever` |
+| Intake held (`intakeHeld`) | A report's promotion waits for the inbox's daily limit (`promotion-queued`), or inbox triage first pauses because every triage provider's quota is spent (`quota-budget` or `quota-exhausted`; `triage.hold` in the journal). A pause posts again only after triage runs or the queue empties. | `fyi` | `today` |
 
 Each setting is one of:
 
@@ -229,9 +233,9 @@ Each setting is one of:
 - `today`: bundled into a push within 5 minutes and held during quiet hours.
 - `now`: pushes at once and repeats every 10 minutes, up to 3 times, until handled.
 
-An owner's dismissal, a cancelled plan, a queued run that was only dispatched, run starts, PRs opened mid-run, workspace cleanup and tracker sync errors post nothing. Each item links the run's PRs, carries the ticket key and project ID as context when known, and uses the dedupe key `t3-factory:<event>:<job, plan or request ID, or provider and hold start>:<state>`, for these events. An identified T3 input request uses its job and request IDs instead, and links to the T3 thread.
+A report closed during triage, an owner's dismissal, a cancelled plan, a queued run that was only dispatched, run starts, PRs opened mid-run, workspace cleanup and tracker sync errors post nothing. Each item links the run's PRs, carries the ticket key and project ID as context when known, and uses the dedupe key `t3-factory:<event>:<job, plan, request or report ID, or provider and hold start>:<state or triage outcome>`, for these events. An identified T3 input request uses its job and request IDs instead, and links to the T3 thread.
 
-The bell button in the Phone notifications section sends one `fyi` item at `now`, whatever the settings say, to check the setup end to end (`t3-factory cowtail-test`, served as `POST /api/cowtail/test`). It reports "Test notification sent", "Phone notifications are off", or Cowtail's error.
+The bell button on the Notifications tab sends one `fyi` item at `now`, whatever the settings say, to check the setup end to end (`t3-factory cowtail-test`, served as `POST /api/cowtail/test`). It reports "Test notification sent", "Phone notifications are off", or Cowtail's error.
 
 To turn them on, register Factory as a Cowtail source and keep the token it prints, which Cowtail shows only once:
 

@@ -75,7 +75,7 @@ async function run() {
     await show(old);
     assert(here() === now && main().querySelector("h1").textContent.includes("Settings") && tab(name).getAttribute("aria-checked") === "true", `${old} opens the ${name} tab at ${now}: ${here()}`);
   }
-  assert(tabs().map((t) => t.textContent).join() === "Projects,Models,Limits,Sources,Repair,Tokens", "six tabs");
+  assert(tabs().map((t) => t.textContent).join() === "Projects,Models,Limits,Notifications,Sources,Repair,Tokens", "seven tabs");
   // Navigation: work first, then upkeep, Settings last.
   const names = [...root.querySelectorAll(".side nav a span")].map((el) => el.textContent.trim());
   if (names.length) assert(names.join() === "Now,Queue,Runs,Sources,Log,Storage,Settings", `the sidebar reads work, then upkeep: ${names}`);

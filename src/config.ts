@@ -107,7 +107,7 @@ export const configSchema = z.preprocess(input => {
   // Each Factory event type's Cowtail urgency, or off.
   cowtail: z.object({
     url: origin('Cowtail'),
-    events: z.object({ needsYou: delivery('today'), failed: delivery('today'), quotaHold: delivery('today'), noPr: delivery('today'), finished: delivery('whenever') }).strict().prefault({}),
+    events: z.object({ needsYou: delivery('today'), failed: delivery('today'), quotaHold: delivery('today'), noPr: delivery('today'), finished: delivery('whenever'), intake: delivery('whenever'), intakeProblems: delivery('today'), intakePromoted: delivery('whenever'), intakeHeld: delivery('today') }).strict().prefault({}),
   }).strict().optional(),
   quota: z.object({
     maxAgeSeconds: positive,
