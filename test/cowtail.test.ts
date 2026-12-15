@@ -10,7 +10,7 @@ import { configSchema, loadConfig } from '../src/config.ts';
 import { saveSettings } from '../src/settings.ts';
 
 const PR = 'https://github.com/org/repo/pull/7', TOKEN = 'cts_fixture-token', URL_ = 'https://cowtail.example.com';
-const DEFAULTS = { needsYou: 'today', failed: 'today', quotaHold: 'today', noPr: 'today', finished: 'whenever', intake: 'whenever', intakeProblems: 'today', intakePromoted: 'whenever', intakeHeld: 'today' } as const;
+const DEFAULTS = { needsYou: 'today', failed: 'today', quotaHold: 'today', noPr: 'today', finished: 'whenever', intake: 'whenever', intakeProblems: 'today', intakePromoted: 'whenever', intakeHeld: 'today', intakeNeedsYou: 'today' } as const;
 const UNCONFIRMED = 'Dismissed because T3 could not confirm the launch';
 const job = (over: Partial<Job> = {}): Job => ({
   id: '11111111-1111-4111-8111-111111111111', kind: 'ticket', projectId: 'p', taskId: 't', ticketKey: 'APP-1', threadId: 'th', messageId: 'm',
@@ -92,7 +92,10 @@ test('a failed dispatch and a new quota hold each post one item for today', () =
   ]);
 });
 
-test('intake posts each report it triages, promotes, cannot promote, queues or holds for the owner, and nothing for spam or a closed report', () => {
+test('intake posts each report it triages, promotes, cannot promote, queues or holds for the owner, and nothing for spam or a closed report', t => {
+  const saved = process.env.FACTORY_PUBLIC_ORIGIN;
+  process.env.FACTORY_PUBLIC_ORIGIN = 'https://factory.example.com';
+  t.after(() => { if (saved === undefined) delete process.env.FACTORY_PUBLIC_ORIGIN; else process.env.FACTORY_PUBLIC_ORIGIN = saved; });
   using f = fixture();
   const triage = (outcome: string, text: string, extra: Record<string, unknown> = {}) =>
     f.store.record('triage', `INB-1 ${text}`, { ticket: 'INB-1', outcome, ticketId: 'report-1', inboxId: 'inbox', projectId: 'p', project: 'App', ...extra });
@@ -103,11 +106,11 @@ test('intake posts each report it triages, promotes, cannot promote, queues or h
   triage('promotion-queued', 'promotion queued: 3 promotions in the last 24 hours', { reason: '3 promotions in the last 24 hours' });
   triage('closed', 'closed during triage', { reason: 'closed during triage' });
   triage('promoted', 'promoted to APP-9', { promoted: 'APP-9', promotedId: 'ticket-9' });
-  const item = (kind: string, urgency: string, title: string, outcome: string, body?: string) =>
-    ({ kind, urgency, title: `INB-1 ${title}`, ...body ? { body } : {}, dedupeKey: `t3-factory:triage:report-1:${outcome}`, context: { ticketKey: 'INB-1', projectId: 'p' } });
+  const item = (kind: string, urgency: string, title: string, outcome: string, body?: string, links?: { label: string; url: string }[]) =>
+    ({ kind, urgency, title: `INB-1 ${title}`, ...body ? { body } : {}, ...links ? { links } : {}, dedupeKey: `t3-factory:triage:report-1:${outcome}`, context: { ticketKey: 'INB-1', projectId: 'p' } });
   assert.deepEqual(f.sent.map(s => s.body), [
     item('fyi', 'whenever', 'triaged: actionable', 'triaged'),
-    item('question', 'today', 'needs the owner: sensitive: workType sec', 'needs-owner', 'sensitive: workType sec'),
+    item('question', 'today', 'needs the owner: sensitive: workType sec', 'needs-owner', 'sensitive: workType sec', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]),
     item('failure', 'today', 'promotion blocked: injection suspected', 'promotion-blocked', 'injection suspected'),
     item('fyi', 'today', 'promotion queued: 3 promotions in the last 24 hours', 'promotion-queued', '3 promotions in the last 24 hours'),
     item('done', 'whenever', 'promoted to APP-9', 'promoted'),
@@ -123,7 +126,7 @@ test('a triage quota pause posts one fyi item for today', () => {
 });
 
 for (const urgency of ['off', 'whenever', 'today', 'now'] as const) test(`every event set to ${urgency} ${urgency === 'off' ? 'posts nothing while the test button still posts' : 'posts its fixed kind at that urgency'}`, async () => {
-  const events = { needsYou: urgency, failed: urgency, quotaHold: urgency, noPr: urgency, finished: urgency, intake: urgency, intakeProblems: urgency, intakePromoted: urgency, intakeHeld: urgency };
+  const events = { needsYou: urgency, failed: urgency, quotaHold: urgency, noPr: urgency, finished: urgency, intake: urgency, intakeProblems: urgency, intakePromoted: urgency, intakeHeld: urgency, intakeNeedsYou: urgency };
   using f = fixture(undefined, () => ({ url: URL_, token: TOKEN, events }));
   f.store.save(job());
   f.store.save(job({ state: 'waiting', reason: 'Question' }));
@@ -136,10 +139,17 @@ for (const urgency of ['off', 'whenever', 'today', 'now'] as const) test(`every 
   quotaCheck(f.store, '2026-01-01T02:00:00.000Z');
   f.store.savePlan(plan());
   f.store.savePlan(plan({ state: 'done' }));
-  for (const outcome of ['triaged', 'promotion-failed', 'promoted', 'promotion-queued']) f.store.record('triage', `INB-1 ${outcome}`, { ticket: 'INB-1', outcome, ticketId: 'report-1', verdict: 'actionable' });
+  for (const outcome of ['triaged', 'promotion-failed', 'promoted', 'promotion-queued', 'needs-owner']) f.store.record('triage', `INB-1 ${outcome}`, { ticket: 'INB-1', outcome, ticketId: 'report-1', verdict: 'actionable' });
   assert.deepEqual(f.sent.map(s => [s.body.kind, s.body.urgency]), urgency === 'off' ? []
-    : ['question', 'done', 'done', 'failure', 'failure', 'fyi', 'done', 'fyi', 'failure', 'done', 'fyi'].map(kind => [kind, urgency]));
+    : ['question', 'done', 'done', 'failure', 'failure', 'fyi', 'done', 'fyi', 'failure', 'done', 'fyi', 'question'].map(kind => [kind, urgency]));
   if (urgency === 'off') assert.deepEqual(await f.notifier.test(), { ok: true }, 'the test button ignores the settings');
+});
+
+test('a report waiting for the owner follows its own setting, and a run waiting on a question still follows Run needs you', () => {
+  using f = fixture(undefined, () => ({ url: URL_, token: TOKEN, events: { ...DEFAULTS, needsYou: 'now', intakeNeedsYou: 'off' } }));
+  f.store.record('triage', 'INB-1 needs the owner: questionable URL', { ticket: 'INB-1', outcome: 'needs-owner', ticketId: 'report-1', reason: 'questionable URL' });
+  f.store.record('thread.needs_input', 'APP-1 asks a question', { requestId: 'req-1', threadId: 'th', ticketKey: 'APP-1' });
+  assert.deepEqual(f.sent.map(s => [s.body.kind, s.body.urgency, s.body.title]), [['question', 'now', 'APP-1 asks a question']]);
 });
 
 test('the test button posts one fyi item now and reports each outcome without the token', async () => {

@@ -216,7 +216,7 @@ Factory can post to a Cowtail instance so the owner's phone hears about the runs
 
 | Setting | Event | Cowtail kind | Default |
 | --- | --- | --- | --- |
-| Run needs you (`needsYou`) | A run is waiting on the owner, or an intake report's promotion needs the owner's approval (`needs-owner`) | `approval` or `question` | `today` |
+| Run needs you (`needsYou`) | A run is waiting on the owner | `approval` or `question` | `today` |
 | Failures (`failed`) | A turn ended without a completion report, T3 never confirmed a launch, so the run was dismissed and its ticket returned to ready; or a manual dispatch request failed (`dispatch.failed` in the journal) | `failure` | `today` |
 | Quota holds (`quotaHold`) | Automatic admission first holds eligible work for quota (`quota-budget`, `quota-reserve` or `quota-exhausted`; `quota.hold` in the journal). It posts again only after that provider admits work, holds for another reason, or has nothing waiting; a provider under quota with an empty queue posts nothing. A manual start or an unreadable allowance neither starts nor ends a hold. | `fyi` | `today` |
 | Finished without a PR (`noPr`) | A run finished without opening a PR; the body is its report reason | `done` | `today` |
@@ -225,6 +225,7 @@ Factory can post to a Cowtail instance so the owner's phone hears about the runs
 | Intake problems (`intakeProblems`) | A report failed triage (`triage-failed` or `error`) or could not be promoted (`promotion-blocked` or `promotion-failed`); the body is the reason | `failure` | `today` |
 | Intake promoted (`intakePromoted`) | A report became a ticket (`promoted`) | `done` | `whenever` |
 | Intake held (`intakeHeld`) | A report's promotion waits for the inbox's daily limit (`promotion-queued`), or inbox triage first pauses because every triage provider's quota is spent (`quota-budget` or `quota-exhausted`; `triage.hold` in the journal). A pause posts again only after triage runs or the queue empties. | `fyi` | `today` |
+| Intake needs you (`intakeNeedsYou`) | A report is waiting for the owner to decide whether it becomes a ticket (`needs-owner`); the body is the reason, and with `FACTORY_PUBLIC_ORIGIN` set the item links to the report on the intake page, where the owner promotes, retries or closes it | `question` | `today` |
 
 Each setting is one of:
 
