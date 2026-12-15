@@ -201,7 +201,8 @@ export function Runs({ id } = {}) {
   useEffect(() => {
     loadHistory().catch((e) => message(e.message, true));
   }, []);
-  const [state, setState] = useViewState("runs.state", new URLSearchParams(location.search).get("state") ?? "open");
+  const linked = new URLSearchParams(location.search).get("state");
+  const [state, setState] = useViewState("runs.state", linked ?? "open", { restore: linked === null });
   const [filters, setFilters, query, setQuery] = useListFilters();
   const [order, setOrder] = useViewState("runs.order", "newest");
   // The list is built only when one of these inputs changes.

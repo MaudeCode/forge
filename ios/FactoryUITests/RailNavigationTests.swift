@@ -2,6 +2,20 @@ import XCTest
 
 final class RailNavigationTests: XCTestCase {
     @MainActor
+    func testColdLaunchReopensTheLastPageWithItsQuery() {
+        // A first launch on a freshly booted simulator can take longer than a warm one.
+        let timeout: TimeInterval = 30
+        let app = XCUIApplication()
+        app.terminate()
+        let page = "runs/link-last?projects=p&q=upload"
+        app.open(URL(string: "factory://" + page)!)
+        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: timeout))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: timeout))
+    }
+
+    @MainActor
     func testRunLinksReachTheRequestedPageOnLaunchAndWhileRunning() {
         let app = XCUIApplication()
         app.terminate()
@@ -21,6 +35,8 @@ final class RailNavigationTests: XCTestCase {
         continueAfterFailure = false
         let timeout: TimeInterval = 30
         let app = XCUIApplication()
+        // Start from Now, whatever page an earlier test left saved.
+        app.launchArguments = ["-factoryLastPage", ""]
         app.launch()
         let queue = app.buttons["Queue"]
         func tap(_ element: XCUIElement) {

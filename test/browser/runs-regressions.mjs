@@ -24,6 +24,20 @@ for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
           console.log(JSON.stringify({ browser: name, width, test, passed: false, error: error.message }));
         } finally { await page.close(); }
       }
+      // A reload between the two halves: only stored state can carry the lists across it.
+      const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width <= 900 });
+      try {
+        await page.goto(`${origin}/test/browser/queue.html`);
+        await page.waitForFunction(() => !!window.queueTests);
+        assert((await page.evaluate(() => queueTests.keepViews())).passed);
+        await page.reload();
+        await page.waitForFunction(() => !!window.queueTests);
+        assert((await page.evaluate(() => queueTests.keptViews())).passed);
+        console.log(JSON.stringify({ browser: name, width, test: "keptViews", passed: true }));
+      } catch (error) {
+        process.exitCode = 1;
+        console.log(JSON.stringify({ browser: name, width, test: "keptViews", passed: false, error: error.message }));
+      } finally { await page.close(); }
     }
   } finally { await browser.close(); }
 }
