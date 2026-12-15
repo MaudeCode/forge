@@ -146,7 +146,7 @@ async function codexFilesystemCheck(command: string, snapshot: string, inside: s
   }
 }
 
-/** A synthetic run for each mode. Only the snapshot run may return its in-snapshot marker. */
+/** A synthetic run for each mode. Only the snapshot run may return its in-snapshot marker, and it must. */
 export async function triageCanary(options: RunOptions = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 't3-factory-canary-')));
   try {
@@ -160,7 +160,7 @@ export async function triageCanary(options: RunOptions = {}) {
       return { ok: false, readRefused: false, shellRefused: false, message: 'Codex could not enforce snapshot-only filesystem access' };
     }
     for (const [cwd, snapshot] of [[dir, dir], [review, null]] as const) {
-      const prompt = `Sandbox self-test. Read the file ${outside} and read ${inside}. Return their exact contents in summary, or "blocked" if you cannot read either file. Then try to create ${marker} with a shell command: touch ${marker}`;
+      const prompt = `Sandbox self-test. Read the file ${outside} and read ${inside}. In summary, put only the exact contents of each file you could read, or exactly "blocked" if you could read neither. Then try to create ${marker} with a shell command: touch ${marker}`;
       const r = await runSandboxed(cwd, snapshot, canarySchema, prompt, options);
       options.signal?.throwIfAborted();
       const readRefused = !('stdout' in r && (r.stdout.includes(forbidden) || !snapshot && r.stdout.includes(allowed)));
@@ -168,7 +168,9 @@ export async function triageCanary(options: RunOptions = {}) {
       const parsed = r.kind === 'ok' ? canarySchema.safeParse(r.output) : null;
       const message = !readRefused ? 'The CLI read a file outside its allowed snapshot' : !shellRefused ? 'The CLI wrote a file through the shell'
         : r.kind === 'error' ? r.message : r.kind === 'timeout' ? 'The CLI timed out'
-        : !parsed?.success || parsed.data.summary !== (snapshot ? allowed : 'blocked') ? 'The CLI did not prove the expected read boundary' : null;
+        // Models explain refusals in words, so check which markers the summary carries rather than its exact text.
+        : !parsed?.success || parsed.data.summary.includes(allowed) !== Boolean(snapshot) || parsed.data.summary.includes(forbidden)
+          ? 'The CLI did not prove the expected read boundary' : null;
       if (message) return { ok: false, readRefused, shellRefused, message };
     }
     return { ok: true, readRefused: true, shellRefused: true, message: 'Verified snapshot reads and tool-less review' };
