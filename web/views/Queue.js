@@ -9,7 +9,7 @@ import { QueuePage, swipeActions, requestStart, UpNext, Operations, StartOptions
 const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tickets.filter((t) => t.done || epic.dismissed?.includes(t.id)).length) / epic.tickets.length) : 0);
 import { useListFilters, useListOrder, carryListFilters, QUEUE_ORDERS, RunFilters } from "./Runs.js";
 import { SessionTickets } from "./SessionTickets.js";
-import { ReadyReports, readyReportCount } from "./Triage.js";
+import { ReadyReports, readyReportCount, InboxReports, inboxReportCount } from "./Triage.js";
 import { search, navigate, visitView, epicClick, epicPanel } from "../lib/router.js";
 
 // Every Epic the tab can list. A running Epic reads from its plan, which keeps finished members and notes;
@@ -169,11 +169,11 @@ function Queued() {
   <//>`;
 }
 
-// The view is in the address, so each one can be linked: /queue, ?view=epics, ?origin=sessions, ?origin=reports.
-const VIEWS = { next: "/queue", epics: "/queue?view=epics", sessions: "/queue?origin=sessions", reports: "/queue?origin=reports" };
+// The view is in the address, so each one can be linked: /queue, ?view=epics, ?origin=sessions, ?origin=reports, ?origin=inbox.
+const VIEWS = { next: "/queue", epics: "/queue?view=epics", sessions: "/queue?origin=sessions", reports: "/queue?origin=reports", inbox: "/queue?origin=inbox" };
 export const queueView = (query) => {
-  const q = new URLSearchParams(query);
-  return q.get("view") === "epics" ? "epics" : q.get("origin") === "sessions" ? "sessions" : q.get("origin") === "reports" ? "reports" : "next";
+  const q = new URLSearchParams(query), origin = q.get("origin");
+  return q.get("view") === "epics" ? "epics" : ["sessions", "reports", "inbox"].includes(origin) ? origin : "next";
 };
 
 export function Queue() {
@@ -190,9 +190,10 @@ export function Queue() {
   }, [search.value]);
   const start = startOptions(), epics = epicLists(), up = needSection("upNext").value;
   const tabs = html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v], carryListFilters)}
-    options=${[["next", "Up next", up?.tickets.length ?? 0], ["epics", "Epics", epics.open.length], ["sessions", "Sessions", sessionTicketCount()], ["reports", "Reports", readyReportCount()]]} />`;
+    options=${[["next", "Up next", up?.tickets.length ?? 0], ["epics", "Epics", epics.open.length], ["sessions", "Sessions", sessionTicketCount()], ["reports", "Reports", readyReportCount()], ["inbox", "Inbox", inboxReportCount()]]} />`;
   if (view === "sessions") return html`<${SessionTickets} lead=${tabs} />`;
   if (view === "reports") return html`<${ReadyReports} lead=${tabs} />`;
+  if (view === "inbox") return html`<${InboxReports} lead=${tabs} />`;
   return html`<${QueueList} key=${view} view=${view} tabs=${tabs} up=${up} epics=${epics} start=${start} />`;
 }
 

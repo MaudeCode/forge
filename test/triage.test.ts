@@ -1188,8 +1188,17 @@ test('Triage now runs one pass past the pause and reserve; the next automatic pa
   assert.equal(reportRuns(), 1, 'a refused decision forces nothing');
   await internal.handle(commandFor(['triage-retry', current(f, 'TALIN-6').id, '--override-limits']));
   await lane();
-  assert.deepEqual(JSON.parse(store.get('triageDecision')!).results.map((r: { ticket: string; outcome: string }) => `${r.ticket} ${r.outcome}`), ['TALIN-6 promoted'], 'a forced pass, from Triage now or an overriding decision, carries its report through promotion');
+  const decided = () => JSON.parse(store.get('triageDecision')!).results.map((r: { ticket: string; outcome: string }) => `${r.ticket} ${r.outcome}`);
+  assert.deepEqual(decided(), ['TALIN-6 promoted'], 'a forced pass, from Triage now or an overriding decision, carries its report through promotion');
   assert.equal(named(f, 'createTicket').length, 1);
+  // Running one report by hand forces that report alone, through promotion past the daily limit; an older waiting report stays put.
+  paused.projects = paused.projects.map(p => p.inbox ? { ...p, inbox: { ...p.inbox, maxPromotionsPerDay: 0 } } : p);
+  f.projects.TALIN.push(task('TALIN-7', { labels: [{ name: 'intake' }] }), task('TALIN-8', { labels: [{ name: 'intake' }] }));
+  await internal.handle(commandFor(['triage-run', current(f, 'TALIN-8').id]));
+  await lane();
+  await lane();
+  assert.deepEqual(decided(), ['TALIN-8 promoted']);
+  assert.deepEqual(labelsOf(current(f, 'TALIN-7')), ['intake'], 'the other waiting report is not triaged');
 });
 
 test('every open report is listed with its stage from the inbox, with or without a journal entry', t => {

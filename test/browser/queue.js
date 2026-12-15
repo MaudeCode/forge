@@ -507,7 +507,7 @@ async function queueViews() {
     assert(queueKeys() === "APP-1,APP-3", "Queue order restores the scheduler's order");
     await sortBy("Priority");
     await closeFilters();
-    for (const view of ["Epics", "Sessions", "Reports", "Up next"]) {
+    for (const view of ["Epics", "Sessions", "Reports", "Inbox", "Up next"]) {
       stateTab(view).click(); await pause();
       const params = new URLSearchParams(location.search);
       assert(params.getAll("projects").join() === "p" && params.get("order") === "priority", `${view} keeps the filter and sort in its address: ${location.search}`);

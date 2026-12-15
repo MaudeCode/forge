@@ -112,6 +112,41 @@ const promotedTickets = (c) => [...new Map((statusSection("triageResults").value
 const pendingFor = (t) => launchOperations.value.find((op) => ["queued", "running"].includes(op.state) && ticketKey(op.input.ticket) === ticketKey(t.key));
 const narrowedBy = (filters, query) => query.trim() || Object.values(filters).some((value) => Array.isArray(value) && value.length);
 
+// Why a report waiting for triage or promotion has not started, from the last pass. That pass stops at the first report
+// it could not admit, so that reason holds every report still waiting; any other wait belongs to its own report.
+function heldReason(row) {
+  if (!["waiting", "awaiting-promotion"].includes(row.event.data.outcome)) return;
+  const waits = (statusSection("triageDecision").value?.results ?? []).filter((r) => r.outcome === "waiting");
+  const wait = waits.find((r) => r.ticket === row.event.data.ticket) ?? waits.find((r) => r.admission);
+  return wait?.providers?.length > 1 ? "waiting for a triage provider" : wait?.reason;
+}
+const triagingNow = (row) => row.event.data.outcome === "triaging";
+// Open reports that triage or promotion will still act on.
+const workingReports = (c = config.value) => (statusSection("triageReports").value || []).filter((event) => event.data.stage === "working").map((event) => ({ ...reportRow(event, `open-${event.data.ticketId}`, c), stage: "working" }));
+
+// Starts one report's triage or promotion now, past the triage switch, the quota reserve and the daily limit.
+const RunReport = ({ row }) => {
+  const d = row.event.data, running = triagingNow(row);
+  return html`<${Button} size="sm" icon="play" class="next-run" label=${`Run ${d.ticket} now`} disabled=${busy.value || running}
+    title=${running ? `${d.ticket} is running` : `Run ${d.ticket} now: the triage switch, quota reserve and daily limit overridden`} onClick=${() => actions.triageReport(d.ticketId, d.ticket, "run")} />`;
+};
+
+// Reports waiting for triage or promotion: the Queue page's Inbox view, each with its state and a button to run it now.
+export function InboxReports({ lead }) {
+  const [filters, setFilters, query, setQuery] = useListFilters();
+  const [order, setOrder] = useListOrder(TICKET_ORDERS, "oldest"), sorted = orderBy(order);
+  const all = workingReports(), rows = all.filter((row) => matchesRunFilters(row, filters, query)).toSorted((a, b) => triagingNow(b) - triagingNow(a) || sorted(a, b));
+  return html`<${QueuePage} class="queue" tabs=${lead} count=${rows.length}
+    filter=${html`<${RunFilters} rows=${all} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Report order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`}>
+    <${Section} class="list">
+      ${rows.length
+        ? rows.map((row) => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} decision=${{ actions: html`<${RunReport} row=${row} />` }} />`)
+        : html`<${Empty}>${narrowedBy(filters, query) ? "No reports match." : "No reports waiting for triage."}<//>`}
+    <//>
+  <//>`;
+}
+export const inboxReportCount = () => workingReports().length;
+
 // Tickets promoted from inbox reports that have not started: the Queue page's Reports view. Each stays until a run
 // launches or it leaves the ready statuses. `lead` is the Queue's view switch.
 export function ReadyReports({ lead }) {
@@ -158,8 +193,7 @@ export function Triage({ lead } = {}) {
   // on the Queue page.
   const report = (event, id) => reportRow(event, id, c);
   const open = (statusSection("triageReports").value || []).map((event) => ({ ...report(event, `open-${event.data.ticketId}`), stage: event.data.stage }));
-  const attention = open.filter((row) => row.stage === "owner"), working = open.filter((row) => row.stage === "working");
-  const triagingNow = (row) => row.event.data.outcome === "triaging";
+  const attention = open.filter((row) => row.stage === "owner"), working = workingReports(c);
   const activity = results.map((event) => report(event, `report-${event.id}`));
   const shown = (list) => list.filter((row) => matchesRunFilters(row, filters, query)).toSorted(orderBy(order));
   const history = shown(activity), owed = shown(attention), moving = shown(working).toSorted((a, b) => triagingNow(b) - triagingNow(a));
@@ -171,15 +205,7 @@ export function Triage({ lead } = {}) {
   const narrowed = narrowedBy(filters, query);
   // A report triaged but not yet a ticket is work for Triage now too; one queued behind the daily limit is not.
   const waiting = streams.some((row) => row.untriaged) || working.some((row) => row.event.data.outcome === "awaiting-promotion"), triaging = streams.some((row) => row.running);
-  // The last pass stops at the first report it could not admit, so that reason holds every report still waiting.
-  // Any other wait, such as a report edited during triage, belongs to its own report.
   const decision = statusSection("triageDecision").value;
-  const waits = (decision?.results ?? []).filter((r) => r.outcome === "waiting");
-  const heldRow = (row) => {
-    if (!["waiting", "awaiting-promotion"].includes(row.event.data.outcome)) return;
-    const wait = waits.find((r) => r.ticket === row.event.data.ticket) ?? waits.find((r) => r.admission);
-    return wait?.providers?.length > 1 ? "waiting for a triage provider" : wait?.reason;
-  };
   return html`<${Page} title="Sources" hint=${HINT} tabs=${lead}
     actions=${html`${c.triage && html`<${SectionSwitch} kind="triage" label="Inbox triage" on="Triage on" off="Triage paused" /><${StartOptions} limits=${["reserve"]} />`}`} filter=${html`<${RunFilters} rows=${[...open, ...activity]} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Result order", value: order, onChange: setOrder }} />`}>
     <${Section} title="Inboxes" class="triage-inboxes" aside=${html`<${Button} size="sm" icon="play" label="Triage waiting reports now" title=${triaging ? "Triage is running" : waiting ? "Triage waiting reports now, once past the pause and the quota reserve" : "No reports are waiting"} disabled=${busy.value || !waiting || triaging} onClick=${actions.triageNow} /><a class="btn btn-sm btn-icon" href="/settings/sources" onClick=${follow} aria-label="Triage settings" title="Triage settings"><${Icon} name="gear" /></a>`}>
@@ -195,7 +221,7 @@ export function Triage({ lead } = {}) {
         : html`<${Empty}>${narrowed ? "No reports match." : "No open report needs you."}<//>`}
     <//>
     ${moving.length > 0 && html`<${Section} title="In progress" count=${moving.length}>
-      ${moving.map((row) => html`<${Result} key=${row.id} row=${row} held=${heldRow(row)} />`)}
+      ${moving.map((row) => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} />`)}
     <//>`}
     <${Section} title="History" count=${history.length || null}>
       ${history.length
