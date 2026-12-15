@@ -142,6 +142,8 @@ export const configSchema = z.preprocess(input => {
       z.object({ limit: z.number().int().min(0), mode: z.enum(['full', 'running']) }).strict(),
     ])).default({}),
     discoveryPromptFile: absolute.optional(),
+    // Automatic runs follow the skill's phone and device validation, as manual runs do, instead of agent-only visual validation.
+    phoneValidation: z.boolean().default(false),
     // Workflow files (for example ci.yml) whose failed runs on baseBranch start a repair; none means not watched.
     repairWorkflows: z.array(z.string().trim().min(1)).refine(files => new Set(files).size === files.length, 'Workflows must be unique').default([]),
     repairPromptFile: absolute.optional(),

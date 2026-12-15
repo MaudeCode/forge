@@ -241,7 +241,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
         assert.equal((await cycle(c, store, options)).reason, 'dispatched');
         assert.equal(attempts.length, 1);
         assert.match(attempts[0].initialMessage.text, /\$software-factory/);
-        assert.match(attempts[0].initialMessage.text, /Manual run validation/);
+        assert.match(attempts[0].initialMessage.text, /Phone validation:/);
         assert.equal((await cycle(c, store, options)).reason, 'no-eligible-ticket', 'native readiness cannot bypass ownership');
         const blocked = await cycle(c, store, { ...options, ticket: 'FIX-2' });
         assert.equal(blocked.reason, 'plan-started', 'a ticket blocked by a running one queues behind it instead of being refused');
@@ -257,7 +257,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
         assert.equal(attempts.length, scenario === 'manual-five-hour-empty' ? 0 : 1);
         if (attempts.length) {
           assert.equal(attempts[0].modelSelection.model, scenario === 'manual-fable-reserve' ? 'claude-fable-5-1' : 'claude-opus-5');
-          assert.match(attempts[0].initialMessage.text, /Manual run validation/, 'automatic model selection does not turn a manual launch into an automatic run');
+          assert.match(attempts[0].initialMessage.text, /Phone validation:/, 'automatic model selection does not turn a manual launch into an automatic run');
         }
         if (scenario === 'manual-fable-empty') {
           assert.equal((await cycle(c, store, { manual: true, ticket: 'FIX-2', model: 'fable', overrideLimits: true })).reason, 'quota-exhausted');

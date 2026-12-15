@@ -75,7 +75,7 @@ The repository supplies scheduling and report handling. The operator supplies th
 
 `discovery.promptFile` points to a local discovery invocation. [`prompts/discovery.md`](../prompts/discovery.md) is a starting point, not the discovery skill itself. Install a `discover-tickets` skill in each selected runtime or adapt the invocation to an equivalent workflow. It should validate findings, deduplicate the backlog, split large work into deliverable tickets, and apply the existing tracker labels. Discovery creates tickets, not implementations.
 
-Projects may override `discoveryPromptFile`. `discovery.emptyCooldownHours` controls how long a project waits after a no-work discovery result. The scheduler appends the required JSON report path and format to each job prompt; the agent must use that contract to report completion or a human-input pause.
+Projects may override `discoveryPromptFile`. A project's `phoneValidation` (default `false`) makes its automatic runs follow the delivery skill's phone and device validation, as manual runs do, instead of [agent-only visual validation](operations.md#review-and-merge). `discovery.emptyCooldownHours` controls how long a project waits after a no-work discovery result. The scheduler appends the required JSON report path and format to each job prompt; the agent must use that contract to report completion or a human-input pause.
 
 ### Upstream release reviews
 
