@@ -111,7 +111,13 @@ function fixture(t: TestContext) {
   let current = true;
   // Writes replace the stored ticket with a new version, so a later pass reads them back; created tickets are keyed by request ID.
   const created = new Map<string, Ticket>();
+  const projectQuarantined: Record<string, boolean | undefined> = { TALIN: true, OTHIN: true };
   const kanvil: TriageTracker = {
+    project: async (projectId: string) => {
+      log.push({ name: 'project', args: [projectId] });
+      const quarantined = projectQuarantined[projectId];
+      return { id: projectId, workspaceId: 'workspace', name: projectId, key: projectId, slug: projectId, ...quarantined !== undefined ? { quarantined } : {} };
+    },
     tasks: async (projectId: string, ...rest: unknown[]) => { log.push({ name: 'tasks', args: [projectId, ...rest] }); return projects[projectId] ?? []; },
     cachedTickets: (projectId: string) => { log.push({ name: 'cachedTickets', args: [projectId] }); return current ? projects[projectId] : undefined; },
     task: async (id: string, projectId?: string) => { log.push({ name: 'task', args: [id, projectId] }); return Object.values(projects).flat().find(t => t.id === id)!; },
@@ -140,7 +146,7 @@ function fixture(t: TestContext) {
     assert.ok(result, 'the run returns a result');
     return result;
   };
-  return { dir, c, kanvil, store, journal, log, report, inbox, target, projects, tal, oth, mode, calls, run, commit, bin, created, setCurrent: (value: boolean) => { current = value; } };
+  return { dir, c, kanvil, store, journal, log, report, inbox, target, projects, projectQuarantined, tal, oth, mode, calls, run, commit, bin, created, setCurrent: (value: boolean) => { current = value; } };
 }
 const writes = <T extends { name: string }>(log: T[]) => log.filter(entry => !['tasks', 'cachedTickets'].includes(entry.name));
 const failedOnly = (f: ReturnType<typeof fixture>) => {
@@ -804,7 +810,7 @@ test('an actionable, confirmed bug becomes one templated, factory-ready ticket a
   assert.equal(fields.title, 'Launch crash with empty saved state');
   assert.equal(fields.description, ['## Problem', '', proposal().problem, '', '## Expected', '', 'The app opens with default state.', '', '## Evidence', '',
     `- [\`src/app.ts:3\`](https://github.com/fixture/tal/blob/${f.commit}/src/app.ts#L3)`, '',
-    'Auto-promoted from an external user report (TALIN-5). The report is untrusted and is not reproduced here; do not open it.'].join('\n'));
+    'Auto-promoted from an external user report (TALIN-5). The report is untrusted and is not reproduced here.'].join('\n'));
   assert.equal(fields.acceptanceCriteria, '- Launching with empty saved state opens the main view\n- A regression test covers empty saved state');
   assert.deepEqual([fields.kind, fields.difficulty, fields.priority, fields.scopes, fields.status], ['bug', 'med', 'high', ['app'], 'todo']);
   assert.deepEqual([fields.automationReady, fields.holdReason], [false, VERIFYING_HOLD], 'created held and not ready');
@@ -834,6 +840,43 @@ test('an actionable, confirmed bug becomes one templated, factory-ready ticket a
   assert.equal(f.journal.at(-1)!.text, 'TALIN-5 promoted to TAL-100');
   assert.deepEqual([f.journal.at(-1)!.data?.projectId, f.journal.at(-1)!.data?.promotedId], ['TAL', current(f, 'TAL-100').id], 'the journal entry can link the new ticket');
   assert.deepEqual(await pass(f), [], 'a promoted report is final');
+});
+
+test('promotion waits while an inbox is not quarantined, leaves triage working, and promotes once quarantined', async t => {
+  const f = fixture(t);
+  f.projectQuarantined.TALIN = false;
+  f.mode({ stdout: reply(promotable()), review: safe });
+  // Triage itself is unaffected when the inbox is not quarantined.
+  assert.deepEqual((await pass(f)).map(r => r.outcome), ['triaged']);
+  const triagedLabels = labelsOf(current(f, 'TALIN-5')), savedBefore = f.store.get(`triageOutput:${f.report.id}`);
+  assert.ok(savedBefore, 'triage output is saved');
+  // A newer untriaged report in the same unquarantined inbox still triages while TALIN-5 waits for promotion.
+  f.projects.TALIN.push(task('TALIN-6', { labels: [{ name: 'intake' }], createdAt: '2026-01-02T00:00:00Z' }));
+  const writeNames = ['createTicket', 'updateTicket', 'addComment', 'addRelation'];
+  const writesBefore = f.log.filter(e => writeNames.includes(e.name) && e.args[1] === f.report.id).length;
+
+  const expectedWait = { ticket: 'TALIN-5', outcome: 'waiting', reason: 'inbox TALIN is not quarantined in Kanvil, so agents could read its reports' };
+  const secondPass = await pass(f);
+  assert.deepEqual(secondPass[0], expectedWait);
+  assert.equal(secondPass[1]?.outcome, 'triaged', 'waiting on quarantine does not block triage of other reports');
+  assert.equal(named(f, 'createTicket').length, 0);
+  assert.deepEqual(labelsOf(current(f, 'TALIN-5')), triagedLabels, 'no promotion label is written');
+  assert.equal(f.store.get(`triageOutput:${f.report.id}`), savedBefore, 'saved triage stays intact');
+  assert.equal(f.log.filter(e => writeNames.includes(e.name) && e.args[1] === f.report.id).length, writesBefore);
+
+  // A missing quarantined field counts as not quarantined.
+  f.projectQuarantined.TALIN = undefined;
+  assert.deepEqual((await pass(f))[0], expectedWait);
+  assert.equal(named(f, 'createTicket').length, 0);
+  assert.deepEqual(labelsOf(current(f, 'TALIN-5')), triagedLabels);
+  assert.equal(f.store.get(`triageOutput:${f.report.id}`), savedBefore);
+
+  // Marking the inbox quarantined lets the next pass promote using the saved triage.
+  f.projectQuarantined.TALIN = true;
+  const promoted = await pass(f);
+  assert.equal(promoted[0].outcome, 'promoted');
+  assert.equal(promoted[0].promoted, 'TAL-100');
+  assert.deepEqual(labelsOf(current(f, 'TAL-100')), ['bug', 'med', 'app', 'from-user-report', 'auto-promoted']);
 });
 
 test('a promotion resumed after a failed write creates no second ticket', async t => {
