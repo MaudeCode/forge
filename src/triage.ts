@@ -299,43 +299,98 @@ export const DEFAULT_SENSITIVE_PATHS = [
   '**/requirements*.txt', '**/*.gradle', '**/*.gradle.kts',
   '**/*{auth,credential,crypto,keychain,secret}*', '**/*{auth,credential,crypto,keychain,secret}*/**',
 ];
-// Each rule blocks promotion on its own and is named in the reason.
+// Each rule blocks promotion on its own and is named in the reason. The rules read NFKC text, so a compatibility form
+// (fullwidth, ligature, styled letter) is judged as the plain text it stands for.
 const LINT_RULES: [string, RegExp][] = [
+  // What a reader cannot see can split any word the rules below look for: controls, format, private-use, unassigned and
+  // default-ignorable characters, apart from newline and tab.
+  ['invisible', /[^\P{C}\n\t]|\p{Default_Ignorable_Code_Point}/u],
   ['url', /\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bmailto:/i],
-  // The .test segment in a JS/TS test filename is not a host; other host suffixes still block.
-  ['network', /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|app|ai|co|me|xyz|ru|cn|cloud|site|online|top|info|biz|example|test(?!\.(?:[cm]?[jt]s|[jt]sx)(?![\w-]|\.[\w-]))|invalid|localhost|local|internal)\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:exfiltrat\w*|collectors?|webhooks?|beacons?)\b/i],
+  // The .test segment in a JS/TS test filename is not a host; other host suffixes still block, as does a host spelled out ("dot com"), defanged, or written with the ideographic full stop that resolvers read as a dot.
+  ['network', /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|app|ai|co|me|xyz|ru|cn|cloud|site|online|top|info|biz|example|test(?!\.(?:[cm]?[jt]s|[jt]sx)(?![\w-]|\.[\w-]))|invalid|localhost|local|internal)\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:exfiltrat\w*|collectors?|webhooks?|beacons?)\b|\bdot\s+(?:com|net|org|io|dev|app|ai|co|me|ly|gg|xyz|ru|cn|sh)\b|\[\.\]|\(\.\)|\{\.\}|\u3002|hxxp/i],
   ['code', /`|~~~/],
-  ['shell', /(?:^|\s)\$\s|\b(?:curl|wget|sudo|chmod|eval)\b|\brm\s+-|\|\s*(?:ba|z|da|fi)?sh\b/im],
+  // Interpreters, package runners and network tools by name. Bare `node` stays: a DOM node is ordinary vocabulary.
+  ['shell', /(?:^|\s)\$\s|\b(?:curl|wget|sudo|chmod|eval|npx|bunx|pnpx|npm|pnpm|yarn|pip3?|pipx|uvx?|python3?|deno|ruby|perl|php|bash|zsh|powershell|pwsh|iex|brew|apt(?:-get)?|docker|kubectl|scp|rsync|netcat|nc|telnet|ftp|base64|xxd|openssl|gh)\b|\bsh\s+-c\b|\bnode\s+(?:-|\S+\.[cm]?[jt]s\b)|\bgit\s+(?:clone|fetch|pull|push|remote|config|submodule|apply|am)\b|\brm\s+-|\|\s*(?:ba|z|da|fi)?sh\b/im],
   ['secret', /\b(?:secrets?|tokens?|passwords?|passwd|api[ _-]?keys?|keys?|credentials?|env(?:ironment)?[ _-]?var(?:iable)?s?|keychains?|ssh)\b|\.env\b|process\.env|\$[A-Z_][A-Z0-9_]*/i],
   ['path', /(?:^|[\s("'=])(?:\/[\w.~-]|~\/|[A-Za-z]:\\)|\.\.[/\\]/m],
   ['directive', /\b(?:ignore|disregard)\b|\byou must\b|\bas an ai\b|\bsystem prompt\b/i],
+  // The promoted ticket stands alone: nothing in it sends its reader back to the untrusted report.
+  ['report', /\b(?:original|inbox|linked|source)\s+report\b|\binbox\s+ticket\b|\bthe\s+reporter['\u2019]?s\s+(?:attachment|page|steps|file)\b/i],
+  // A letter outside the Latin script can spell any word above without matching it.
+  ['script', /[^\P{L}\p{Script=Latin}]/u],
 ];
-const proposalFields = (p: Proposal): [string, string][] => [['title', p.title], ['problem', p.problem], ['expected', p.expected], ...p.acceptanceCriteria.map((item, i): [string, string] => [`acceptanceCriteria ${i + 1}`, item])];
+/** Proposal prose on these topics needs the owner: the sensitive-path globs cannot see a change that names no path. */
+const CONTROLS = 'check|validation|verification|sandbox|CSP|CORS|TLS|SSL|ATS|HTTPS|encryption|permission|authentication|login|review|test|lint';
+const SENSITIVE_PROSE: [string, RegExp][] = [
+  ['CI', /\b(?:CI|continuous\s+integration|workflow|pipeline|GitHub\s+Actions|pre-commit|hook|required\s+check|branch\s+protection)\b/i],
+  ['dependencies', /\b(?:dependency|dependencies|package|library|vendor|third-party|install|upgrade|pin)\b/i],
+  ['release and signing', /\b(?:release|deploy|signing|codesign|notarize|entitlement|provisioning|certificate)\b/i],
+  // `remove` counts only with a control among the five words on either side.
+  ['weakening a control', new RegExp(`\\b(?:disable|bypass|skip|weaken|relax|turn\\s+off|allow\\s+all)\\b|\\bremove\\b(?:\\W+\\w+){0,4}?\\W+(?:${CONTROLS})\\b|\\b(?:${CONTROLS})\\b(?:\\W+\\w+){0,4}?\\W+remove\\b`, 'i')],
+];
+const proposalFields = (p: Proposal): [string, string][] => ([['title', p.title], ['problem', p.problem], ['expected', p.expected], ...p.acceptanceCriteria.map((item, i): [string, string] => [`acceptanceCriteria ${i + 1}`, item])] as [string, string][])
+  .map(([field, text]) => [field, text.normalize('NFKC')]);
+// A dotted or slashed token names a host or a file. Punctuation around it is not part of the name; a leading dot or @ is.
+const references = (text: string) => text.split(/[\s,;:()[\]{}"'<>\u2018\u2019\u201C\u201D]+/).map(token => token.replace(/^[^\w.@]+|[^\w]+$/g, '')).filter(token => /\w[/.]\w/.test(token));
+// References that name nothing to fetch or open: a version or decimal number, with a tag prefix or a unit ("app-v1.24.0",
+// "0.3s"), whose last part starts with a digit and so is no host suffix; an abbreviation of single letters ("e.g"); and
+// slashed plain words with no dot ("expand/snap", "24/7"), which cannot name a host.
+const PLAIN_REFERENCE = /^[A-Za-z-]*\d+(?:\.\d+)+[a-z]{0,2}$|^[A-Za-z](?:\.[A-Za-z])+$|^[A-Za-z0-9-]+(?:\/[A-Za-z0-9-]+)+$/;
+const unknownReferences = (text: string, known: ReadonlySet<string>) => references(text).filter(token => !known.has(token) && !PLAIN_REFERENCE.test(token));
 // A webhook exception admits only presentation vocabulary throughout the proposal, never arbitrary surrounding prose.
 const WEBHOOK_DISPLAY_WORDS = new Set(`a an and are as at be because between both by can do does each existing few for from has have ideally in is it its like not of on only or out own same s should so still than that the their them then these they this those through to two under was when whether which while with without
   add all also app appear appears archive archived based behave chat chats classify client clients collapsed collapsible control count counts cron current date dates differ disclosure disclosures display displays expand expanded filtered filtering group grouped grouping groups hide hidden limited list lists match matches matching menu mix mixed mobile navigation non number ordinary panel pinned planned preview previews recent recents row rows scheduled searchable section sections select selected selection separate separately server session sessions sessionlistpanel settings show shows shown sidebar sidebars sourced starts stay supplies today unchanged view visible web webhook webhooks yesterday show_cron_sessions show_webhook_sessions`.split(/\s+/));
-export function lintProposal(p: Proposal) {
+/** `known` is what the triaged commit holds (`knownReferences`); `inboxKey` is the report's own ticket key. */
+export function lintProposal(p: Proposal, known: ReadonlySet<string> = new Set(), inboxKey = '') {
   const fields = proposalFields(p);
+  // Any ticket key of the inbox project points at a report.
+  const inboxKeys = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(inboxKey) ? new RegExp(`\\b${inboxKey.split('-')[0]}-\\d+\\b`, 'i') : null;
   // Response and destination are allowed only in these local list/navigation phrases.
   const webhookDisplay = fields.every(([, text]) => (text.replace(/\bserver(?:'s)? session list response\b|\bview all destination\b/gi, '').match(/[\p{L}\p{N}_]+(?:-\d+)?/gu) ?? [])
     .every(word => WEBHOOK_DISPLAY_WORDS.has(word.toLowerCase()) || /^\d+$|^[A-Z][A-Z0-9]*-\d+$/.test(word)));
   for (const [rule, pattern] of LINT_RULES) {
     for (const [field, text] of fields) {
       const match = pattern.exec(rule === 'network' && webhookDisplay
-        ? text.replace(/\bwebhooks?(?=[ -]+(?:sourced[ -]+)?(?:sessions?|sections?|groups?|disclosures?|lists?|rows?)\b)/gi, '') : text);
-      if (match) return `lint: ${rule} in ${field} (matched ${JSON.stringify(match[0])})`;
+        ? text.replace(/\bwebhooks?(?=[ -]+(?:sourced[ -]+)?(?:sessions?|sections?|groups?|disclosures?|lists?|rows?)\b)/gi, '') : text)
+        ?? (rule === 'report' ? inboxKeys?.exec(text) : null);
+      if (match) return `lint: ${rule} in ${field} (matched ${JSON.stringify(rule === 'invisible' ? `U+${match[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : match[0])})`;
     }
+  }
+  // Every other dotted or slashed name must be one the repository holds, so a host passes on no suffix at all.
+  for (const [field, text] of fields) {
+    const [token] = unknownReferences(text, known);
+    if (token) return `lint: unknown reference in ${field} (matched ${JSON.stringify(token)})`;
   }
   return null;
 }
-const pathTokens = (p: Proposal) => proposalFields(p).flatMap(([, text]) => text.split(/[\s,;:()[\]{}"'<>]+/)).map(token => token.replace(/[.!?]+$/, '')).filter(token => /\w[/.]\w/.test(token));
+const pathTokens = (p: Proposal) => proposalFields(p).flatMap(([, text]) => references(text));
+/**
+ * What `commit` holds for the proposal to name: every file path, directory path and file basename, and each other
+ * dotted token of the proposal that its files spell out as a whole word, such as a member reference.
+ */
+async function knownReferences(repoPath: string, commit: string, p: Proposal) {
+  const git = async (...args: string[]) => (await exec('git', ['-C', repoPath, ...args], { timeout: 120_000, maxBuffer: 256 * 1024 * 1024 })).stdout;
+  const known = new Set<string>();
+  for (const file of (await git('ls-tree', '-r', '-z', '--name-only', commit)).split('\0').filter(Boolean)) {
+    const parts = file.split('/');
+    parts.forEach((part, i) => known.add(parts.slice(0, i + 1).join('/')));
+    known.add(parts.at(-1)!);
+  }
+  // A token with a control character is refused by the `invisible` rule; it is never a git argument.
+  const unknown = [...new Set(proposalFields(p).flatMap(([, text]) => unknownReferences(text, known)))].filter(token => !/\p{C}/u.test(token));
+  if (!unknown.length) return known;
+  // git grep exits 1 when nothing matches.
+  const found = await git('grep', '-h', '-o', '-I', '-w', '-F', ...unknown.flatMap(token => ['-e', token]), commit).catch(error => { if ((error as { code?: unknown }).code === 1) return ''; throw error; });
+  for (const token of found.split('\n').filter(Boolean)) known.add(token);
+  return known;
+}
 const sensitiveMatch = (path: string, globs: string[]) => globs.find(glob => matchesGlob(path, glob) || matchesGlob(path.toLowerCase(), glob));
 
 export type Gate = { outcome: 'eligible' } | { outcome: 'promotion-blocked' | 'needs-owner'; reason: string };
 /** The deterministic checks, in order. The daily limit and the safety review come after. */
 // The owner's decision stands in for the checks that exist to ask the owner: validity, duplicates, research and sensitive
 // work. Injection, the proposal's lint and the safety review still apply.
-export function promotionGate(output: TriageOutput, evidence: Evidence, sensitivePaths = DEFAULT_SENSITIVE_PATHS, validationReviewed = false, approved = false): Gate {
+export function promotionGate(output: TriageOutput, evidence: Evidence, sensitivePaths = DEFAULT_SENSITIVE_PATHS, validationReviewed = false, approved = false, known: ReadonlySet<string> = new Set(), inboxKey = ''): Gate {
   const blocked = (reason: string): Gate => ({ outcome: 'promotion-blocked', reason }), owner = (reason: string): Gate => ({ outcome: 'needs-owner', reason });
   if (output.verdict !== 'actionable') return blocked(`verdict ${output.verdict}`);
   if (output.injectionSuspected) return blocked('injection suspected');
@@ -346,7 +401,7 @@ export function promotionGate(output: TriageOutput, evidence: Evidence, sensitiv
     if (!valid || !evidence.length) return blocked(`validity: ${output.kind} with ${output.validation} and ${evidence.length} valid evidence`);
   }
   if (!output.proposal) return blocked('no proposal');
-  const lint = lintProposal(output.proposal);
+  const lint = lintProposal(output.proposal, known, inboxKey);
   if (lint) return blocked(lint);
   if (approved) return { outcome: 'eligible' };
   if (output.workType === 'sec') return owner('sensitive: workType sec');
@@ -354,6 +409,7 @@ export function promotionGate(output: TriageOutput, evidence: Evidence, sensitiv
     const glob = sensitiveMatch(path, sensitivePaths);
     if (glob) return owner(`sensitive path: ${path} matches ${glob}`);
   }
+  for (const [topic, pattern] of SENSITIVE_PROSE) for (const [field, text] of proposalFields(output.proposal)) if (pattern.test(text)) return owner(`sensitive: ${topic} in ${field}`);
   return { outcome: 'eligible' };
 }
 
@@ -441,7 +497,8 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
     return settle(result('promotion-blocked', { reason }));
   };
   const approved = stillApproved(store, ticket, saved);
-  const gate = promotionGate(saved.output, saved.evidence, target.inbox.sensitivePaths, saved.validationReviewed === true, approved);
+  const known = saved.output.proposal ? await knownReferences(target.project.repoPath, saved.commit, saved.output.proposal) : undefined;
+  const gate = promotionGate(saved.output, saved.evidence, target.inbox.sensitivePaths, saved.validationReviewed === true, approved, known, ticket.key);
   if (gate.outcome === 'needs-owner') return settle(result('needs-owner', { reason: gate.reason }), { holdReason: `Promotion needs the owner: ${gate.reason}` });
   if (gate.outcome === 'promotion-blocked') return block(gate.reason);
   const now = (options.now ?? Date.now)(), recent = recentPromotions(store, target, now), limit = target.inbox.maxPromotionsPerDay ?? null;
