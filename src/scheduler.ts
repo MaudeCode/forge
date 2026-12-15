@@ -1621,7 +1621,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
       queue.ready = open;
     }
     if (!discovery && !review && !queue.ready.length) {
-      const chained = options.manual && ticketKey ? await chainResponse(c, store, runtime, tracker, instances, shell.runs, options, queue, skip, decision, clients.currentConfig ?? plan?.currentConfig, recordDecision) : undefined;
+      const chained = options.manual && ticketKey ? await chainResponse(c, store, runtime, tracker, instances, shell.runs, options, queue, skip, decision, clients.currentConfig ?? plan?.currentConfig, recordDecision, !!activePlanId || !!previewPlan) : undefined;
       return chained ?? decision('no-eligible-ticket', { ticket: ticketKey, skipped: queue.skipped, message: 'Ticket must be classified, within the model difficulty limit, SF-ready, unblocked, and not already owned.' });
     }
     if (providerBusy) return providerHold();
@@ -1974,12 +1974,18 @@ function planPreview(plan: Pick<Plan, 'target' | 'tickets' | 'dismissed'>, would
   return { wouldStart, wouldWait };
 }
 // A blocked manual ticket: describe its chain, run the first runnable blocker, or start the whole chain.
-async function chainResponse(c: Config, store: Store, runtime: Runtime, tracker: Tracker, instances: Map<string, string>, threads: readonly RuntimeRun[], options: CycleOptions, queue: Pick<Queue, 'skipped'>, skip: Set<OverridableLimit>, decision: (reason: string, extra?: Record<string, unknown>) => Decision, currentConfig?: () => Config, decide?: ReturnType<Store['decisionRecorder']>): Promise<Decision | undefined> {
+// A plan's own launch never starts another chain, so only an owner's or agent's start may queue behind covered blockers.
+async function chainResponse(c: Config, store: Store, runtime: Runtime, tracker: Tracker, instances: Map<string, string>, threads: readonly RuntimeRun[], options: CycleOptions, queue: Pick<Queue, 'skipped'>, skip: Set<OverridableLimit>, decision: (reason: string, extra?: Record<string, unknown>) => Decision, currentConfig?: () => Config, decide?: ReturnType<Store['decisionRecorder']>, fromPlan = false): Promise<Decision | undefined> {
   const ticketKey = options.ticket!.trim().toUpperCase();
   const blocked = queue.skipped.find(s => s.key === ticketKey && s.id && /blocker|Umbrella/.test(s.reason));
   if (!blocked?.id) return undefined;
   const tree = await blockerTree(c, tracker, blocked.id);
   const count = tree.tickets.length;
+  // Every ticket ahead already runs or waits in an active plan: there is nothing to choose, so the ticket queues behind them.
+  const owners = taskOwners(store.activeJobs()), plans = store.plans('active');
+  const planned = (id: string) => plans.some(plan => !plan.dismissed?.includes(id) && planTickets(plan).some(t => t.id === id));
+  const behind = !options.chain && !fromPlan && count > 0 && !planned(tree.target.id) && tree.tickets.every(t => owners.has(t.id) || planned(t.id));
+  if (behind) options = { ...options, chain: 'all' };
   if (!options.chain) return decision('blocked-ticket-plan-required', { ticket: ticketKey, tree, ...(options.dryRun && planPreview(tree, [])), message: `${ticketKey} waits on ${plural(count, 'unfinished ticket')}. Run the first one that can start, or the whole chain and then ${ticketKey}.` });
   const run = (opts: CycleOptions): Promise<Decision> => opts.model && opts.model !== 'auto' ? dispatchOne(c, store, opts, undefined, { runtime, tracker, currentConfig, decide }) : cycle(c, store, opts, { runtime, tracker, currentConfig, decide });
   if (options.chain === 'first') {
@@ -1989,8 +1995,9 @@ async function chainResponse(c: Config, store: Store, runtime: Runtime, tracker:
     return { ...result, ...(options.dryRun && planPreview(tree, result.reason === 'would-dispatch' ? [pick.key] : [])), chain: { target: ticketKey, picked: pick.key } };
   }
   const { plan, dispatches, started, preview } = await beginPlan(c, store, runtime, tracker, instances, threads, options, skip, tree, currentConfig, decide);
-  if (preview) return decision('would-dispatch', { ticket: ticketKey, ...preview, dispatches, message: `Would start a chain to ${ticketKey} with ${plural(count, 'ticket')} ahead.` });
-  return decision('plan-started', { ticket: ticketKey, planId: plan.id, plan: store.plan(plan.id), dispatches, message: `Chain to ${ticketKey} started: ${started} of ${count} ticket${count === 1 ? '' : 's'} running now, the rest as they unblock.` });
+  const queuedBehind = behind && `${ticketKey} queued behind ${tree.tickets.map(t => t.key).join(', ')}.`;
+  if (preview) return decision('would-dispatch', { ticket: ticketKey, ...preview, dispatches, message: queuedBehind || `Would start a chain to ${ticketKey} with ${plural(count, 'ticket')} ahead.` });
+  return decision('plan-started', { ticket: ticketKey, planId: plan.id, plan: store.plan(plan.id), dispatches, message: queuedBehind || `Chain to ${ticketKey} started: ${started} of ${count} ticket${count === 1 ? '' : 's'} running now, the rest as they unblock.` });
 }
 // Durable before its first launch, and saved before the first await so a caller's checks stay atomic with it.
 async function beginPlan(c: Config, store: Store, runtime: Runtime, tracker: Tracker, instances: Map<string, string>, threads: readonly RuntimeRun[], options: CycleOptions, skip: Set<OverridableLimit>, contents: Pick<Plan, 'target' | 'epic' | 'tickets' | 'queued'>, currentConfig?: () => Config, decide?: ReturnType<Store['decisionRecorder']>) {
@@ -2176,10 +2183,13 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
   const jobs = store.jobSummaries('capacity');
   const preview = dryRun ? { epic: !!plan.epic, jobs: [] as Parameters<typeof fullLabel>[1] } : undefined;
   const candidates = dispatchModels(c, instances, plan);
+  // Another queued run launches its own ticket; this plan waits for it like for any open run.
+  const queuedElsewhere = new Set(store.plans('active').filter(other => other.queued && other.id !== plan.id).map(other => other.target!.id));
   for (const t of chainReady(plan, jobs)) {
     if (preview) readContext()?.check();
     if (stored()?.state !== 'active') break;
     if (plan.dismissed?.includes(t.id)) continue;
+    if (queuedElsewhere.has(t.id)) { t.note = 'Waits for its queued run'; continue; }
     if (t.launchBlock && !t.launchBlock.conflict) { t.note = t.launchBlock.reason; continue; }
     if (!c.queue.enabled) { t.note = 'Queued runs are held'; continue; }
     if (providerDriver && plan.provider && providerDriver !== plan.provider) continue;

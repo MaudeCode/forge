@@ -244,8 +244,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
         assert.match(attempts[0].initialMessage.text, /Manual run validation/);
         assert.equal((await cycle(c, store, options)).reason, 'no-eligible-ticket', 'native readiness cannot bypass ownership');
         const blocked = await cycle(c, store, { ...options, ticket: 'FIX-2' });
-        assert.equal(blocked.reason, 'blocked-ticket-plan-required', 'a blocked ticket is offered as a chain instead of refused');
-        assert.deepEqual((blocked as any).tree.tickets.map((x: any) => x.key), ['FIX-1']);
+        assert.equal(blocked.reason, 'plan-started', 'a ticket blocked by a running one queues behind it instead of being refused');
         tasks[2].labels = [];
         assert.equal((await cycle(c, store, { ...options, ticket: 'FIX-3' })).reason, 'no-eligible-ticket', 'classification remains required');
         tasks[2].labels = [{ name: 'high' }]; tasks[2].status = 'done';
