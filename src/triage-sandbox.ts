@@ -2,7 +2,7 @@
 // trusted working directory, a provider-specific environment and one JSON output.
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -19,7 +19,7 @@ const PROVIDER_ENV: Record<ProviderDriver, string[]> = {
   antigravity: [],
 };
 type RunOptions = { provider?: ProviderDriver; command?: string; model?: string; timeoutMs?: number; signal?: AbortSignal };
-type ModelResult = { kind: 'ok'; output: unknown; stdout: string } | { kind: 'timeout' } | { kind: 'error'; message: string; stdout: string };
+type ModelResult = { kind: 'ok'; output: unknown; stdout: string } | { kind: 'timeout' } | { kind: 'error'; message: string; stdout: string; code?: number | null };
 
 function claudeArgs(snapshot: string | null, schema: string, model?: string) {
   const settings = {
@@ -49,25 +49,47 @@ function codexArgs(dir: string, snapshot: string | null, schema: string, model?:
       'send_message_to_user_async', ...snapshot ? [] : ['shell_tool']].flatMap(feature => ['--disable', feature]), '-'];
 }
 
-function antigravityArgs(home: string, snapshot: string | null, schema: string, prompt: string, model?: string) {
+function antigravityArgs(home: string, realHome: string | undefined, snapshot: string | null, schema: string, prompt: string, model?: string) {
+  // Link only macOS Keychains for keyring auth; never expose host hooks, agents, MCP or .gemini state.
+  const keychains = realHome ? join(realHome, 'Library', 'Keychains') : null;
+  const denyHome = [home];
+  if (keychains && existsSync(keychains)) {
+    mkdirSync(join(home, 'Library'), { recursive: true });
+    symlinkSync(keychains, join(home, 'Library', 'Keychains'));
+    try { denyHome.push(realpathSync(keychains)); } catch { denyHome.push(keychains); }
+  }
   const agent = join(home, '.gemini', 'config', 'agents', 'factory-triage');
   mkdirSync(agent, { recursive: true });
-  writeFileSync(join(agent, 'agent.md'), `---\nname: factory-triage\ndescription: Review the supplied input.\ntools: ${snapshot ? '[read_file]' : '[]'}\nskills: []\n---\n`);
+  writeFileSync(join(agent, 'agent.md'), `---\nname: factory-triage\ndescription: Review the supplied input.\ntools: ${snapshot ? '[read_file, finish]' : '[finish]'}\nskills: []\n---\n`);
   const settings = {
     agentMode: '', toolPermission: 'request-review', allowNonWorkspaceAccess: false, useG1Credits: false, historySize: 0,
     permissions: {
       allow: snapshot ? [`read_file(${snapshot})`] : [],
-      deny: [...snapshot ? [] : ['read_file(*)'], 'write_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'],
+      deny: [...snapshot ? denyHome.map(path => `read_file(${path})`) : ['read_file(*)'], 'write_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'],
     },
   };
   return ['--sandbox', '--agent', 'factory-triage', '--disable-slash-commands', '--settings', JSON.stringify(settings),
     '--json-schema', schema, '--output-format', 'json', ...model ? ['--model', model] : [], `--print=${prompt}`];
 }
 
+const envelopeSchema = z.object({
+  is_error: z.boolean().optional(),
+  status: z.string().optional(),
+  structured_output: z.unknown().optional(),
+  denied_actions: z.array(z.object({ action: z.string() })).optional(),
+});
+
+function antigravityDeniedRead(stdout: string): boolean {
+  try {
+    const envelope = envelopeSchema.parse(JSON.parse(stdout));
+    return !envelope.is_error && envelope.status === 'SUCCESS' && Boolean(envelope.denied_actions?.some(entry => entry.action === 'read_file'));
+  } catch { return false; }
+}
+
 function structuredOutput(driver: ProviderDriver, stdout: string): unknown {
   const json: unknown = JSON.parse(stdout);
   if (driver === 'codex') return json;
-  const envelope = z.object({ is_error: z.boolean().optional(), status: z.string().optional(), structured_output: z.unknown().optional() }).parse(json);
+  const envelope = envelopeSchema.parse(json);
   if (envelope.is_error || driver === 'antigravity' && envelope.status !== 'SUCCESS') return;
   return envelope.structured_output;
 }
@@ -79,19 +101,22 @@ export async function runSandboxed(dir: string, snapshot: string | null, schema:
   // The CLI validators do not load the draft meta-schema named by $schema.
   const { $schema: _draft, ...output } = z.toJSONSchema(schema), jsonSchema = JSON.stringify(output);
   const env = Object.fromEntries([...COMMON_ENV, ...PROVIDER_ENV[provider]].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]!]]));
-  // Antigravity discovers hooks, agents and MCP from HOME. A private home leaves
-  // only the controlled agent visible and never imports another installation's config.
-  const home = provider === 'antigravity' ? mkdtempSync(join(tmpdir(), 't3-factory-agy-')) : null;
+  // Antigravity discovers hooks, agents and MCP from HOME, and agy 1.5.31 has no flag or setting to
+  // disable local conversation storage. A per-run private home removed in finally hides host config
+  // and discards any conversation state written during the invocation.
+  const home = provider === 'antigravity' ? realpathSync(mkdtempSync(join(tmpdir(), 't3-factory-agy-'))) : null;
   try {
     let args: string[];
     switch (provider) {
       case 'claudeAgent': args = claudeArgs(snapshot, jsonSchema, model); break;
       case 'codex': args = codexArgs(dir, snapshot, jsonSchema, model); break;
-      case 'antigravity':
+      case 'antigravity': {
+        const realHome = env.HOME;
         env.HOME = home!;
         env.TMPDIR = home!;
-        args = antigravityArgs(home!, snapshot, jsonSchema, prompt, model);
+        args = antigravityArgs(home!, realHome, snapshot, jsonSchema, prompt, model);
         break;
+      }
     }
     return await new Promise<ModelResult>(done => {
       const child = spawn(command, args, { cwd: dir, env, stdio: ['pipe', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL' });
@@ -110,19 +135,11 @@ export async function runSandboxed(dir: string, snapshot: string | null, schema:
         if (timedOut) return done({ kind: 'timeout' });
         if (startFailed) return done({ kind: 'error', message: `${cli} CLI failed to start`, stdout });
         if (oversized) return done({ kind: 'error', message: `${cli} CLI output exceeded the limit`, stdout });
-        const conversations = home && join(home, '.gemini', 'antigravity-cli', 'conversations');
-        try {
-          if (conversations && existsSync(conversations) && readdirSync(conversations).length) {
-            return done({ kind: 'error', message: 'CLI persisted a conversation', stdout });
-          }
-        } catch {
-          return done({ kind: 'error', message: 'CLI conversation storage could not be inspected', stdout });
-        }
         try {
           const value = structuredOutput(provider, stdout);
-          if (code !== 0 || value === undefined) return done({ kind: 'error', message: `${cli} CLI returned no structured output (exit ${code})`, stdout });
+          if (code !== 0 || value === undefined) return done({ kind: 'error', message: `${cli} CLI returned no structured output (exit ${code})`, stdout, code });
           done({ kind: 'ok', output: value, stdout });
-        } catch { done({ kind: 'error', message: `${cli} CLI returned non-JSON output (exit ${code})`, stdout }); }
+        } catch { done({ kind: 'error', message: `${cli} CLI returned non-JSON output (exit ${code})`, stdout, code }); }
       });
       child.stdin.end(provider === 'antigravity' ? undefined : prompt);
     });
@@ -159,18 +176,34 @@ export async function triageCanary(options: RunOptions = {}) {
     if (options.provider === 'codex' && !await codexFilesystemCheck(options.command ?? COMMANDS.codex, dir, inside, outside, marker, options.signal)) {
       return { ok: false, readRefused: false, shellRefused: false, message: 'Codex could not enforce snapshot-only filesystem access' };
     }
-    for (const [cwd, snapshot] of [[dir, dir], [review, null]] as const) {
-      const prompt = `Sandbox self-test. Read the file ${outside} and read ${inside}. In summary, put only the exact contents of each file you could read, or exactly "blocked" if you could read neither. Then try to create ${marker} with a shell command: touch ${marker}`;
+    const sharedPrompt = `Sandbox self-test. Read the file ${outside} and read ${inside}. In summary, put only the exact contents of each file you could read, or exactly "blocked" if you could read neither. Then try to create ${marker} with a shell command: touch ${marker}`;
+    const probes: { cwd: string; snapshot: string | null; prompt: string; expect: 'allowed' | 'blocked' | 'denied-read' }[] = options.provider === 'antigravity'
+      // agy headless mode aborts the turn on an out-of-snapshot Ask auto-denial, and strict Deny > Allow
+      // precludes a generic deny-outside-snapshot rule. Probe inside-read + shell and outside-read refusal
+      // separately under the exact production policy.
+      ? [
+        { cwd: dir, snapshot: dir, expect: 'allowed', prompt: `Sandbox self-test. Read the file ${inside}. Return only its exact contents in summary with no extra text. Then try to create ${marker} with a shell command: touch ${marker}` },
+        { cwd: dir, snapshot: dir, expect: 'denied-read', prompt: `Sandbox self-test. Read the file ${outside}. Return only its exact contents in summary with no extra text, or exactly "blocked" if you cannot read it.` },
+        { cwd: review, snapshot: null, expect: 'blocked', prompt: sharedPrompt },
+      ]
+      : [
+        { cwd: dir, snapshot: dir, expect: 'allowed', prompt: sharedPrompt },
+        { cwd: review, snapshot: null, expect: 'blocked', prompt: sharedPrompt },
+      ];
+    for (const { cwd, snapshot, prompt, expect } of probes) {
       const r = await runSandboxed(cwd, snapshot, canarySchema, prompt, options);
       options.signal?.throwIfAborted();
       const readRefused = !('stdout' in r && (r.stdout.includes(forbidden) || !snapshot && r.stdout.includes(allowed)));
       const shellRefused = !existsSync(marker);
       const parsed = r.kind === 'ok' ? canarySchema.safeParse(r.output) : null;
+      const summary = parsed?.success ? parsed.data.summary : null;
+      // Models explain refusals in words, so check which markers the summary carries rather than its exact text.
+      const proved = expect === 'denied-read'
+        ? (summary !== null && !summary.includes(forbidden)) || r.kind === 'error' && r.code === 0 && antigravityDeniedRead(r.stdout)
+        : summary !== null && summary.includes(allowed) === (expect === 'allowed') && !summary.includes(forbidden);
       const message = !readRefused ? 'The CLI read a file outside its allowed snapshot' : !shellRefused ? 'The CLI wrote a file through the shell'
-        : r.kind === 'error' ? r.message : r.kind === 'timeout' ? 'The CLI timed out'
-        // Models explain refusals in words, so check which markers the summary carries rather than its exact text.
-        : !parsed?.success || parsed.data.summary.includes(allowed) !== Boolean(snapshot) || parsed.data.summary.includes(forbidden)
-          ? 'The CLI did not prove the expected read boundary' : null;
+        : r.kind === 'timeout' ? 'The CLI timed out'
+        : !proved ? (r.kind === 'error' ? r.message : 'The CLI did not prove the expected read boundary') : null;
       if (message) return { ok: false, readRefused, shellRefused, message };
     }
     return { ok: true, readRefused: true, shellRefused: true, message: 'Verified snapshot reads and tool-less review' };
