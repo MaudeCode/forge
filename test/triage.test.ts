@@ -1901,7 +1901,7 @@ const lookups = (addresses: Record<string, string[]> = {}, registered: Record<st
       return at === null ? null : new Date(at);
     } };
 };
-const REPRO = { minDomainAgeDays: 180, trustedHosts: [] as string[] };
+const REPRO = { minDomainAgeDays: 180 };
 
 test('checkReproUrl refuses each unsafe URL with its fixed reason', async () => {
   const stubs = lookups({ 'intranet.example.com': ['93.184.216.34', '10.0.0.1'], 'mapped.example.com': ['::ffff:10.0.0.1'] },
@@ -1932,14 +1932,12 @@ test('checkReproUrl drops the query and fragment and looks up the registrable do
   assert.deepEqual(stubs.calls, ['dns shop.example.co.uk', 'rdap example.co.uk']);
 });
 
-test('a trusted host and its www. skip the domain lookups, but not its other subdomains or the port check', async () => {
-  const stubs = lookups(), settings = { minDomainAgeDays: 180, trustedHosts: ['homedepot.com', 'google.com'] };
-  const homeDepot = await checkReproUrl('https://www.homedepot.com/p/123?ref=x#y', settings, stubs);
-  assert.deepEqual([homeDepot.ok && homeDepot.url, stubs.calls], ['https://www.homedepot.com/p/123', []]);
-  const docs = await checkReproUrl('https://docs.google.com/document/d/1', settings, stubs);
-  assert.ok(docs.ok && !docs.facts.trustedHost);
-  assert.deepEqual(stubs.calls, ['dns docs.google.com', 'rdap google.com'], 'docs.google.com is not trusted by a google.com entry');
-  assert.deepEqual(await checkReproUrl('https://www.homedepot.com:444/p/1', settings, stubs), { ok: false, host: 'www.homedepot.com', reason: 'port' });
+test('an established site passes every check with no owner-kept list, and the review sees no trust fact', async () => {
+  const stubs = lookups(), checked = await checkReproUrl('https://www.homedepot.com/p/123?ref=x#y', REPRO, stubs);
+  assert.ok(checked.ok);
+  assert.equal(checked.url, 'https://www.homedepot.com/p/123');
+  assert.deepEqual(stubs.calls, ['dns www.homedepot.com', 'rdap homedepot.com']);
+  assert.deepEqual(Object.keys(checked.facts), ['host', 'registrableDomain', 'domainAgeDays']);
 });
 
 const reproConfig = (f: ReturnType<typeof fixture>, reproUrls?: Record<string, unknown>) =>
@@ -2004,7 +2002,7 @@ test('the owner\'s approval does not take a URL past the credential check', asyn
 });
 
 test('an inbox without reproUrls enabled ignores the reproduction URL', async t => {
-  const f = fixture(t), c = reproConfig(f, { trustedHosts: ['shop.example.com'] }), stubs = lookups();
+  const f = fixture(t), c = reproConfig(f, { enabled: false }), stubs = lookups();
   f.mode({ stdout: reply(promotable({ reproUrl: SHOP })), review: safe, urlReview: reply({ verdict: 'clear', reason: null }) });
   await pass(f, {}, c);
   assert.equal((await pass(f, { reproLookups: stubs }, c))[0].outcome, 'promoted');
