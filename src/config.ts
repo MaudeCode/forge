@@ -151,9 +151,15 @@ export const configSchema = z.preprocess(input => {
     // Promotion: at most `maxPromotionsPerDay` reports per rolling 24 hours (null or absent is unlimited, 0 pauses);
     // `sensitivePaths` globs replace the built-in list of paths whose change needs the owner. `intakeHold` is the holdReason the
     // intake puts on every report; promotion ignores exactly that one, and any other hold stops it.
+    // `reproUrls` lets a checked reproduction URL from the report reach the promoted ticket; off unless enabled.
+    // `trustedHosts` are exact host names (their `www.` included) that skip the domain lookups, never the URL review.
     inbox: z.object({
       trackerProjectId: z.string().min(1), label: z.string().trim().min(1).default('intake'),
       maxPromotionsPerDay: z.number().int().min(0).nullable().optional(), sensitivePaths: z.array(z.string().trim().min(1)).optional(),
+      reproUrls: z.object({
+        enabled: z.boolean().default(false), minDomainAgeDays: z.number().int().min(0).default(180),
+        trustedHosts: z.array(z.string().trim().toLowerCase().min(1)).default([]),
+      }).strict().optional(),
       intakeHold: z.string().trim().min(1).optional(),
     }).strict().optional(),
     // Regular expressions that mark a run's shell command as this project's tests or build in its time report, ahead of the built-in table.

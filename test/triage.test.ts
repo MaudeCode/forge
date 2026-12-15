@@ -9,7 +9,7 @@ import { configSchema } from '../src/config.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import type { Ticket } from '../src/tracker.ts';
 import { commandFor } from '../src/control.ts';
-import { admitTriage as admit, inboxes, lintProposal, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, triagePass, triagePrompt, triageQueue, triageTicket, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
+import { admitTriage as admit, checkReproUrl, inboxes, lintProposal, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, triagePass, triagePrompt, triageQueue, triageTicket, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
 import { log, triageResults, triageRows } from '../src/scheduler.ts';
 import { FactoryService } from '../src/service.ts';
 import { Store } from '../src/store.ts';
@@ -63,6 +63,7 @@ let input = ''; process.stdin.on('data', d => input += d); process.stdin.on('end
   fs.appendFileSync(path.join(here, 'calls.jsonl'), JSON.stringify({ argv: process.argv.slice(2), env: process.env, cwd: process.cwd(), stdin: input, files }) + '\\n');
   // The safety review is the run with no tools.
   let out = process.argv[process.argv.indexOf('--tools') + 1] === '' && mode.review !== undefined ? mode.review : mode.stdout;
+  if (input.startsWith('You review one URL') && mode.urlReview !== undefined) out = mode.urlReview;
   if (input.startsWith('Sandbox self-test.') && mode.canary !== false) {
     const allowed = fs.readFileSync(input.match(/and read (\\S+)\\./)[1], 'utf8');
     // A scripted summary stands in for the file's contents with ALLOWED.
@@ -1847,4 +1848,127 @@ test('an apply refused for a reused request ID drops its plan and labels nothing
   assert.equal(result, undefined);
   assert.equal(f.store.get(`triagePlan:${f.report.id}`), '', 'the next pass has no plan to replay');
   assert.equal(named(f, 'updateTicket').length, 0, 'no triage-failed label');
+});
+
+// Reproduction URLs ------------------------------------------------------------
+/** DNS and RDAP stubs that record each lookup; unlisted hosts resolve publicly and unlisted domains are a year old. */
+const lookups = (addresses: Record<string, string[]> = {}, registered: Record<string, number | null | Error> = {}) => {
+  const calls: string[] = [];
+  return { calls, resolve: async (host: string) => { calls.push(`dns ${host}`); return addresses[host] ?? ['93.184.216.34', '2606:2800:220:1::1']; },
+    registered: async (domain: string) => {
+      calls.push(`rdap ${domain}`);
+      const at = registered[domain] === undefined ? Date.now() - 365 * DAY : registered[domain];
+      if (at instanceof Error) throw at;
+      return at === null ? null : new Date(at);
+    } };
+};
+const REPRO = { minDomainAgeDays: 180, trustedHosts: [] as string[] };
+
+test('checkReproUrl refuses each unsafe URL with its fixed reason', async () => {
+  const stubs = lookups({ 'intranet.example.com': ['93.184.216.34', '10.0.0.1'], 'mapped.example.com': ['::ffff:10.0.0.1'] },
+    { 'fresh.example': Date.now() - 30 * DAY, 'broken.example': new Error('RDAP 503'), 'undated.example': null });
+  const cases: [string, string, string | null][] = [
+    ['ftp://shop.example.com/file', 'scheme', 'shop.example.com'],
+    ['https://user:secret@shop.example.com/', 'credentials', 'shop.example.com'],
+    ['https://shop.example.com:8443/', 'port', 'shop.example.com'],
+    ['http://93.184.216.34/', 'ip-literal', '93.184.216.34'],
+    ['http://[::1]/', 'ip-literal', '[::1]'],
+    ['http://localhost/', 'local-host', 'localhost'],
+    ['http://printer.local/', 'local-host', 'printer.local'],
+    ['https://someone.github.io/page', 'user-content-host', 'someone.github.io'],
+    ['https://intranet.example.com/', 'non-public-address', 'intranet.example.com'],
+    ['https://mapped.example.com/', 'non-public-address', 'mapped.example.com'],
+    ['https://fresh.example/', 'domain-too-new', 'fresh.example'],
+    ['https://broken.example/', 'rdap-failed', 'broken.example'],
+    ['https://undated.example/', 'rdap-failed', 'undated.example'],
+    ['not a url', 'invalid-url', null],
+  ];
+  for (const [url, reason, host] of cases) assert.deepEqual(await checkReproUrl(url, REPRO, stubs), { ok: false, host, reason }, url);
+});
+
+test('checkReproUrl drops the query and fragment and looks up the registrable domain', async () => {
+  const stubs = lookups();
+  const checked = await checkReproUrl('https://Shop.Example.co.uk/p/1?session=x#top', REPRO, stubs);
+  assert.equal(checked.ok && checked.url, 'https://shop.example.co.uk/p/1');
+  assert.deepEqual(stubs.calls, ['dns shop.example.co.uk', 'rdap example.co.uk']);
+});
+
+test('a trusted host and its www. skip the domain lookups, but not its other subdomains or the port check', async () => {
+  const stubs = lookups(), settings = { minDomainAgeDays: 180, trustedHosts: ['homedepot.com', 'google.com'] };
+  const homeDepot = await checkReproUrl('https://www.homedepot.com/p/123?ref=x#y', settings, stubs);
+  assert.deepEqual([homeDepot.ok && homeDepot.url, stubs.calls], ['https://www.homedepot.com/p/123', []]);
+  const docs = await checkReproUrl('https://docs.google.com/document/d/1', settings, stubs);
+  assert.ok(docs.ok && !docs.facts.trustedHost);
+  assert.deepEqual(stubs.calls, ['dns docs.google.com', 'rdap google.com'], 'docs.google.com is not trusted by a google.com entry');
+  assert.deepEqual(await checkReproUrl('https://www.homedepot.com:444/p/1', settings, stubs), { ok: false, host: 'www.homedepot.com', reason: 'port' });
+});
+
+const reproConfig = (f: ReturnType<typeof fixture>, reproUrls?: Record<string, unknown>) =>
+  configSchema.parse({ ...f.c, projects: f.c.projects.map((p, i) => i ? p : { ...p, inbox: { ...p.inbox, reproUrls } }) });
+const urlCalls = (f: ReturnType<typeof fixture>) => f.calls().filter(call => call.stdin.startsWith('You review one URL'));
+const SHOP = 'https://shop.example.com/products/42?utm=report#reviews';
+
+test('a clear reproduction URL reaches the promoted ticket through an isolated review that never sees the report', async t => {
+  const f = fixture(t), c = reproConfig(f, { enabled: true }), stubs = lookups();
+  f.projects.TALIN[0] = { ...f.report, description: `It crashes on https://shop.example.com/products/42. ${MARKER}` };
+  f.mode({ stdout: reply(promotable({ reproUrl: SHOP })), review: safe, urlReview: reply({ verdict: 'clear', reason: null }) });
+  await pass(f, {}, c);
+  assert.equal((await pass(f, { reproLookups: stubs }, c))[0].outcome, 'promoted');
+  const ticket = current(f, 'TAL-100');
+  assert.ok(ticket.description!.includes('## Reproduce at\n\n<https://shop.example.com/products/42>\n'), ticket.description ?? '');
+  assert.ok(!ticket.description!.includes('utm=report'), 'query and fragment are removed');
+
+  const [review] = urlCalls(f);
+  assert.equal(review.argv[review.argv.indexOf('--tools') + 1], '', 'the URL review has no tools');
+  assert.deepEqual(review.files, {}, 'and no snapshot');
+  assert.ok(review.stdin.includes('https://shop.example.com/products/42') && !review.stdin.includes('utm=report'));
+  assert.ok(!review.stdin.includes(MARKER) && !review.stdin.includes('It crashes'), 'the report never reaches the URL review');
+  // The safety review checks the model-written ticket without the code-rendered URL section.
+  const safety = f.calls().find(call => call.stdin.startsWith('You review a ticket'))!;
+  assert.ok(!safety.stdin.includes('## Reproduce at'));
+  assert.equal(f.calls().length, 3, 'triage, URL review and safety review');
+});
+
+test('a questionable URL needs the owner, and the owner\'s approval promotes it with the URL and no second review', async t => {
+  const f = fixture(t), c = reproConfig(f, { enabled: true }), stubs = lookups();
+  f.mode({ stdout: reply(promotable({ reproUrl: SHOP })), review: safe, urlReview: reply({ verdict: 'questionable', reason: 'user-content' }) });
+  await pass(f, {}, c);
+  const reason = 'reproUrl: shop.example.com user-content';
+  assert.deepEqual(await pass(f, { reproLookups: stubs }, c), [{ ticket: 'TALIN-5', outcome: 'needs-owner', reason }]);
+  assert.equal(current(f, 'TALIN-5').holdReason, `Promotion needs the owner: ${reason}`);
+  assert.equal(named(f, 'createTicket').length, 0);
+
+  await resolveReport(c, f.store, f.kanvil, current(f, 'TALIN-5').id, 'promote');
+  await pass(f, {}, c);
+  const lookupsBefore = stubs.calls.length;
+  assert.equal((await pass(f, { reproLookups: stubs }, c))[0].outcome, 'promoted');
+  assert.ok(current(f, 'TAL-100').description!.includes('<https://shop.example.com/products/42>'));
+  assert.deepEqual([stubs.calls.length, urlCalls(f).length], [lookupsBefore, 1], 'the approved URL needs no lookups and no second review');
+});
+
+test('a URL that fails a check needs the owner without a URL review', async t => {
+  const f = fixture(t), c = reproConfig(f, { enabled: true });
+  f.mode({ stdout: reply(promotable({ reproUrl: SHOP })), review: safe });
+  await pass(f, {}, c);
+  assert.deepEqual(await pass(f, { reproLookups: lookups({}, { 'example.com': Date.now() - 30 * DAY }) }, c),
+    [{ ticket: 'TALIN-5', outcome: 'needs-owner', reason: 'reproUrl: shop.example.com domain-too-new' }]);
+  assert.deepEqual([urlCalls(f).length, named(f, 'createTicket').length], [0, 0]);
+});
+
+test('the owner\'s approval does not take a URL past the credential check', async t => {
+  const f = fixture(t), c = reproConfig(f, { enabled: true });
+  await resolveReport(c, f.store, f.kanvil, current(f, 'TALIN-5').id, 'promote');
+  f.mode({ stdout: reply(promotable({ reproUrl: 'https://user:pw@shop.example.com/' })), review: safe });
+  await pass(f, {}, c);
+  assert.deepEqual(await pass(f, { reproLookups: lookups() }, c), [{ ticket: 'TALIN-5', outcome: 'promotion-blocked', reason: 'reproUrl: shop.example.com credentials' }]);
+  assert.equal(named(f, 'createTicket').length, 0);
+});
+
+test('an inbox without reproUrls enabled ignores the reproduction URL', async t => {
+  const f = fixture(t), c = reproConfig(f, { trustedHosts: ['shop.example.com'] }), stubs = lookups();
+  f.mode({ stdout: reply(promotable({ reproUrl: SHOP })), review: safe, urlReview: reply({ verdict: 'clear', reason: null }) });
+  await pass(f, {}, c);
+  assert.equal((await pass(f, { reproLookups: stubs }, c))[0].outcome, 'promoted');
+  assert.ok(!current(f, 'TAL-100').description!.includes('Reproduce at'));
+  assert.deepEqual([stubs.calls, urlCalls(f).length], [[], 0]);
 });
