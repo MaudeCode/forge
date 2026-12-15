@@ -19,7 +19,7 @@ export function cowtailSettings(c: Pick<Config, 'cowtail'>, token = process.env.
 const prLinks = (urls: string[]) => urls.map(url => ({ label: url.replace(/^https:\/\/github\.com\//, ''), url }));
 
 // Each setting in cowtail.events, with the fixed kind of the items it covers. The setting picks their urgency or turns them off.
-const KINDS = { needsYou: 'question', failed: 'failure', quotaHold: 'fyi', noPr: 'done', finished: 'done', intake: 'fyi', intakeProblems: 'failure', intakePromoted: 'done', intakeHeld: 'fyi' } as const satisfies Record<keyof CowtailEvents, CowtailItem['kind']>;
+const KINDS = { needsYou: 'question', failed: 'failure', quotaHold: 'fyi', noPr: 'done', finished: 'done', intake: 'fyi', intakeProblems: 'failure', intakePromoted: 'done', intakeHeld: 'fyi', intakeNeedsYou: 'question' } as const satisfies Record<keyof CowtailEvents, CowtailItem['kind']>;
 
 // The journal events that reach the owner's phone and the setting each one belongs to. Every other event posts nothing.
 function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof CowtailEvents; title?: string; body?: string } | undefined {
@@ -43,7 +43,7 @@ function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof Cowtail
   }
 }
 const TRIAGE: Record<string, keyof CowtailEvents> = {
-  triaged: 'intake', 'needs-owner': 'needsYou', promoted: 'intakePromoted', 'promotion-queued': 'intakeHeld',
+  triaged: 'intake', 'needs-owner': 'intakeNeedsYou', promoted: 'intakePromoted', 'promotion-queued': 'intakeHeld',
   'triage-failed': 'intakeProblems', 'promotion-blocked': 'intakeProblems', 'promotion-failed': 'intakeProblems', error: 'intakeProblems',
 };
 
@@ -57,6 +57,8 @@ export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => stri
   const links = prLinks(urls);
   if (requestId && origin && typeof event.data.threadId === 'string')
     links.unshift({ label: 'Open in T3', url: new URL('/api/threads/' + encodeURIComponent(event.data.threadId) + '/open', origin).href });
+  if (setting.key === 'intakeNeedsYou' && origin && typeof ticketKey === 'string')
+    links.unshift({ label: 'Open report', url: new URL('/sources?ticket=' + encodeURIComponent(ticketKey), origin).href });
   const body = setting.body ?? reason;
   const context = Object.fromEntries(Object.entries({ ticketKey, projectId }).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && !!entry[1]));
   return {

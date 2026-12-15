@@ -6,7 +6,7 @@ import { Button, Field, Section, Segmented, Page } from "../ui/index.js";
 // Each Factory event type's Cowtail delivery (`cowtail.events`); the test button ignores them.
 const DELIVERY = [["off", "Off"], ["whenever", "Whenever"], ["today", "Today"], ["now", "Now"]];
 const NOTIFICATIONS = [
-  ["needsYou", "Run needs you", "A run is waiting for your answer, or an intake report for your approval."],
+  ["needsYou", "Run needs you", "A run is waiting for your answer."],
   ["failed", "Failures", "A launch or a dispatch failed."],
   ["quotaHold", "Quota holds", "Queued work is waiting for quota."],
   ["noPr", "Finished without a PR", "A run ended without opening a PR."],
@@ -15,6 +15,7 @@ const NOTIFICATIONS = [
   ["intakeProblems", "Intake problems", "A report failed triage or could not be promoted."],
   ["intakePromoted", "Intake promoted", "A report became a ticket."],
   ["intakeHeld", "Intake held", "Promotion reached its daily limit, or triage paused for quota."],
+  ["intakeNeedsYou", "Intake needs you", "A report is waiting for you to decide whether it becomes a ticket."],
 ];
 
 // The Settings area's Notifications tab; `lead` is its tab strip.
