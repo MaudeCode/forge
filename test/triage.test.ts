@@ -171,7 +171,8 @@ test('config validates inboxes', t => {
   rejects([tal, { ...oth, inbox: { trackerProjectId: 'TALIN' } }], /Each inbox can feed only one project/);
   rejects([{ ...tal, scopes: undefined }, oth], /A project with an inbox needs scopes/);
   rejects([{ ...tal, scopes: [] }, oth], /A project with an inbox needs scopes/);
-  rejects([tal, oth], /Inboxes need triage.promptFile/, { triage: undefined });
+  assert.equal(configSchema.parse({ ...valid, triage: { enabled: true } }).triage!.promptFile, promptFile, 'triage reads the shipped prompt unless the config overrides it');
+  rejects([tal, oth], /Inboxes need a triage section/, { triage: undefined });
   rejects([{ ...tal, scopes: ['app', 'app'] }, oth], /Scopes must be unique/);
   rejects([{ ...tal, inbox: [{ trackerProjectId: 'TALIN' }, { trackerProjectId: 'X' }] }, oth], /expected object/);
   assert.throws(() => configSchema.parse({ ...valid, triage: { ...valid.triage, sourceProjectId: 'TALIN' } }));
@@ -1422,6 +1423,8 @@ test('unsafe tickets are blocked; a source-supported bug reaches independent saf
   assert.deepEqual((await pass(g)).map(r => r.outcome), ['triaged'], 'plausible bugs get one source follow-up');
   assert.equal((await pass(g))[0].outcome, 'promoted');
   assert.equal(g.calls().length, 3, 'a source-supported bug still needs the safety review');
+  const [, investigate] = named(g, 'createTicket')[0].args as [string, { description: string }];
+  assert.ok(investigate.description.includes('## Validation\n\nSource review did not confirm the cause. Reproduce the problem first. If it does not reproduce, record what was tried and close the ticket as not reproducible instead of changing code.\n\nAuto-promoted from'), 'a bug source could not confirm is promoted to be reproduced first');
 });
 
 test('a plausible bug gets a budgeted source follow-up before confirmed promotion', async t => {
@@ -1439,11 +1442,14 @@ test('a plausible bug gets a budgeted source follow-up before confirmed promotio
   assert.match(followUp.stdin, /^Existing operator triage instructions/);
   assert.match(followUp.stdin, /Source validation follow-up/);
   assert.match(followUp.stdin, /runtime reproduction is not required/);
+  assert.doesNotMatch(followUp.stdin, /or return needs-info/, 'a specific report stays actionable when source cannot confirm it');
+  assert.match(followUp.stdin, /needs-info is only for a report that names no behaviour, page or feature/);
   assert.equal(followUp.argv[followUp.argv.indexOf('--tools') + 1], 'Read,Grep,Glob');
   assert.equal(named(f, 'createTicket').length, 0);
   assert.ok(labelsOf(current(f, 'TALIN-5')).includes('validation:confirmed-in-code'));
   assert.deepEqual((await pass(f)).map(r => r.outcome), ['promoted']);
   assert.equal(f.calls().length, 3, 'initial inspection, source follow-up, independent safety review');
+  assert.ok(!(named(f, 'createTicket')[0].args[1] as { description: string }).description.includes('## Validation'), 'a bug confirmed in code goes straight to the fix');
 });
 
 test('a source-supported bug is persisted and promotes after restart without another source run', async t => {
