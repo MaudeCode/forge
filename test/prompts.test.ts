@@ -43,8 +43,11 @@ test('ticket dispatch supplies the current skill and leaves merge policy to that
       assert.match(prompt, /declined the physical-phone checkpoint/i);
       assert.ok(prompt.indexOf('Automatic run visual validation') > prompt.indexOf('</software-factory-skill>'), 'the automatic-run exception follows the supplied skill so its phone gate cannot override it');
       const manualPrompt = promptFor(job, project, c, true);
-      assert.match(manualPrompt, /Manual run validation/);
+      assert.match(manualPrompt, /Phone validation:/);
       assert.doesNotMatch(manualPrompt, /declined the physical-phone checkpoint/);
+      const phonePrompt = promptFor(job, { ...project, phoneValidation: true }, c);
+      assert.match(phonePrompt, /Phone validation:/, 'an opted-in project keeps the skill phone workflow on automatic runs');
+      assert.doesNotMatch(phonePrompt, /declined the physical-phone checkpoint/);
       for (const dispatched of [prompt, manualPrompt]) {
         assert.ok(dispatched.indexOf('PR monitoring:') > dispatched.indexOf('</software-factory-skill>'), 'native PR monitoring must follow the supplied skill and its polling advice');
         assert.match(dispatched, /call watch_pull_request and end your turn/);
@@ -104,10 +107,10 @@ test('a Kanvil project receives byte-identical delivery, investigate and discove
   const digest = (prompt: string) => createHash('sha256').update(prompt.replaceAll(dir, '<dir>')).digest('hex');
   try {
     writeFileSync(c.factorySkill, '# Skill\n'); writeFileSync(c.discovery.promptFile, 'Discovery instructions');
-    assert.equal(digest(promptFor(job, project, c)), '752c293be459f883d45523e19ce84a217dcbfea8f53d7fc21c7c6de84f7a3007', 'delivery');
+    assert.equal(digest(promptFor(job, project, c)), 'd07c178bb9421181d2b55568f67b9530a9c1db47a41c948a2e6d40280f988760', 'delivery');
     const reconcile = { title: 'T', reason: 'R', threads: [], refs: [], openPR: false, investigateState: true as const };
-    assert.equal(digest(promptFor({ ...job, kind: 'reconcile', reconcile }, project, c)), 'bb870555047b6de6067a34ed0787c8e39c6daf7c656136de2d283e07a0d4b957', 'investigate');
-    assert.equal(digest(promptFor({ ...job, kind: 'discovery' }, project, c)), 'a4604b3ce07e403c5ae9abc2b081591370d09403df1d0d5bc1f41284fc085e3e', 'discovery');
+    assert.equal(digest(promptFor({ ...job, kind: 'reconcile', reconcile }, project, c)), '48e45f1514e6b56ddb0da7bb828eaaf3ec2644af3271c667543ad0acf6d48b8e', 'investigate');
+    assert.equal(digest(promptFor({ ...job, kind: 'discovery' }, project, c)), '2231b5626076eb9caea1a4a8edaabf44a9f5d346a4ad76e30a824d1104a03634', 'discovery');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
