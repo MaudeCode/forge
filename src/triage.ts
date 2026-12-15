@@ -370,16 +370,17 @@ export function lintProposal(p: Proposal, known: ReadonlySet<string> = new Set()
 }
 const pathTokens = (p: Proposal) => proposalFields(p).flatMap(([, text]) => references(text));
 /**
- * What `commit` holds for the proposal to name: every file path, directory path and file basename, and each other
- * dotted token of the proposal that its files spell out as a whole word, such as a member reference.
+ * What `commit` holds for the proposal to name: every file path, directory path and trailing part of a file path, down
+ * to its basename, and each other dotted token of the proposal that its files spell out as a whole word, such as a
+ * member reference.
  */
 async function knownReferences(repoPath: string, commit: string, p: Proposal) {
   const git = async (...args: string[]) => (await exec('git', ['-C', repoPath, ...args], { timeout: 120_000, maxBuffer: 256 * 1024 * 1024 })).stdout;
   const known = new Set<string>();
   for (const file of (await git('ls-tree', '-r', '-z', '--name-only', commit)).split('\0').filter(Boolean)) {
     const parts = file.split('/');
-    parts.forEach((part, i) => known.add(parts.slice(0, i + 1).join('/')));
-    known.add(parts.at(-1)!);
+    // Each leading part names a directory, and each trailing part, down to the basename, names the file.
+    parts.forEach((part, i) => { known.add(parts.slice(0, i + 1).join('/')); known.add(parts.slice(i).join('/')); });
   }
   // A token with a control character is refused by the `invisible` rule; it is never a git argument.
   const unknown = [...new Set(proposalFields(p).flatMap(([, text]) => unknownReferences(text, known)))].filter(token => !/\p{C}/u.test(token));

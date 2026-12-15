@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configSchema } from '../src/config.ts';
 import { Kanvil } from '../src/kanvil.ts';
@@ -865,6 +865,7 @@ const labelsOf = (t: Ticket) => (t.labels ?? []).map(l => l.name);
 /** Commits a file to the fixture remote's main and leaves it in the working tree. */
 const pushFile = (f: ReturnType<typeof fixture>, path: string, content = 'x\n') => {
   const checkout = join(f.dir, 'checkout');
+  mkdirSync(dirname(join(checkout, path)), { recursive: true });
   writeFileSync(join(checkout, path), content);
   git(checkout, 'add', path); git(checkout, 'commit', '-q', '-m', path); git(checkout, 'push', '-q', 'origin', 'HEAD:main');
 };
@@ -1012,14 +1013,26 @@ test('product proposals reach safety review and promote only when approved', asy
 });
 
 test('a proposal may name a file only when its triaged commit holds it', async t => {
-  const f = fixture(t);
-  f.mode({ stdout: reply(promotable({ proposal: proposal({ expected: 'The loader in src/late.ts falls back to the default state.' }) })), review: safe });
-  assert.deepEqual((await pass(f)).map(r => r.outcome), ['triaged']);
-  // The file arrives after triage: in the working tree, the local branch and the remote, but not in the commit triage read.
-  pushFile(f, 'src/late.ts');
-  const [result] = await pass(f);
-  assert.deepEqual([result.outcome, result.reason], ['promotion-blocked', 'lint: unknown reference in expected (matched "src/late.ts")']);
-  assert.equal(named(f, 'createTicket').length, 0);
+  // A trailing part of a held path names that file; one no held path ends with, or a host, does not. The network rule
+  // refuses evil.com/x before the unknown-reference rule reads it.
+  for (const [name, reason] of [['Browser/BrowserTab.swift', undefined], ['Other/BrowserTab.swift', 'unknown reference'], ['bit.ly/xen-repro', 'unknown reference'], ['evil.com/x', 'network']] as const) {
+    const f = fixture(t);
+    pushFile(f, 'XenonApp/Browser/BrowserTab.swift');
+    f.mode({ stdout: reply(promotable({ proposal: proposal({ problem: `The loader in ${name} assumes an entry.` }) })), review: safe });
+    await pass(f);
+    const [result] = await pass(f);
+    assert.deepEqual([result.outcome, result.reason], reason ? ['promotion-blocked', `lint: ${reason} in problem (matched ${JSON.stringify(reason === 'network' ? 'evil.com' : name)})`] : ['promoted', undefined], name);
+  }
+  for (const [path, name] of [['src/late.ts', 'src/late.ts'], ['Late/Browser/LateTab.swift', 'Browser/LateTab.swift']]) {
+    const f = fixture(t);
+    f.mode({ stdout: reply(promotable({ proposal: proposal({ expected: `The loader in ${name} falls back to the default state.` }) })), review: safe });
+    assert.deepEqual((await pass(f)).map(r => r.outcome), ['triaged']);
+    // The file arrives after triage: in the working tree, the local branch and the remote, but not in the commit triage read.
+    pushFile(f, path);
+    const [result] = await pass(f);
+    assert.deepEqual([result.outcome, result.reason], ['promotion-blocked', `lint: unknown reference in expected (matched ${JSON.stringify(name)})`]);
+    assert.equal(named(f, 'createTicket').length, 0);
+  }
 });
 
 test('a proposal may name a member that the triaged commit\'s files spell out', async t => {
