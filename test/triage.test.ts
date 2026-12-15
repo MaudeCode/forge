@@ -2129,3 +2129,20 @@ test('the triage rules version follows the prompt content and the installed fact
   writeFileSync(file, 'Triage the report carefully.\n');
   assert.notEqual(triageRulesVersion(file, 'v1.0.0'), a, 'new prompt content changes it');
 });
+
+test('a failure labelled after the triage rules changed is still triaged once under the new rules', async t => {
+  const f = fixture(t), gate = refuseWrites(f), holds = new Map<string, string>(), file = join(f.dir, 'inbox-triage.md');
+  writeFileSync(file, readFileSync(promptFile, 'utf8'));
+  const c = { ...f.c, triage: { ...f.c.triage!, promptFile: file } };
+  f.mode({ stdout: reply({ verdict: 'nonsense' }) });
+  await pass(f, { holds }, c);
+  // Writes come back after an upgrade: the failure decided under the old rules is labelled without a run, then triaged once.
+  gate.refusing = false; holds.clear();
+  appendFileSync(file, '\nA revised rule.\n');
+  f.mode({ stdout: reply(output({ verdict: 'needs-info' })) });
+  assert.deepEqual((await pass(f, { holds }, c)).map(r => r.outcome), ['triage-failed']);
+  assert.equal(f.calls().length, 1);
+  assert.deepEqual((await pass(f, { holds }, c)).map(r => [r.outcome, r.verdict]), [['triaged', 'needs-info']]);
+  assert.equal(f.calls().length, 2);
+  assert.deepEqual(await pass(f, { holds }, c), []);
+});

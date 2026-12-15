@@ -754,7 +754,9 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
     return undefined;
   };
   // A kept failure is labelled only while it is still kept: the owner's Triage again during the pass clears it and wins.
-  const relabel = (ticket: Ticket, kept: Failure) => fail(store, tracker, ticket, kept.reason, kept.provider, fresh => !!keptFailure(store, fresh));
+  // No run decided it under these rules, so its label leaves the recorded rules as they were.
+  const relabelled = new Set<string>();
+  const relabel = (ticket: Ticket, kept: Failure) => relabelled.add(ticket.id) && fail(store, tracker, ticket, kept.reason, kept.provider, fresh => !!keptFailure(store, fresh));
   const failure = (target: Inbox, ticket: Ticket, error: unknown): Result | undefined => trackerRefused(error) ? hold(target, error) : { ticket: ticket.key, outcome: 'error', reason: safeError(error) };
   const queue = read.flatMap(({ target, tickets }) => tickets.flatMap(ticket => { const next = (!options.only || options.only.has(ticket.id)) && !holds.has(target.inbox.trackerProjectId) && stage(ticket, target.inbox); return next ? [{ target, ticket, ...next }] : []; }))
     .toSorted((a, b) => oldestFirst(a.ticket, b.ticket));
@@ -768,7 +770,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   const settled = (ticket: Ticket) => { running.delete(ticket.id); publish(); };
   const record = (index: number, ticket: Ticket, target: Inbox, result?: Result) => {
     results[index] = result;
-    if (result && !['waiting', 'error'].includes(result.outcome)) store.set(rulesKey(ticket), rules);
+    if (result && !['waiting', 'error'].includes(result.outcome) && !relabelled.has(ticket.id)) store.set(rulesKey(ticket), rules);
     if (result?.admission && result.providers?.length && result.providers.every(p => QUOTA_PAUSES.includes(p.reason))) pauseForQuota(result.reason!);
     else if (result && result.outcome !== 'waiting') endQuotaPause();
     if (result && result.outcome !== 'waiting') store.record?.('triage', outcomeText(result), { ...result, ticketId: ticket.id, inboxId: ticket.projectId, projectId: target.project.trackerProjectId, project: target.project.name });
