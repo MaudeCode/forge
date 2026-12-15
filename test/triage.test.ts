@@ -1013,7 +1013,7 @@ test('product proposals reach safety review and promote only when approved', asy
   }
 });
 
-test('a proposal may name a file only when its triaged commit holds it', async t => {
+test('a proposal may name a file or a type member only when its triaged commit holds it', async t => {
   // A trailing part of a held path names that file; one no held path ends with, or a host, does not. The network rule
   // refuses evil.com/x before the unknown-reference rule reads it.
   for (const [name, reason] of [['Browser/BrowserTab.swift', undefined], ['Other/BrowserTab.swift', 'unknown reference'], ['bit.ly/xen-repro', 'unknown reference'], ['evil.com/x', 'network']] as const) {
@@ -1023,6 +1023,16 @@ test('a proposal may name a file only when its triaged commit holds it', async t
     await pass(f);
     const [result] = await pass(f);
     assert.deepEqual([result.outcome, result.reason], reason ? ['promotion-blocked', `lint: ${reason} in problem (matched ${JSON.stringify(reason === 'network' ? 'evil.com' : name)})`] : ['promoted', undefined], name);
+  }
+  // A type's member is named as code names it, though the file never spells out `Type.member`: the commit must declare the
+  // type in a file that also holds the member. An undeclared type, a missing member, or a host-like suffix is refused.
+  for (const [name, known] of [['SearchEngine.searchURL', true], ['SearchEngine.missingMember', false], ['Missing.searchURL', false], ['SearchEngine.ly', false], ['searchengine.zone', false]] as const) {
+    const f = fixture(t);
+    pushFile(f, 'Core/AddressResolution.swift', 'public enum SearchEngine: String {\n  public func searchURL(for query: String) -> URL? { nil }\n}\n');
+    f.mode({ stdout: reply(promotable({ proposal: proposal({ problem: `The query in ${name} loses its ampersand.` }) })), review: safe });
+    await pass(f);
+    const [result] = await pass(f);
+    assert.deepEqual([result.outcome, result.reason], known ? ['promoted', undefined] : ['promotion-blocked', `lint: unknown reference in problem (matched ${JSON.stringify(name)})`], name);
   }
   for (const [path, name] of [['src/late.ts', 'src/late.ts'], ['Late/Browser/LateTab.swift', 'Browser/LateTab.swift']]) {
     const f = fixture(t);

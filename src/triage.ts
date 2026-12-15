@@ -389,6 +389,9 @@ const pathTokens = (p: Proposal) => proposalFields(p).flatMap(([, text]) => refe
  * to its basename, and each other dotted token of the proposal that its files spell out as a whole word, such as a
  * member reference.
  */
+// A type and its members, as code names them; the keywords that declare a type in the languages the factory delivers.
+const MEMBER_REFERENCE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/;
+const DECLARATIONS = 'enum|struct|class|protocol|actor|extension|typealias|interface|type|namespace|object|record|trait|impl';
 async function knownReferences(repoPath: string, commit: string, p: Proposal) {
   const git = async (...args: string[]) => (await exec('git', ['-C', repoPath, ...args], { timeout: 120_000, maxBuffer: 256 * 1024 * 1024 })).stdout;
   const known = new Set<string>();
@@ -401,8 +404,17 @@ async function knownReferences(repoPath: string, commit: string, p: Proposal) {
   const unknown = [...new Set(proposalFields(p).flatMap(([, text]) => unknownReferences(text, known)))].filter(token => !/\p{C}/u.test(token));
   if (!unknown.length) return known;
   // git grep exits 1 when nothing matches.
-  const found = await git('grep', '-h', '-o', '-I', '-w', '-F', ...unknown.flatMap(token => ['-e', token]), commit).catch(error => { if ((error as { code?: unknown }).code === 1) return ''; throw error; });
+  const grepText = (...args: string[]) => git('grep', '-I', ...args).catch(error => { if ((error as { code?: unknown }).code === 1) return ''; throw error; });
+  const grep = async (...args: string[]) => (await grepText(...args)).split('\n').filter(Boolean);
+  const found = await grepText('-h', '-o', '-w', '-F', ...unknown.flatMap(token => ['-e', token]), commit);
   for (const token of found.split('\n').filter(Boolean)) known.add(token);
+  // A member reference such as `SearchEngine.searchURL` is seldom written out whole. It names something when a file of
+  // the commit declares its type and also holds each member as a whole word. A host has no such declaring file.
+  for (const token of unknown.filter(token => !known.has(token) && MEMBER_REFERENCE.test(token))) {
+    const [type, ...members] = token.split('.');
+    const declaring = (await grep('-l', '-w', '-E', '-e', `(${DECLARATIONS})[[:space:]]+${type}`, commit)).map(line => line.slice(commit.length + 1));
+    if (declaring.length && (await Promise.all(members.map(async member => (await grep('-l', '-w', '-F', '-e', member, commit, '--', ...declaring)).length > 0))).every(Boolean)) known.add(token);
+  }
   return known;
 }
 const sensitiveMatch = (path: string, globs: string[]) => globs.find(glob => matchesGlob(path, glob) || matchesGlob(path.toLowerCase(), glob));
