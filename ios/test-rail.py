@@ -88,6 +88,6 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([
             "xcodebuild", "-quiet", "-project", str(ios / "Factory.xcodeproj"),
             "-scheme", "Factory", "-configuration", "Debug", "-parallel-testing-enabled", "NO",
-            "-destination", os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=27.1"),
+            "-destination", os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=latest"),
             "FACTORY_HOST=localhost:" + str(server.server_port), "test",
         ], check=True)

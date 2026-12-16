@@ -491,7 +491,7 @@ Ticket and epic details use that same canvas beside the rail. In full-screen det
 
 If the private site cannot load, the native shell offers Retry connection and attempts the original page again when the app returns to the foreground. The web client owns recovery once its scripts are running.
 
-Run `python3 ios/test-rail.py` to test cold-launch recovery, system-browser sign-in, the return to a cookie-authenticated page, and Queue → ticket → related ticket → Back on the Duo simulator with synthetic data. Set `FACTORY_SIMULATOR=id=<simulator UUID>` to select a particular local device. The iOS workflow compiles the app and its UI test bundle without booting a simulator. It runs on demand or for changes under `ios/`, to the app icon, or to that workflow. Run the interaction test locally.
+Run `python3 ios/test-rail.py` to test cold-launch recovery, system-browser sign-in, the return to a cookie-authenticated page, and Queue → ticket → related ticket → Back on the latest available iPhone Duo runtime with synthetic data. Set `FACTORY_SIMULATOR="platform=iOS Simulator,id=<simulator UUID>"` to select a particular local device. The iOS workflow compiles the app and its UI test bundle without booting a simulator. It runs on demand or for changes under `ios/`, to the app icon, or to that workflow. Run the interaction test locally.
 
 ### Conditional iOS publication
 
