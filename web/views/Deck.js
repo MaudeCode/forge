@@ -442,7 +442,7 @@ export const Investigate = ({ held: h, quiet, onStart }) => html`<${Button} size
   onClick=${() => confirmAction({ title: `Investigate ${h.key} in ${runtimeShortName()}?`, message: h.conflict === "artifacts"
     ? `A Factory run in a new ${runtimeShortName()} thread closes the ticket if its work already merged, delivers unmerged work, or removes clean abandoned branches, worktrees and threads so the ticket can start again. Active sessions are left alone.`
     : `A Factory run in a new ${runtimeShortName()} thread checks why the ticket cannot start and asks you if it needs a decision.`, label: "Start run" },
-    () => { if (startRun({ ticket: h.key, reconcile: true, ...startOptions() })) onStart?.(); })} />`;
+    () => { if (startRun({ ticket: h.key, reconcile: true, ...startOptions(), overrideLimits: true })) onStart?.(); })} />`;
 
 // What the factory would start next, in order. The same list feeds the deck and the runs page.
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.

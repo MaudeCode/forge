@@ -40,7 +40,7 @@ for (const [name, arrange] of Object.entries(leftovers)) test(`a ticket held bac
   assert.deepEqual([row.conflict, row.evidence], [expected[name].conflict, expected[name].evidence]);
 });
 
-const reconcileRun = (f: Fixture, overrideLimits: OverrideLimits = ['idle', 'reserve', 'labels']) =>
+const reconcileRun = (f: Fixture, overrideLimits: OverrideLimits = []) =>
   cycle(f.c, f.store, { manual: true, model: 'auto', reconcile: 'FIX-1', overrideLimits }, { runtime: f.t3, tracker: f.kanvil });
 
 test('a named start refused for its ticket status can launch a diagnostic reconcile', async t => {
@@ -51,7 +51,7 @@ test('a named start refused for its ticket status can launch a diagnostic reconc
   const refusal = 'Ticket is in_progress; it must be in todo';
   const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', model: 'sol' }, { runtime: f.t3, tracker: f.kanvil });
   assert.deepEqual(result.skipped, [{ key: 'FIX-1', id: 'root', reason: refusal }]);
-  assert.equal((await reconcileRun(f, true)).reason, 'dispatched');
+  assert.equal((await reconcileRun(f)).reason, 'dispatched');
   const [launch] = f.launches as { initialMessage: { text: string } }[];
   assert.ok(launch.initialMessage.text.includes(refusal));
   assert.match(launch.initialMessage.text, /Investigate why Factory refused to start FIX-1/);
@@ -82,28 +82,28 @@ for (const archived of [true, false]) test(`${archived ? 'an archived' : 'a sett
   assert.deepEqual([queue.tickets.map((row: { key: string }) => row.key), queue.held.map((row: { key: string }) => row.key)], archived ? [['FIX-1'], []] : [[], ['FIX-1']]);
 });
 
-// Each refusal leaves nothing launched and nothing queued. Provider capacity, quota and label slots bind a reconcile like
-// any manual start, but a held reconcile never becomes a queued run: the queue would pick whichever other ticket is ready.
-const refusals: Record<string, { arrange: (f: Fixture, t: TestContext) => Promise<unknown> | void; reason: string; message?: RegExp; overrideLimits?: OverrideLimits }> = {
+// The owner starts every reconcile by hand, so it waits on no limit, whatever overrides the request named.
+test('a reconcile starts at once past a full label slot and a provider set to Off', async t => {
+  const f = dispatchFixture(t);
+  leftovers.thread(f);
+  f.c.projects[0].labelLimits = { med: 0 }; f.c.concurrency.codex = 0; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  assert.equal((await reconcileRun(f)).reason, 'dispatched');
+});
+
+// Each refusal leaves nothing launched and nothing queued: a held reconcile never becomes a queued run, because the
+// queue would pick whichever other ticket is ready.
+const refusals: Record<string, { arrange: (f: Fixture, t: TestContext) => Promise<unknown> | void; reason: string; message?: RegExp }> = {
   'a ticket nothing holds back': { arrange: () => {}, reason: 'reconcile-not-needed' },
   'a second request while one is open': { arrange: async f => { leftovers.thread(f); assert.equal((await reconcileRun(f)).reason, 'dispatched'); f.launches.length = 0; }, reason: 'reconcile-running' },
   'an exhausted allowance': { arrange: (f, t) => {
     leftovers.thread(f);
     t.mock.method(f.t3, 'provider', async () => { const p = f.provider(); p.usageLimits.windows[0].usedPercent = 100; return p; });
-  }, reason: 'no-ready-model', message: /quota-exhausted/, overrideLimits: true },
-  'a full label slot': { arrange: f => {
-    leftovers.thread(f);
-    f.c.projects[0].labelLimits = { med: 0 }; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
-  }, reason: 'label-limit', message: /med/, overrideLimits: ['idle', 'reserve'] },
-  'a full provider': { arrange: f => {
-    leftovers.thread(f); f.tasks.push(f.task('other', 3, 'todo'));
-    f.c.concurrency.codex = 0; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
-  }, reason: 'no-ready-model', message: /provider limit is Off/ },
+  }, reason: 'no-ready-model', message: /quota-exhausted/ },
 };
 for (const [name, refusal] of Object.entries(refusals)) test(`a reconcile request is refused for ${name}`, async t => {
   const f = dispatchFixture(t);
   await refusal.arrange(f, t);
-  const result = await reconcileRun(f, refusal.overrideLimits) as { reason: string; message?: string };
+  const result = await reconcileRun(f) as { reason: string; message?: string };
   assert.equal(result.reason, refusal.reason);
   if (refusal.message) assert.match(result.message ?? '', refusal.message);
   assert.equal(f.launches.length, 0);

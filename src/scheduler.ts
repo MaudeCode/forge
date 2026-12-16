@@ -1278,6 +1278,8 @@ export async function cycle(c: Config, store: Store, options: CycleOptions = {},
   const preview = options.manual && options.dryRun;
   clients = { ...clients, decide: preview ? returnDecision : clients.decide ?? store.decisionRecorder({ workKind: clients.workKind ?? 'tickets', providerDriver: clients.providerDriver, manual: options.manual }) };
   if (options.reconcile && (!options.manual || options.ticket || options.chain || options.upstream || options.epic)) throw new Error('A reconcile run requires a manual request for one ticket and no other target');
+  // The owner starts every reconcile by hand, so it overrides every limit and starts at once; only a spent allowance refuses it.
+  if (options.reconcile) options = { ...options, overrideLimits: true };
   // A held reconcile is refused, never queued: the queue would start whichever other ticket is ready.
   if (preview) return dispatchPreview(await cycleNow(c, store, options, clients), options.ticket);
   if (!options.manual || options.upstream || options.epic || options.reconcile || options.chain || options.doctor) return cycleNow(c, store, options, clients);
@@ -1769,9 +1771,6 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         if (!state?.due || state.watch.finished?.id !== review.repair.runId) return decision('repair-changed-before-dispatch', { message: 'The failed run changed or already has a repair.' });
       }
       if (review?.reconcile && currentJobs.some(job => job.taskId === review.reconcile.taskId && !['complete', 'dismissed'].includes(job.state))) return decision('reconcile-running', { message: `${review.reconcile.ticketKey} already has an open run.` });
-      // A reconcile can deliver its ticket's work, so the ticket's label slots bind it like a ticket start.
-      const reconcileLabel = review?.reconcile && labelGated && fullLabel(c, currentJobs, fresh.runs, { projectId: project.trackerProjectId, labels: review.reconcile.labels.map(name => ({ name })) });
-      if (reconcileLabel) return decision('label-limit', { message: `Waiting for a free ${reconcileLabel} slot` });
       if (JSON.stringify((clients.currentConfig ?? plan?.currentConfig ?? loadConfig)()) !== JSON.stringify(c)) return decision('configuration-changed-before-dispatch');
       if (activePlanId) {
         const currentPlan = store.plan(activePlanId);

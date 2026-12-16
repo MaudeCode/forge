@@ -53,7 +53,7 @@ The scheduler holds a ready ticket back when earlier work still references it: a
 t3-factory dispatch --reconcile APP-123 --model auto
 ```
 
-The web app sends it to `POST /api/tickets/<key>/reconcile`, and its progress shows in Operations like any start. The scheduler checks the current refusal and requires a known ticket with no open Factory run. It uses the same model selection, quota, provider-limit, label-limit and override choices as a manual start. Like upstream reviews and CI repairs, it launches without an idle-time gate. A limit refusal ends the request.
+The web app sends it to `POST /api/tickets/<key>/reconcile`, and its progress shows in Operations like any start. The scheduler checks the current refusal and requires a known ticket with no open Factory run. The owner starts every reconcile by hand, so it overrides every limit (idle time, quota reserve, label slots and provider limits) whatever the request names, and starts at once. It uses the same model selection as a manual start; only a provider with no allowance left refuses it, and that refusal ends the request.
 
 The run starts in a new thread titled `Factory reconcile: <TICKET>`, on a `chore/factory-reconcile-<id>` branch. A ticket-state investigation receives the live refusal and diagnoses it within Kanvil's workflow and ownership rules. If the ticket needs a decision or an action from the owner, the run reports `awaiting-human` and asks in that thread. An earlier-work reconcile uses [`prompts/reconcile.md`](../prompts/reconcile.md) with the threads, refs and open pull request the scheduler found. It takes one of four outcomes:
 
