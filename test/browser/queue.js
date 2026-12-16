@@ -1023,7 +1023,7 @@ async function investigate() {
     byText("button", "Start run", confirm).click();
     for (let n = 0; n < 50 && !posts.length; n++) await pause();
     assert(posts.length === 1 && posts[0][0] === "/api/tickets/APP-4/reconcile", `the request names the ticket in its address: ${posts[0]?.[0]}`);
-    assert(posts[0][1].reconcile === true && posts[0][1].ticket === "APP-4" && posts[0][1].model === "auto", `the request is a reconcile start: ${JSON.stringify(posts[0][1])}`);
+    assert(posts[0][1].reconcile === true && posts[0][1].ticket === "APP-4" && posts[0][1].model === "auto" && posts[0][1].overrideLimits === true, `the request is a reconcile start that waits on no limit: ${JSON.stringify(posts[0][1])}`);
     for (let n = 0; n < 50 && rowOf("APP-4"); n++) await pause();
     assert(!rowOf("APP-4"), "a pending request replaces the held row");
     assert(!fix().length && panel.textContent.includes("A request for this ticket is already pending."), "a pending request takes the panel's button away with the reason");
