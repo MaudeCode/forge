@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class RailNavigationTests: XCTestCase {
@@ -28,6 +29,33 @@ final class RailNavigationTests: XCTestCase {
         let next = "runs/link-second?ticket=APP-13"
         XCUIDevice.shared.system.open(URL(string: "factory://" + next)!)
         XCTAssertTrue(app.webViews.staticTexts["/" + next].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func auditContrast(in app: XCUIApplication, title: String) throws {
+        // On iOS 27.3 XCTest reports the native title even with white text on #272829.
+        // Check the exact title crop in linear light. Leave every other issue to XCTest.
+        try app.performAccessibilityAudit(for: .contrast) { issue in
+            guard issue.auditType == .contrast, let label = issue.element,
+                  label.elementType == .staticText, label.label == title,
+                  label.frame == app.navigationBars[title].staticTexts[title].frame,
+                  let image = label.screenshot().image.cgImage,
+                  let gray = CGColorSpace(name: CGColorSpace.linearGray),
+                  let context = CGContext(data: nil, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width,
+                                          space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue),
+                  let data = context.data else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            // Both ink and background must cover at least 5% of the label, excluding outliers.
+            let pixels = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self),
+                                             count: image.width * image.height).sorted()
+            let margin = pixels.count / 20
+            let dark = Double(pixels[margin]) / 255
+            let light = Double(pixels[pixels.count - 1 - margin]) / 255
+            let ratio = (light + 0.05) / (dark + 0.05)
+            print("Navigation title \(title) contrast: \(ratio)")
+            return ratio >= 4.5
+        }
     }
 
     @MainActor
@@ -65,11 +93,11 @@ final class RailNavigationTests: XCTestCase {
         tap(options)
         XCTAssertTrue(app.navigationBars["Start options"].waitForExistence(timeout: timeout))
         XCTAssertFalse(app.textFields["Find a ticket"].exists)
-        try app.performAccessibilityAudit(for: .contrast)
+        try auditContrast(in: app, title: "Start options")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Provider")).firstMatch)
         let codex = app.buttons["Codex"].firstMatch
         XCTAssertTrue(codex.waitForExistence(timeout: timeout))
-        try app.performAccessibilityAudit(for: .contrast)
+        try auditContrast(in: app, title: "Provider")
         codex.tap()
         tap(app.buttons["BackButton"].firstMatch)
         tap(app.buttons["Apply options"].firstMatch)
