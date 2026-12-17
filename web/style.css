@@ -4627,6 +4627,14 @@ body:has(.split-panel[open]) .shell > .content > main {
 }
 .queue .skyline { right:var(--gutter-right); width:min(48%,610px); }
 .queue .page-head:has(.page-tools > button) .skyline { right:calc(var(--gutter-right) + 56px); }
+/* Beside the head's controls the skyline joins the row and ends where they start, as on other pages. */
+@container page (min-width: 701px) {
+  .queue > .page-head:has(.page-actions) .skyline { position:static; flex:0 1 auto; min-width:0; align-self:flex-end; margin:0 0 calc(-1 * var(--space-2)) auto; object-fit:cover; object-position:75% bottom; }
+}
+/* Where the head is one row of controls, the skyline is that row's height. */
+@container page (min-width: 701px) and (max-width: 1060px) {
+  .queue > .page-head:has(.page-actions) .skyline { height:calc(var(--control) + 1px); }
+}
 .now-counts { margin:0; gap:6px 16px; align-items:center; }
 .now-counts a { display:flex; align-items:center; min-height:32px; }
 .now-counts b { font-size:var(--text-lg); font-weight:600; font-variant-numeric:tabular-nums; }
@@ -4742,6 +4750,8 @@ body:has(.split-panel[open]) .shell > .content > main {
   .now-section .now-more { min-height:44px; }
   .counted-tabs.segmented { gap:2px; }
   .queue .skyline { width:clamp(0px, 100cqi - 252px, 210px); height:46px; }
+  /* The view's controls take their own row under the title; the skyline sits beside the title, above them. */
+  .queue > .page-head:has(.page-actions) .skyline { top:10px; bottom:auto; }
   .factory-rail .queue .skyline { right:var(--gutter-right); width:46%; }
   .factory-rail .now-head { min-height:0; }
 }

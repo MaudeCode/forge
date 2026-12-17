@@ -26,7 +26,7 @@ The CLI works from source as `node src/main.ts COMMAND`, or as `t3-factory COMMA
 
 ### Scheduled on and off
 
-The web app's Settings, Limits tab, has a Schedule with two one-shot timers: Turn on at a time, and Turn off at a time or at a provider's weekly reset. Each timer sets Automation and the Queued switch together, once, and clears itself. The Automation switch and the Queue page's Queued section show the next one. Running jobs finish.
+The web app's Settings, Limits tab, has a Schedule with two one-shot timers: Turn on at a time, and Turn off at a time or at a provider's weekly reset. Each timer sets Automation and the Queued switch together, once, and clears itself. The Automation switch and the Queue page's queue switch show the next one. Running jobs finish.
 
 To use up an allowance before it resets, queue what you want run or turn Automation on, set Turn off to Weekly reset, pick the provider and save. The weekly reserve already relaxes to its floor as the reset nears, so lower the floor on the same tab to spend the last of it. At the reset, or earlier if the provider resets early, automatic starts stop and queued rows are held, so the next week's allowance is left alone. Release the queue with its switch or `queue-resume`. The timers are `schedule` in the [configuration](configuration.md).
 

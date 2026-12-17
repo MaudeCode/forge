@@ -940,10 +940,11 @@ async function showQueued() {
 async function hold() {
   await showQueued();
   const withQueue = (enabled, plans = status.value.plans) => ({ ...filterState, config: { ...filterState.config, queue: { enabled } }, status: { ...filterState.status, plans } });
-  const section = () => [...root.querySelectorAll('section.queued')][0], toggle = () => section()?.querySelector('[role="switch"][aria-label="Queued runs"]');
-  assert(toggle()?.checked && section().querySelector('.automation b').textContent === 'Queue on', 'a queue that starts runs shows its switch on');
+  const section = () => root.querySelector('section.queued'), toggle = () => root.querySelector('.page-actions [role="switch"][aria-label="Queued runs"]');
+  const state = () => toggle().closest('.automation').querySelector('b').textContent;
+  assert(toggle()?.checked && state() === 'Queue on', 'a queue that starts runs shows its switch on');
   applyState(withQueue(false)); await pause();
-  assert(!toggle().checked && section().querySelector('.automation b').textContent === 'Queue held', 'a held queue says so');
+  assert(!toggle().checked && state() === 'Queue held', 'a held queue says so');
   const oldFetch = window.fetch, posts = [];
   let enabled = false;
   window.fetch = async (url, init) => {
@@ -956,10 +957,14 @@ async function hold() {
     assert(JSON.stringify(posts) === JSON.stringify([{ enabled: true }]) && toggle().checked, `the switch releases the queue: ${JSON.stringify(posts)}`);
   } finally { window.fetch = oldFetch; }
   applyState(withQueue(false, [])); await pause();
-  assert(toggle() && !toggle().checked, 'an empty held queue keeps its switch');
+  assert(toggle() && !toggle().checked && !section(), 'an empty held queue keeps its switch without a section');
   applyState(withQueue(true, [])); await pause();
-  assert(!section(), 'an empty queue that starts runs has no section');
-  assert(document.documentElement.scrollWidth <= innerWidth, 'the Queued section fits the viewport');
+  assert(toggle()?.checked && !section(), 'an empty queue that starts runs keeps its switch without a section');
+  for (const view of ["Epics", "Sessions", "Reports", "Inbox", "Up next"]) {
+    stateTab(view).click(); await pause();
+    assert(toggle(), `the ${view} view has the queue switch`);
+    assert(document.documentElement.scrollWidth <= innerWidth, `the ${view} head fits the viewport`);
+  }
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
 
