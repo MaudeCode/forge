@@ -1650,11 +1650,14 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     const quota = await readSelectedQuota();
     if (plan && quota.driver !== plan.driver || options.provider && quota.driver !== options.provider) return decision('provider-mapping-changed');
     const isManualCodex = manualPolicy && quota.provider === 'Codex';
+    // The owner's own start on a model they named, with the reserve override, spends account credits past an
+    // exhausted allowance. Auto selection (a plan) keeps moving on to a model that still has allowance.
+    const spendCredits = manualPolicy && !plan && !review && skip.has('reserve');
     // Reviews do not wait for idle time, so they never read (or fail on) personal activity.
     const readActivity = async (threads: readonly RuntimeRun[]) => review || isManualCodex || skip.has('idle') ? { active: false, last: '', idleMinutes: Infinity }
       : personalActivity(runtime, threads, store.jobs(), store, c.monitoringTimeoutMinutes, quota.driver, instances, !preview);
     const activity = await readActivity(shell.runs);
-    const gate = !quota.hasAllowance ? isManualCodex ? 'codex-quota-exhausted' : 'quota-exhausted'
+    const gate = !quota.hasAllowance && !spendCredits ? isManualCodex ? 'codex-quota-exhausted' : 'quota-exhausted'
       : !skip.has('reserve') && !quota.allowed ? discovery ? 'discovery-quota-reserve' : 'quota-reserve'
       : c.maxWaitingPRs !== null && parked.length >= c.maxWaitingPRs ? 'waiting-cap'
       : !isManualCodex && !skip.has('idle') && activity.active ? 'personal-provider-running'
@@ -1763,7 +1766,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
       }
       if (plan && currentQuota.driver !== plan.driver || options.provider && currentQuota.driver !== options.provider) return decision('provider-mapping-changed');
       const currentManualCodex = manualPolicy && currentQuota.provider === 'Codex';
-      if (!currentQuota.hasAllowance) return decision(currentManualCodex ? 'codex-quota-exhausted' : 'quota-exhausted', { quota: currentQuota });
+      if (!currentQuota.hasAllowance && !spendCredits) return decision(currentManualCodex ? 'codex-quota-exhausted' : 'quota-exhausted', { quota: currentQuota });
       if (c.maxWaitingPRs !== null && currentJobs.filter(job => job.state === 'waiting').length >= c.maxWaitingPRs) return decision('waiting-cap');
       // Reviews start as soon as a release is found, so only ticket and discovery work wait for idle time.
       if ((!skip.has('idle') && !currentManualCodex && idleBlocked(c, currentActivity)) || (!skip.has('reserve') && !currentQuota.allowed)) return decision('gate-changed-before-dispatch', { quota: currentQuota });

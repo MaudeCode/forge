@@ -140,7 +140,9 @@ test('manual override runs the specified ticket/model while paused, but retains 
     providerCalls.length = 0;
     for (const model of ['sol', 'astra'] as const) await assert.rejects(cycle(c, store, { model }), /manual dispatch/);
     codexUsed = 100;
-    assert.equal((await cycle(c, store, { manual: true, model: 'sol', ticket: 'FIX-3', overrideLimits: true })).reason, 'codex-quota-exhausted');
+    assert.equal((await cycle(c, store, { manual: true, model: 'sol', ticket: 'FIX-3', overrideLimits: true, dryRun: true })).reason, 'would-dispatch', 'the reserve override spends account credits past an exhausted allowance');
+    assert.equal((await cycle(c, store, { manual: true, model: 'sol', ticket: 'FIX-3', overrideLimits: ['providers'] })).reason, 'codex-quota-exhausted', 'without the reserve override an exhausted allowance still refuses');
+    assert.equal((await cycle(c, store, { manual: true, agent: true, model: 'sol', ticket: 'FIX-3', overrideLimits: true })).reason, 'quota-exhausted', "an agent's request is not the owner's");
     codexUsed = 20; codexReady = false;
     await assert.rejects(cycle(c, store, { manual: true, model: 'sol', ticket: 'FIX-3' }), /Codex provider is not ready/);
     codexReady = true; codexAdvertised = false;
@@ -149,6 +151,7 @@ test('manual override runs the specified ticket/model while paused, but retains 
     await assert.rejects(cycle(c, store, { manual: true, model: 'astra', ticket: 'FIX-3' }), /snapshot is stale/);
     codexStale = false; exhaustOnRefresh = true;
     assert.equal((await cycle(c, store, { manual: true, model: 'sol', ticket: 'FIX-3' })).reason, 'codex-quota-exhausted', 'recheck Codex quota at dispatch boundary');
+    assert.equal((await cycle(c, store, { manual: true, model: 'sol', ticket: 'FIX-3', overrideLimits: ['reserve'], dryRun: true })).reason, 'would-dispatch', 'the boundary recheck honours the same reserve override');
     assert.equal(dispatches.length, 2, 'invalid Codex readiness/quota never dispatches');
     exhaustOnRefresh = false;
     for (const [model, ticket] of [['sol', 'FIX-3'], ['astra', 'FIX-4']] as const) {
