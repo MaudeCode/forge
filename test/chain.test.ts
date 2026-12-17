@@ -882,6 +882,14 @@ for (const model of ['sol', 'auto']) for (const providerLimit of ['off', 'full',
   assert.equal(f.store.plans().length, 0);
 });
 
+test('an Auto chain the owner starts never spends credits on an exhausted allowance', async t => {
+  const f = dispatchFixture(t);
+  f.tasks[1].status = 'todo'; // FIX-2 blocks FIX-1
+  t.mock.method(f.t3, 'provider', async () => { const provider = f.provider(); provider.usageLimits.windows[0].usedPercent = 100; return provider; });
+  await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', chain: 'all', model: 'auto', overrideLimits: true }, { runtime: f.t3, tracker: f.kanvil });
+  assert.equal(f.launches.length, 0, 'only a model the owner named runs past its exhausted allowance');
+});
+
 test('a queued automatic run selects from the ticket current difficulty after reclassification', async t => {
   const f = dispatchFixture(t);
   f.c.models[0].maxDifficulty = 'med';

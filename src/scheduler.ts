@@ -1132,7 +1132,8 @@ async function publishQueue(c: Config, store: Store, tracker: Tracker, queue: Pi
 }
 
 export interface Skipped extends TicketLaunchBlock { key: string; id?: string; blockedBy?: string[]; ticket?: Candidate }
-export interface CycleOptions { requestId?: string; dryRun?: boolean; doctor?: boolean; manual?: boolean; overrideLimits?: OverrideLimits; ticket?: string; upstream?: string; epic?: string; reconcile?: string; model?: string; provider?: DispatchProvider; chain?: 'first' | 'all'; continuation?: boolean; agent?: boolean }
+// `auto`: the scheduler resolved Auto to this model; the owner did not name it.
+export interface CycleOptions { auto?: boolean; requestId?: string; dryRun?: boolean; doctor?: boolean; manual?: boolean; overrideLimits?: OverrideLimits; ticket?: string; upstream?: string; epic?: string; reconcile?: string; model?: string; provider?: DispatchProvider; chain?: 'first' | 'all'; continuation?: boolean; agent?: boolean }
 // The thresholds this start skips; automatic work skips none.
 export const skips = (options: Pick<CycleOptions, 'manual' | 'overrideLimits'>) => new Set<OverridableLimit>(!options.manual ? [] : options.overrideLimits === true ? overridableLimits : options.overrideLimits || []);
 // The dependency rules every start obeys: unfinished blockers (a parent's count for its subtasks) and an umbrella's open children.
@@ -1480,7 +1481,7 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
       const scoped: Queue = { ready: assignment ? queue.ready.filter(t => t.id === assignment.ticket.id) : [], skipped: queue.skipped, selected: undefined };
       const attempt = async (): Promise<Decision> => {
         try {
-          const result = await dispatchOne(c, store, { ...options, doctor: false, dryRun: options.dryRun || options.doctor, model: selected.preset.id, ticket: assignment?.ticket.key }, { driver: selected.driver, instanceDrivers: instances, skipProjects, inspect: options.doctor, review, shell, queue: scoped, runtime, tracker, currentConfig: clients.currentConfig, unnamed: !options.ticket }, clients);
+          const result = await dispatchOne(c, store, { ...options, doctor: false, dryRun: options.dryRun || options.doctor, auto: true, model: selected.preset.id, ticket: assignment?.ticket.key }, { driver: selected.driver, instanceDrivers: instances, skipProjects, inspect: options.doctor, review, shell, queue: scoped, runtime, tracker, currentConfig: clients.currentConfig, unnamed: !options.ticket }, clients);
           stream.reason = result.reason;
           if ('quota' in result) stream.quota = result.quota as typeof stream.quota;
           if (result.reason === 'dispatched' || result.reason === 'would-dispatch') (result.reason === 'dispatched' ? stream.active : stream.planned).push(assignment?.ticket.key ?? jobLabel({ ticketKey: review?.reconcile?.ticketKey ?? null, upstream: review?.upstream, repair: review?.repair }));
@@ -1651,8 +1652,8 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     if (plan && quota.driver !== plan.driver || options.provider && quota.driver !== options.provider) return decision('provider-mapping-changed');
     const isManualCodex = manualPolicy && quota.provider === 'Codex';
     // The owner's own start on a model they named, with the reserve override, spends account credits past an
-    // exhausted allowance. Auto selection (a plan) keeps moving on to a model that still has allowance.
-    const spendCredits = manualPolicy && !plan && !review && skip.has('reserve');
+    // exhausted allowance. Auto selection keeps moving on to a model that still has allowance.
+    const spendCredits = manualPolicy && !options.auto && !review && skip.has('reserve');
     // Reviews do not wait for idle time, so they never read (or fail on) personal activity.
     const readActivity = async (threads: readonly RuntimeRun[]) => review || isManualCodex || skip.has('idle') ? { active: false, last: '', idleMinutes: Infinity }
       : personalActivity(runtime, threads, store.jobs(), store, c.monitoringTimeoutMinutes, quota.driver, instances, !preview);
@@ -2229,7 +2230,7 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
       try {
         for (const preset of available) {
           if (stored()?.state !== 'active' || plan.dismissed?.includes(t.id)) break;
-          const result = await dispatchOne(c, store, { manual: true, continuation, dryRun, agent: plan.agent, ticket: t.key, model: preset.id, provider: plan.provider, overrideLimits: plan.overrideLimits }, undefined, { runtime, tracker, currentConfig, decide }, dryRun ? undefined : plan.id, preview);
+          const result = await dispatchOne(c, store, { manual: true, continuation, dryRun, agent: plan.agent, ticket: t.key, auto: plan.model === 'auto', model: preset.id, provider: plan.provider, overrideLimits: plan.overrideLimits }, undefined, { runtime, tracker, currentConfig, decide }, dryRun ? undefined : plan.id, preview);
           results.push(preview ? dispatchPreview(result, t.key) : result);
           if (preview && result.reason === 'would-dispatch') break;
           const skipped = result.skipped as Skipped[] | undefined;
