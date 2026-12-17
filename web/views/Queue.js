@@ -1,13 +1,13 @@
 // Everything that can start: what the owner queued, the scheduler's Up next list, Epics, and the tickets that came
 // from T3 sessions and inbox reports. The automatic queue and the owner's own stay visibly apart.
 import { html, signal, useLayoutEffect } from "../lib/h.js";
-import { config, statusSection, needSection, sessionTicketCount, live, jobs, actions, busy, message, pendingEpic, pendingRun } from "../lib/store.js";
+import { config, statusSection, needSection, sessionTicketCount, jobs, actions, busy, message, pendingEpic, pendingRun } from "../lib/store.js";
 import { providerName, isOpen, matchesRunFilters, hasRunFilters, overrideText, ticketStatusLabel, safeLink, orderBy } from "../lib/format.js";
 import { Button, Segmented, Tag, Mark, Icon, Empty, Facts, Section, RowBody, Meta, Text, SortableList, RelativeTime } from "../ui/index.js";
-import { QueuePage, swipeActions, requestStart, UpNext, Operations, StartOptions, OverrideChips, startOptions, forceStart, PlanRows, planProgress, CancelPlan, TicketRow, RowActions, SectionSwitch, PanelBar } from "./Deck.js";
+import { QueuePage, swipeActions, requestStart, UpNext, Operations, StartOptions, OverrideChips, startOptions, forceStart, PlanRows, planProgress, CancelPlan, TicketRow, RowActions, PanelBar } from "./Deck.js";
 // How far through its tickets an Epic is, for its progress ring.
 const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tickets.filter((t) => t.done || epic.dismissed?.includes(t.id)).length) / epic.tickets.length) : 0);
-import { useListFilters, useListOrder, carryListFilters, QUEUE_ORDERS, RunFilters } from "./Runs.js";
+import { useListFilters, useListOrder, carryListFilters, QUEUE_ORDERS, EPIC_ORDERS, RunFilters } from "./Runs.js";
 import { SessionTickets } from "./SessionTickets.js";
 import { ReadyReports, readyReportCount, InboxReports, inboxReportCount } from "./Triage.js";
 import { search, navigate, visitView, epicClick, epicPanel } from "../lib/router.js";
@@ -47,6 +47,15 @@ const epicOrder = (order) => orderBy(order, ({ epic }) => {
   const open = epic.tickets.filter((t) => !t.done), list = open.length ? open : epic.tickets;
   return { priority: list.toSorted(orderBy("priority"))[0]?.priority, createdAt: list.map((t) => t.createdAt).sort().at(-1) };
 });
+// Where a project sits in config order; "" (no configured project) comes last.
+const rank = (projects, id) => (id ? projects.indexOf(id) : projects.length);
+// The configured project with most of an Epic's own tickets; a tie goes to the one first in config order.
+// "" when none of its tickets is in a configured project.
+function mainProject(epic, projects) {
+  const count = new Map();
+  for (const t of epic.tickets) if (!t.outside && projects.includes(t.projectId)) count.set(t.projectId, (count.get(t.projectId) ?? 0) + 1);
+  return [...count].sort(([a, x], [b, y]) => y - x || rank(projects, a) - rank(projects, b))[0]?.[0] ?? "";
+}
 // The page's start options (provider, model and overrides) decide how an Epic starts.
 // `panel` is the side panel's labelled button; a list row has the icon.
 function EpicStart({ epic, panel }) {
@@ -133,11 +142,19 @@ function Epics({ filters, query, order }) {
   const section = (match) => html`<${EpicRow} key=${match.epic.id} ...${match} />`;
   const done = matchEpics(finished, filters, query).toSorted(epicOrder(order));
   // Finished Epics stay out of the way until a search or filter could be looking for one.
-  // Open Epics in three groups, in the order they ask for attention: running, ready to start, and those that cannot start.
-  const groups = Object.entries(Object.groupBy(shown, ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready"));
-  const groupOrder = ["Running", "Ready", "Can't start"];
+  // Open Epics in three groups, in the order they ask for attention: running, ready to start, and those that cannot start;
+  // or, by project, one group per configured project with those three in that order inside it.
+  const stateOf = ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready", stateOrder = ["Running", "Ready", "Can't start"];
+  const byState = (a, b) => stateOrder.indexOf(stateOf(a)) - stateOrder.indexOf(stateOf(b));
+  // By project: one group per project, in config order, each Epic once under the project with most of its tickets.
+  const projects = config.value.projects.map((p) => p.trackerProjectId);
+  const groups = order === "project"
+    ? Object.entries(Object.groupBy(shown.toSorted(byState), ({ epic }) => mainProject(epic, projects)))
+      .sort(([a], [b]) => rank(projects, a) - rank(projects, b))
+      .map(([id, list]) => [id, config.value.projects.find((p) => p.trackerProjectId === id)?.name ?? "No project", list])
+    : Object.entries(Object.groupBy(shown, stateOf)).sort(([a], [b]) => stateOrder.indexOf(a) - stateOrder.indexOf(b)).map(([name, list]) => [name, name, list]);
   return html`<${Operations} />
-    ${shown.length ? groups.sort(([a], [b]) => groupOrder.indexOf(a) - groupOrder.indexOf(b)).map(([name, list]) => html`<${Section} key=${name} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
+    ${shown.length ? groups.map(([key, name, list]) => html`<${Section} key=${key} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
     ${done.length > 0 && html`<${Section} collapsible class="epic-finished" title="Finished" count=${done.length} open=${!!query.trim() || hasRunFilters(filters)}>${done.map(section)}<//>`}`;
 }
 
@@ -146,9 +163,7 @@ function Epics({ filters, query, order }) {
 const planName = (p) => p.epic ? `Epic ${p.epic.title}` : p.queued ? p.target.key : `chain to ${p.target.key}`;
 function Queued() {
   const plans = (statusSection("plans").value ?? []).filter((p) => p.state === "active");
-  // A held queue keeps its switch on the page even when empty, so the hold can be seen and released.
-  if (!plans.length && live.value.queue) return null;
-  const { onAt, offAt } = live.value.schedule;
+  if (!plans.length) return null;
   const epics = epicLists().open;
   const move = (from, to) => { const ids = plans.map((p) => p.id); ids.splice(to, 0, ...ids.splice(from, 1)); actions.orderPlans(ids); };
   // A queued run waits on a limit or on its model's allowance. Starting it now asks again with every limit overridden and
@@ -162,8 +177,7 @@ function Queued() {
     : html`<div class="queued-run"><div class="chain-row"><${Mark} label="Chain" /><${RowBody} title=${html`Chain to <b class="key">${p.target.key}</b>`}><${Meta}>${planProgress(p)}<//><//></div>
         <div class="next-actions"><${RowActions} label=${`More actions for the chain to ${p.target.key}`}><${CancelPlan} plan=${p} title=${`Cancel the chain to ${p.target.key}?`} label="Cancel chain" icon="x" class="next-run" />${top(p, i)}<//></div></div>
       <div class="epic-tickets"><${PlanRows} plan=${p} /></div>`;
-  return html`<${Section} class="queued" title="Your queue" count=${plans.length} hint=${plans.length > 1 && "The top row gets the next free slot. Drag a handle to reorder, or focus it and press the arrow keys."}
-    aside=${html`<${SectionSwitch} kind="queue" label="Queued runs" on=${offAt ? html`Holds <${RelativeTime} at=${offAt} form="in" />` : "Queue on"} off=${onAt ? html`Starts <${RelativeTime} at=${onAt} form="in" />` : "Queue held"} />`}>
+  return html`<${Section} class="queued" title="Your queue" count=${plans.length} hint=${plans.length > 1 && "The top row gets the next free slot. Drag a handle to reorder, or focus it and press the arrow keys."}>
     <${SortableList} label="Queued, in the order they start" items=${plans} keyOf=${planName} onMove=${move}
       render=${(p, i, grip) => html`<div class="queued-item" onTouchStart=${p.epic ? undefined : swipeActions}>${plans.length > 1 && grip}<div class="queued-body">${item(p, i)}</div></div>`} />
   <//>`;
@@ -199,11 +213,12 @@ export function Queue() {
 
 function QueueList({ view, tabs, up, epics, start }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
-  const [order, setOrder] = useListOrder(QUEUE_ORDERS, "queue");
+  const orders = view === "next" ? QUEUE_ORDERS : EPIC_ORDERS;
+  const [order, setOrder] = useListOrder(orders, view === "next" ? "queue" : "project");
   const rows = [...(up?.tickets ?? []), ...(up?.held ?? []), ...[...epics.open, ...epics.finished].flatMap((epic) => epic.tickets)];
   // Both views have a count, so the title block keeps its shape and the toolbar stays put.
   const count = view === "next" ? (up?.tickets ?? []).filter((t) => matchesRunFilters(t, filters, query)).length : matchEpics(epics.open, filters, query).length;
-  return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: QUEUE_ORDERS }} />`}>
+  return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: orders }} />`}>
     ${view === "next"
       ? html`<${Queued} /><${Operations} /><${UpNext} limit=${Infinity} filters=${filters} query=${query} start=${start} order=${order} />`
       : html`<${Epics} filters=${filters} query=${query} order=${order} />`}

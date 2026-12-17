@@ -33,7 +33,8 @@ export function useListFilters() {
   }, query, value => { setQuery(value); writeAddress({ q: [value] }); }];
 }
 // Up next and Epics have an order of their own to fall back on; Sessions and Reports list newest first.
-export const QUEUE_ORDERS = ["queue", "priority", "newest", "oldest"], TICKET_ORDERS = ["priority", "newest", "oldest"];
+// Epics add By project, their default, which groups them instead of sorting.
+export const QUEUE_ORDERS = ["queue", "priority", "newest", "oldest"], EPIC_ORDERS = [...QUEUE_ORDERS, "project"], TICKET_ORDERS = ["priority", "newest", "oldest"];
 // A Queue view's sort, one of `options` (ids in ORDERS). The address keeps it, so it carries across views; a sort
 // this view does not offer reads as `fallback`.
 export function useListOrder(options, fallback) {

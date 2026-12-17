@@ -289,7 +289,7 @@ export const factoryTicket = (config, job) => {
 export const RUN_KINDS = { upstream: ["review", "Upstream review"], discovery: ["discovery", "Discovery run"], repair: ["repair", "CI repair"] };
 export const byNewest = (a, b) => String(b.createdAt).localeCompare(String(a.createdAt));
 // The sorts a ticket list offers: [name, icon]. `queue` is the list's own order, which every other sort keeps for ties.
-export const ORDERS = { queue: ["Queue order", "checklist"], priority: ["Priority", "alert"], newest: ["Newest first", "arrowDown"], oldest: ["Oldest first", "arrowUp"] };
+export const ORDERS = { queue: ["Queue order", "checklist"], priority: ["Priority", "alert"], newest: ["Newest first", "arrowDown"], oldest: ["Oldest first", "arrowUp"], project: ["By project", "repo"] };
 const PRIORITY_RANK = ["urgent", "high", "medium", "low", "none"];
 const priorityRank = (priority) => { const rank = PRIORITY_RANK.indexOf(priority); return rank < 0 ? PRIORITY_RANK.length : rank; };
 // A comparator for `order`; `of` maps a row to the ticket fields it sorts by (priority, createdAt).

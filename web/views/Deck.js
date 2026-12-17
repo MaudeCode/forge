@@ -335,8 +335,9 @@ export function OverrideChips({ value, onChange, limits, disabled }) {
   return html`<${Chips} label="Override limits" disabled=${disabled} value=${all.filter((key) => keys.includes(key))} onChange=${(next) => onChange([...all.filter((key) => !keys.includes(key)), ...next])} options=${shown.map(([key, name, icon]) => [key, html`<${Icon} name=${icon} /> ${name}`, `Override ${name.toLowerCase()}${key === "providers" ? ", including providers set to Off" : ""}`])} />`;
 }
 // All Queue views have the same heading, view switch and start controls. Use the
-// width of the list beside an open ticket, not the width of the whole display.
-export function QueuePage({ tools, children, ...props }) {
+// width of the list beside an open ticket, not the width of the whole display. The queue's switch leads every
+// view's page controls, so a hold can be seen and released from any view.
+export function QueuePage({ tools, actions: controls, children, ...props }) {
   const frame = useRef();
   const [wide, setWide] = useState(false);
   useLayoutEffect(() => {
@@ -361,8 +362,10 @@ export function QueuePage({ tools, children, ...props }) {
     <span><b>${(up.tickets ?? []).filter(t => !startHold(t)).length}</b> ready</span>
     <span><b>${(up.held ?? []).filter(t => !startHold(t)).length}</b> held</span>
   </span>`;
+  const { onAt, offAt } = live.value.schedule;
+  const queueSwitch = html`<${SectionSwitch} kind="queue" label="Queued runs" on=${offAt ? html`Holds <${RelativeTime} at=${offAt} form="in" />` : "Queue on"} off=${onAt ? html`Starts <${RelativeTime} at=${onAt} form="in" />` : "Queue held"} />`;
   return html`<div ref=${frame}>
-    <${Page} ...${props} title="Queue" lead=${summary} tools=${html`${tools}${!dock && html`<${StartOptions} />`}`}>
+    <${Page} ...${props} title="Queue" lead=${summary} actions=${html`${queueSwitch}${controls}`} tools=${html`${tools}${!dock && html`<${StartOptions} />`}`}>
       <div class=${dock ? "queue-columns" : "queue-body"}>
         <div class="queue-list">${children}</div>
         ${dock && html`<aside><h2>Start options</h2><${StartOptions} dock /></aside>`}

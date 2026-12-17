@@ -710,6 +710,33 @@ async function epicPanelTest() {
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { releaseEpic?.(); if (ticketPanel.value) closeTicket(); if (epicPanel.value) closeEpic(); window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); operations.value = []; setSessionProvider("auto"); setSessionOverrides(["idle", "reserve", "labels"]); }
 }
+// By project, the Epics default, lists each Epic once, under the configured project with most of its own tickets, in config order.
+async function epicProjects() {
+  const oldUrl = location.href;
+  const member = (n, projectId, extra) => epicTicket(n, { projectId, ...extra });
+  const epic = (id, tickets, extra) => ({ id, title: id, restrictedCount: 0, planId: null, tickets, ...extra });
+  try {
+    await showEpics({ plans: [], epics: [
+      epic("Mostly beta", [member(1, "q"), member(2, "q"), member(3, "p"), member(4, "p", { outside: true }), member(5, "p", { outside: true })]),
+      epic("Tied", [member(6, "q"), member(7, "p")]),
+      epic("Blocked alpha", [member(8, "p")], { startBlock: { reason: "epic-restricted-tickets", message: "Blocked", tickets: [], restrictedCount: 0 } }),
+      epic("Ready alpha", [member(9, "p")]),
+      epic("Unreadable", []),
+      epic("Elsewhere", [member(10, "other"), member(11, "other"), member(12, "q", { outside: true })]),
+    ] });
+    const groups = () => [...root.querySelectorAll(".epic-group")].map((g) => `${g.querySelector("h2").firstChild.textContent}:${[...g.querySelectorAll(".epic")].map(epicTitleOf).join("+")}`).join();
+    assert(groups() === "Alpha:Tied+Ready alpha+Blocked alpha,Beta:Mostly beta,No project:Unreadable+Elsewhere", `Epics group by their main project by default: ${groups()}`);
+    await openFilters();
+    byText('[role="radio"]', "Queue order", dialog()).click(); await pause();
+    await closeFilters();
+    assert(groups() === "Ready:Mostly beta+Tied+Ready alpha+Unreadable+Elsewhere,Can't start:Blocked alpha", `Queue order groups Epics by state: ${groups()}`);
+    stateTab("Up next").click(); await pause();
+    await openFilters();
+    assert(!byText('[role="radio"]', "By project", dialog()), "Up next does not offer By project");
+    await closeFilters();
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { window.history.replaceState(null, "", oldUrl); }
+}
 async function epics() {
   setSessionProvider("auto"); setSessionOverrides(["labels"]);
   const oldFetch = window.fetch, oldUrl = location.href, dispatches = [], cancels = [];
@@ -913,10 +940,11 @@ async function showQueued() {
 async function hold() {
   await showQueued();
   const withQueue = (enabled, plans = status.value.plans) => ({ ...filterState, config: { ...filterState.config, queue: { enabled } }, status: { ...filterState.status, plans } });
-  const section = () => [...root.querySelectorAll('section.queued')][0], toggle = () => section()?.querySelector('[role="switch"][aria-label="Queued runs"]');
-  assert(toggle()?.checked && section().querySelector('.automation b').textContent === 'Queue on', 'a queue that starts runs shows its switch on');
+  const section = () => root.querySelector('section.queued'), toggle = () => root.querySelector('.page-actions [role="switch"][aria-label="Queued runs"]');
+  const state = () => toggle().closest('.automation').querySelector('b').textContent;
+  assert(toggle()?.checked && state() === 'Queue on', 'a queue that starts runs shows its switch on');
   applyState(withQueue(false)); await pause();
-  assert(!toggle().checked && section().querySelector('.automation b').textContent === 'Queue held', 'a held queue says so');
+  assert(!toggle().checked && state() === 'Queue held', 'a held queue says so');
   const oldFetch = window.fetch, posts = [];
   let enabled = false;
   window.fetch = async (url, init) => {
@@ -929,10 +957,14 @@ async function hold() {
     assert(JSON.stringify(posts) === JSON.stringify([{ enabled: true }]) && toggle().checked, `the switch releases the queue: ${JSON.stringify(posts)}`);
   } finally { window.fetch = oldFetch; }
   applyState(withQueue(false, [])); await pause();
-  assert(toggle() && !toggle().checked, 'an empty held queue keeps its switch');
+  assert(toggle() && !toggle().checked && !section(), 'an empty held queue keeps its switch without a section');
   applyState(withQueue(true, [])); await pause();
-  assert(!section(), 'an empty queue that starts runs has no section');
-  assert(document.documentElement.scrollWidth <= innerWidth, 'the Queued section fits the viewport');
+  assert(toggle()?.checked && !section(), 'an empty queue that starts runs keeps its switch without a section');
+  for (const view of ["Epics", "Sessions", "Reports", "Inbox", "Up next"]) {
+    stateTab(view).click(); await pause();
+    assert(toggle(), `the ${view} view has the queue switch`);
+    assert(document.documentElement.scrollWidth <= innerWidth, `the ${view} head fits the viewport`);
+  }
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
 
@@ -1035,7 +1067,7 @@ async function investigate() {
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
 
-window.queueTests = { queueViews, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { queueViews, epicProjects, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 
