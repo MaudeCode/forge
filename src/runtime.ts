@@ -65,6 +65,8 @@ export interface RuntimeTerminal {
 export interface RunLaunch {
   id: string; projectId: string; title: string; model: ModelSelection; mode: Config['runtimeMode'];
   branch: string; baseRef: string; messageId: string; prompt: string;
+  /** The T3 thread group the new thread starts in; T3 ignores it while Thread groups is off. */
+  group: { id: string; name: string };
 }
 export interface LaunchReceipt { id: string; remoteRunId?: string; branch: string; worktreePath: string | null }
 export interface PreparedRun {

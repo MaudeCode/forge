@@ -6,7 +6,7 @@ import { inspectWorkspace, removeWorkspace, processWorkspaces, reapOrphans, dirt
 import { reclaimUnusedWorkspace } from './cleanup.ts';
 import { formatBytes, githubRepoPattern } from '../web/lib/format.js';
 import { readFileSync, existsSync, writeFileSync, renameSync, statSync } from 'node:fs';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -1568,6 +1568,14 @@ function preparedInventory(c: Config, store: Store): Queue | undefined {
   return { ready, skipped: rows.data.held, selected: undefined };
 }
 
+// The T3 thread group a run joins: its project's, or for a running Epic's ticket, that Epic's in the project.
+// Ids derive from the project and Epic, so every later run lands in the same group.
+function threadGroup(project: Pick<Project, 'name' | 'trackerProjectId'>, epic?: Pick<Epic, 'id'>) {
+  const id = (key: string) => 'factory-' + createHash('sha256').update(key).digest('hex').slice(0, 32);
+  return epic ? { id: id(`epic:${epic.id}:${project.trackerProjectId}`), name: `Epic: ${project.name} ${epic.id.slice(0, 8)}`.slice(0, 80).trim() }
+    : { id: id(`project:${project.trackerProjectId}`), name: project.name.slice(0, 80).trim() };
+}
+
 async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?: { driver: string; instanceDrivers: Map<string, string>; skipProjects: Set<string>; inspect?: boolean; review?: PendingReview; shell?: RuntimeSnapshot; queue?: Queue; runtime?: Runtime; tracker?: Tracker; currentConfig?: () => Config; unnamed?: boolean }, clients: Clients = {}, activePlanId?: string, previewPlan?: { epic: boolean; jobs: Parameters<typeof fullLabel>[1] }): Promise<Decision> {
   const preview = options.manual && options.dryRun;
   const recordDecision = clients.decide ?? store.decisionRecorder({ workKind: clients.workKind ?? 'tickets', providerDriver: clients.providerDriver, manual: options.manual && !options.continuation });
@@ -1814,6 +1822,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
       // T3 creates the worktree from the project's workspace root, which must match project.repoPath (checked above).
       const launch = prepared.prepare({ id: job.threadId, projectId: project.runtimeProjectId, title,
         model: selectedModel, mode: c.runtimeMode, baseRef: project.baseBranch, branch,
+        group: threadGroup(project, activePlanId ? store.plan(activePlanId)?.epic : undefined),
         messageId: job.messageId, prompt: promptFor(job, project, c, manualPolicy),
       });
       job.branch = branch; job.command = launch.command;
