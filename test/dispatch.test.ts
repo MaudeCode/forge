@@ -260,8 +260,9 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
           assert.match(attempts[0].initialMessage.text, /Phone validation:/, 'automatic model selection does not turn a manual launch into an automatic run');
         }
         if (scenario === 'manual-fable-empty') {
-          assert.equal((await cycle(c, store, { manual: true, ticket: 'FIX-2', model: 'fable', overrideLimits: true })).reason, 'quota-exhausted');
-          assert.equal(attempts.length, 1);
+          assert.equal((await cycle(c, store, { manual: true, ticket: 'FIX-2', model: 'fable', overrideLimits: ['providers'] })).reason, 'quota-exhausted');
+          assert.equal((await cycle(c, store, { manual: true, ticket: 'FIX-2', model: 'fable', overrideLimits: true })).reason, 'dispatched', 'a named model spends account credits past its exhausted allowance');
+          assert.equal(attempts.at(-1)!.modelSelection.model, 'claude-fable-5-1');
         }
         return;
       }
