@@ -380,6 +380,9 @@ test('an Epic starts every free member at once and the rest as their blockers fi
   finishTicket(f, 'a'); await advance(f);
   assert.deepEqual(titles(f), ['FIX-1', 'FIX-2', 'FIX-3'], 'it starts once its blocker is finished in Kanvil');
   assert.equal((f.launches[2] as any).modelSelection.model, 'fixture-sol', 'a later launch keeps the chosen model');
+  const groups = f.launches.map(l => (l as any).group);
+  assert.deepEqual(groups.map(g => g?.name), ['Epic: FIX epic', 'Epic: FIX epic', 'Epic: FIX epic'], 'every Epic run joins the Epic\'s group, not the project\'s');
+  assert.equal(new Set(groups.map(g => g.id)).size, 1, 'a later run rejoins the same group');
   assert.match((f.launches[2] as any).initialMessage.text, /Started by a chain the user requested/);
   finishTicket(f, 'b'); finishTicket(f, 'c'); await advance(f);
   assert.equal(plan(f).state, 'done');

@@ -426,7 +426,7 @@ test('a worktree launch returns the run ID and workspace from the T3 receipt', a
   const prepared = await f.t3.prepareRun();
   try {
     const launch = prepared.prepare({ id: 'thread-1', projectId: 'project-1', title: 'APP-1', model: { instanceId: 'codex', model: 'fixture', options: [] },
-      mode: 'auto', branch: 'chore/APP-1', baseRef: 'main', messageId: 'message-1', prompt: 'Fixture prompt' });
+      mode: 'auto', branch: 'chore/APP-1', baseRef: 'main', messageId: 'message-1', prompt: 'Fixture prompt', group: { id: 'factory-app', name: 'APP' } });
     assert.deepEqual(await launch.launch(), { id: 'thread-1', remoteRunId: 'run-1', branch: 'chore/APP-1', worktreePath: '/worktrees/app-1' });
   } finally { await prepared.close(); }
 });

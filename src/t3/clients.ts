@@ -551,6 +551,7 @@ export class T3 implements Runtime {
       const command = { commandId: randomUUID(), threadId: input.id, projectId: input.projectId, title: input.title,
         modelSelection: input.model, runtimeMode: input.mode, interactionMode: 'default',
         workspaceStrategy: { type: 'worktree', baseRef: input.baseRef, branch: input.branch, startFromOrigin: true },
+        group: input.group,
         initialMessage: { messageId: input.messageId, text: input.prompt, attachments: [] },
       };
       return { command, async launch() {

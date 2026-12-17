@@ -356,6 +356,8 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
       for (const command of attempts) {
         const project = c.projects.find(p => p.runtimeProjectId === command.projectId)!;
         assert.deepEqual(command.workspaceStrategy, { type: 'worktree', baseRef: project.baseBranch, branch: command.workspaceStrategy.branch, startFromOrigin: true });
+        assert.equal(command.group?.name, project.name, 'a run outside an Epic joins its project\'s T3 thread group');
+        assert.match(command.group.id, /^[a-zA-Z0-9_-]{1,64}$/, 'the group ID fits T3\'s ThreadGroup contract');
         const saved = store.jobs().find(j => j.threadId === command.threadId)!;
         assert.equal(command.initialMessage.messageId, saved.messageId);
         assert.deepEqual(store.job(saved.id)!.command, command, 'a read by ID returns the command T3 received');
