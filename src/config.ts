@@ -89,6 +89,7 @@ export const configSchema = z.preprocess(input => {
   }).strict().prefault({}),
   manualPrelaunchSeconds: positive.max(2_147_483).default(60),
   maxWaitingPRs: z.number().int().positive().nullable(),
+  maxValidating: z.number().int().positive().nullable().default(null),
   // Automatic scheduling leaves members of an Epic alone until that Epic starts.
   holdEpicTicketsUntilStarted: z.boolean().default(false),
   // Dispatch admission floor for the target repository's filesystem; 0 disables it.

@@ -507,10 +507,23 @@ test('automatic dispatch keeps ownership and launches serial while reads overlap
   assert.equal(new Set(f.store.jobs().map(j => j.taskId)).size, 2);
 });
 
-for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', 'foreground-slot', 'waiting-cap'] as const) test(`concurrent automatic final validation rejects changed ${change}`, async t => {
+for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', 'foreground-slot', 'validation-wake', 'validation-cap', 'waiting-cap'] as const) test(`concurrent automatic final validation rejects changed ${change}`, async t => {
   const f = dispatchFixture(t);
   const { ReadContext } = await import('../src/read-context.ts');
   const context = new ReadContext();
+  if (change === 'validation-cap') {
+    f.c.maxValidating = 1;
+    writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  }
+  const addValidation = () => {
+    f.threads.push(v2Thread({ id: 'parked-thread', projectId: 'FIX', providerInstanceId: 'codex',
+      pendingBackgroundTasks: [{ taskId: 'validation', kind: 'command' }] }));
+    f.store.save({ id: 'parked', kind: 'ticket', projectId: 'FIX', taskId: 'parked-task', ticketKey: 'FIX-99', threadId: 'parked-thread',
+      messageId: 'message', createdAt: new Date().toISOString(), state: 'running', reason: 'Waiting for background commands',
+      lastPersonalActivity: null, reportPath: join(f.dir, 'parked-report'), command: {}, prUrls: [], completedAt: null,
+      modelSelection: f.c.models[0].model, providerDriver: 'codex' });
+  }
+  if (change === 'validation-wake') addValidation();
   if (change === 'waiting-cap') { f.c.maxWaitingPRs = 1; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c)); }
   let changed = false;
   const provider = f.provider;
@@ -518,6 +531,8 @@ for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', '
   f.hooks.quota = async refresh => {
     if (!refresh || changed) return;
     changed = true;
+    if (change === 'validation-cap') addValidation();
+    if (change === 'validation-wake') Object.assign(f.threads.find(t => t.id === 'parked-thread')!, { status: 'running', activeRunId: 'resumed' });
     if (change === 'automation') f.tasks[0].automationReady = false;
     if (change === 'blockers') f.tasks[1].status = 'todo';
     if (change === 'activity') f.threads.push(v2Thread({ id: 'personal', projectId: 'FIX', status: 'running', activeRunId: 'active', providerInstanceId: 'codex', updatedAt: new Date().toISOString() }));
@@ -528,6 +543,10 @@ for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', '
   if (change === 'quota') t.mock.method(f.t3, 'provider', async (_id: string, refresh: boolean) => { await f.hooks.quota(refresh); const p = provider(); if (changed) p.usageLimits.windows[0].usedPercent = 100; return p; });
   const result = await context.run(() => f.run('auto', false));
   assert.ok(!(result as any).dispatches?.some((d: any) => d.reason === 'error'), 'validation must reach a policy refusal, not an environment error');
+  if (change === 'validation-wake' || change === 'validation-cap') {
+    const expected = change === 'validation-wake' ? 'job-resumed-before-dispatch' : 'validation-cap';
+    assert.ok(Array.isArray(result.streams) && result.streams.some(stream => stream.reason === expected), expected);
+  }
   assert.equal(changed, true, 'the mutation occurs during final reads');
   assert.equal(f.launches.length, 0, `a saved plan cannot launch after ${change} changes`);
 });

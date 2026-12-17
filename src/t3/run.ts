@@ -47,7 +47,7 @@ export function checksRunning(pr: Thread['pullRequests'][number]): boolean {
 }
 function expiredMonitor(t: Thread, timeoutMinutes: number): boolean {
   if (background(t) !== 'monitoring' || active(t) || !['idle', 'completed'].includes(t.status)) return false;
-  // A watch whose pull request is still running CI is progressing: it keeps the slot and is never stopped as stalled.
+  // A watch whose pull request is still running CI is progressing: it stays attached and is never stopped as stalled.
   // T3 wakes the thread when the checks finish, and that turn restarts the idle clock.
   if (t.pullRequests.some(checksRunning)) return false;
   const lastActivity = Math.max(Date.parse(t.updatedAt), Date.parse(t.latestRunCompletedAt ?? t.updatedAt));
@@ -63,7 +63,7 @@ export function executing(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT
   if ((stoppedStatuses as readonly string[]).includes(t.status)) return false;
   return includeMonitoring && background(t) === 'monitoring' && !expiredMonitor(t, timeoutMinutes);
 }
-/** A settled turn whose local commands will resume it. No provider executes; the running job retains its automatic-run reservation. */
+/** A settled turn whose local commands will resume it. The job retains its workspace while the provider is free. */
 export function commandWait(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT_MINUTES): boolean {
   return t.pendingBackgroundTasks.some(task => task.kind === 'command') && !t.orphanedRun && !(stoppedStatuses as readonly string[]).includes(t.status) &&
     !waiting(t) && !executing(t, timeoutMinutes);

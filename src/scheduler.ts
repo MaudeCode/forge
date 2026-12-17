@@ -1165,14 +1165,31 @@ export type { Decision } from './store.ts';
 type Queue = Awaited<ReturnType<typeof inventory>>;
 
 const finished = (job: Pick<Job, 'state'>) => ['complete', 'dismissed'].includes(job.state);
-// Running jobs retain reservations while commands can wake them without another admission check.
-const holdsSlot = (job: Pick<Job, 'state'>, thread: RuntimeRun | undefined, timeout: number) =>
-  !finished(job) && (['running', 'dispatching'].includes(job.state) || !!(thread && thread.phase(timeout) === 'executing'));
+// A settled provider can leave validation running. Keep ownership and watches
+// intact, but count a queued or active wake immediately on the next snapshot.
+function validating(thread: RuntimeRun | undefined, timeout: number): boolean {
+  return !!thread && thread.phase(timeout, false) === 'settled' &&
+    (thread.waitingForCommands(timeout) || thread.phase(timeout) === 'executing');
+}
+function holdsSlot(job: Pick<Job, 'state'>, thread: RuntimeRun | undefined, timeout: number): boolean {
+  if (finished(job)) return false;
+  if (job.state === 'dispatching') return true;
+  if (validating(thread, timeout)) return false;
+  return job.state === 'running' || thread?.phase(timeout) === 'executing';
+}
 // The first thread listed under an ID wins, as a linear search would find it.
 function threadsById(threads: readonly RuntimeRun[]) {
   const byId = new Map<string, RuntimeRun>();
   for (const thread of threads) if (!byId.has(thread.id)) byId.set(thread.id, thread);
   return byId;
+}
+
+function waitingGate(c: Config, jobs: Job[], threads: readonly RuntimeRun[]) {
+  if (c.maxWaitingPRs != null && jobs.filter(j => j.state === 'waiting').length >= c.maxWaitingPRs) return 'waiting-cap';
+  if (c.maxValidating == null) return;
+  const byThread = threadsById(threads);
+  const waiting = jobs.filter(j => j.state === 'running' && validating(byThread.get(j.threadId), c.monitoringTimeoutMinutes));
+  if (waiting.length >= c.maxValidating) return 'validation-cap';
 }
 
 export function busyProviders(jobs: Job[], threads: readonly RuntimeRun[], instances: Map<string, string>, timeout: number, limits: Config['concurrency'] = { claude: 1, codex: 1, antigravity: 1 }, planned = new Map<string, number>(), options: CycleOptions = {}): Set<string> {
@@ -1658,9 +1675,10 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     const readActivity = async (threads: readonly RuntimeRun[]) => review || isManualCodex || skip.has('idle') ? { active: false, last: '', idleMinutes: Infinity }
       : personalActivity(runtime, threads, store.jobs(), store, c.monitoringTimeoutMinutes, quota.driver, instances, !preview);
     const activity = await readActivity(shell.runs);
+    const waitLimit = waitingGate(c, jobs, shell.runs);
     const gate = !quota.hasAllowance && !spendCredits ? isManualCodex ? 'codex-quota-exhausted' : 'quota-exhausted'
       : !skip.has('reserve') && !quota.allowed ? discovery ? 'discovery-quota-reserve' : 'quota-reserve'
-      : c.maxWaitingPRs !== null && parked.length >= c.maxWaitingPRs ? 'waiting-cap'
+      : waitLimit ? waitLimit
       : !isManualCodex && !skip.has('idle') && activity.active ? 'personal-provider-running'
       : !isManualCodex && !skip.has('idle') && activity.idleMinutes < c.idleMinutes ? 'personal-provider-recently-active' : null;
     const reservePreparation = !!options.manual && !plan && !activePlanId && !previewPlan;
@@ -1768,7 +1786,8 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
       if (plan && currentQuota.driver !== plan.driver || options.provider && currentQuota.driver !== options.provider) return decision('provider-mapping-changed');
       const currentManualCodex = manualPolicy && currentQuota.provider === 'Codex';
       if (!currentQuota.hasAllowance && !spendCredits) return decision(currentManualCodex ? 'codex-quota-exhausted' : 'quota-exhausted', { quota: currentQuota });
-      if (c.maxWaitingPRs !== null && currentJobs.filter(job => job.state === 'waiting').length >= c.maxWaitingPRs) return decision('waiting-cap');
+      const liveWaitLimit = waitingGate(c, currentJobs, fresh.runs);
+      if (liveWaitLimit) return decision(liveWaitLimit);
       // Reviews start as soon as a release is found, so only ticket and discovery work wait for idle time.
       if ((!skip.has('idle') && !currentManualCodex && idleBlocked(c, currentActivity)) || (!skip.has('reserve') && !currentQuota.allowed)) return decision('gate-changed-before-dispatch', { quota: currentQuota });
       // Recheck capacity at reservation; only an explicit manual override can exceed it.
