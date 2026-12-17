@@ -7,7 +7,7 @@ import { Button, Segmented, Tag, Mark, Icon, Empty, Facts, Section, RowBody, Met
 import { QueuePage, swipeActions, requestStart, UpNext, Operations, StartOptions, OverrideChips, startOptions, forceStart, PlanRows, planProgress, CancelPlan, TicketRow, RowActions, SectionSwitch, PanelBar } from "./Deck.js";
 // How far through its tickets an Epic is, for its progress ring.
 const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tickets.filter((t) => t.done || epic.dismissed?.includes(t.id)).length) / epic.tickets.length) : 0);
-import { useListFilters, useListOrder, carryListFilters, QUEUE_ORDERS, RunFilters } from "./Runs.js";
+import { useListFilters, useListOrder, carryListFilters, QUEUE_ORDERS, EPIC_ORDERS, RunFilters } from "./Runs.js";
 import { SessionTickets } from "./SessionTickets.js";
 import { ReadyReports, readyReportCount, InboxReports, inboxReportCount } from "./Triage.js";
 import { search, navigate, visitView, epicClick, epicPanel } from "../lib/router.js";
@@ -47,6 +47,15 @@ const epicOrder = (order) => orderBy(order, ({ epic }) => {
   const open = epic.tickets.filter((t) => !t.done), list = open.length ? open : epic.tickets;
   return { priority: list.toSorted(orderBy("priority"))[0]?.priority, createdAt: list.map((t) => t.createdAt).sort().at(-1) };
 });
+// Where a project sits in config order; "" (no configured project) comes last.
+const rank = (projects, id) => (id ? projects.indexOf(id) : projects.length);
+// The configured project with most of an Epic's own tickets; a tie goes to the one first in config order.
+// "" when none of its tickets is in a configured project.
+function mainProject(epic, projects) {
+  const count = new Map();
+  for (const t of epic.tickets) if (!t.outside && projects.includes(t.projectId)) count.set(t.projectId, (count.get(t.projectId) ?? 0) + 1);
+  return [...count].sort(([a, x], [b, y]) => y - x || rank(projects, a) - rank(projects, b))[0]?.[0] ?? "";
+}
 // The page's start options (provider, model and overrides) decide how an Epic starts.
 // `panel` is the side panel's labelled button; a list row has the icon.
 function EpicStart({ epic, panel }) {
@@ -133,11 +142,19 @@ function Epics({ filters, query, order }) {
   const section = (match) => html`<${EpicRow} key=${match.epic.id} ...${match} />`;
   const done = matchEpics(finished, filters, query).toSorted(epicOrder(order));
   // Finished Epics stay out of the way until a search or filter could be looking for one.
-  // Open Epics in three groups, in the order they ask for attention: running, ready to start, and those that cannot start.
-  const groups = Object.entries(Object.groupBy(shown, ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready"));
-  const groupOrder = ["Running", "Ready", "Can't start"];
+  // Open Epics in three groups, in the order they ask for attention: running, ready to start, and those that cannot start;
+  // or, by project, one group per configured project with those three in that order inside it.
+  const stateOf = ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready", stateOrder = ["Running", "Ready", "Can't start"];
+  const byState = (a, b) => stateOrder.indexOf(stateOf(a)) - stateOrder.indexOf(stateOf(b));
+  // By project: one group per project, in config order, each Epic once under the project with most of its tickets.
+  const projects = config.value.projects.map((p) => p.trackerProjectId);
+  const groups = order === "project"
+    ? Object.entries(Object.groupBy(shown.toSorted(byState), ({ epic }) => mainProject(epic, projects)))
+      .sort(([a], [b]) => rank(projects, a) - rank(projects, b))
+      .map(([id, list]) => [id, config.value.projects.find((p) => p.trackerProjectId === id)?.name ?? "No project", list])
+    : Object.entries(Object.groupBy(shown, stateOf)).sort(([a], [b]) => stateOrder.indexOf(a) - stateOrder.indexOf(b)).map(([name, list]) => [name, name, list]);
   return html`<${Operations} />
-    ${shown.length ? groups.sort(([a], [b]) => groupOrder.indexOf(a) - groupOrder.indexOf(b)).map(([name, list]) => html`<${Section} key=${name} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
+    ${shown.length ? groups.map(([key, name, list]) => html`<${Section} key=${key} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
     ${done.length > 0 && html`<${Section} collapsible class="epic-finished" title="Finished" count=${done.length} open=${!!query.trim() || hasRunFilters(filters)}>${done.map(section)}<//>`}`;
 }
 
@@ -199,11 +216,12 @@ export function Queue() {
 
 function QueueList({ view, tabs, up, epics, start }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
-  const [order, setOrder] = useListOrder(QUEUE_ORDERS, "queue");
+  const orders = view === "next" ? QUEUE_ORDERS : EPIC_ORDERS;
+  const [order, setOrder] = useListOrder(orders, view === "next" ? "queue" : "project");
   const rows = [...(up?.tickets ?? []), ...(up?.held ?? []), ...[...epics.open, ...epics.finished].flatMap((epic) => epic.tickets)];
   // Both views have a count, so the title block keeps its shape and the toolbar stays put.
   const count = view === "next" ? (up?.tickets ?? []).filter((t) => matchesRunFilters(t, filters, query)).length : matchEpics(epics.open, filters, query).length;
-  return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: QUEUE_ORDERS }} />`}>
+  return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: orders }} />`}>
     ${view === "next"
       ? html`<${Queued} /><${Operations} /><${UpNext} limit=${Infinity} filters=${filters} query=${query} start=${start} order=${order} />`
       : html`<${Epics} filters=${filters} query=${query} order=${order} />`}
