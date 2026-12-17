@@ -189,7 +189,7 @@ test('an old passive monitor is not execution, but a live run or background work
   assert.equal(stalledMonitor(t), true);
   assert.equal(executing(t), false, 'the overnight monitor must not hold the slot forever');
   assert.equal(executing(t, 30, false), false, 'a passive watcher never counts as personal execution');
-  t.updatedAt = new Date().toISOString(); assert.equal(executing(t), true, 'fresh CI monitoring retains the slot');
+  t.updatedAt = new Date().toISOString(); assert.equal(executing(t), true, 'fresh CI monitoring keeps the job live');
   assert.equal(stalledMonitor(t), false);
   t.updatedAt = old; t.latestRunCompletedAt = new Date().toISOString();
   assert.equal(stalledMonitor(t), false, 'a recently completed run renews the monitor');
@@ -201,13 +201,13 @@ test('an old passive monitor is not execution, but a live run or background work
   assert.equal(executing(t), false); assert.equal(stalledMonitor(t), false, 'a stopped thread has nothing left to stop');
   t.status = 'idle'; assert.equal(stalledMonitor(t), true, 'a watch on a thread without runs can stall too');
 });
-test('a pull request still running CI keeps its watch and slot past the idle timeout', () => {
+test('a pull request still running CI keeps its watch past the idle timeout', () => {
   const old = new Date(Date.now() - 2 * 3_600_000).toISOString();
   const watch = (checksPending: boolean) => ({ url: 'https://github.com/o/r/pull/1', source: 'created', watch: { headSha: 'abc', checksPending, until: 'merged' } });
   const t = v2Thread({ status: 'completed', updatedAt: old, latestRunCompletedAt: old, pullRequests: [watch(true)],
     pendingBackgroundTasks: [{ taskId: 'pull-request-watch:1', description: 'Watching pull request #1', kind: 'monitor' }] });
   assert.equal(stalledMonitor(t), false, 'running CI is progress, so the watch is not stopped');
-  assert.equal(executing(t), true, 'running CI holds the slot');
+  assert.equal(executing(t), true, 'running CI keeps the watch active');
   t.pullRequests = [watch(false)];
   assert.equal(stalledMonitor(t), true, 'a watch with finished checks and no turn since still times out');
   assert.equal(executing(t), false);

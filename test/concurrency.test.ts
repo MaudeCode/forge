@@ -17,9 +17,10 @@ test('run limits default safely for old settings and persist independent edits',
     writeFileSync(file, JSON.stringify(legacy));
     const base = loadConfig(file);
     assert.deepEqual(base.concurrency, { claude: 1, codex: 1, antigravity: 1 });
-    const next = { ...base, concurrency: { claude: 3, codex: 2, antigravity: 4 } };
+    const next = { ...base, maxValidating: 5, concurrency: { claude: 3, codex: 2, antigravity: 4 } };
     saveSettings({ base, config: next }, file);
     assert.deepEqual(loadConfig(file).concurrency, next.concurrency);
+    assert.equal(loadConfig(file).maxValidating, 5);
     assert.throws(() => saveSettings({ base, config: next }, file), /Settings changed/);
     const paused = { ...next, concurrency: { claude: 0, codex: 0, antigravity: 0 } };
     saveSettings({ base: next, config: paused }, file);
@@ -109,18 +110,24 @@ test('label block modes validate and persist alongside legacy numeric limits', (
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('unfinished command waits retain capacity before and after automatic resumption', () => {
+test('a passive validation frees its provider until T3 queues or resumes it', () => {
   for (const driver of ['claudeAgent', 'codex', 'antigravity']) {
-    const jobs = Array.from({ length: 4 }, (_, i) => ({ id: `job-${i}`, threadId: `thread-${i}`, state: 'running', providerDriver: driver }) as Job);
-    const threads = jobs.map(j => v2Thread({ id: j.threadId, providerInstanceId: driver, modelSelection: { instanceId: driver, model: 'fixture' }, status: 'completed', activeRunId: null, pendingBackgroundTasks: [{ taskId: 'pr-watch', kind: 'command' }] }));
-    const blocked = () => busyProviders(jobs, projectRuns(threads), new Map(), 30, { claude: 4, codex: 4, antigravity: 4 }).has(driver);
-    assert.equal(blocked(), true, `${driver}: four unfinished command waits must block a fifth automatic job`);
-    threads[0].status = 'running'; threads[0].activeRunId = 'resumed-run'; threads[0].pendingBackgroundTasks = [];
-    assert.equal(blocked(), true, `${driver}: automatic resumption must keep the same reservation`);
-    jobs[0].state = 'complete';
-    assert.equal(blocked(), false, `${driver}: verified completion frees capacity`);
-    jobs[0].state = 'running'; jobs[1].state = 'waiting';
-    assert.equal(blocked(), false, `${driver}: a job parked for human input frees capacity`);
+    const jobs = [{ id: 'job', threadId: 'owned', state: 'running', providerDriver: driver } as Job];
+    const command = { taskId: 'validation', kind: 'command' };
+    const watch = { taskId: 'pull-request-watch:1', kind: 'monitor' };
+    const blocked = (overrides = {}) => busyProviders(jobs, projectRuns([v2Thread({
+      id: 'owned', pendingBackgroundTasks: [command], ...overrides,
+    })]), new Map(), 30).has(driver);
+    assert.equal(blocked(), false, driver);
+    assert.equal(blocked({ pendingBackgroundTasks: [watch], pullRequests: [
+      { url: 'https://github.com/fixture/repo/pull/1', source: 'explicit', watch: { checksPending: true } },
+    ] }), false, 'pending CI can outlive the idle timeout without reserving an implementation slot');
+    assert.equal(blocked({ status: 'queued' }), true);
+    assert.equal(blocked({ activeRunId: 'resumed' }), true);
+    assert.equal(blocked({ pendingBackgroundTasks: [command, { taskId: 'worker', kind: 'subagent' }] }), true);
+    assert.equal(blocked({ pendingBackgroundTasks: [] }), true, 'unconfirmed handoff');
+    jobs[0].state = 'dispatching';
+    assert.equal(blocked(), true, 'launch reservation');
   }
 });
 
