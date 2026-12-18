@@ -147,6 +147,16 @@ const toggleGroup = (key, open) => {
   closedGroups.value = open ? closedGroups.value.filter((k) => k !== key) : [...closedGroups.value, key];
   try { globalThis.localStorage?.setItem(GROUPS, JSON.stringify(closedGroups.value)); } catch { /* private window: the choice lasts until reload */ }
 };
+// An open Epic's group by state; the Running, Ready and Can't start groups are in this order.
+const stateOf = ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready", stateOrder = ["Running", "Ready", "Can't start"];
+// A link that names an Epic opens the group that holds it, by state and by project, so the Epic is on screen whichever
+// order the page shows.
+const showGroupOf = (id) => {
+  const epic = epicById(id);
+  if (!epic) return;
+  toggleGroup(stateOf({ epic }), true);
+  toggleGroup(mainProject(epic, config.value.projects.map((p) => p.trackerProjectId)), true);
+};
 
 function Epics({ filters, query, order }) {
   const { open, finished } = epicLists();
@@ -156,7 +166,6 @@ function Epics({ filters, query, order }) {
   // Finished Epics stay out of the way until a search or filter could be looking for one.
   // Open Epics in three groups, in the order they ask for attention: running, ready to start, and those that cannot start;
   // or, by project, one group per configured project with those three in that order inside it.
-  const stateOf = ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready", stateOrder = ["Running", "Ready", "Can't start"];
   const byState = (a, b) => stateOrder.indexOf(stateOf(a)) - stateOrder.indexOf(stateOf(b));
   // By project: one group per project, in config order (Settings → Projects sets it), each Epic once under the project
   // with most of its tickets.
@@ -215,6 +224,7 @@ export function Queue() {
     const q = new URLSearchParams(search.value), id = q.get("open");
     if (!id) return;
     openEpics.value = new Set([id]);
+    showGroupOf(id);
     q.delete("open");
     navigate(`/queue?${q}`, true, true);
   }, [search.value]);

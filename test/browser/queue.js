@@ -764,6 +764,10 @@ async function epicGroups() {
     assert(groupTitle(root.querySelector(".epic-group")) === "Beta" && !group("Beta").open && group("Alpha").open, "a group keeps its open state when it moves");
     group("Beta").querySelector("summary").click(); await pause();
     assert(group("Beta").open && JSON.stringify(stored()) === "[]", "an opened group is forgotten");
+    // A link that names an Epic, as Now's rows do, opens the group that holds it.
+    group("Beta").querySelector("summary").click(); await pause();
+    navigate(`/queue?view=epics&open=${encodeURIComponent("Mostly beta")}`); await pause(); await pause();
+    assert(group("Beta").open && JSON.stringify(stored()) === "[]" && group("Beta").querySelector(".epic .chain-row"), "following an Epic's link opens its closed group and its tickets");
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { if (projects) config.value = { ...config.value, projects }; window.history.replaceState(null, "", oldUrl); }
 }
