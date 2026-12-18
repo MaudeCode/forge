@@ -757,6 +757,7 @@ async function epicGroups() {
     assert(root.querySelectorAll(".epic-group[open]").length === 3, "every group starts open");
     const bar = group("Beta").querySelector("summary"), box = bar.getBoundingClientRect();
     assert(box.right >= group("Beta").getBoundingClientRect().right - 1, "the title bar spans the group");
+    assert(!matchMedia("(pointer: coarse)").matches || box.height >= 44, `the title bar is a full touch target: ${box.height}`);
     bar.click(); await pause();
     assert(!group("Beta").open && JSON.stringify(stored()) === '["q"]', `a closed group is remembered: ${JSON.stringify(stored())}`);
     config.value = { ...config.value, projects: config.value.projects.toReversed() }; await pause();
