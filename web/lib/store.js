@@ -272,6 +272,11 @@ export async function run(fn) {
   }
 }
 
+// Moves a model or project in the config draft and keeps the moved one selected. Config order is their priority.
+const moveIn = (key, selected) => (from, to) => {
+  update((c) => (c[key] = moveItem(c[key], from, to)));
+  selected.value = to;
+};
 export const actions = {
   refresh: () =>
     run(async () => {
@@ -389,10 +394,8 @@ export const actions = {
     if (blocked.value?.id === id) blocked.value = null;
     saveOperations();
   },
-  moveModel: (from, to) => {
-    update((c) => (c.models = moveItem(c.models, from, to)));
-    selectedModel.value = to;
-  },
+  moveModel: moveIn("models", selectedModel),
+  moveProject: moveIn("projects", selectedProject),
   addModel: () =>
     run(async () => {
       if (!providers.value.length) await catalog();
