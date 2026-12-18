@@ -56,7 +56,7 @@ Manual overrides are described in [operations](operations.md#manual-runs). Exist
 
 ## Projects
 
-Each entry maps a tracker project (`trackerProjectId`, and `trackerWorkspaceId` when it is not in the tracker's default workspace) to a runtime project (`runtimeProjectId`) and a local Git repository. For T3 Code, use the ID of the T3 project whose workspace root matches `repoPath`. `key` is the ticket prefix, such as `APP`; `githubRepo` is `OWNER/REPOSITORY`. `readyStatuses` and `doneStatuses` contain native Kanvil status categories, not custom state names or slugs. New worktrees start from `origin/<baseBranch>`.
+Each entry maps a tracker project (`trackerProjectId`, and `trackerWorkspaceId` when it is not in the tracker's default workspace) to a runtime project (`runtimeProjectId`) and a local Git repository. For T3 Code, use the ID of the T3 project whose workspace root matches `repoPath`. `key` is the ticket prefix, such as `APP`; `githubRepo` is `OWNER/REPOSITORY`. `readyStatuses` and `doneStatuses` contain native Kanvil status categories, not custom state names or slugs. New worktrees start from `origin/<baseBranch>`. The order of `projects` is the order the scheduler takes turns between projects when other ties remain, and the order of the Epic groups on the Queue page; drag a project's handle in Settings → Projects (or use the arrow keys on it), then Save, to change it.
 
 Existing JSONC files load with `t3` and per-project `t3Id` translated to `runtime` and `runtimeProjectId`. Factory only writes the new keys when saving Settings.
 

@@ -385,6 +385,13 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
     for (const width of [360, 382, 385, 594, 669, 951]) cases.push(["Investigate in T3", "queue", "queueTests", width, async page => {
       assert((await page.evaluate(() => queueTests.investigate())).coarse, "Investigate check ran with touch input");
     }]);
+    // The project strip at folded and portrait poses; handles that reorder from 951 up.
+    for (const [width, height] of [[382, 580], [594, 368], [385, 571], [669, 867], [951, 585]]) cases.push([
+      "project order", "projects", "projectsTests", width, async page => {
+        const result = await page.evaluate(() => projectsTests.order());
+        assert(result.passed && result.strip === width < 900, `project order ran as ${result.strip ? "the strip" : "handles"}`);
+      }, height,
+    ]);
     for (const [width, height] of [[382, 580], [594, 368], [385, 571], [669, 867], [951, 585]]) cases.push([
       "workspace project selection", "projects", "projectsTests", width, page => page.evaluate(() => projectsTests.workspaces()), height,
     ]);

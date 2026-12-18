@@ -136,6 +136,28 @@ export function EpicDetail({ epic, detail }) {
     </article>`) : html`<${Empty}>No comments yet.<//>`}`}`;
 }
 
+// The Epic groups the owner closed in this browser, by project ID or state name.
+const GROUPS = "factoryEpicGroups";
+const closedGroups = signal((() => {
+  try { const v = JSON.parse(globalThis.localStorage?.getItem(GROUPS) ?? "null"); return Array.isArray(v) ? v : []; } catch { return []; }
+})());
+// A details element also reports the open state it is drawn with, so only a change is kept.
+const toggleGroup = (key, open) => {
+  if (closedGroups.value.includes(key) !== open) return;
+  closedGroups.value = open ? closedGroups.value.filter((k) => k !== key) : [...closedGroups.value, key];
+  try { globalThis.localStorage?.setItem(GROUPS, JSON.stringify(closedGroups.value)); } catch { /* private window: the choice lasts until reload */ }
+};
+// An open Epic's group by state; the Running, Ready and Can't start groups are in this order.
+const stateOf = ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready", stateOrder = ["Running", "Ready", "Can't start"];
+// A link that names an Epic opens the group that holds it, by state and by project, so the Epic is on screen whichever
+// order the page shows.
+const showGroupOf = (id) => {
+  const epic = epicById(id);
+  if (!epic) return;
+  toggleGroup(stateOf({ epic }), true);
+  toggleGroup(mainProject(epic, config.value.projects.map((p) => p.trackerProjectId)), true);
+};
+
 function Epics({ filters, query, order }) {
   const { open, finished } = epicLists();
   const shown = matchEpics(open, filters, query).toSorted(epicOrder(order));
@@ -144,17 +166,20 @@ function Epics({ filters, query, order }) {
   // Finished Epics stay out of the way until a search or filter could be looking for one.
   // Open Epics in three groups, in the order they ask for attention: running, ready to start, and those that cannot start;
   // or, by project, one group per configured project with those three in that order inside it.
-  const stateOf = ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready", stateOrder = ["Running", "Ready", "Can't start"];
   const byState = (a, b) => stateOrder.indexOf(stateOf(a)) - stateOrder.indexOf(stateOf(b));
-  // By project: one group per project, in config order, each Epic once under the project with most of its tickets.
+  // By project: one group per project, in config order (Settings → Projects sets it), each Epic once under the project
+  // with most of its tickets.
   const projects = config.value.projects.map((p) => p.trackerProjectId);
   const groups = order === "project"
     ? Object.entries(Object.groupBy(shown.toSorted(byState), ({ epic }) => mainProject(epic, projects)))
       .sort(([a], [b]) => rank(projects, a) - rank(projects, b))
       .map(([id, list]) => [id, config.value.projects.find((p) => p.trackerProjectId === id)?.name ?? "No project", list])
     : Object.entries(Object.groupBy(shown, stateOf)).sort(([a], [b]) => stateOrder.indexOf(a) - stateOrder.indexOf(b)).map(([name, list]) => [name, name, list]);
+  // A group closes and opens anywhere on its title bar.
+  const group = ([key, name, list]) => html`<${Section} key=${key} collapsible class="epic-group" title=${name} count=${list.length}
+    open=${!closedGroups.value.includes(key)} onToggle=${(e) => toggleGroup(key, e.currentTarget.open)}>${list.map(section)}<//>`;
   return html`<${Operations} />
-    ${shown.length ? groups.map(([key, name, list]) => html`<${Section} key=${key} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
+    ${shown.length ? groups.map(group) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
     ${done.length > 0 && html`<${Section} collapsible class="epic-finished" title="Finished" count=${done.length} open=${!!query.trim() || hasRunFilters(filters)}>${done.map(section)}<//>`}`;
 }
 
@@ -199,6 +224,7 @@ export function Queue() {
     const q = new URLSearchParams(search.value), id = q.get("open");
     if (!id) return;
     openEpics.value = new Set([id]);
+    showGroupOf(id);
     q.delete("open");
     navigate(`/queue?${q}`, true, true);
   }, [search.value]);

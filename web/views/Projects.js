@@ -193,22 +193,22 @@ export function Projects({ lead } = {}) {
   const pathMismatch = runtimeProject && runtimeProject.workspaceRoot !== current.repoPath;
   const ranks = (current.priorityLabels ?? []).length, limits = Object.keys(current.labelLimits ?? {}).length;
   const View = views[view];
-  return html`<${Page} class="settings-page" title="Settings" hint=${`A project pairs a ${runtimeShortName()} project with a ${trackerName()} project.`} actions=${html`<${Button} variant="primary" size="sm" icon="plus" label="Add project" onClick=${() => setAdding(true)} />`}>
+  return html`<${Page} class="settings-page" title="Settings" hint=${`A project pairs a ${runtimeShortName()} project with a ${trackerName()} project. Drag to set the order: the scheduler takes turns between projects in it, and Epics group by project in it.`} actions=${html`<${Button} variant="primary" size="sm" icon="plus" label="Add project" onClick=${() => setAdding(true)} />`}>
     ${lead}
     <${AddProject} open=${adding} onClose=${() => setAdding(false)} />
     <div class="split">
-      <div class="list" role="listbox" aria-label="Projects">
-        ${entries.map((x, j) => {
+      <div class="project-list"><${SortableList} label="Projects, in priority order" items=${entries} keyOf=${(x) => x.name} onMove=${actions.moveProject}
+        render=${(x, j, grip) => {
           const st = stats(x);
-          return html`<div class=${`item ${j === i ? "current" : ""}`} key=${x.trackerProjectId || j} role="option" aria-selected=${j === i} tabindex="0"
+          return html`<div class=${`item ${j === i ? "current" : ""}`} role="option" aria-selected=${j === i} tabindex="0"
             onClick=${() => (selectedProject.value = j)} onKeyDown=${(e) => e.key === "Enter" && (selectedProject.value = j)}>
+            ${grip}
             <${RowBody} title=${html`<b>${x.name}</b>`}>
               <span class="mono">${x.githubRepo || x.repoPath || "not set"}</span> · ${st.active} running${st.waiting ? `, ${st.waiting} need you` : ""}${x.upstreams?.length ? `, ${x.upstreams.length} watched` : ""}
             <//>
             <${Tag} tone=${x.enabled ? "on" : ""}>${x.enabled ? "included" : "off"}<//>
           </div>`;
-        })}
-      </div>
+        }} /></div>
       <div class="detail" key=${i}>
         <div class="detail-head">
           <div>

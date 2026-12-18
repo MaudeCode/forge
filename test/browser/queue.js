@@ -691,7 +691,7 @@ async function epicPanelTest() {
     if (!panel().matches(":modal")) {
       title("Launch").click(); await pause(); await pause();
       assert(epicPanel.value === "launch" && panel()?.querySelector(".ticket-title").textContent === "Launch", "a row behind the docked panel opens its own Epic");
-      root.querySelector(".section h2").click(); await pause(); await pause();
+      root.querySelector(".page-head h1").click(); await pause(); await pause();
       assert(!epicPanel.value && !panel() && !new URLSearchParams(location.search).has("epic"), "a tap on the page behind the docked panel closes it");
     } else { closeEpic(); await pause(); await pause(); }
     // An Epic that has not started: Run with the page's own start choices.
@@ -710,32 +710,66 @@ async function epicPanelTest() {
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { releaseEpic?.(); if (ticketPanel.value) closeTicket(); if (epicPanel.value) closeEpic(); window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); operations.value = []; setSessionProvider("auto"); setSessionOverrides(["idle", "reserve", "labels"]); }
 }
+// Epics spread over two configured projects and none, for the By project groups.
+async function showProjectEpics() {
+  const member = (n, projectId, extra) => epicTicket(n, { projectId, ...extra });
+  const epic = (id, tickets, extra) => ({ id, title: id, restrictedCount: 0, planId: null, tickets, ...extra });
+  await showEpics({ plans: [], epics: [
+    epic("Mostly beta", [member(1, "q"), member(2, "q"), member(3, "p"), member(4, "p", { outside: true }), member(5, "p", { outside: true })]),
+    epic("Tied", [member(6, "q"), member(7, "p")]),
+    epic("Blocked alpha", [member(8, "p")], { startBlock: { reason: "epic-restricted-tickets", message: "Blocked", tickets: [], restrictedCount: 0 } }),
+    epic("Ready alpha", [member(9, "p")]),
+    epic("Unreadable", []),
+    epic("Elsewhere", [member(10, "other"), member(11, "other"), member(12, "q", { outside: true })]),
+  ] });
+}
+const groupTitle = (g) => g.querySelector("summary").firstChild.textContent;
+const epicGroupList = () => [...root.querySelectorAll(".epic-group")].map((g) => `${groupTitle(g)}:${[...g.querySelectorAll(".epic")].map(epicTitleOf).join("+")}`).join();
 // By project, the Epics default, lists each Epic once, under the configured project with most of its own tickets, in config order.
 async function epicProjects() {
   const oldUrl = location.href;
-  const member = (n, projectId, extra) => epicTicket(n, { projectId, ...extra });
-  const epic = (id, tickets, extra) => ({ id, title: id, restrictedCount: 0, planId: null, tickets, ...extra });
   try {
-    await showEpics({ plans: [], epics: [
-      epic("Mostly beta", [member(1, "q"), member(2, "q"), member(3, "p"), member(4, "p", { outside: true }), member(5, "p", { outside: true })]),
-      epic("Tied", [member(6, "q"), member(7, "p")]),
-      epic("Blocked alpha", [member(8, "p")], { startBlock: { reason: "epic-restricted-tickets", message: "Blocked", tickets: [], restrictedCount: 0 } }),
-      epic("Ready alpha", [member(9, "p")]),
-      epic("Unreadable", []),
-      epic("Elsewhere", [member(10, "other"), member(11, "other"), member(12, "q", { outside: true })]),
-    ] });
-    const groups = () => [...root.querySelectorAll(".epic-group")].map((g) => `${g.querySelector("h2").firstChild.textContent}:${[...g.querySelectorAll(".epic")].map(epicTitleOf).join("+")}`).join();
-    assert(groups() === "Alpha:Tied+Ready alpha+Blocked alpha,Beta:Mostly beta,No project:Unreadable+Elsewhere", `Epics group by their main project by default: ${groups()}`);
+    await showProjectEpics();
+    assert(epicGroupList() === "Alpha:Tied+Ready alpha+Blocked alpha,Beta:Mostly beta,No project:Unreadable+Elsewhere", `Epics group by their main project by default: ${epicGroupList()}`);
+    const projects = config.value.projects;
+    config.value = { ...config.value, projects: projects.toReversed() }; await pause();
+    assert(epicGroupList().split(",").map((g) => g.split(":")[0]).join() === "Beta,Alpha,No project", `groups follow config order, which Settings sets: ${epicGroupList()}`);
+    config.value = { ...config.value, projects }; await pause();
     await openFilters();
     byText('[role="radio"]', "Queue order", dialog()).click(); await pause();
     await closeFilters();
-    assert(groups() === "Ready:Mostly beta+Tied+Ready alpha+Unreadable+Elsewhere,Can't start:Blocked alpha", `Queue order groups Epics by state: ${groups()}`);
+    assert(epicGroupList() === "Ready:Mostly beta+Tied+Ready alpha+Unreadable+Elsewhere,Can't start:Blocked alpha", `Queue order groups Epics by state: ${epicGroupList()}`);
     stateTab("Up next").click(); await pause();
     await openFilters();
     assert(!byText('[role="radio"]', "By project", dialog()), "Up next does not offer By project");
     await closeFilters();
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { window.history.replaceState(null, "", oldUrl); }
+}
+// An Epic group closes from anywhere on its title bar; the browser remembers the closed ones, also when the group moves.
+async function epicGroups() {
+  const oldUrl = location.href, projects = config.value?.projects;
+  try {
+    await showProjectEpics();
+    assert([...root.querySelectorAll(".epic-group")].every((g) => g.matches("details") && g.querySelector("summary")), "every Epic group is a disclosure that collapses");
+    const group = (name) => [...root.querySelectorAll(".epic-group")].find((g) => groupTitle(g) === name);
+    const stored = () => JSON.parse(localStorage.getItem("factoryEpicGroups") ?? "[]");
+    assert(root.querySelectorAll(".epic-group[open]").length === 3, "every group starts open");
+    const bar = group("Beta").querySelector("summary"), box = bar.getBoundingClientRect();
+    assert(box.right >= group("Beta").getBoundingClientRect().right - 1, "the title bar spans the group");
+    assert(!matchMedia("(pointer: coarse)").matches || box.height >= 44, `the title bar is a full touch target: ${box.height}`);
+    bar.click(); await pause();
+    assert(!group("Beta").open && JSON.stringify(stored()) === '["q"]', `a closed group is remembered: ${JSON.stringify(stored())}`);
+    config.value = { ...config.value, projects: config.value.projects.toReversed() }; await pause();
+    assert(groupTitle(root.querySelector(".epic-group")) === "Beta" && !group("Beta").open && group("Alpha").open, "a group keeps its open state when it moves");
+    group("Beta").querySelector("summary").click(); await pause();
+    assert(group("Beta").open && JSON.stringify(stored()) === "[]", "an opened group is forgotten");
+    // A link that names an Epic, as Now's rows do, opens the group that holds it.
+    group("Beta").querySelector("summary").click(); await pause();
+    navigate(`/queue?view=epics&open=${encodeURIComponent("Mostly beta")}`); await pause(); await pause();
+    assert(group("Beta").open && JSON.stringify(stored()) === "[]" && group("Beta").querySelector(".epic .chain-row"), "following an Epic's link opens its closed group and its tickets");
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { if (projects) config.value = { ...config.value, projects }; window.history.replaceState(null, "", oldUrl); }
 }
 async function epics() {
   setSessionProvider("auto"); setSessionOverrides(["labels"]);
@@ -1067,7 +1101,7 @@ async function investigate() {
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
 
-window.queueTests = { queueViews, epicProjects, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { queueViews, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

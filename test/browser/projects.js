@@ -93,6 +93,27 @@ async function run() {
   assert(document.documentElement.scrollWidth <= innerWidth, 'Projects has no horizontal overflow');
   return { passed: true, viewport: [innerWidth, innerHeight], writes: writes.length };
 }
+// Projects are reordered from their handles; the order is config order, saved with the rest. A phone's sideways strip
+// picks a project and does not reorder.
+const names = () => store.config.value.projects.map((p) => p.name).join();
+async function order() {
+  await show('Setup');
+  const grips = () => [...root.querySelectorAll('.project-list .grip')];
+  assert(grips().length === 2, 'each project in Settings has a reorder handle');
+  if (getComputedStyle(grips()[0]).display === 'none') {
+    const [a, b] = root.querySelectorAll('.project-list .item');
+    assert(a.getBoundingClientRect().top === b.getBoundingClientRect().top, 'the phone strip lists projects side by side, without handles');
+    return { passed: true, viewport: [innerWidth, innerHeight], strip: true };
+  }
+  store.selectedProject.value = 0; await pause();
+  grips()[0].focus(); key(grips()[0], 'ArrowDown'); await pause();
+  assert(names() === 'Library,Example app' && root.querySelector('.detail-head h2').textContent === 'Example app' && store.dirty.value, `the arrow keys move a project and keep it selected: ${names()}`);
+  await store.actions.save(); await mount();
+  assert(writes.at(-1).config.projects.map((p) => p.name).join() === 'Library,Example app' && names() === 'Library,Example app', 'the new order is saved as config order');
+  key(grips()[0], 'ArrowDown'); await pause(); await store.actions.save(); await mount();
+  assert(names() === 'Example app,Library', 'and moves back');
+  return { passed: true, viewport: [innerWidth, innerHeight], strip: false };
+}
 async function workspaces() {
   await show('Setup');
   assert(root.querySelector('[aria-label="Ledger workspace: First workspace"]'), 'legacy mappings use the configured default workspace');
@@ -129,7 +150,7 @@ async function workspaces() {
   assert(document.documentElement.scrollWidth <= innerWidth, 'workspace and project controls stay within the viewport');
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
-window.projectsTests = { run, show, workspaces };
+window.projectsTests = { run, order, show, workspaces };
 // Opening the page shows the Scheduling view with synthetic data; ?view=Setup or ?view=Releases open the others.
 const params = new URLSearchParams(location.search);
 show(params.get('view') ?? 'Scheduling').then(async () => {

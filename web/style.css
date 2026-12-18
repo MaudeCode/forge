@@ -4438,17 +4438,25 @@ body:has(.split-panel[open]) .shell > .content > main {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
   }
-  /* A phone picks the project from one sideways strip of names, so its settings start on the first screen. */
-  .split > .list[role="listbox"] {
+  /* A phone picks the project from one sideways strip of names, so its settings start on the first screen. The strip
+     does not reorder; a wider window does. */
+  .split > .project-list > .sortable {
     display: flex;
     gap: var(--space-2);
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
     border-top: 0;
+    /* Underlined, so the strip does not read as a second row of the page's tabs. */
+    border-bottom: 1px solid var(--line);
   }
-  .split > .list[role="listbox"] > .item {
+  .split > .project-list .sortable-row {
     flex: none;
+  }
+  .split > .project-list .grip {
+    display: none;
+  }
+  .split > .project-list .item {
     margin: 0;
     padding: 0 var(--space-3);
     min-height: var(--control);
@@ -4456,20 +4464,16 @@ body:has(.split-panel[open]) .shell > .content > main {
     border-radius: var(--radius);
     color: var(--muted);
   }
-  .split > .list[role="listbox"] > .item b {
+  .split > .project-list .item b {
     font-weight: 500;
   }
-  /* Underlined, so the strip does not read as a second row of the page's tabs. */
-  .split > .list[role="listbox"] {
-    border-bottom: 1px solid var(--line);
-  }
-  .split > .list[role="listbox"] > .item.current {
+  .split > .project-list .item.current {
     border-radius: 0;
     box-shadow: inset 0 -2px 0 var(--accent-text);
     color: var(--ink);
   }
-  .split > .list[role="listbox"] > .item small,
-  .split > .list[role="listbox"] > .item > .tag {
+  .split > .project-list .item small,
+  .split > .project-list .item > .tag {
     display: none;
   }
 }
@@ -4640,7 +4644,7 @@ body:has(.split-panel[open]) .shell > .content > main {
 .now-counts b { font-size:var(--text-lg); font-weight:600; font-variant-numeric:tabular-nums; }
 .now-counts a + a::before { content:""; height:13px; border-left:1px solid var(--line); margin-right:16px; }
 .now-decision { padding-block:10px 0; font-size:var(--text-sm); }
-.now-section h2, .capacity-heading, .section > header h2 {
+.now-section h2, .capacity-heading, .section > header h2, .queue .epic-group > summary {
   align-items:center;
   letter-spacing:-.025em;
   font-weight:590;
@@ -4650,7 +4654,7 @@ body:has(.split-panel[open]) .shell > .content > main {
 .now-section h2 .icon { order:-1; color:var(--accent-text); }
 .now-section.attention:not(.none) h2 { color:var(--ink); }
 .now-section.attention:not(.none) h2 .icon, .attention .now-note { color:var(--attention); }
-.now-section h2 small, .section > header h2 small, .held-title small {
+.now-section h2 small, .section > header h2 small, .held-title small, .queue .epic-group > summary small {
   display:inline-flex;
   align-items:center;
   justify-content:center;
@@ -4706,7 +4710,15 @@ body:has(.split-panel[open]) .shell > .content > main {
   box-shadow:inset 0 -2px var(--accent-text);
 }
 .queue .section { padding-block:14px; }
-.queue .section > header { padding-bottom:8px; border-bottom:1px solid var(--line); }
+.queue .section > header, .queue .epic-group > summary { padding-bottom:8px; border-bottom:1px solid var(--line); }
+/* An Epic group folds from its heading, which keeps the look of the other section headings. */
+.queue .epic-group > summary { padding-top:0; margin-bottom:10px; }
+.queue .epic-group:first-child { border-top:0; }
+.queue .epic-group:not([open]) > summary { margin-bottom:0; padding-bottom:0; border-bottom:0; }
+@media (pointer: coarse) {
+  .queue .epic-group { padding-top:3px; }
+  .queue .epic-group > summary { padding-top:11px; }
+}
 .queue .held-reason { color:var(--attention); }
 .queue .row-body > span { font-weight:500; letter-spacing:-.012em; }
 @container page (min-width: 1061px) {
