@@ -53,7 +53,8 @@ window.fetch = async (url, init) => {
     reads.push(read[1]);
     if (read[1] === "APP-404") return Response.json({ message: "Ticket not found" }, { status: 404 });
     if (failing.has(read[1])) return Response.json({ message: "Could not read the ticket" }, { status: 500 });
-    return Response.json(detail(read[1], read[1] === "APP-3" ? { status: "done" } : read[1] === "IN-1" ? { inbox: true, projectId: "pin" } : {}));
+    return Response.json(detail(read[1], read[1] === "APP-3" ? { status: "done" } : read[1].startsWith("IN-")
+      ? { inbox: true, projectId: "pin", automationReady: false, holdReason: "Untrusted intake: human triage required" } : {}));
   }
   return Response.json(state);
 };
@@ -74,6 +75,16 @@ const open = async (key) => { link(key).focus(); link(key).click(); await pause(
 const button = (name) => [...panel().querySelectorAll("button, a.btn")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name);
 const tab = (name) => [...panel().querySelectorAll('[aria-label="Ticket view"] [role="radio"]')].find((t) => t.textContent === name);
 const factory = async () => { tab("Runs").click(); await pause(200); };
+
+async function intake() {
+  const data = { ticket: "IN-2", ticketId: "id-IN-2", inboxId: "pin", projectId: "p", project: "Example" };
+  const report = { id: 0, time: ago(1), kind: "triage", text: "IN-2 waiting for promotion", data: { ...data, stage: "working", outcome: "awaiting-promotion" } };
+  await show("/queue?ticket=IN-2", { ...state.status, triageReports: [report] });
+  await until(() => panel()?.textContent.includes("Waiting for promotion"), "the report shows the pending promotion");
+  assert(panel().textContent.includes("In progress") && !/human triage required|Not ready|Needs you/.test(panel().textContent) && !button("Run now"), "the intake safeguard must not ask the owner to intervene or offer direct dispatch");
+  store.applyState({ delta: true, status: { triageReports: [{ ...report, text: "IN-2 on hold: Waiting for owner confirmation", data: { ...data, stage: "owner", outcome: "held" } }] } });
+  await until(() => panel()?.textContent.includes("Needs you") && panel().textContent.includes("Waiting for owner confirmation"), "a real hold still shows the owner's reason");
+}
 
 async function run() {
   // Now holds no Up next section: the panel asks for it, and shows the position once it arrives.
@@ -159,6 +170,7 @@ async function run() {
   await factory();
   assert(panel().textContent.includes("No runs yet.") && !panel().querySelector(".run-detail"), "a ticket with no runs says so");
   button("Close").click(); await pause(150);
+  await intake();
   // An inbox report is read like a ticket but cannot be run.
   await show("/queue?ticket=IN-1");
   assert(panel().textContent.includes("Synthetic ticket IN-1") && !button("Run now") && button("Open in tracker"), "an inbox report shows without Run now");
@@ -211,6 +223,6 @@ async function run() {
   assert(document.documentElement.scrollWidth <= innerWidth, "the clearance adds no sideways scroll");
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
-window.ticketTests = { show, run, open };
+window.ticketTests = { show, run, open, intake };
 // The fixture opens on Now, which reads no on-demand section: run()'s first step needs a page that has not asked for Up next.
 await show("/");
