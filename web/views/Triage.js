@@ -81,21 +81,21 @@ export const DuplicateLink = ({ of: key }) => key && html`<a href=${`?ticket=${e
 // A report as a row's data. It keeps the project its journal entry recorded; older entries use the inbox's current project.
 export const reportRow = (event, id, c = config.value) => ({ id, event, key: event.data.ticket, title: outcomeText(event), projectId: event.data.projectId ?? c.projects.find((p) => p.inbox?.trackerProjectId === event.data.inboxId)?.trackerProjectId, createdAt: event.time });
 
-// A report as a list row: the promoted ticket, which can be started, or the report with its outcome.
+// A report ticket that can be started, or the inbox report with its outcome.
 function Result({ row, selection, start, progress, decision, held }) {
-  const c = config.value, d = row.event.data;
-  const [tone, label] = d.outcome === "triaged" ? [verdictTone[d.verdict] ?? "", d.verdict] : outcomeTag[d.outcome] ?? ["attention", "error"];
+  const c = config.value, d = row.event?.data;
+  const [tone, label] = !d ? ["", "user report"] : d.outcome === "triaged" ? [verdictTone[d.verdict] ?? "", d.verdict] : outcomeTag[d.outcome] ?? ["attention", "error"];
   const tag = html`<${Tag} tone=${tone}>${label}<//>`;
-  const report = trackerLink(c, "projects", d.inboxId, "tickets", d.ticketId), when = html`<${RelativeTime} class="muted" at=${row.event.time} title=${new Date(row.event.time).toLocaleString()} />`;
-  const provider = d.provider && html`<span>${providerName(d.provider)}</span>`;
-  if (row.promoted) {
+  const report = d?.ticketId && d.inboxId && trackerLink(c, "projects", d.inboxId, "tickets", d.ticketId), when = html`<${RelativeTime} class="muted" at=${row.createdAt} title=${new Date(row.createdAt).toLocaleString()} />`;
+  const provider = d?.provider && html`<span>${providerName(d.provider)}</span>`;
+  if (row.reportTicket) {
     const hold = startHold(row) ?? row.unavailable;
     // Labels stay searchable and filterable but are not listed; the tag, priority and difficulty say enough.
     return html`<${TicketRow} ticket=${{ ...row, labels: [] }} project=${row.project} badge=${tag} selection=${selection}
       actions=${html`<${RunNow} ticket=${row} hold=${hold} origin=${ORIGIN} ...${start} />`}
-      secondaryActions=${html`<a class="btn btn-sm btn-icon next-run" href=${report} target="_blank" rel="noopener noreferrer" onClick=${ticketClick(ticketKey(d.ticket))} aria-label=${`Open the report ${d.ticket}`} title=${`Open the report ${d.ticket}`}><${Icon} name="arrowRight" /><span class="next-action-label">Open report</span></a>`}>
+      secondaryActions=${report && html`<a class="btn btn-sm btn-icon next-run" href=${report} target="_blank" rel="noopener noreferrer" onClick=${ticketClick(ticketKey(d.ticket))} aria-label=${`Open the report ${d.ticket}`} title=${`Open the report ${d.ticket}`}><${Icon} name="arrowRight" /><span class="next-action-label">Open report</span></a>`}>
       ${progress && html`<span class="row-progress" role="status"><i class="spinner"></i>${operationText(progress)}</span>`}
-      <span>from ${d.ticket}</span>${provider}${when}
+      ${d?.ticket && html`<span>from ${d.ticket}</span>`}${provider}${when}
     <//>`;
   }
   // A promoted result the scheduler could not read back links its tag to the promoted ticket.
@@ -104,11 +104,22 @@ function Result({ row, selection, start, progress, decision, held }) {
   return html`<${TicketRow} ticket=${{ id: d.ticketId, projectId: d.inboxId, key: d.ticket, title: row.title }} project=${{ name: d.project }} badge=${badge} selection=${selection} ...${decision} plain>${d.outcome === "triaged" && html`<${DuplicateLink} of=${d.duplicateOf} />`}${held && html`<b class="tone-attention">${streamReason(held)}</b>`}${provider}${when}<//>`;
 }
 
-// Promoted tickets the scheduler still lists, each with the journal entry that created it.
-const promotedTickets = (c) => [...new Map((statusSection("triageResults").value || []).filter((event) => event.promotedTicket?.listed).map((event) => {
-  const t = event.promotedTicket;
-  return [t.taskId, { ...t, id: t.taskId, promoted: true, project: c.projects.find((p) => p.trackerProjectId === t.projectId), event, createdAt: event.time }];
-})).values()];
+// Reports also arrive directly in the delivery project. A journal entry supplies provenance
+// when available, and its listing decision wins over a stale Up next snapshot.
+function reportTickets(c) {
+  const rows = new Map();
+  for (const t of statusSection("upNext").value?.tickets ?? []) {
+    if (t.automationReady && t.labels?.includes("from-user-report") && !openRun(t)) rows.set(t.id, t);
+  }
+  // Apply the newest decision last, including a removal after a launch.
+  for (const event of (statusSection("triageResults").value ?? []).toReversed()) {
+    const t = event.promotedTicket;
+    if (!t) continue;
+    if (t.listed) rows.set(t.taskId, { ...t, id: t.taskId, event, createdAt: event.time });
+    else rows.delete(t.taskId);
+  }
+  return [...rows.values()].map((t) => ({ ...t, reportTicket: true, project: c.projects.find((p) => p.trackerProjectId === t.projectId) }));
+}
 const pendingFor = (t) => launchOperations.value.find((op) => ["queued", "running"].includes(op.state) && ticketKey(op.input.ticket) === ticketKey(t.key));
 const narrowedBy = (filters, query) => query.trim() || Object.values(filters).some((value) => Array.isArray(value) && value.length);
 
@@ -147,14 +158,14 @@ export function InboxReports({ lead }) {
 }
 export const inboxReportCount = () => workingReports().length;
 
-// Tickets promoted from inbox reports that have not started: the Queue page's Reports view. Each stays until a run
+// User reports that have not started: the Queue page's Reports view. Each stays until a run
 // launches or it leaves the ready statuses. `lead` is the Queue's view switch.
 export function ReadyReports({ lead }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
   const [order, setOrder] = useListOrder(TICKET_ORDERS, "newest"), sorted = orderBy(order);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState([]);
-  const start = startOptions(), tickets = promotedTickets(config.value);
+  const start = startOptions(), tickets = reportTickets(config.value);
   const starting = (row) => !!pendingFor(row) || openRun(row);
   const rows = tickets.filter((row) => matchesRunFilters(row, filters, query)).toSorted((a, b) => starting(b) - starting(a) || sorted(a, b));
   const visibleIds = JSON.stringify(rows.map((r) => r.id).toSorted());
@@ -165,21 +176,21 @@ export function ReadyReports({ lead }) {
   const picked = rows.filter((r) => selected.includes(r.id));
   const held = picked.map((r) => startHold(r) ?? r.unavailable).find(Boolean);
   return html`<${QueuePage} class="queue" tabs=${lead} count=${rows.length}
-    filter=${html`<${RunFilters} rows=${tickets} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Promotion order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
+    filter=${html`<${RunFilters} rows=${tickets} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Report order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
     <${Section} class="list">
       ${selecting && !!rows.length && html`<div class="selection-bar">
-        <${Check} label="Select visible" aria-label="Select visible promoted tickets" checked=${picked.length === rows.length} indeterminate=${picked.length > 0 && picked.length < rows.length} disabled=${busy.value} onChange=${() => setSelected(picked.length === rows.length ? [] : rows.map((r) => r.id))} />
+        <${Check} label="Select visible" aria-label="Select visible report tickets" checked=${picked.length === rows.length} indeterminate=${picked.length > 0 && picked.length < rows.length} disabled=${busy.value} onChange=${() => setSelected(picked.length === rows.length ? [] : rows.map((r) => r.id))} />
         <span class="muted">${picked.length} selected</span>
         <${Button} size="sm" icon="play" label="Run selected tickets" disabled=${!picked.length || !!held} title=${held ?? `${overrideText(start.overrideLimits)} and start selected tickets.`} onClick=${() => runSelected(picked, ORIGIN, start, () => setSelected([]))} />
       </div>`}
       ${rows.length
         ? rows.map((row) => html`<${Result} key=${row.id} row=${row} start=${start} progress=${pendingFor(row)}
             selection=${selecting && html`<${Check} aria-label=${`Select ${row.key}`} checked=${selected.includes(row.id)} disabled=${busy.value} onChange=${(e) => setSelected((previous) => e.target.checked ? [...previous, row.id] : previous.filter((id) => id !== row.id))} />`} />`)
-        : html`<${Empty}>${narrowedBy(filters, query) ? "No tickets match." : "No promoted tickets waiting to start."}<//>`}
+        : html`<${Empty}>${narrowedBy(filters, query) ? "No tickets match." : "No report tickets waiting to start."}<//>`}
     <//>
   <//>`;
 }
-export const readyReportCount = () => promotedTickets(config.value).length;
+export const readyReportCount = () => reportTickets(config.value).length;
 
 // The Sources page's Inbox triage view; `lead` is its view switch.
 export function Triage({ lead } = {}) {
