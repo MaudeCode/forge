@@ -4,14 +4,19 @@ import { html, render } from '../../web/lib/h.js';
 import '../../web/lib/theme.js';
 import { applyState, actions, config, notice, operations, issues, sessionOverrides } from '../../web/lib/store.js';
 import { confirmation, finishConfirmation } from '../../web/lib/confirmation.js';
-import { Triage, ReadyReports, InboxReports, TriageSettings } from '../../web/views/Triage.js';
+import { Triage, ReadyReports, readyReportCount, InboxReports, TriageSettings } from '../../web/views/Triage.js';
 const root = document.querySelector('#root');
 const pause = () => new Promise(resolve => setTimeout(resolve, 60));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
 const state = {
   config: { enabled: false, tracker: { kind: "kanvil", url: 'https://kanvil.example.test' }, triage: { enabled: true, promptFile: '/triage.md' }, models: [], projects: [{ enabled: true, trackerProjectId: 'p', name: 'Example', upstreams: [], scopes: ['app'], inbox: { trackerProjectId: 'pin', label: 'intake', maxPromotionsPerDay: 10 } }, { enabled: true, trackerProjectId: 'o', name: 'Other', upstreams: [], scopes: ['api'], inbox: { trackerProjectId: 'oin', label: 'report' } }] },
-  status: { jobs: [], triageEnabled: true, triageStreams: [
+  status: { jobs: [], upNext: { tickets: [
+    { id: 't43', key: 'EX-43', projectId: 'p', title: 'Adjust zoom on the current page', createdAt: ago(6), priority: 'low', difficulty: 'med', automationReady: true, labels: ['ux', 'med', 'app', 'from-user-report'] },
+    { id: 't40', key: 'EX-40', projectId: 'p', labels: ['from-user-report', 'auto-promoted'], automationReady: true },
+    { id: 't42', key: 'EX-42', projectId: 'p', labels: ['from-user-report'], automationReady: true },
+    { id: 't44', key: 'EX-44', projectId: 'p', labels: ['ux', 'app'], automationReady: true },
+  ] }, triageEnabled: true, triageStreams: [
     { project: 'Example', projectId: 'p', inboxId: 'pin', label: 'intake', synchronized: true, untriaged: 2, failed: 1, running: 'PIN-4', oldestUntriagedAt: ago(185), promoted: 3, queued: 1, blocked: 1, needsOwner: 1, limit: 10 },
     { project: 'Other', projectId: 'o', inboxId: 'oin', label: 'report', synchronized: true, untriaged: 0, failed: 0, running: null, oldestUntriagedAt: null, promoted: 0, queued: 0, blocked: 0, needsOwner: 0, limit: null },
   ], triageResults: [
@@ -174,7 +179,9 @@ const reportRow = () => ({ reportHeight: row('PIN-6').getBoundingClientRect().he
 async function ready({ reportHeight, tagLeft } = {}) {
   if (tagLeft === undefined) { await show(); ({ reportHeight, tagLeft } = reportRow()); }
   await showReady();
-  assert(keys() === 'EX-40,EX-41', 'the Reports view lists the promoted tickets that have not started, newest first');
+  assert(keys() === 'EX-40,EX-43,EX-41' && readyReportCount() === 3, 'Reports counts and lists ready user reports even without a promotion event, newest first and once each');
+  const direct = row('EX-43');
+  assert(direct.textContent.includes('Adjust zoom on the current page') && button('Run EX-43 now') && !direct.querySelector('[aria-label^="Open the report"]') && !direct.textContent.includes('promoted'), 'a labelled ticket can start without inventing a promotion or inbox link');
   await checkTimesFollowClock('Reports', () => row('EX-40').textContent);
   const ex40 = row('EX-40');
   assert(ex40.textContent.includes('Launch crash with empty saved state') && ex40.textContent.includes('from PIN-7') && ex40.querySelector('.meta-project').textContent === 'Example', 'a promoted row shows the new ticket and its report');
@@ -200,11 +207,11 @@ async function ready({ reportHeight, tagLeft } = {}) {
   [...document.querySelectorAll('.popover[aria-label="Filters"] button')].find((b) => b.getAttribute('aria-label') === 'Clear all filters').click(); await pause();
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await pause();
   button('Select tickets').click(); await pause();
-  assert(root.querySelectorAll('.next > .check').length === 2, 'only promoted tickets can be selected');
-  button('Select visible promoted tickets').click(); await pause();
+  assert(root.querySelectorAll('.next > .check').length === 3, 'all report tickets can be selected');
+  button('Select visible report tickets').click(); await pause();
   button('Run selected tickets').click(); await pause();
   for (let n = 0; n < 100 && operations.value.some((op) => op.state !== 'done'); n++) await pause();
-  assert(dispatches.slice(1).map((d) => d.ticket).sort().join() === 'EX-40,EX-41', 'Run selected starts each selected ticket');
+  assert(dispatches.slice(1).map((d) => d.ticket).sort().join() === 'EX-40,EX-41,EX-43', 'Run selected starts each selected ticket');
   operations.value = []; button('Done selecting tickets').click(); await pause();
   assert(document.documentElement.scrollWidth <= innerWidth, 'the Reports view stays within the viewport');
   assert(Math.abs(visibleTag(row('EX-41')).getBoundingClientRect().left - visibleTag(row('EX-40')).getBoundingClientRect().left) < 1 && (innerWidth <= 900 || Math.abs(visibleTag(row('EX-40')).getBoundingClientRect().left - tagLeft) < 1), 'outcome tags line up at the start of the facet line');

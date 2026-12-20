@@ -57,7 +57,7 @@ function Detail({ ticket: t, tab }) {
   const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict;
   const advice = { "needs-info": "The reporter cannot be asked from here. Make a ticket from what the report says, or close it.", duplicate: "Confirm it if that ticket covers this report. If not, make this a ticket of its own." }[verdict];
   // Where the ticket stands, for the panel's bar: a mark and a few words. The property list says it in full.
-  const standing = t.inbox ? (report ? { tone: report.data.stage === "owner" ? "attention" : "", label: report.data.stage === "owner" ? "Needs you" : "Triaged" } : {})
+  const standing = t.inbox ? (report ? { tone: report.data.stage === "owner" ? "attention" : "", label: report.data.stage === "owner" ? "Needs you" : "In progress" } : {})
     : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(current.thread?.pending ? PENDING_KINDS[current.thread.pending] ?? current.reason : current.reason) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }
     : CLOSED.includes(t.status) ? { tone: t.status === "done" ? "ok" : "", label: ticketStatusLabel(t.status) }
     : pendingRun(t.key) ? { tone: "on", label: "Starting" }
@@ -100,7 +100,8 @@ function Detail({ ticket: t, tab }) {
     <${Meta} all class="ticket-meta" project=${project?.name} automationReady=${t.automationReady} priority=${t.priority} difficulty=${t.difficulty || false} labels=${t.labels}><${Tag}>${ticketStatusLabel(t.status)}<//><//>
     <${Facts} items=${[
       [t.inbox ? "Triage" : "Factory", factory || null],
-      ["Not ready", t.automationReady ? null : html`<span class="tone-attention">${t.holdReason || t.readiness.join("; ") || "Automation readiness is off"}</span>`],
+      // Inbox reports go through triage. Their direct dispatch readiness never determines who acts next.
+      ["Not ready", t.inbox || t.automationReady ? null : html`<span class="tone-attention">${t.holdReason || t.readiness.join("; ") || "Automation readiness is off"}</span>`],
       ["Waits on", t.blockedBy.length ? html`<${Related} list=${t.blockedBy} />` : null],
       ["Blocks", t.blocks.length ? html`<${Related} list=${t.blocks} />` : null],
       ["Epic", t.epic ? html`<ul class="ticket-related"><li>${memberOf
