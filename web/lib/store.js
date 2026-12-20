@@ -3,7 +3,7 @@
 // event stream, the poll fallback, and every action that reloads all feed the same path.
 import { signal, computed, batch } from "./h.js";
 import { api, post } from "./api.js";
-import { clone, uuid, moveItem, repoFromPath, ticketKey, cleanupOperationState, operationText, nowSections, OVERRIDES, PROVIDERS } from "./format.js";
+import { clone, uuid, moveItem, repoFromPath, ticketKey, cleanupOperationState, operationText, nowSections, OVERRIDES, PROVIDERS, providerName } from "./format.js";
 
 // State -----------------------------------------------------------------
 export const auth = signal({ mode: "pairing", loginUrl: "" });
@@ -350,6 +350,18 @@ export const actions = {
       await post(`/api/plans/${id}/overrides`, { overrideLimits });
       await load();
       message("Overrides saved. They apply to the tickets started next.");
+    }),
+  // The provider or model a queued run, chain or running Epic runs on from its next start on.
+  planProvider: (id, { provider, model = "auto" } = {}) =>
+    run(async () => {
+      const payload = model !== "auto" ? { model } : { model: "auto", ...(provider && provider !== "auto" ? { provider } : {}) };
+      await post(`/api/plans/${encodeURIComponent(id)}/provider`, payload);
+      await load();
+      const label = model !== "auto"
+        ? config.value?.models.find((m) => m.id === model)?.name ?? model
+        : provider && provider !== "auto" ? providerName(provider) : "Auto";
+      message(model !== "auto" ? `Model set to ${label}.` : `Provider set to ${label}.`);
+      return true;
     }),
   dismissSessionTicket: (ids) =>
     run(async () => {

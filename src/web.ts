@@ -611,6 +611,19 @@ export function createFactoryWeb(options: {
           const result = await run(["plan-override", limits[1], ...overrideFlags(overrideLimits)]);
           return json(res, result.code ? 409 : 200, result.data);
         }
+        const planProvider = path.match(/^\/api\/plans\/(\w[\w-]{0,63})\/provider$/);
+        if (planProvider && req.method === "POST") {
+          const { provider, model } = z.object({
+            model: z.string().regex(/^[a-z][a-z0-9-]*$/).default("auto"),
+            provider: z.union([z.literal("auto"), dispatchProviderSchema]).optional(),
+          }).strict().refine(input => !input.provider || input.provider === "auto" || input.model === "auto", "A provider choice requires automatic model selection").parse(await body(req));
+          const flags = [
+            ...(model !== "auto" ? ["--model", model] : []),
+            ...(provider && provider !== "auto" ? ["--provider", provider] : []),
+          ];
+          const result = await run(["plan-provider", planProvider[1], ...flags]);
+          return json(res, result.code ? 409 : 200, result.data);
+        }
         if (path === "/api/cowtail/test" && req.method === "POST") {
           const result = await run(["cowtail-test"]);
           return json(res, result.code ? 502 : 200, result.data);

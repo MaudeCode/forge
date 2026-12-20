@@ -2184,9 +2184,19 @@ export async function runPlans(c: Config, store: Store, runtime: Runtime, tracke
     await backgroundCheckpoint();
     const plan = store.plan(original.id)!;
     if (plan.state !== 'active') continue;
-    // The owner can change the plan's overrides or dismissed tickets while this pass waits on reads and launches. Each
+    // The owner can change the plan's overrides, provider or dismissed tickets while this pass waits on reads and launches. Each
     // launch and each save takes them from the stored plan first, so the pass never uses or writes back stale ones.
-    const stored = () => { const now = store.plan(plan.id); if (now) { plan.overrideLimits = now.overrideLimits; plan.dismissed = now.dismissed; } return now; };
+    const stored = () => {
+      const now = store.plan(plan.id);
+      if (now) {
+        plan.overrideLimits = now.overrideLimits;
+        plan.dismissed = now.dismissed;
+        plan.model = now.model;
+        if (now.provider) plan.provider = now.provider;
+        else delete plan.provider;
+      }
+      return now;
+    };
     const reading = await sharedPlanReading(c, tracker, plan);
     const earlierWork = new Map(planTickets(plan).filter(t => t.launchBlock?.conflict === 'artifacts').map(t => [t.id, t.launchBlock]));
     const refreshed = plan.epic ? applyEpicReading(store, plan, reading) : undefined;
@@ -2217,7 +2227,6 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
   const pending: Promise<void>[] = [], planned = new Map<string, number>();
   const jobs = store.jobSummaries('capacity');
   const preview = dryRun ? { epic: !!plan.epic, jobs: [] as Parameters<typeof fullLabel>[1] } : undefined;
-  const candidates = dispatchModels(c, instances, plan);
   // Another queued run launches its own ticket; this plan waits for it like for any open run.
   const queuedElsewhere = new Set(store.plans('active').filter(other => other.queued && other.id !== plan.id).map(other => other.target!.id));
   for (const t of chainReady(plan, jobs)) {
@@ -2229,6 +2238,7 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
     if (!c.queue.enabled) { t.note = 'Queued runs are held'; continue; }
     if (providerDriver && plan.provider && providerDriver !== plan.provider) continue;
     if (!t.runnable) { t.note = 'Its project is not included in the factory'; continue; }
+    const candidates = dispatchModels(c, instances, plan);
     const compatible = plan.model === 'auto' ? candidates.filter(model => acceptsDifficulty(model, t as Candidate)) : candidates;
     const models = providerDriver ? compatible.filter(model => instances.get(model.model.instanceId) === providerDriver) : compatible;
     if (!models.length && compatible.length) continue;
@@ -2249,6 +2259,7 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
       try {
         for (const preset of available) {
           if (stored()?.state !== 'active' || plan.dismissed?.includes(t.id)) break;
+          if (plan.model !== 'auto' ? preset.id !== plan.model : plan.provider && instances.get(preset.model.instanceId) !== plan.provider) continue;
           const result = await dispatchOne(c, store, { manual: true, continuation, dryRun, agent: plan.agent, ticket: t.key, auto: plan.model === 'auto', model: preset.id, provider: plan.provider, overrideLimits: plan.overrideLimits }, undefined, { runtime, tracker, currentConfig, decide }, dryRun ? undefined : plan.id, preview);
           results.push(preview ? dispatchPreview(result, t.key) : result);
           if (preview && result.reason === 'would-dispatch') break;
@@ -2273,6 +2284,25 @@ export function setPlanOverrides(store: Store, id: string, overrideLimits: Overr
   if (!plan || plan.state !== 'active') throw new Error('That chain is not active');
   plan.overrideLimits = [...skips({ manual: true, overrideLimits })]; store.savePlan(plan);
   return { ok: true, planId: id, overrideLimits: plan.overrideLimits };
+}
+// The provider or model an active queued run, chain or Epic runs on, changed after it started.
+// A named model preset carries its own provider; otherwise model is "auto" with an optional provider filter.
+export function setPlanProvider(c: Config, store: Store, id: string, choice: { provider?: DispatchProvider; model?: string } = {}) {
+  const plan = store.plan(id);
+  if (!plan || plan.state !== 'active') throw new Error('That plan is not active');
+  const model = choice.model ?? 'auto';
+  if (model !== 'auto') {
+    if (choice.provider) throw new Error('A provider choice requires automatic model selection');
+    if (!c.models.some(preset => preset.id === model)) throw new Error('Unknown model; select a configured model');
+  }
+  const provider = model === 'auto' ? choice.provider : undefined;
+  const changed = plan.model !== model || plan.provider !== provider;
+  plan.model = model;
+  if (provider) plan.provider = provider;
+  else delete plan.provider;
+  if (changed) for (const ticket of planTickets(plan)) if (!ticket.done && !plan.dismissed?.includes(ticket.id) && !ticket.launchBlock) ticket.note = undefined;
+  store.savePlan(plan);
+  return { ok: true, planId: id, model: plan.model, ...(plan.provider ? { provider: plan.provider } : {}) };
 }
 // The order active plans get free slots in. IDs that are no longer active are dropped and active plans left out keep
 // their place after the named ones, so an order sent just as a plan finishes or starts still applies.

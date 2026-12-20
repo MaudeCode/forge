@@ -10,7 +10,7 @@ import { configSchema } from '../src/config.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import { Store } from '../src/store.ts';
-import { cycle, runPlans, cancelPlan, dismissPlanTicket, setPlanOverrides, orderPlans, refreshInventory, readStatus, readCachedStatus } from '../src/scheduler.ts';
+import { cycle, runPlans, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, refreshInventory, readStatus, readCachedStatus } from '../src/scheduler.ts';
 import type { OverrideLimits } from '../src/config.ts';
 import type { Thread } from '../src/t3/run.ts';
 import { mockLaunchConnection, dispatchFixture, serviceFixture, deferred } from './dispatch-fixture.ts';
@@ -131,7 +131,7 @@ test('a blocked manual ticket offers its chain, runs the first blocker, or runs 
     const started = await cycle(c, store, { manual: true, ticket: 'FIX-50', model: 'auto', overrideLimits: ['idle', 'reserve', 'labels'], chain: 'all' });
     assert.equal(started.reason, 'plan-started', JSON.stringify(started));
     const planId = started.planId as string;
-    // What a running chain overrides can be changed; its later launches read the plan.
+    // What a running chain overrides and runs on can be changed; its later launches read the plan.
     assert.deepEqual(setPlanOverrides(store, planId, ['providers']).overrideLimits, ['providers']);
     assert.deepEqual(setPlanOverrides(store, planId).overrideLimits, [], 'no limit named respects them all');
     assert.deepEqual(store.plan(planId)!.overrideLimits, []);
@@ -141,6 +141,16 @@ test('a blocked manual ticket offers its chain, runs the first blocker, or runs 
     assert.match(launches[2].workspaceStrategy.branch, /^fix\/FIX-47-factory-[0-9a-f]{8}$/, 'a bug ticket gets a fix branch');
     assert.match(launches[1].workspaceStrategy.branch, /^chore\/FIX-48-factory-/, 'no kind label falls back to chore');
     assert.equal(store.plan(planId)!.tickets.find(x => x.key === 'FIX-49')!.note, 'Waiting for a free Claude slot');
+    assert.deepEqual(setPlanProvider(c, store, planId, { provider: 'codex' }), { ok: true, planId, model: 'auto', provider: 'codex' });
+    assert.equal(store.plan(planId)!.provider, 'codex');
+    assert.equal(store.plan(planId)!.tickets.find(x => x.key === 'FIX-49')!.note, undefined, 'changing provider clears stale provider wait notes');
+    assert.deepEqual(setPlanProvider(c, store, planId, { model: 'opus' }), { ok: true, planId, model: 'opus' }, 'picking a model preset clears the provider filter');
+    assert.equal(store.plan(planId)!.model, 'opus');
+    assert.equal(store.plan(planId)!.provider, undefined);
+    assert.throws(() => setPlanProvider(c, store, planId, { model: 'missing' }), /Unknown model/);
+    assert.throws(() => setPlanProvider(c, store, planId, { provider: 'codex', model: 'opus' }), /automatic model selection/);
+    assert.deepEqual(setPlanProvider(c, store, planId), { ok: true, planId, model: 'auto' }, 'clearing provider returns to Auto');
+    assert.equal(store.plan(planId)!.provider, undefined);
     const instances = new Map(providers.map(p => [p.instanceId, p.driver]));
     assert.equal((await runPlans(c, store, new T3(c.runtime), new Kanvil(c.tracker), instances, projectRuns(threads))).length, 0, 'nothing more fits while both slots are busy');
     finish('FIX-48');
@@ -157,6 +167,7 @@ test('a blocked manual ticket offers its chain, runs the first blocker, or runs 
     assert.equal(store.plan(planId)!.state, 'done');
     assert.throws(() => cancelPlan(store, planId), /not active/);
     assert.throws(() => setPlanOverrides(store, planId, true), /not active/, 'a finished chain keeps the overrides it ran with');
+    assert.throws(() => setPlanProvider(c, store, planId, { provider: 'codex' }), /not active/, 'a finished chain keeps the provider it ran with');
     assert.deepEqual(store.events(20).filter(e => e.kind.startsWith('plan.')).map(e => e.text).toReversed(), ['Chain to FIX-50 started with 3 tickets ahead of it', 'Chain to FIX-50 finished']);
   } finally {
     store.close();
@@ -321,15 +332,23 @@ test('cancelling a chain during suspended final validation cannot launch or rest
   assert.equal(results[0].reason, 'plan-cancelled-before-dispatch');
 });
 
-test("overrides changed while a pass advances the plan are kept, not written back", async t => {
+test("overrides and provider changed while a pass advances the plan are kept, not written back", async t => {
   const f = dispatchFixture(t), { ReadContext } = await import('../src/read-context.ts');
   const target = { ...f.tasks[0], key: 'FIX-1', projectId: 'FIX', difficulty: 'med' as const, labels: [], runnable: true, blockedBy: [], done: false };
   f.store.savePlan({ id: 'chain', createdAt: new Date().toISOString(), target, tickets: [], model: 'sol', overrideLimits: ['idle', 'reserve'], state: 'active' });
   let changed = false;
-  f.hooks.quota = async () => { if (!changed) { setPlanOverrides(f.store, 'chain', ['labels']); changed = true; } };
+  f.hooks.quota = async () => {
+    if (!changed) {
+      setPlanOverrides(f.store, 'chain', ['labels']);
+      setPlanProvider(f.c, f.store, 'chain', { provider: 'claudeAgent' });
+      changed = true;
+    }
+  };
   await new ReadContext().run(() => runPlans(f.c, f.store, f.t3, f.kanvil, new Map([['codex', 'codex']]), []));
   assert.equal(changed, true);
-  assert.deepEqual(f.store.plan('chain')!.overrideLimits, ['labels'], "the pass saves the plan with the owner's change");
+  assert.deepEqual(f.store.plan('chain')!.overrideLimits, ['labels'], "the pass saves the plan with the owner's overrides");
+  assert.equal(f.store.plan('chain')!.model, 'auto', "the pass keeps automatic model selection after a provider change");
+  assert.equal(f.store.plan('chain')!.provider, 'claudeAgent', "the pass saves the plan with the owner's provider");
 });
 
 // Epics: a plan with no target that follows its members. Every scenario starts through the real dispatch path.

@@ -198,7 +198,7 @@ export function PlanRows({ plan, show = () => true }) {
     // The short reason is the row's; hovering or opening the ticket gives the scheduler's own words.
     const full = [blocked?.reason ?? t.note, ...(t.done || dismissed || job ? [] : reasons(t))].filter(Boolean).join(" · ");
     return html`<a class="chain-row" data-anchor=${t.key} aria-current=${ticketPanel.value === t.key ? "true" : undefined} key=${t.id} href=${ticketLink(config.value, { taskId: t.id, projectId: t.projectId })} target="_blank" rel="noopener noreferrer" onClick=${ticketClick(ticketKey(t.key))}>
-      <${Mark} tone=${label ? tone : ""} label=${label || "Queued"} /><${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>${html`<${Meta} automationReady=${t.automationReady}><span class="row-key">${t.key}</span>${label && html`<${Tag} tone=${tone}>${label}<//>`}${detail && html`<span class="meta-detail" title=${full || undefined}>${detail}</span>`}<//>`}<//>
+      <${Mark} tone=${label ? tone : ""} label=${label || "Queued"} /><${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>${html`<${Meta} automationReady=${t.automationReady} model=${plan.queued ? planProviderBadge(plan) : undefined}><span class="row-key">${t.key}</span>${label && html`<${Tag} tone=${tone}>${label}<//>`}${detail && html`<span class="meta-detail" title=${full || undefined}>${detail}</span>`}<//>`}<//>
     <//>${(blocked || waiting) && html`<span class=${`chain-fix${blocked && t.runnable !== false ? " multi" : ""}`} key=${`${t.id}-fix`}>${blocked
       ? html`${t.runnable !== false && html`<${Investigate} held=${{ ...blocked, key: t.key, id: t.id }} />`}<${DismissPlanTicket} planIds=${[plan.id]} ticket=${t} class="next-run" />`
       : html`<${Button} size="sm" icon="play" class="next-run" label=${`Start ${t.key} now: every limit overridden`} disabled=${busy.value || pendingRun(t.key)} onClick=${() => startNow(t)} />`}</span>`}`;
@@ -266,10 +266,10 @@ export function swipeActions(event) {
   for (const name of ["touchend", "touchcancel"]) row.addEventListener(name, stop, { signal: controller.signal });
 }
 
-export function RowActions({ label, children }) {
+export function RowActions({ label, menu = false, children }) {
   const [open, setOpen] = useState(false), button = useRef();
-  return html`<div class="next-secondary">${children}</div>
-    <span ref=${button} class="next-more"><${Button} size="sm" icon="kebab" class="next-run" label=${label} aria-expanded=${open} onClick=${() => setOpen(!open)} /></span>
+  return html`${!menu && html`<div class="next-secondary">${children}</div>`}
+    <span ref=${button} class=${menu ? "next-more next-more-always" : "next-more"}><${Button} size="sm" icon="kebab" class="next-run" label=${label} aria-expanded=${open} onClick=${() => setOpen(!open)} /></span>
     <${Popover} class="next-menu" open=${open} onClose=${() => setOpen(false)} anchor=${button} label=${label} width=${220}>
       <div onClick=${() => setOpen(false)}>${children}</div>
     <//>`;
@@ -295,9 +295,9 @@ export function startHold(t) {
 // disclosure button instead of a link; `expanded` is left unset when there is nothing to open.
 // With a `link` as well, the chevron alone is the disclosure and the body stays the link.
 // `mark` leads the row with its state at a glance.
-export function TicketRow({ ticket: t, project, children, actions, secondaryActions, selection, badge, plain, link, meta, toggle, mark }) {
+export function TicketRow({ ticket: t, project, children, actions, secondaryActions, menu = false, selection, badge, plain, link, meta, toggle, mark }) {
   const c = config.value;
-  const label = `More actions for ${t.key ?? t.title}`;
+  const label = `More actions for ${t.key ?? (typeof t.title === "string" ? t.title : t.name ?? "")}`.trim();
   // A ticket or an inbox report opens in Factory's own panel; a modified or middle click keeps the link's tracker tab.
   const key = ticketKey(t.key ?? ""), panel = ticketClick(key);
   const body = html`<${RowBody} tip=${typeof t.title === "string" ? t.title : undefined} title=${t.key ? html`<b class="key">${t.key}</b> ${t.title}` : t.title}>
@@ -311,16 +311,53 @@ export function TicketRow({ ticket: t, project, children, actions, secondaryActi
       ? html`<button type="button" class="next-ticket next-toggle next-wrap" aria-expanded=${toggle.expanded} disabled=${toggle.disabled} onClick=${toggle.onClick}><${Icon} name="chevronRight" />${body}</button>`
       : html`${mark}<a class="next-ticket" ...${link ?? { href: ticketLink(c, { taskId: t.id, projectId: t.projectId }), target: "_blank", rel: "noopener noreferrer", "aria-current": key && ticketPanel.value === key ? "true" : undefined, onClick: panel }}>${body}</a>`}
     ${(actions || secondaryActions) && html`<div class="next-actions">${actions}
-      ${secondaryActions && html`<${RowActions} label=${label}>${secondaryActions}<//>`}
+      ${secondaryActions && html`<${RowActions} label=${label} menu=${menu}>${secondaryActions}<//>`}
     </div>`}
   </div>`;
 }
 
+// Shared provider picker choices and plan provider display, used by Start options and Your queue.
+export const PROVIDER_OPTIONS = [["auto", "Auto"], ...PROVIDERS.map(p => [p.driver, p.name])];
+export const PROVIDER_ICONS = Object.fromEntries([["auto", "zap"], ...PROVIDERS.map(p => [p.driver, providerIcon(p.driver)])]);
+export const planModel = (plan) => plan.provider ? providerName(plan.provider) : plan.model === "auto" ? "Auto" : config.value.models.find((m) => m.id === plan.model)?.name ?? plan.model;
+export const planProviderIcon = (plan) => {
+  if (plan.provider) return providerIcon(plan.provider);
+  if (plan.model && plan.model !== "auto") {
+    const preset = config.value.models.find((m) => m.id === plan.model);
+    const driver = preset && knownDriver(preset.model.instanceId);
+    if (driver) return providerIcon(driver);
+  }
+  return "zap";
+};
+export const planProviderBadge = (plan) => {
+  const name = planModel(plan);
+  return html`<span title=${`Provider: ${name}`}><${Icon} name=${planProviderIcon(plan)} /> ${name}</span>`;
+};
+
 // Manual starts share independent provider, model and limit override choices.
 // Ticket lists share the choice. A model is one of the chosen provider's presets; a named preset carries its own provider,
 // so a preset on an instance T3's catalog has not named yet is offered under no provider.
-const providerModels = (provider) => provider === "auto" ? [] : config.value.models.filter(m => knownDriver(m.model.instanceId) === provider);
-const startModel = (provider, model) => providerModels(provider).some(m => m.id === model) ? model : "auto";
+export const providerModels = (provider) => !provider || provider === "auto" ? [] : config.value.models.filter(m => knownDriver(m.model.instanceId) === provider);
+export const startModel = (provider, model) => providerModels(provider).some(m => m.id === model) ? model : "auto";
+export function planChoice(plan) {
+  if (!plan) return { provider: "auto", model: "auto" };
+  if (plan.model && plan.model !== "auto") {
+    const preset = config.value.models.find((m) => m.id === plan.model);
+    return { provider: (preset && knownDriver(preset.model.instanceId)) ?? "", model: plan.model };
+  }
+  return { provider: plan.provider ?? "auto", model: "auto" };
+}
+export function ProviderModelFields({ provider, model, onProvider, onModel, providerField, providerLabel = "Provider", modelLabel = "Model", named = true, disabled = false }) {
+  const models = providerModels(provider), selected = startModel(provider, model);
+  // A preset on a custom instance needs T3's catalog to find its provider. A failed read leaves those presets unoffered.
+  const custom = config.value.models.some(m => !knownDriver(m.model.instanceId));
+  useEffect(() => { if (provider !== "auto" && custom && !providers.value.length) catalog().catch(() => {}); }, [provider, custom]);
+  return html`
+    <div class="field">${providerField && html`<span class="field-label">${providerField}</span>`}
+      <${Segmented} icons=${PROVIDER_ICONS} named=${named} label=${providerLabel} value=${provider} disabled=${disabled} onChange=${onProvider} options=${PROVIDER_OPTIONS} /></div>
+    ${models.length > 0 && html`<div class="field"><span class="field-label">Model</span><${Select} label=${modelLabel} value=${selected} disabled=${disabled} onChange=${onModel} options=${[["auto", "Auto"], ...models.map(m => [m.id, m.name])]} /></div>`}
+  `;
+}
 export const startOptions = () => {
   const provider = sessionProvider.value === "auto" ? undefined : sessionProvider.value;
   const model = startModel(sessionProvider.value, sessionModel.value);
@@ -399,21 +436,16 @@ function editStartOptions({ values, apply } = {}) {
 // Details keep their own start control while the rail is showing Back.
 export function StartOptions({ limits, detail = false, dock = false } = {}) {
   const anchor = useRef(), [open, setOpen] = useState(false);
-  const provider = sessionProvider.value, model = startModel(provider, sessionModel.value), models = providerModels(provider);
+  const provider = sessionProvider.value, model = startModel(provider, sessionModel.value);
   const name = startSummary(provider, model);
   const inRail = useRailCommand(!limits && !detail && nativeOptionsEnabled.value && route.value.path === "/queue",
     "options", "Start options · " + name, "slider.horizontal.3", () => setOpen(true),
     { value: name, badge: sessionOverrides.value.length, editFilters: editStartOptions });
-  // A preset on a custom instance needs T3's catalog to find its provider. A failed read leaves those presets unoffered.
-  const custom = config.value.models.some(m => !knownDriver(m.model.instanceId));
-  useEffect(() => { if (provider !== "auto" && custom && !providers.value.length) catalog().catch(() => {}); }, [provider, custom]);
   if (inRail) return null;
   if (limits) return html`<${OverrideChips} value=${sessionOverrides.value} onChange=${setSessionOverrides} limits=${limits} />`;
   const summary = `${name}, ${overrideText(sessionOverrides.value).toLowerCase()}`;
   const fields = html`
-      <div class="field"><span class="field-label">Start on</span>
-        <${Segmented} icons=${Object.fromEntries([["auto", "zap"], ...PROVIDERS.map(p => [p.driver, providerIcon(p.driver)])])} named=${dock} label="Start provider" value=${provider} onChange=${setSessionProvider} options=${[["auto", "Auto"], ...PROVIDERS.map(p => [p.driver, p.name])]} /></div>
-      ${models.length > 0 && html`<div class="field"><span class="field-label">Model</span><${Select} label="Start model" value=${model} onChange=${setSessionModel} options=${[["auto", "Auto"], ...models.map(m => [m.id, m.name])]} /></div>`}
+      <${ProviderModelFields} provider=${provider} model=${model} onProvider=${setSessionProvider} onModel=${setSessionModel} providerField="Start on" providerLabel="Start provider" modelLabel="Start model" named=${dock} />
       <div class="field"><span class="field-label">Override limits</span><${OverrideChips} value=${sessionOverrides.value} onChange=${setSessionOverrides} /></div>
   `;
   if (dock) return fields;

@@ -9,7 +9,7 @@ import { Store } from './store.ts';
 import { openRuntime, type Runtime } from './runtime.ts';
 import type { Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
-import { cycle, skips, reconcile, refreshInventory, pendingReviews, pendingRepairs, pruneActivityMarkers, cleanupNextWorkspace, log, verboseLog, quietDecision, nextDeadline, safeError, stopJob, markPhase, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, orderPlans, refreshQuota, weeklyResets, TRIAGE_RESULTS, type CycleOptions, type Clients, type Decision } from './scheduler.ts';
+import { cycle, skips, reconcile, refreshInventory, pendingReviews, pendingRepairs, pruneActivityMarkers, cleanupNextWorkspace, log, verboseLog, quietDecision, nextDeadline, safeError, stopJob, markPhase, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, refreshQuota, weeklyResets, TRIAGE_RESULTS, type CycleOptions, type Clients, type Decision } from './scheduler.ts';
 import { collectSessionTickets, dismissSessionTicket, recordSessionTicketsFailure } from './session-tickets.ts';
 import { refuseRunCaller, serveControl, type ControlCommand, type ControlResult } from './control.ts';
 import { ticketDetail } from './ticket-detail.ts';
@@ -437,6 +437,13 @@ export class FactoryService {
       // A pass in flight takes the plan's overrides from the store at each launch and save, so it keeps this change.
       const result = await this.enqueue(async () => setPlanOverrides(this.store, command.planId, command.overrideLimits));
       this.wake('plan-override');
+      return { code: 0, data: result };
+    }
+    if (command.type === 'plan-provider') {
+      // A pass in flight takes the plan's provider and model from the store at each launch and save, so it keeps this change.
+      const c = this.configure();
+      const result = await this.enqueue(async () => setPlanProvider(c, this.store, command.planId, { provider: command.provider, model: command.model }));
+      this.wake('plan-provider');
       return { code: 0, data: result };
     }
     if (command.type === 'plan-order') {

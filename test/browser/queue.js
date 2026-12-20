@@ -470,16 +470,68 @@ async function queueTransitions() {
   assert(root.querySelector('.chain-row').textContent.includes('APP-1') && root.querySelector('.chain-row').textContent.includes('no free app slot') && root.querySelector('.chain-row .meta-detail').dataset.tip === 'Waiting for a free app slot', 'a queued single run names its ticket and its waiting reason in a few words');
   assert(queueKeys() === 'APP-3', 'the plans replace the stale queue rows');
   assert(root.querySelectorAll('.chain-row').length === 2, 'each run reuses the shared plan row');
-  const cancel = root.querySelector('.queued-run button[aria-label="Cancel queued run"]');
-  assert(cancel && root.querySelectorAll('.queued-run button[aria-label="Cancel queued run"]').length === 2 && root.querySelectorAll('.queued-run button[aria-label^="Start "]').length === 2, 'each queued run has its own start-now and cancel actions');
-  cancel.click(); await pause();
-  assert(document.querySelector('dialog[open]')?.textContent.includes('Cancel the queued run for APP-1?'), 'cancellation identifies the saved request');
-  const oldFetch = window.fetch, cancelled = [];
-  window.fetch = async (url) => {
+  const menus = () => [...root.querySelectorAll('.queued-run .next-more button')];
+  assert(!root.querySelector('.queued .next-secondary'), 'Your queue puts secondary actions under the three-dot menu at every width');
+  assert(menus().length === 2 && root.querySelectorAll('.queued-run button[aria-label^="Start "]').length === 2, 'each queued run has its own start-now and three-dot menu actions');
+  // Change provider and model from the three-dot menu. APP-1 starts pinned to Sol (a Codex preset).
+  menus()[0].click(); await pause();
+  const firstMenu = root.querySelector('.next-menu:popover-open');
+  assert(firstMenu && firstMenu.querySelector('button[aria-label="Change provider for APP-1"]') && firstMenu.querySelector('button[aria-label="Cancel queued run"]') && !firstMenu.querySelector('button[aria-label="Move APP-1 to the top"]'), 'the first row menu offers Change provider and Cancel without Move to the top');
+  firstMenu.querySelector('button[aria-label="Change provider for APP-1"]').click(); await pause();
+  const providerDialog = () => [...document.querySelectorAll('dialog[open]')].find(d => d.textContent.includes('Change provider for APP-1'));
+  assert(providerDialog(), 'Change provider opens its dialog');
+  assert(providerDialog().querySelector('[role="radio"][aria-label="Codex"][aria-checked="true"]'), 'a plan pinned to Sol selects its provider');
+  const modelCombo = () => providerDialog().querySelector('[role="combobox"][aria-label^="Model"]');
+  assert(modelCombo()?.textContent.trim() === 'Sol', 'the Model picker appears once a provider is selected and shows the current model');
+  const saveProvider = () => byText('button', 'Save', providerDialog());
+  assert(saveProvider().disabled, 'Save stays disabled until provider or model changes');
+  providerDialog().querySelector('[role="radio"][aria-label="Auto"]').click(); await pause();
+  assert(!modelCombo() && !saveProvider().disabled, 'Auto hides the Model picker and enables Save');
+  providerDialog().querySelector('[role="radio"][aria-label="Codex"]').click(); await pause();
+  assert(modelCombo()?.textContent.trim() === 'Auto' && !saveProvider().disabled, 'selecting Codex reveals its Model picker defaulted to Auto');
+  const oldFetch = window.fetch, cancelled = [], providerPosts = [];
+  window.fetch = async (url, init) => {
+    if (url === '/api/plans/queued-run/provider') {
+      const body = JSON.parse(init.body);
+      providerPosts.push(body);
+      const next = status.value.plans.map(p => p.id === 'queued-run' ? { ...p, model: body.model ?? 'auto', provider: body.provider === 'auto' ? undefined : body.provider } : p);
+      status.value = { ...status.value, plans: next };
+      return Response.json({ ok: true });
+    }
     if (url === '/api/plans/queued-run/cancel') { cancelled.push(url); return Response.json({ ok: true }); }
-    return Response.json({ ...filterState, status: { ...filterState.status, plans: [] } });
+    return Response.json({ ...filterState, status: status.value });
   };
   try {
+    saveProvider().click();
+    for (let n = 0; n < 100 && !providerPosts.length; n++) await pause();
+    await pause();
+    assert(providerPosts.length === 1 && JSON.stringify(providerPosts[0]) === JSON.stringify({ model: 'auto', provider: 'codex' }), 'saving a provider posts auto model with that provider');
+    assert(!document.querySelector('dialog[open]'), 'the provider dialog closes after saving');
+    assert(root.querySelector('.queued-run .chain-row').textContent.includes('Codex'), 'the queued run shows its updated provider');
+    // Reopen and switch to a specific model preset under the selected provider.
+    menus()[0].click(); await pause();
+    root.querySelector('.next-menu:popover-open button[aria-label="Change provider for APP-1"]').click(); await pause();
+    modelCombo().click(); await pause();
+    byText('[role="option"]', 'Sol', providerDialog()).click(); await pause();
+    assert(!saveProvider().disabled, 'picking a model enables Save');
+    saveProvider().click();
+    for (let n = 0; n < 100 && providerPosts.length < 2; n++) await pause();
+    await pause();
+    assert(JSON.stringify(providerPosts[1]) === JSON.stringify({ model: 'preset-sol' }), 'saving a specific model posts that model ID');
+    assert(root.querySelector('.queued-run .chain-row').textContent.includes('Sol'), 'the queued run shows its updated model');
+    // Second row's menu also includes Move to the top.
+    menus()[1].click(); await pause();
+    const secondMenu = root.querySelector('.next-menu:popover-open');
+    assert(secondMenu && secondMenu.querySelector('button[aria-label="Move WEB-2 to the top"]') && secondMenu.querySelector('button[aria-label="Change provider for WEB-2"]') && secondMenu.querySelector('button[aria-label="Cancel queued run"]'), 'later rows include Move to the top, Change provider and Cancel in their menu');
+    menus()[1].click(); await pause();
+    // Cancel from the three-dot menu.
+    menus()[0].click(); await pause();
+    root.querySelector('.next-menu:popover-open button[aria-label="Cancel queued run"]').click(); await pause();
+    assert(document.querySelector('dialog[open]')?.textContent.includes('Cancel the queued run for APP-1?'), 'cancellation identifies the saved request');
+    window.fetch = async (url) => {
+      if (url === '/api/plans/queued-run/cancel') { cancelled.push(url); return Response.json({ ok: true }); }
+      return Response.json({ ...filterState, status: { ...filterState.status, plans: [] } });
+    };
     [...document.querySelector('dialog[open]').querySelectorAll('button')].find(button => button.textContent === 'Cancel queued run').click();
     for (let n = 0; n < 100 && !button(1); n++) await pause();
     assert(cancelled.length === 1 && button(1), 'cancel posts the saved plan ID and restores the ticket row');
@@ -939,7 +991,11 @@ async function epics() {
     // Up next lists the running Epic with the chain, under Queued.
     stateTab("Up next").click(); await pause();
     assert(root.querySelector(".queued .epic")?.textContent.includes("Moving"), "a running Epic is listed under Queued on Up next");
-    assert(root.querySelector(".queued").textContent.includes("Chain to APP-15") && root.textContent.includes("Last") && root.querySelector('.queued button[aria-label="Cancel chain"]'), "a chain keeps its title, target row and action");
+    const chainMenu = root.querySelector('.queued button[aria-label="More actions for the chain to APP-15"]');
+    assert(root.querySelector(".queued").textContent.includes("Chain to APP-15") && root.textContent.includes("Last") && chainMenu && !root.querySelector('.queued .next-secondary'), "a chain keeps its title, target row and three-dot menu");
+    chainMenu.click(); await pause();
+    assert(root.querySelector('.next-menu:popover-open button[aria-label="Cancel chain"]') && root.querySelector('.next-menu:popover-open button[aria-label="Change provider for chain to APP-15"]') && root.querySelector('.next-menu:popover-open button[aria-label="Move chain to APP-15 to the top"]'), "the chain's three-dot menu holds Move to the top, Change provider and Cancel");
+    chainMenu.click(); await pause();
     stateTab("Epics").click(); await pause();
     // Nothing to show.
     status.value = { ...status.value, epics: [], plans: [] }; await pause();
@@ -1028,6 +1084,12 @@ async function reorder() {
   assert(rows().length === before.length && rows().every(row => row.querySelector('.grip')), 'each one is a row with a handle');
   assert(before.join() === 'moving-plan,chain,queued-run' && rows()[0].querySelector('.epic'), 'the running Epic is listed with the chain and the queued run');
   assert(rows()[1].textContent.includes('Chain to APP-15') && rows()[1].querySelectorAll('.chain-row').length === 3, 'a chain keeps its tickets under its own row');
+  assert(!root.querySelector('.queued .next-secondary') && rows().every(row => row.querySelector('.next-more button')), 'every row in Your queue uses a three-dot menu');
+  const epicMenu = rows()[0].querySelector('button[aria-label="More actions for Epic Moving"]');
+  assert(epicMenu, 'a running Epic in Your queue has a named three-dot menu');
+  epicMenu.click(); await pause();
+  assert(root.querySelector('.next-menu:popover-open button[aria-label="Change provider for Epic Moving"]') && root.querySelector('.next-menu:popover-open button[aria-label="Cancel Epic"]'), 'the running Epic menu offers Change provider and Cancel Epic');
+  epicMenu.click(); await pause();
   const oldFetch = window.fetch, sent = [];
   window.fetch = async (url, init) => {
     if (url === '/api/plans/order') { sent.push(JSON.parse(init.body).ids); return Response.json({ ok: true }); }
@@ -1040,6 +1102,11 @@ async function reorder() {
     const want = 'moving-plan,queued-run,chain';
     assert(sent.length === 1 && sent[0].join() === want, 'a move sends every active plan in its new order');
     assert(active().join() === want && rows()[1].textContent.includes('APP-30'), 'the list shows the new order');
+    rows()[1].querySelector('.next-more button').click(); await pause();
+    root.querySelector('.next-menu:popover-open button[aria-label="Move APP-30 to the top"]').click();
+    for (let n = 0; n < 100 && sent.length < 2; n++) await pause();
+    await pause();
+    assert(sent[1].join() === 'queued-run,moving-plan,chain' && rows()[0].textContent.includes('APP-30'), 'Move to the top from the three-dot menu moves the row to the top');
   } finally { window.fetch = oldFetch; }
   return { passed: true };
 }
