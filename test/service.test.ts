@@ -26,6 +26,13 @@ test('commands reach the running scheduler over its socket and fall back without
     assert.deepEqual(commandFor(['plan-override', 'p1', '--override', 'idle,labels']), { type: 'plan-override', planId: 'p1', overrideLimits: ['idle', 'labels'] });
     assert.deepEqual(commandFor(['plan-order', 'p2', 'p1']), { type: 'plan-order', planIds: ['p2', 'p1'] });
     assert.deepEqual(commandFor(['plan-override', 'p1']), { type: 'plan-override', planId: 'p1', overrideLimits: [] }, 'no flag respects every limit');
+    assert.deepEqual(commandFor(['plan-provider', 'p1', '--provider', 'codex']), { type: 'plan-provider', planId: 'p1', provider: 'codex' });
+    assert.deepEqual(commandFor(['plan-provider', 'p1', '--model', 'sol']), { type: 'plan-provider', planId: 'p1', model: 'sol' });
+    assert.deepEqual(commandFor(['plan-provider', 'p1', '--model', 'auto']), { type: 'plan-provider', planId: 'p1', model: 'auto' });
+    assert.deepEqual(commandFor(['plan-provider', 'p1']), { type: 'plan-provider', planId: 'p1' }, 'no flag defaults to auto');
+    assert.throws(() => commandFor(['plan-provider', 'p1', '--provider', 'other']), /Invalid option/);
+    assert.throws(() => commandFor(['plan-provider', 'p1', '--provider', 'codex', '--model', 'sol']), /requires automatic model selection/);
+    assert.throws(() => commandFor(['plan-provider', 'p1', '--ticket', 'APP-1']), /only accepts --provider and --model/);
     assert.deepEqual(commandFor(['dispatch', '--epic', 'epic-1', '--model', 'opus', '--override', 'idle']), { type: 'dispatch', options: { manual: true, epic: 'epic-1', model: 'opus', overrideLimits: ['idle'] } });
     for (const other of [['--ticket', 'APP-1'], ['--chain', 'all'], ['--upstream', 'up/stable']]) assert.throws(() => commandFor(['dispatch', '--epic', 'epic-1', ...other]), /--epic cannot be combined/);
     assert.throws(() => commandFor(['dispatch', '--epic']), /--epic requires/);

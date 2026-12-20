@@ -211,6 +211,15 @@ test("web controls require pairing, reject cross-origin requests and deduplicate
     assert.deepEqual(calls.at(-1)?.args, ["plan-override", "p-1"], "an empty list respects every limit");
     assert.notEqual((await request("/api/plans/p-1/overrides", { method: "POST", headers: { Cookie: cookie }, body: '{"overrideLimits":["everything"]}' })).status, 200, "an unknown limit is refused");
     assert.equal(calls.at(-1)?.args.length, 2, "and never reaches the scheduler");
+    assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"codex"}' })).status, 200);
+    assert.deepEqual(calls.at(-1)?.args, ["plan-provider", "p-1", "--provider", "codex"], "a plan's provider change goes to the scheduler by plan");
+    assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"model":"sol"}' })).status, 200);
+    assert.deepEqual(calls.at(-1)?.args, ["plan-provider", "p-1", "--model", "sol"], "a plan's model change goes to the scheduler by plan");
+    assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"model":"auto"}' })).status, 200);
+    assert.deepEqual(calls.at(-1)?.args, ["plan-provider", "p-1"], "auto clears the provider and model");
+    assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"codex","model":"sol"}' })).status, 400, "provider plus explicit model is refused");
+    assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"other"}' })).status, 400, "an unknown provider is refused");
+    assert.deepEqual(calls.at(-1)?.args, ["plan-provider", "p-1"], "and never reaches the scheduler");
     assert.equal((await request("/api/plans/order", { method: "POST", headers: { Cookie: cookie }, body: '{"ids":["p-2","p-1"]}' })).status, 200);
     assert.deepEqual(calls.at(-1)?.args, ["plan-order", "p-2", "p-1"], "the owner's queue order goes to the scheduler as plan IDs");
     assert.notEqual((await request("/api/plans/order", { method: "POST", headers: { Cookie: cookie }, body: '{"ids":["--model"]}' })).status, 200, "an ID that could read as a flag is refused");

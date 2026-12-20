@@ -22,6 +22,7 @@ export type ControlCommand =
   | { type: 'plan-cancel'; planId: string }
   | { type: 'plan-dismiss'; planId: string; taskId: string }
   | { type: 'plan-override'; planId: string; overrideLimits: OverrideLimits }
+  | { type: 'plan-provider'; planId: string; provider?: DispatchProvider; model?: string }
   | { type: 'plan-order'; planIds: string[] }
   | { type: 'session-dismiss'; taskId: string }
   | { type: 'triage-run'; ticketId?: string }
@@ -95,6 +96,12 @@ export function commandFor(args: string[]): ControlCommand | undefined {
   if (args[0] === 'plan-cancel' && args[1]) return { type: 'plan-cancel', planId: args[1] };
   if (args[0] === 'plan-dismiss' && args[1] && args[2]) return { type: 'plan-dismiss', planId: args[1], taskId: args[2] };
   if (args[0] === 'plan-override' && args[1]) return { type: 'plan-override', planId: args[1], overrideLimits: dispatchOptions(args.slice(2)).overrideLimits ?? [] };
+  if (args[0] === 'plan-provider' && args[1]) {
+    const parsed = dispatchOptions(args.slice(2));
+    if (parsed.ticket || parsed.reconcile || parsed.upstream || parsed.epic || parsed.chain || parsed.overrideLimits !== undefined || parsed.dryRun || parsed.agent || parsed.requestId)
+      throw new Error('plan-provider only accepts --provider and --model');
+    return { type: 'plan-provider', planId: args[1], ...(parsed.provider ? { provider: parsed.provider } : {}), ...(parsed.model ? { model: parsed.model } : {}) };
+  }
   if (args[0] === 'plan-order' && args[1]) return { type: 'plan-order', planIds: args.slice(1) };
   if (args[0] === 'cleanup-cancel' && args[1]) return { type: 'cleanup-cancel', inspectionId: args[1] };
   if (args[0] === 'session-dismiss' && args[1]) return { type: 'session-dismiss', taskId: args[1] };

@@ -6,7 +6,7 @@ import { parse } from 'jsonc-parser';
 import { setTimeout as delay } from 'node:timers/promises';
 import { loadConfig, defaultConfigPath } from './config.ts';
 import { Store, jobLabel } from './store.ts';
-import { cycle, log, safeError, stopJob, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, orderPlans, readStatus, readCachedStatus } from './scheduler.ts';
+import { cycle, log, safeError, stopJob, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, readStatus, readCachedStatus } from './scheduler.ts';
 import { FactoryService } from './service.ts';
 import { callControl, commandFor, dispatchOptions } from './control.ts';
 import { codexApprovalCommand } from './codex-approval.ts';
@@ -226,6 +226,15 @@ if (command === 'web') {
     if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
     else { const store = new Store(c.stateDir); console.log(JSON.stringify(setPlanOverrides(store, owner.planId, owner.overrideLimits))); store.close(); }
   } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+} else if (command === 'plan-provider') {
+  // Change the provider or model an active queued run, chain or Epic runs on; no flag sets Auto.
+  try {
+    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
+    if (owner?.type !== 'plan-provider') throw new Error('Usage: t3-factory plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity]');
+    const forwarded = await callControl(c.stateDir, owner);
+    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
+    else { const store = new Store(c.stateDir); console.log(JSON.stringify(setPlanProvider(c, store, owner.planId, { provider: owner.provider, model: owner.model }))); store.close(); }
+  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
 } else if (command === 'session-dismiss') {
   try {
     const c = loadConfig(configPath);
@@ -353,6 +362,6 @@ if (command === 'web') {
   } finally { store?.close(); }
   }
 } else {
-  console.error('Usage: t3-factory status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run [TICKET_ID] | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | session-dismiss TASK_ID | dispatch [--ticket KEY | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
+  console.error('Usage: t3-factory status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run [TICKET_ID] | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] | session-dismiss TASK_ID | dispatch [--ticket KEY | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
   process.exitCode = 2;
 }

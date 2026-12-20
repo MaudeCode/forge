@@ -1059,6 +1059,9 @@ dialog.closing::backdrop {
   min-height: 0;
   overflow-y: auto;
 }
+.dialog-body > .hint {
+  margin-top: var(--space-3);
+}
 .dialog-actions {
   display: flex;
   flex-shrink: 0;
@@ -1942,6 +1945,9 @@ h2 .icon,
 .next-more,
 .next-action-label {
   display: none;
+}
+.next-more-always {
+  display: inline-flex;
 }
 .next-menu .next-action-label {
   display: inline;
