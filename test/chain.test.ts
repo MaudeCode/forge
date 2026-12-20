@@ -332,10 +332,10 @@ test('cancelling a chain during suspended final validation cannot launch or rest
   assert.equal(results[0].reason, 'plan-cancelled-before-dispatch');
 });
 
-test("overrides and provider changed while a pass advances the plan are kept, not written back", async t => {
+test("overrides and provider changed while a pass advances the plan are kept, not written back, and abandon the stale launch", async t => {
   const f = dispatchFixture(t), { ReadContext } = await import('../src/read-context.ts');
   const target = { ...f.tasks[0], key: 'FIX-1', projectId: 'FIX', difficulty: 'med' as const, labels: [], runnable: true, blockedBy: [], done: false };
-  f.store.savePlan({ id: 'chain', createdAt: new Date().toISOString(), target, tickets: [], model: 'sol', overrideLimits: ['idle', 'reserve'], state: 'active' });
+  f.store.savePlan({ id: 'chain', queued: true, createdAt: new Date().toISOString(), target, tickets: [], model: 'sol', overrideLimits: ['idle', 'reserve'], state: 'active' });
   let changed = false;
   f.hooks.quota = async () => {
     if (!changed) {
@@ -344,11 +344,16 @@ test("overrides and provider changed while a pass advances the plan are kept, no
       changed = true;
     }
   };
-  await new ReadContext().run(() => runPlans(f.c, f.store, f.t3, f.kanvil, new Map([['codex', 'codex']]), []));
+  const results = await new ReadContext().run(() => runPlans(f.c, f.store, f.t3, f.kanvil, new Map([['codex', 'codex']]), []));
   assert.equal(changed, true);
-  assert.deepEqual(f.store.plan('chain')!.overrideLimits, ['labels'], "the pass saves the plan with the owner's overrides");
-  assert.equal(f.store.plan('chain')!.model, 'auto', "the pass keeps automatic model selection after a provider change");
-  assert.equal(f.store.plan('chain')!.provider, 'claudeAgent', "the pass saves the plan with the owner's provider");
+  assert.equal(f.launches.length, 0, 'the stale launch on the old provider is abandoned before dispatch');
+  assert.equal(results[0].reason, 'plan-provider-changed-before-dispatch');
+  const saved = f.store.plan('chain')!;
+  assert.equal(saved.state, 'active', 'the queued run stays active for the woken pass on the new provider');
+  assert.equal(saved.target!.note, undefined, 'no internal reason is written to the queued run note');
+  assert.deepEqual(saved.overrideLimits, ['labels'], "the pass saves the plan with the owner's overrides");
+  assert.equal(saved.model, 'auto', "the pass keeps automatic model selection after a provider change");
+  assert.equal(saved.provider, 'claudeAgent', "the pass saves the plan with the owner's provider");
 });
 
 // Epics: a plan with no target that follows its members. Every scenario starts through the real dispatch path.

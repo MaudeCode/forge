@@ -1807,6 +1807,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         const currentPlan = store.plan(activePlanId);
         if (queue.selected && currentPlan?.dismissed?.includes(queue.selected.id)) return decision('plan-ticket-dismissed-before-dispatch');
         if (currentPlan?.state !== 'active') return decision('plan-cancelled-before-dispatch');
+        if (currentPlan.model !== (options.auto ? 'auto' : preset.id) || currentPlan.provider !== options.provider) return decision('plan-provider-changed-before-dispatch');
       }
       if (discovery && !discoveryAvailable(project, currentJobs, store, plan?.skipProjects)) return decision('discovery-changed-before-dispatch');
       // Admission only: a later run can still fill the volume, and a foreground start never deletes worktrees to make room.
@@ -2266,7 +2267,7 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
           const skipped = result.skipped as Skipped[] | undefined;
           const refusal = skipped?.find(s => s.id === t.id && !s.blockedBy?.length);
           t.launchBlock = refusal && { reason: refusal.reason, conflict: refusal.conflict, evidence: refusal.evidence };
-          t.note = result.reason === 'dispatched' ? undefined : String(skipped?.[0]?.reason ?? result.message ?? result.reason);
+          t.note = result.reason === 'dispatched' || result.reason === 'plan-provider-changed-before-dispatch' ? undefined : String(skipped?.[0]?.reason ?? result.message ?? result.reason);
           if (plan.queued && result.reason === 'dispatched' && stored()?.state === 'active') { plan.state = 'done'; plan.finishedAt = new Date().toISOString(); store.savePlan(plan); }
           if (!limitHold(result.reason) && !['quota-exhausted', 'codex-quota-exhausted'].includes(result.reason)) break;
         }
