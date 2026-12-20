@@ -310,7 +310,7 @@ async function refHistory(path: string, ref: string): Promise<{ head: string; ac
     .map(line => { const [head, ...action] = line.split(' '); return { head, action: action.join(' ') }; });
 }
 // Entries that only moved a ref to a commit that already existed. Any other entry may have made the commit here.
-const checkout = /^(?:reset: moving to |checkout: moving from |branch: (?:Created from|Reset to) )|: Fast-forward$/;
+const checkout = /^(?:reset: moving to |checkout: moving from |branch: (?:Created from|Reset to) |(?:merge|pull)\b[^:]*: Fast-forward$)/;
 // Only the creation commit or a verified independent merge can be the final head. A released reflog entry is
 // work published straight to the release branch, unless the checkout only visited it: a commit made here never is.
 async function untouchedHead(project: Project, branch: string, worktreePath?: string | null, supersession?: { head: string; tip: string }): Promise<string> {

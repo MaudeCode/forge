@@ -44,6 +44,7 @@ const rejected = {
   'switched-branch': 'Unmerged work remains; deliver it through a PR or report awaiting-human',
   'pushed-to-release': 'Unmerged work remains; deliver it through a PR or report awaiting-human',
   'pushed-to-release-then-reset': 'Unmerged work remains; deliver it through a PR or report awaiting-human',
+  'pushed-to-release-fast-forward-subject-then-reset': unmerged,
   'release-checkout-pushed': unmerged,
   'missing-worktree-and-branch': 'Workspace head cannot be verified; inspect the work in T3 or report awaiting-human',
 } as const;
@@ -108,7 +109,8 @@ esac
       if (scenario.startsWith('switched-branch')) git(tree, 'switch', '-qc', 'other', 'main');
       if (scenario.startsWith('missing-worktree')) { git(repo, 'worktree', 'remove', tree); thread.worktreePath = null; }
       if (scenario.startsWith('pushed-to-release')) {
-        writeFileSync(join(tree, 'file'), 'unreviewed\n'); git(tree, 'commit', '-qam', 'unreviewed'); git(repo, 'update-ref', 'refs/remotes/origin/main', git(tree, 'rev-parse', 'HEAD'));
+        // A commit subject can read like a fast-forward; its reflog entry is still a commit.
+        writeFileSync(join(tree, 'file'), 'unreviewed\n'); git(tree, 'commit', '-qam', scenario.includes('fast-forward') ? 'sync: Fast-forward' : 'unreviewed'); git(repo, 'update-ref', 'refs/remotes/origin/main', git(tree, 'rev-parse', 'HEAD'));
         if (scenario.endsWith('reset')) git(tree, 'reset', '-q', '--hard', 'HEAD~1');
       }
       // Visit an independent release commit, discard a private attempt on it and return to the creation commit.
