@@ -304,20 +304,25 @@ export async function verifyReleasedWorkspaceHead(project: Project, head: string
 async function branchTip(project: Project, branch: string): Promise<string> {
   return git(project.repoPath, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).catch(() => '');
 }
-// Every commit a ref has pointed at, newest first; empty when Git keeps no reflog for it.
-async function refHistory(path: string, ref: string): Promise<string[]> {
-  return (await git(path, ['reflog', 'show', '--format=%H', ref]).catch(() => '')).split('\n').filter(Boolean);
+// Every commit a ref has pointed at, newest first, with how it got there; empty when Git keeps no reflog for it.
+async function refHistory(path: string, ref: string): Promise<{ head: string; action: string }[]> {
+  return (await git(path, ['reflog', 'show', '--format=%H %gs', ref]).catch(() => '')).split('\n').filter(Boolean)
+    .map(line => { const [head, ...action] = line.split(' '); return { head, action: action.join(' ') }; });
 }
-// Only the creation commit or a verified independent merge can be the final head or a released reflog entry.
+// Entries that only moved a ref to a commit that already existed. Any other entry may have made the commit here.
+const checkout = /^(?:reset: moving to |checkout: moving from |branch: (?:Created from|Reset to) |(?:merge|pull)\b[^:]*: Fast-forward$)/;
+// Only the creation commit or a verified independent merge can be the final head. A released reflog entry is
+// work published straight to the release branch, unless the checkout only visited it: a commit made here never is.
 async function untouchedHead(project: Project, branch: string, worktreePath?: string | null, supersession?: { head: string; tip: string }): Promise<string> {
-  const history = await refHistory(project.repoPath, `refs/heads/${branch}`), created = history.at(-1);
+  const history = await refHistory(project.repoPath, `refs/heads/${branch}`), created = history.at(-1)?.head;
   if (!created) return '';
   const tips = [await branchTip(project, branch)];
   // A leftover directory without its .git link is no checkout; only the branch refs can speak for it.
   if (worktreePath && existsSync(join(worktreePath, '.git'))) { tips.push(await git(worktreePath, ['rev-parse', 'HEAD'])); history.push(...await refHistory(worktreePath, 'HEAD')); }
   const expected = supersession?.head ?? created;
   if (!tips.every(head => head === expected) || !await released(project, created, supersession?.tip)) return '';
-  for (const head of new Set(history)) {
+  const made = new Set(history.filter(entry => !checkout.test(entry.action)).map(entry => entry.head));
+  for (const head of made) {
     if (head !== created && head !== supersession?.head && await released(project, head, supersession?.tip)) return '';
   }
   return expected;

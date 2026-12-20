@@ -12,7 +12,7 @@ import type { T3 } from '../src/t3/clients.ts';
 import type { Tracker } from '../src/tracker.ts';
 
 // A reconcile run may also clear abandoned leftovers and leave its ticket open for a new start.
-const accepted = { 'superseded': 'done', 'done': 'done', 'cancelled': 'cancelled', 'complete-empty': 'done', 'missing-worktree': 'done', 'discarded-commit': 'done', 'reconcile-cleared': 'todo' } as const;
+const accepted = { 'superseded': 'done', 'done': 'done', 'cancelled': 'cancelled', 'complete-empty': 'done', 'missing-worktree': 'done', 'discarded-commit': 'done', 'reconcile-cleared': 'todo', 'release-checkout': 'cancelled', 'release-checkout-settled': 'cancelled' } as const;
 const unmerged = 'Unmerged work remains; deliver it through a PR or report awaiting-human';
 const unfinished = 'Ticket remains unfinished; keep this job awaiting-human until the blocker is resolved';
 const rejected = {
@@ -44,6 +44,8 @@ const rejected = {
   'switched-branch': 'Unmerged work remains; deliver it through a PR or report awaiting-human',
   'pushed-to-release': 'Unmerged work remains; deliver it through a PR or report awaiting-human',
   'pushed-to-release-then-reset': 'Unmerged work remains; deliver it through a PR or report awaiting-human',
+  'pushed-to-release-fast-forward-subject-then-reset': unmerged,
+  'release-checkout-pushed': unmerged,
   'missing-worktree-and-branch': 'Workspace head cannot be verified; inspect the work in T3 or report awaiting-human',
 } as const;
 
@@ -62,6 +64,7 @@ for (const scenario of [...Object.keys(accepted), ...Object.keys(rejected)] as (
     if (scenario.includes('settled')) thread.settledOverride = 'settled';
     const superseded = scenario.startsWith('superseded');
     const report = { ...(superseded && scenario !== 'superseded-without-proof' ? { supersededBy: 'https://github.com/fixture/repo/pull/2' } : {}), jobId: job.id, status: ['complete-empty', 'held-complete'].includes(scenario) ? 'complete' : 'no-work', reason: 'Already delivered on main; evidence recorded on the ticket', prUrls: scenario === 'no-work-with-pr' ? ['https://github.com/fixture/repo/pull/1'] : [], createdTaskIds: [] };
+    if (scenario.startsWith('release-checkout')) report.reason = 'Cancelled by the owner; no delivery';
     if (scenario === 'awaiting-human-settled') { report.status = 'awaiting-human'; report.reason = 'Choose the reproduction route'; }
     if (scenario !== 'settled-no-report') writeFileSync(job.reportPath, JSON.stringify(report));
     const status = scenario in accepted ? accepted[scenario as keyof typeof accepted] : scenario === 'backlog' ? 'backlog' : ['still-ready', 'unlabeled', 'automation-disabled', 'held', 'held-complete', 'held-settled', 'archived', 'superseded-open-ticket'].includes(scenario) ? 'todo' : 'done';
@@ -106,8 +109,19 @@ esac
       if (scenario.startsWith('switched-branch')) git(tree, 'switch', '-qc', 'other', 'main');
       if (scenario.startsWith('missing-worktree')) { git(repo, 'worktree', 'remove', tree); thread.worktreePath = null; }
       if (scenario.startsWith('pushed-to-release')) {
-        writeFileSync(join(tree, 'file'), 'unreviewed\n'); git(tree, 'commit', '-qam', 'unreviewed'); git(repo, 'update-ref', 'refs/remotes/origin/main', git(tree, 'rev-parse', 'HEAD'));
+        // A commit subject can read like a fast-forward; its reflog entry is still a commit.
+        writeFileSync(join(tree, 'file'), 'unreviewed\n'); git(tree, 'commit', '-qam', scenario.includes('fast-forward') ? 'sync: Fast-forward' : 'unreviewed'); git(repo, 'update-ref', 'refs/remotes/origin/main', git(tree, 'rev-parse', 'HEAD'));
         if (scenario.endsWith('reset')) git(tree, 'reset', '-q', '--hard', 'HEAD~1');
+      }
+      // Visit an independent release commit, discard a private attempt on it and return to the creation commit.
+      if (scenario.startsWith('release-checkout')) {
+        const created = git(tree, 'rev-parse', 'HEAD');
+        writeFileSync(join(repo, 'independent'), 'merged elsewhere\n'); git(repo, 'add', 'independent'); git(repo, 'commit', '-qm', 'independent merge');
+        git(repo, 'update-ref', 'refs/remotes/origin/main', git(repo, 'rev-parse', 'HEAD'));
+        git(tree, 'reset', '-q', '--hard', 'origin/main');
+        writeFileSync(join(tree, 'file'), 'attempt\n'); git(tree, 'commit', '-qam', 'attempt');
+        if (scenario.endsWith('pushed')) git(repo, 'update-ref', 'refs/remotes/origin/main', git(tree, 'rev-parse', 'HEAD'));
+        git(tree, 'reset', '-q', '--hard', created);
       }
       if (scenario === 'discarded-commit') { writeFileSync(join(tree, 'file'), 'diagnostics\n'); git(tree, 'commit', '-qam', 'scratch'); git(tree, 'reset', '-q', '--hard', 'HEAD~1'); }
       if (scenario === 'missing-worktree-and-branch') git(repo, 'branch', '-D', branch);
@@ -115,8 +129,12 @@ esac
       await reconcile(c, store, t3, kanvil, projectRuns(threads));
       const saved = store.jobs()[0];
       if (scenario in accepted) {
-        assert.deepEqual([saved.state, saved.reason, saved.prUrls], ['complete', report.reason, []], 'a verified no-change outcome finishes the job');
-        assert.ok(saved.completedAt);
+        // A thread the owner settled first finishes as dismissed, with no operator wait.
+        if (scenario.endsWith('settled')) assert.deepEqual([saved.state, saved.reason, saved.prUrls], ['dismissed', 'Dismissed by settling the task in T3', []]);
+        else {
+          assert.deepEqual([saved.state, saved.reason, saved.prUrls], ['complete', report.reason, []], 'a verified no-change outcome finishes the job');
+          assert.ok(saved.completedAt);
+        }
         // The existing cleanup cycle then removes the clean, released workspace.
         for (let i = 0; i < 3; i++) await reconcile(c, store, t3, kanvil, projectRuns(threads));
         assert.equal(store.jobs()[0].workspaceCleanupError, undefined);
