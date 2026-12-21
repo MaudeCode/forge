@@ -2,7 +2,7 @@
 // router and store so switching native tabs keeps one page and one event stream.
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);
-  const { authenticated, dashboard, jobs, issues, unavailable } = await import(new URL("/lib/store.js", location.origin).href);
+  const { authenticated, dashboard, jobs, issues, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
   const { theme } = await import(new URL("/lib/theme.js", location.origin).href);
   const tabs = router.TABS.map(([path, name]) => ({ path, name }));
   const more = router.NAV.flatMap(([, rows]) => rows)
@@ -63,6 +63,8 @@
       return !command?.disabled && command?.editFilters ? command.editFilters(draft) : null;
     },
     account() { accountButton()?.click(); },
+    // The app saw a new network route. An older server's store has no retry to call.
+    reconnect() { retryConnection?.(); },
     back() {
       // A direct detail link has no parent entry. Close to its own page.
       if (router.ticketPanel.value || router.epicPanel.value) {

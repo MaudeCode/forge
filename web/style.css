@@ -169,6 +169,13 @@ main {
   opacity: 0.5;
   cursor: default;
 }
+/* An action in flight keeps its full colour and turns its icon. */
+.btn-busy:disabled {
+  opacity: 1;
+}
+.btn-busy .icon {
+  animation: spin 0.8s linear infinite;
+}
 .btn-primary,
 .btn[aria-pressed="true"] {
   background: var(--accent);

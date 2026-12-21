@@ -61,11 +61,12 @@ test('deployment recovery retries quietly and resumes live state without losing 
   assert.equal(h.streams.filter(s => !s.closed).length, 1);
 });
 
-test('recovery serializes reads, aborts on unsubscribe and ignores late stream events', async t => {
+test('recovery keeps one read in flight, aborts on unsubscribe and ignores late stream events', async t => {
   const h = setup(t);
-  let reads = 0, signal: AbortSignal | undefined;
+  const signals: AbortSignal[] = [];
   t.mock.method(globalThis, 'fetch', (_url: any, options: any) => {
-    reads++; signal = options?.signal;
+    const signal = options?.signal;
+    signals.push(signal);
     return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
   });
   await h.advance();
@@ -74,14 +75,15 @@ test('recovery serializes reads, aborts on unsubscribe and ignores late stream e
   h.window.dispatchEvent(new Event('online'));
   h.document.dispatchEvent(new Event('visibilitychange'));
   await h.advance(60000);
-  assert.equal(reads, 1);
+  assert.equal(signals.filter(signal => !signal.aborted).length, 1, 'a returning page replaces a stuck read instead of overlapping it');
+  const reads = signals.length;
   h.stop();
-  assert.equal(signal?.aborted, true);
+  assert.equal(signals.at(-1)?.aborted, true);
   const before = store.connection.value;
   h.streams[0].state();
   assert.equal(store.connection.value, before, 'disposed stream cannot restore live state');
   await h.advance(60000);
-  assert.equal(reads, 1);
+  assert.equal(signals.length, reads);
 });
 
 test('an expired session stops recovery and opens sign-in without a retry storm', async t => {
@@ -162,6 +164,60 @@ test('a silent private route recovers even when the browser stays online', async
   store.retryConnection();
   await h.advance(0);
   assert.equal(store.unavailable.value, false, 'a successful state read restores the page');
+});
+
+test('Retry connection tries at once while the web view still reports offline', async t => {
+  const h = setup(t);
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async () => { reads++; return Response.json(state()); });
+  await h.advance();
+  h.streams[0].state();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+  t.after(() => previous ? Object.defineProperty(globalThis, 'navigator', previous) : Reflect.deleteProperty(globalThis, 'navigator'));
+  h.window.dispatchEvent(new Event('offline'));
+  assert.equal(store.unavailable.value, true);
+  store.retryConnection();
+  assert.equal(store.reconnecting.value, true, 'the dialog shows the attempt');
+  await h.advance(0);
+  assert.equal(reads, 1);
+  assert.equal(store.unavailable.value, false, 'a stale offline flag cannot block an owner retry');
+  assert.equal(store.reconnecting.value, false);
+});
+
+test('Retry connection replaces a read stuck on a route that has gone', async t => {
+  const h = setup(t);
+  let stuck = true, reads = 0;
+  t.mock.method(globalThis, 'fetch', (_url: any, options: any) => {
+    reads++;
+    if (!stuck) return Promise.resolve(Response.json(state()));
+    return new Promise((_resolve, reject) => options?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
+  });
+  await h.advance();
+  h.streams[0].fail();
+  await h.advance();
+  assert.equal(reads, 1);
+  stuck = false;
+  store.retryConnection();
+  await h.advance(0);
+  assert.equal(reads, 2);
+  assert.equal(store.unavailable.value, false);
+  assert.equal(store.reconnecting.value, false);
+});
+
+test('returning to the page retries with a fresh backoff', async t => {
+  const h = setup(t);
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('No route'); });
+  await h.advance();
+  for (let n = 0; n < 8; n++) { h.streams.at(-1)?.fail(); await h.advance(31000); }
+  h.document.hidden = true;
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  h.document.hidden = false;
+  h.document.dispatchEvent(new Event('visibilitychange'));
+  const opened = h.streams.length;
+  h.streams.at(-1)!.fail();
+  await h.advance(2000);
+  assert.equal(h.streams.length, opened + 1, 'a failure right after returning does not wait out the old backoff');
 });
 
 test('unreachable startup retries auth discovery before showing sign-in', async t => {

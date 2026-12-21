@@ -37,7 +37,7 @@ After the provider and group checks pass, Factory redirects to its fixed `house.
 
 A site on the home LAN or tailnet requires a route to that network. Factory keeps the current open page in memory, including unsaved settings. Browser assets can be cached, but the private state API uses `no-store` and Factory does not save an offline dashboard. Stored preferences and pending request IDs serve separate purposes.
 
-If the browser goes offline or a state read fails, Factory shows a reconnect dialog. It keeps the current page behind the dialog and resumes after a successful state read or live snapshot. Even with Wi-Fi up, a silent live stream is checked after two missed heartbeat intervals plus a grace period. Reconnect to the home network or Tailscale; Retry connection asks for an immediate check. An expired session opens the normal sign-in page once the server answers.
+If the browser goes offline or a state read fails, Factory shows a reconnect dialog. It keeps the current page behind the dialog and resumes after a successful state read or live snapshot. Even with Wi-Fi up, a silent live stream is checked after two missed heartbeat intervals plus a grace period. Reconnect to the home network or Tailscale; Retry connection asks for an immediate check, even when the browser still reports itself offline. The iPhone app also reconnects as soon as its network route changes. An expired session opens the normal sign-in page once the server answers.
 
 ## Device pairing
 

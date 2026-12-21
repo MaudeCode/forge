@@ -1,5 +1,5 @@
 import { html, signal, useState, useEffect, useRef } from "../lib/h.js";
-import { authenticated, auth, version, connection, unavailable, retryConnection, config, statusSection, live, jobs, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issuesOpen } from "../lib/store.js";
+import { authenticated, auth, version, connection, unavailable, retryConnection, reconnecting, config, statusSection, live, jobs, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issuesOpen } from "../lib/store.js";
 import { route, NAV, TABS, CONTROLS, follow, visitTab, forgetViews } from "../lib/router.js";
 import { Page as PageFrame, useTooltips, Button, Dialog, Confirmation, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
 import { ago, until, moment, span } from "../lib/format.js";
@@ -333,7 +333,7 @@ export function App() {
   useEditGuards();
   useTooltips();
   const offline = unavailable.value && html`<${Dialog} open dismissible=${false} title="Factory is unreachable"
-    actions=${html`<${Button} icon="sync" label="Retry connection" onClick=${retryConnection} />`}>
+    actions=${html`<${Button} icon="sync" class=${reconnecting.value && "btn-busy"} label=${reconnecting.value ? "Reconnecting" : "Retry connection"} disabled=${reconnecting.value} onClick=${retryConnection} />`}>
     <p>Connect to your home network or VPN, such as Tailscale. Factory will reconnect automatically.</p>
   <//>`;
   if (authenticated.value === null) return offline || null;

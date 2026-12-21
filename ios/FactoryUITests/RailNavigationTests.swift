@@ -32,6 +32,21 @@ final class RailNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testRetryReplacesALoadThatHangs() {
+        let app = XCUIApplication()
+        app.terminate()
+        let page = "runs/link-held"
+        app.open(URL(string: "factory://" + page)!)
+        let retry = app.buttons["Retry connection"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        retry.tap()
+        // The fixture holds this attempt until the run ends.
+        XCTAssertTrue(app.staticTexts["Reconnecting"].waitForExistence(timeout: 10))
+        retry.tap()
+        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    @MainActor
     private func auditContrast(in app: XCUIApplication, title: String) throws {
         // On iOS 27.3 XCTest reports the native title even with white text on #272829.
         // Check the exact title crop in linear light. Leave every other issue to XCTest.
