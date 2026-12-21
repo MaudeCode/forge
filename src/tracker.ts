@@ -73,9 +73,12 @@ export interface Epics {
   epic(epicId: string): Promise<{ epic: Epic; comments: { id: string; actorId: string; body: string; createdAt: string }[]; members: { userId: string; name: string }[] }>;
   epicTickets(epicId: string, fresh?: boolean): Promise<{ tickets: Ticket[]; restrictedCount: number }>;
 }
+// Why the owner closed a report, as its followers are told: can't reproduce, out of scope, won't change.
+export const CLOSE_REASONS = ['cannot_reproduce', 'out_of_scope', 'no_action'] as const;
+export type CloseReason = typeof CLOSE_REASONS[number];
 // The only facts the optional feedback writer accepts. A null decision clears the association.
 export type FeedbackOutcome = { disposition: 'promoted' | 'confirmed_duplicate'; targetId: string }
-  | { disposition: 'closed'; reason: 'no_action' } | null;
+  | { disposition: 'closed'; reason: CloseReason } | null;
 
 /**
  * The tracker surface Factory uses. A capability a tracker lacks is absent (`ChangeFeed`, `Claims`, `Epics`); optimistic

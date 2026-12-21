@@ -17,6 +17,7 @@ import { TicketNotFound, epicCatalog, listTickets, relationsSchema, stableReques
 import { openTracker } from './trackers.ts';
 import { subagentDescendants, ticketDifficulty, ticketLabelRank, branchKind, compareTicketPriority, mentionsTicket, threadsReferencingTicket, selectTicket, queueOrder, acceptsDifficulty, selectAssignment, type Candidate, type TicketPriority } from './policy.ts';
 import { Store, UNCONFIRMED_LAUNCH, assignedBranch, jobLabel, planTickets, cleanupActionPending, type Job, type Plan, type PlanTicket, type Decision, type TicketLaunchBlock } from './store.ts';
+import { feedbackTarget } from './triage-feedback.ts';
 import { promptFor } from './prompts.ts';
 import { jobPhases, type ControlCommand, type ControlResult } from './control.ts';
 import { loadConfig, overridableLimits, providerDisplayName, providerKey, providerMeta, SUPPORTED_DRIVERS, SUPPORTED_PROVIDERS, type Config, type OverridableLimit, type OverrideLimits, type Project, type ProviderConfigKey, type DispatchProvider } from './config.ts';
@@ -1843,6 +1844,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         job.reconcile = evidence;
         job.labels = labels;
       }
+      if (job.taskId && (job.kind === 'ticket' || job.kind === 'reconcile') && feedbackTarget(store, job.taskId)) job.feedbackTarget = true;
       const u = job.upstream, r = job.repair;
       const title = job.kind === 'ticket' ? `Factory: ${job.ticketKey}` : job.kind === 'reconcile' ? `Factory reconcile: ${job.ticketKey}` : u ? `Upstream review: ${u.name} ${u.base}..${u.candidate}` : r ? `CI repair: ${project.name} ${r.workflow} run ${r.runId}` : `Factory discovery: ${project.name}`;
       // Ticket branches carry the ticket's kind (fix, feat, perf, ...) so release tooling can bump versions from them.

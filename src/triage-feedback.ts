@@ -9,6 +9,10 @@ type Handoff = Decision & { destination: string; version: number; patch?: Patch;
 export type Confirmation = { version: number; targetId: string };
 const key = (t: Ticket) => `feedback:${t.projectId}:${t.id}`;
 const matchKey = (t: Ticket) => `feedbackMatch:${t.projectId}:${t.id}`;
+// A ticket a promotion or a confirmed duplicate links a report to: the people following that report hear when it ships.
+// Pending handoffs count too, since they publish on recovery.
+export const feedbackTarget = (store: { values(prefix: string): string[] }, ticketId: string) =>
+  store.values('feedback:').some(value => { const outcome = (JSON.parse(value || 'null') as Handoff | null)?.outcome; return !!outcome && 'targetId' in outcome && outcome.targetId === ticketId; });
 export const match = (store: TriageStore, ticket: Ticket) =>
   JSON.parse(store.get(matchKey(ticket)) || 'null') as (Confirmation & { relationId: string }) | null;
 const receiptVersion = (receipt: unknown) => receipt && typeof receipt === 'object' && 'version' in receipt && typeof receipt.version === 'number' ? receipt.version : undefined;

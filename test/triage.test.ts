@@ -14,6 +14,7 @@ import { log, triageResults, triageRows } from '../src/scheduler.ts';
 import { FactoryService } from '../src/service.ts';
 import { Store } from '../src/store.ts';
 import { runSandboxed, triageCanary, type SandboxVerification } from '../src/triage-sandbox.ts';
+import { feedbackTarget } from '../src/triage-feedback.ts';
 import { z } from 'zod';
 
 const verified = async () => ({ ok: true, readRefused: true, shellRefused: true, message: 'verified' });
@@ -148,7 +149,7 @@ function fixture(t: TestContext) {
     assert.ok(result, 'the run returns a result');
     return result;
   };
-  return { dir, c, kanvil, store, journal, log, report, inbox, target, projects, projectQuarantined, tal, oth, mode, calls, run, commit, bin, created, setCurrent: (value: boolean) => { current = value; } };
+  return { dir, c, kanvil, store, values, journal, log, report, inbox, target, projects, projectQuarantined, tal, oth, mode, calls, run, commit, bin, created, setCurrent: (value: boolean) => { current = value; } };
 }
 const writes = <T extends { name: string }>(log: T[]) => log.filter(entry => !['tasks', 'cachedTickets'].includes(entry.name));
 const failedOnly = (f: ReturnType<typeof fixture>) => {
@@ -634,11 +635,11 @@ for (const key of ['TALIN-2', 'TAL-11']) test(`a duplicate of ${key} adds exactl
   for (const write of writes(f.log) as { args: unknown[] }[]) assert.deepEqual(write.args.slice(0, 2), ['TALIN', f.report.id]);
 });
 
-test('spam is cancelled and suspected injection is labelled', async t => {
+test('spam waits for the owner and suspected injection is labelled', async t => {
   const f = fixture(t); f.mode({ stdout: reply(output({ verdict: 'spam', validation: 'not-applicable', injectionSuspected: true, scopes: [] })) });
   await f.run();
   const changes = (writes(f.log).at(-1) as { args: unknown[] }).args[3] as Record<string, unknown>;
-  assert.equal(changes.status, 'cancelled');
+  assert.ok(!('status' in changes), 'a model verdict never closes the report');
   assert.ok((changes.labels as string[]).includes('injection-suspected'));
   assert.ok((changes.labels as string[]).includes('verdict:spam'));
   for (const key of ['automationReady', 'holdReason', 'projectId', 'stateId']) assert.ok(!(key in changes), key);
@@ -1041,9 +1042,51 @@ test('feedback leaves other inboxes alone and an unsupported endpoint cannot hol
   f.kanvil.setFeedbackOutcome = async (...args) => { f.log.push({ name: 'unsupported', args }); throw Object.assign(new Error(MARKER), { status: 404 }); };
   f.mode({ stdout: reply(output({ verdict: 'spam', validation: 'not-applicable', scopes: [] })) });
   await pass(f, { holds });
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close');
   assert.deepEqual(named(f, 'unsupported').map(e => [e.args[0], e.args[3]]), [['TALIN', { disposition: 'closed', reason: 'no_action' }]]);
-  assert.deepEqual([f.inbox[0].status, f.projects.OTHIN[0].status], ['cancelled', 'cancelled']);
+  assert.deepEqual([current(f, 'TALIN-5').status, f.projects.OTHIN[0].status], ['cancelled', 'todo']);
   assert.equal(holds.size, 0);
+});
+
+test('a spam verdict publishes nothing until the owner confirms it, and Not spam triages it again', async t => {
+  const f = feedbackFixture(t);
+  f.mode({ stdout: reply(output({ verdict: 'spam', validation: 'not-applicable', scopes: [] })) });
+  await pass(f);
+  assert.deepEqual(feedback(f), [], 'followers hear nothing from the model verdict');
+  assert.equal(current(f, 'TALIN-5').status, 'todo');
+  const row = openReports(f.c, f.kanvil, [], [], f.store).find(r => r.data.ticket === 'TALIN-5');
+  assert.deepEqual([row?.data.stage, row?.data.outcome, row?.data.verdict, row?.data.feedback], ['owner', 'triaged', 'spam', true]);
+  await pass(f);
+  assert.deepEqual(feedback(f), [], 'later passes leave a spam verdict waiting for the owner');
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'retry');
+  assert.ok(needsTriage(current(f, 'TALIN-5'), inboxes(f.c)[0].inbox), 'Not spam sends the report through triage again');
+  assert.deepEqual(feedback(f), [null], 'Not spam only clears the report\'s association, as every retry does');
+  await pass(f);
+  assert.equal((await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close'))?.state, 'written');
+  assert.equal(current(f, 'TALIN-5').status, 'cancelled');
+  assert.deepEqual(feedback(f), [null, { disposition: 'closed', reason: 'no_action' }], 'Confirm spam publishes the closure');
+});
+
+test('the owner close publishes the reason chosen in the CLI or the web app', async t => {
+  for (const reason of ['cannot_reproduce', 'out_of_scope', 'no_action'] as const) {
+    const f = feedbackFixture(t);
+    const command = commandFor(['triage-close', f.report.id, '--reason', reason]);
+    assert.ok(command?.type === 'triage-report');
+    assert.equal((await resolveReport(f.c, f.store, f.kanvil, command.ticketId, command.action, command.confirmation, command.reason))?.state, 'written');
+    assert.deepEqual(feedback(f), [{ disposition: 'closed', reason }]);
+  }
+  assert.equal(commandFor(['triage-close', 'id', '--reason', 'fixed']), undefined, 'an unknown reason is refused');
+  assert.equal(commandFor(['triage-retry', 'id', '--reason', 'out_of_scope']), undefined, 'only a close takes a reason');
+});
+
+test('a ticket a published feedback outcome points at is known as a feedback target', async t => {
+  const f = feedbackFixture(t);
+  const store = { ...f.store, values: (prefix: string) => [...f.values].filter(([key]) => key.startsWith(prefix)).map(([, value]) => value) };
+  f.mode({ stdout: reply(promotable()), review: safe });
+  await pass(f);
+  assert.equal((await pass(f))[0].outcome, 'promoted');
+  assert.equal(feedbackTarget(store, 'id-TAL-100'), true);
+  assert.equal(feedbackTarget(store, 'id-TAL-10'), false);
 });
 
 /** Commits a file to the fixture remote's main and leaves it in the working tree. */

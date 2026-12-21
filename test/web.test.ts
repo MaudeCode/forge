@@ -201,6 +201,9 @@ test("web controls require pairing, reject cross-origin requests and deduplicate
     assert.equal((await request("/api/triage/reports/t-6/close", { method: "POST", headers: { Cookie: cookie, Origin: "https://attacker.example" }, body: "{}" })).status, 403);
     assert.equal((await request("/api/triage/reports/t-6/close", { method: "POST", headers: { Cookie: cookie }, body: '{"confirmation":{"targetId":"t-8","version":17}}' })).status, 200);
     assert.deepEqual(calls.at(-1)?.args, ["triage-close", "t-6", "--confirm-duplicate", "t-8", "17"]);
+    assert.equal((await request("/api/triage/reports/t-6/close", { method: "POST", headers: { Cookie: cookie }, body: '{"reason":"out_of_scope"}' })).status, 200);
+    assert.deepEqual(calls.at(-1)?.args, ["triage-close", "t-6", "--reason", "out_of_scope"], "the owner's close reason reaches the scheduler");
+    assert.equal((await request("/api/triage/reports/t-6/close", { method: "POST", headers: { Cookie: cookie }, body: '{"reason":"fixed"}' })).status, 400);
     assert.equal((await request("/api/triage/reports/t-6/retry", { method: "POST", headers: { Cookie: cookie }, body: "{}" })).status, 200);
     assert.deepEqual(calls.at(-1)?.args, ["triage-retry", "t-6"], "the owner's decision on a report names the report and the action");
     assert.equal((await request("/api/triage/reports/t-6/promote", { method: "POST", headers: { Cookie: cookie }, body: '{"override":true}' })).status, 200);

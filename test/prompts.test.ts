@@ -132,3 +132,19 @@ test('a run prompt carries its job ID and phase key with the mark_phase instruct
     assert.doesNotMatch(promptFor({ ...job, phaseKey: undefined }, project, c), /mark_phase/, 'a job without a key is not told to mark phases');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a delivery that people following a report will hear about refuses a skip release note', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-prompt-'));
+  const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+  c.factorySkill = join(dir, 'SKILL.md');
+  const project = c.projects[0];
+  const job: Job = { id: 'job', kind: 'ticket', projectId: project.trackerProjectId, taskId: 'task', ticketKey: 'APP-1', threadId: 'thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', state: 'dispatching', reason: '', lastPersonalActivity: null, reportPath: join(dir, 'report.json'), command: null, prUrls: [], completedAt: null };
+  const rule = /Feedback followers: .*refuse a skip release note.*user-facing entry/;
+  try {
+    writeFileSync(c.factorySkill, '# Software factory\n');
+    assert.doesNotMatch(promptFor(job, project, c), rule);
+    assert.match(promptFor({ ...job, feedbackTarget: true }, project, c), rule);
+    const reconcile = { title: 'T', reason: 'R', threads: [], refs: [], openPR: false };
+    assert.match(promptFor({ ...job, kind: 'reconcile', reconcile, feedbackTarget: true }, project, c), rule, 'a reconcile run that delivers the ticket gets the same rule');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
