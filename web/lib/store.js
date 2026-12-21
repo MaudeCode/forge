@@ -380,9 +380,9 @@ export const actions = {
     }),
   // The owner's decision on one open inbox report: "retry" sends it through triage again, "promote" does so with the decision that it becomes a ticket, "close" cancels it.
   // With the quota reserve override selected, the first two run past the pause and the reserve, like Triage now. "run" always does, for that report alone.
-  triageReport: (ticketId, key, action) =>
+  triageReport: (ticketId, key, action, confirmation) =>
     run(async () => {
-      await post(`/api/triage/reports/${encodeURIComponent(ticketId)}/${action}`, ["retry", "promote"].includes(action) && sessionOverrides.value.includes("reserve") ? { override: true } : {});
+      await post(`/api/triage/reports/${encodeURIComponent(ticketId)}/${action}`, confirmation ? { confirmation } : ["retry", "promote"].includes(action) && sessionOverrides.value.includes("reserve") ? { override: true } : {});
       await load();
       message({ retry: `${key} will be triaged again.`, promote: `${key} will become a ticket.`, close: `${key} closed.`, run: `${key} started.` }[action]);
     }),

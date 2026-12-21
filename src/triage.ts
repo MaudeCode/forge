@@ -12,6 +12,7 @@ import { parse as parseHost } from 'tldts';
 import { z } from 'zod';
 import { SUPPORTED_DRIVERS, providerDisplayName, type Config, type Project, type ProviderDriver } from './config.ts';
 import type { Runtime } from './runtime.ts';
+import { match, recoverFeedback, writeDecision, type Confirmation, type Decision } from './triage-feedback.ts';
 import { stableRequestId, type Ticket, type Tracker } from './tracker.ts';
 import { readModelQuota } from './models.ts';
 import type { Reservations } from './store.ts';
@@ -51,7 +52,7 @@ export const triageOutputSchema = (scopes: string[], ownerApproved = false) => z
 export type TriageOutput = z.infer<ReturnType<typeof triageOutputSchema>>;
 
 /** The tracker surface triage uses: cached projections for the export, Inbox writes, and the promoted ticket's create and readback. Triage works from the change feed's projection, so it waits on a tracker without one. */
-export type TriageTracker = Pick<Tracker, 'project' | 'tasks' | 'cachedTickets' | 'task' | 'createTicket' | 'updateTicket' | 'addComment' | 'addRelation'>;
+export type TriageTracker = Pick<Tracker, 'project' | 'tasks' | 'cachedTickets' | 'task' | 'createTicket' | 'updateTicket' | 'addComment' | 'addRelation' | 'removeRelation' | 'setFeedbackOutcome'>;
 // `budget` admits each model run: a switch flipped mid-pass stops the next run, and the run uses the model whose allowance was checked.
 type TriageProviderStatus = { provider: ProviderDriver; reason: string };
 export type Admission = ({ blocked: string } | { provider?: ProviderDriver; model?: string; command?: string; settled?: () => void }) & { providers?: TriageProviderStatus[] };
@@ -59,7 +60,8 @@ export interface TriageOptions { force?: boolean; /** Inboxes held by the tracke
 /** An inbox and the delivery project it feeds; the project supplies the repository and scopes. */
 export type Inbox = { project: Project; inbox: NonNullable<Project['inbox']>; scopes: string[] };
 export const inboxes = (c: Pick<Config, 'projects'>): Inbox[] => c.projects.flatMap(project => project.inbox ? [{ project, inbox: project.inbox, scopes: project.scopes ?? [] }] : []);
-type Store = { get(key: string): string | null; set(key: string, value: string): void; record?(kind: string, text: string, data?: Record<string, unknown>): void };
+export type { Store as TriageStore };
+type Store = { exclusive?<T>(keys: string[], work: () => Promise<T>): Promise<T>; get(key: string): string | null; set(key: string, value: string): void; record?(kind: string, text: string, data?: Record<string, unknown>): void };
 // `admission` marks a `waiting` result whose reason stopped the whole pass, so it holds every report still waiting.
 type Result = { ticket?: string; outcome: string; verdict?: string; duplicateOf?: string | null; reason?: string; promoted?: string; promotedId?: string; admission?: true; provider?: ProviderDriver; providers?: TriageProviderStatus[] };
 // One journal entry per finished report, so the Triage and Activity pages can show what happened.
@@ -197,14 +199,23 @@ const versionConflict = (error: unknown) => kanvilCode(error, 'version_conflict'
  * was closed meanwhile, since that closure is the newer decision, or, with `sameReport`, when its report text changed,
  * since the intent was judged on the old text. `still` adds the caller's own condition on the fresh ticket.
  */
-async function updateWithReconcile(tracker: TriageTracker, ticket: Ticket, step: string, changes: (ticket: Ticket) => Record<string, unknown>, sameReport = true, still: (fresh: Ticket) => boolean = () => true) {
-  try { await tracker.updateTicket(ticket.projectId, ticket.id, ticket.version!, changes(ticket), requestId(ticket, step)); }
+async function updateWithReconcile(tracker: TriageTracker, ticket: Ticket, step: string, changes: (ticket: Ticket) => Record<string, unknown>,
+    { sameReport = true, still = () => true, decision }: {
+      sameReport?: boolean; still?: (fresh: Ticket) => boolean;
+      decision?: { store: Store; target: Inbox; feedback: Decision };
+    } = {}) {
+  const write = async (current: Ticket) => {
+    const patch = { version: current.version!, changes: changes(current), requestId: requestId(current, step) };
+    if (decision) await writeDecision(decision.store, tracker, decision.target, current, patch, decision.feedback);
+    else await tracker.updateTicket(current.projectId, current.id, patch.version, patch.changes, patch.requestId);
+  };
+  try { await write(ticket); }
   catch (error) {
     if (!versionConflict(error)) throw error;
     const fresh = await tracker.task(ticket.id, ticket.projectId);
     if (CLOSED.includes(fresh.status) || !still(fresh)) return 'closed';
     if (sameReport && reportHash(fresh) !== reportHash(ticket)) return 'changed';
-    await tracker.updateTicket(fresh.projectId, fresh.id, fresh.version!, changes(fresh), requestId(fresh, step));
+    await write(fresh);
   }
   return 'written';
 }
@@ -219,16 +230,22 @@ const unwritten = (ticket: Ticket, state: Unwritten): Result => state === 'close
 type Plan = { version: number; report?: string; output: TriageOutput; evidence: Evidence; commit: string; duplicateId: string | null; attempts?: number; validationReviewed?: boolean; ownerApproved?: boolean; provider?: ProviderDriver };
 const APPLY_ATTEMPTS = 3;
 /** Applies the plan; anything but `written` when the report was closed or changed while triage ran. */
-async function apply(target: Inbox, tracker: TriageTracker, ticket: Ticket, plan: Plan) {
+async function apply(store: Store, target: Inbox, tracker: TriageTracker, ticket: Ticket, plan: Plan) {
   const { output } = plan, planned = { ...ticket, version: plan.version };
-  if (plan.duplicateId) await tracker.addRelation(ticket.projectId, ticket.id, plan.duplicateId, 'duplicate', requestId(planned, 'relation'));
+  const relation = plan.duplicateId && await tracker.addRelation(ticket.projectId, ticket.id, plan.duplicateId, 'duplicate', requestId(planned, 'relation'));
+  const candidate = plan.duplicateId && relation && typeof relation === 'object' && 'id' in relation && typeof relation.id === 'string'
+    ? { targetId: plan.duplicateId, relationId: relation.id } : undefined;
   await tracker.addComment(ticket.projectId, ticket.id, commentBody(output, plan.evidence, plan.commit, target.project.githubRepo), requestId(planned, 'comment'));
   return updateWithReconcile(tracker, ticket, 'update', current => ({
     kind: output.kind, difficulty: output.difficulty, priority: output.priority, scopes: output.scopes,
     // A re-triage replaces the earlier verdict and validation.
     labels: union(names(current).filter(name => !/^(verdict|validation):/.test(name)), [output.workType, output.difficulty, ...output.scopes, 'triaged', `verdict:${output.verdict}`, `validation:${output.validation}`], output.injectionSuspected ? ['injection-suspected'] : []),
     ...(output.verdict === 'spam' ? { status: 'cancelled' } : {}),
-  }));
+  }), {
+    decision: output.verdict === 'spam' || candidate ? { store, target, feedback: {
+      candidate, outcome: output.verdict === 'spam' ? { disposition: 'closed', reason: 'no_action' } : undefined,
+    } } : undefined,
+  });
 }
 // A failure is kept in the factory's own state until its label is on the report, so a tracker that refuses the label cannot
 // send the report back to the model. It names the report text it failed on: the owner's retry or an edit makes it eligible again.
@@ -241,7 +258,7 @@ const keptFailure = (store: Pick<Store, 'get'>, ticket: Ticket) => {
 async function fail(store: Pick<Store, 'set'>, tracker: TriageTracker, ticket: Ticket, reason: string, provider?: ProviderDriver, still?: (fresh: Ticket) => boolean): Promise<Result> {
   log('triage-failed', { ticket: ticket.key, reason });
   store.set(failedKey(ticket), JSON.stringify({ report: reportHash(ticket), reason, provider } satisfies Failure));
-  const state = await updateWithReconcile(tracker, ticket, 'failed', current => ({ labels: union(names(current), ['triage-failed']) }), true, still);
+  const state = await updateWithReconcile(tracker, ticket, 'failed', current => ({ labels: union(names(current), ['triage-failed']) }), { still });
   // Once the tracker took the write, the report carries the failure as it always did.
   store.set(failedKey(ticket), '');
   return state === 'written' ? { ticket: ticket.key, outcome: 'triage-failed', reason, ...provider && { provider } } : unwritten(ticket, state);
@@ -254,7 +271,7 @@ export async function triageTicket(c: Config, store: Store, tracker: TriageTrack
   // A saved plan keeps retried writes identical, so their request IDs stay idempotent.
   const applyPlan = async (plan: Plan) => {
     let state: Awaited<ReturnType<typeof apply>>;
-    try { state = await apply(target, tracker, ticket, plan); }
+    try { state = await apply(store, target, tracker, ticket, plan); }
     catch (error) {
       // A request ID reused with another body: a different plan already triaged this version, so this one is dropped.
       if (kanvilCode(error, 'idempotency_conflict')) { store.set(planKey, ''); return undefined; }
@@ -652,7 +669,11 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
   // Labels the report with `done`'s outcome and returns it. A report closed or changed meanwhile keeps no saved output:
   // closed is final, and changed text is triaged again. A created ticket stays promoted whatever the report says now.
   const settle = async (done: Result, changes: Record<string, unknown> = {}) => {
-    const label = done.outcome, state = await updateWithReconcile(tracker, ticket, label, current => ({ labels: withOutcome(current, label), ...changes }), label !== 'promoted');
+    const label = done.outcome, state = await updateWithReconcile(tracker, ticket, label, current => ({ labels: withOutcome(current, label), ...changes }), {
+      sameReport: label !== 'promoted' || !!target.inbox.feedbackOutcomes,
+      still: fresh => !target.inbox.feedbackOutcomes || awaitingPromotion(fresh, target.inbox),
+      decision: label === 'promoted' && done.promotedId ? { store, target, feedback: { outcome: { disposition: 'promoted', targetId: done.promotedId } } } : undefined,
+    });
     if (label !== 'promotion-queued' || state !== 'written') store.set(triagedKey(ticket), '');
     return state === 'written' || label === 'promoted' ? done : unwritten(ticket, state);
   };
@@ -735,6 +756,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   if (!all.length) return [];
   // Reads happen in the pass, here and before each run it starts; a run itself uses only the cached projections.
   const read = await Promise.all(all.map(async target => ({ target, tickets: (await Promise.all([tracker.tasks(target.inbox.trackerProjectId, undefined, true), tracker.tasks(target.project.trackerProjectId, undefined, true)]))[0] })));
+  for (const { target, tickets } of read) await recoverFeedback(store, tracker, target, tickets);
   options.onRun?.([]);
   if (!c.triage || !c.triage.enabled && !options.force) return [];
   const rules = triageRulesVersion(c.triage.promptFile);
@@ -823,7 +845,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
           if (!next || holds.has(target.inbox.trackerProjectId)) return;
           if ('requeue' in next) {
             // The owner's retry, on the factory's own decision; this rules version does not requeue the report again.
-            if (await reopenReport(store, tracker, target.inbox, fresh, 'rules-retry') !== 'written') return;
+            if (await reopenReport(store, tracker, target, fresh, 'rules-retry') !== 'written') return;
             store.set(rulesKey(fresh), rules);
             fresh = await tracker.task(ticket.id, ticket.projectId);
             next = stage(fresh, target.inbox);
@@ -972,7 +994,7 @@ const OWNER_OUTCOMES = ['triage-failed', 'promotion-failed', 'needs-owner', 'pro
  * when it has no result yet or that entry has aged out. While a projection refreshes, only the pass's active reports
  * supply fallback rows; a current projection always wins over those older worker snapshots.
  */
-export function openReports(c: Pick<Config, 'projects'>, tracker: Pick<TriageTracker, 'cachedTickets'>, results: { id: number; time: string; kind: string; text: string; data: Record<string, unknown> }[], running: Ticket[] = []) {
+export function openReports(c: Pick<Config, 'projects'>, tracker: Pick<TriageTracker, 'cachedTickets'>, results: { id: number; time: string; kind: string; text: string; data: Record<string, unknown> }[], running: Ticket[] = [], store?: Store) {
   return inboxes(c).flatMap(({ project, inbox }) => (tracker.cachedTickets?.(inbox.trackerProjectId) ?? running).filter(t => open(t, inbox)).flatMap(t => {
     const labels = names(t), verdict = labels.find(l => l.startsWith('verdict:'))?.slice(8);
     const outcome = running.some(r => r.id === t.id) ? 'triaging' : needsTriage(t, inbox) ? 'waiting'
@@ -986,7 +1008,12 @@ export function openReports(c: Pick<Config, 'projects'>, tracker: Pick<TriageTra
       : outcome === 'held' ? `on hold: ${t.holdReason}` : outcome.replaceAll('-', ' ');
     const event = results.find(e => e.data.ticketId === t.id && e.data.outcome === outcome && (outcome !== 'triaged' || e.data.verdict === verdict))
       ?? { id: 0, time: outcome === 'waiting' ? t.createdAt : t.updatedAt ?? t.createdAt, kind: 'triage', text: `${t.key} ${rebuilt}`, data: {} };
-    return [{ ...event, data: { ...event.data, outcome, ...(outcome === 'triaged' ? { verdict } : {}), stage, ticket: t.key, ticketId: t.id, inboxId: inbox.trackerProjectId, projectId: project.trackerProjectId, project: project.name } }];
+    // The journal can age out or refer to an older match. Bind the displayed key
+    // and confirmation to the same recorded target, never to a guessed relation.
+    const candidate = store && inbox.feedbackOutcomes && outcome === 'triaged' && verdict === 'duplicate' ? match(store, t) : null;
+    const duplicate = candidate && tracker.cachedTickets?.(project.trackerProjectId)?.find(other => other.id === candidate.targetId && !other.archived);
+    const decision = candidate && duplicate?.key ? { duplicateOf: duplicate.key, confirmation: { version: candidate.version, targetId: candidate.targetId } } : {};
+    return [{ ...event, data: { ...event.data, ...decision, outcome, ...(outcome === 'triaged' ? { verdict } : {}), stage, ticket: t.key, ticketId: t.id, inboxId: inbox.trackerProjectId, projectId: project.trackerProjectId, project: project.name } }];
   }));
 }
 
@@ -994,12 +1021,13 @@ export function openReports(c: Pick<Config, 'projects'>, tracker: Pick<TriageTra
  * Clears a report's triage and promotion outcome so the next pass triages it from the start: the owner's retry, and a
  * dead end requeued after the triage rules changed. A plan or kept failure from before is not reused.
  */
-async function reopenReport(store: Pick<Store, 'set'>, tracker: TriageTracker, inbox: Inbox['inbox'], ticket: Ticket, step: string) {
+async function reopenReport(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, step: string) {
+  const { inbox } = target;
   const state = await updateWithReconcile(tracker, ticket, step, current => ({
     labels: names(current).filter(name => !['triaged', 'triage-failed', ...PROMOTION_LABELS].includes(name) && !/^(verdict|validation):/.test(name)),
     // The hold promotion placed goes with its label; an operator's own hold stays.
     ...(current.holdReason?.startsWith('Promotion needs the owner: ') ? { holdReason: inbox.intakeHold ?? null } : {}),
-  }), false, fresh => open(fresh, inbox));
+  }), { sameReport: false, still: fresh => open(fresh, inbox), decision: { store, target, feedback: { outcome: null } } });
   store.set(`triagePlan:${ticket.id}`, '');
   store.set(failedKey(ticket), '');
   return state;
@@ -1012,12 +1040,23 @@ export type OwnerAction = 'retry' | 'close' | 'promote';
  * it, and `close` cancels it. Any decision replaces an earlier approval. Only a report open in a configured inbox is
  * written; null for anything else.
  */
-export async function resolveReport(c: Pick<Config, 'projects'>, store: Pick<Store, 'set'>, tracker: TriageTracker, ticketId: string, action: OwnerAction) {
-  for (const { inbox } of inboxes(c)) {
+export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, tracker: TriageTracker, ticketId: string, action: OwnerAction, confirmation?: Confirmation) {
+  for (const target of inboxes(c)) {
+    const { inbox } = target;
     const ticket = tracker.cachedTickets?.(inbox.trackerProjectId)?.find(t => t.id === ticketId);
     if (!ticket || !open(ticket, inbox)) continue;
-    const state = action === 'close' ? await updateWithReconcile(tracker, ticket, 'owner-close', () => ({ status: 'cancelled' }), false, fresh => open(fresh, inbox))
-      : await reopenReport(store, tracker, inbox, ticket, `owner-${action}`);
+    if (confirmation) {
+      const candidate = match(store, ticket);
+      if (action !== 'close' || !inbox.feedbackOutcomes || !names(ticket).includes('verdict:duplicate')
+          || confirmation.version !== ticket.version || candidate?.version !== confirmation.version || candidate.targetId !== confirmation.targetId
+          || !tracker.cachedTickets?.(target.project.trackerProjectId)?.some(t => t.id === confirmation.targetId && !t.archived)) return null;
+    }
+    const step = confirmation ? `confirm-duplicate:${confirmation.targetId}` : `owner-${action}`;
+    const state = action === 'close' ? await updateWithReconcile(tracker, ticket, step, () => ({ status: 'cancelled' }), {
+      sameReport: false, still: fresh => !confirmation && open(fresh, inbox),
+      decision: { store, target, feedback: { outcome: confirmation
+        ? { disposition: 'confirmed_duplicate', targetId: confirmation.targetId } : { disposition: 'closed', reason: 'no_action' } } },
+    }) : await reopenReport(store, tracker, target, ticket, step);
     // The approval is for the text the owner was shown.
     store.set(approvalKey(ticket), state === 'written' && action === 'promote' ? reportHash(ticket) : '');
     log('triage-owner', { ticket: ticket.key, action, state });

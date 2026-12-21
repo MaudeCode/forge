@@ -585,8 +585,12 @@ export function createFactoryWeb(options: {
         // `run` forces a pass for this report alone, past the same limits as Triage now; the others are the owner's decisions.
         const report = path.match(/^\/api\/triage\/reports\/([\w-]{1,64})\/(retry|close|promote|run)$/);
         if (report && req.method === "POST") {
-          const { override } = z.object({ override: z.boolean().optional() }).parse(await body(req));
-          const result = await run([`triage-${report[2]}`, report[1], ...override && report[2] !== "run" ? ["--override-limits"] : []]);
+          const { override, confirmation } = z.object({
+            override: z.boolean().optional(),
+            confirmation: z.object({ targetId: z.string().regex(/^\w[\w-]{0,63}$/), version: z.number().int().positive() }).optional(),
+          }).parse(await body(req));
+          const result = await run([`triage-${report[2]}`, report[1],
+            ...confirmation && report[2] === "close" ? ["--confirm-duplicate", confirmation.targetId, String(confirmation.version)] : [], ...override && report[2] !== "run" ? ["--override-limits"] : []]);
           return json(res, result.code ? 409 : 200, result.data);
         }
         const plan = path.match(/^\/api\/plans\/([\w-]{1,64})\/cancel$/);

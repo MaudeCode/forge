@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { ticketStatuses } from './policy.ts';
 import type { Config, Project } from './config.ts';
 import { ReadContext, waitFor, readAll, readPhase } from './read-context.ts';
-import { ticketSchema, TicketNotFound, type Ticket, type TicketRelation, type Tracker, type TrackerChange, type TrackerProject, type TrackerRules } from './tracker.ts';
+import { ticketSchema, TicketNotFound, type FeedbackOutcome, type Ticket, type TicketRelation, type Tracker, type TrackerChange, type TrackerProject, type TrackerRules } from './tracker.ts';
 
 // The Kanvil tracker: Factory's Tracker over Kanvil's HTTP API and durable SSE feed. Nothing outside this module
 // sees Kanvil's wire schemas; tickets leave it as Factory's `Ticket`.
@@ -106,7 +106,7 @@ export class Kanvil implements Tracker {
     });
   }
   // Writes carry a caller-chosen requestId, so a retry after an uncertain response cannot apply twice.
-  private async send(method: 'POST' | 'PATCH', path: string, body: Record<string, unknown>): Promise<unknown> {
+  private async send(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: Record<string, unknown>): Promise<unknown> {
     let response: Response;
     try {
       response = await fetch(new URL(`/api/v1${path}`, this.config.url), { method, headers: { ...this.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(30_000)]) });
@@ -126,6 +126,13 @@ export class Kanvil implements Tracker {
   }
   async addComment(projectId: string, ticketId: string, body: string, requestId: string) {
     return this.send('POST', `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}/comments`, { body, requestId });
+  }
+  async setFeedbackOutcome(projectId: string, ticketId: string, expectedVersion: number, outcome: FeedbackOutcome, requestId: string) {
+    const response = await this.send('POST', `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}/feedback-outcome`, { expectedVersion, outcome, requestId });
+    return z.object({ version: z.number().int().positive() }).parse(response).version;
+  }
+  async removeRelation(projectId: string, relationId: string, requestId: string) {
+    return this.send('DELETE', `/projects/${encodeURIComponent(projectId)}/relations/${encodeURIComponent(relationId)}`, { requestId });
   }
   async addRelation(projectId: string, ticketId: string, targetId: string, type: 'duplicate', requestId: string) {
     return this.send('POST', `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}/relations`, { targetId, type, requestId });

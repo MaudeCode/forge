@@ -61,13 +61,17 @@ export const outcomeText = (event) => {
 const PROMOTE = ["triaged", "promotion-blocked", "needs-owner"];
 const promoteLabel = { duplicate: "Not a duplicate", "already-exists": "Not in the code", "needs-owner": "Approve" }, closeLabel = { duplicate: "Confirm duplicate", "already-exists": "Confirm and close" };
 export function decisions(d) {
-  const key = d.ticket, send = (action) => () => actions.triageReport(d.ticketId, key, action), state = d.outcome === "triaged" ? d.verdict : d.outcome;
+  const key = d.ticket, state = d.outcome === "triaged" ? d.verdict : d.outcome;
+  const confirmation = state === "duplicate" && d.duplicateOf ? d.confirmation : undefined;
+  const send = (action) => () => actions.triageReport(d.ticketId, key, action, action === "close" ? confirmation : undefined);
   return [
     PROMOTE.includes(d.outcome) && { id: "promote", icon: "plus", label: promoteLabel[state] ?? "Create ticket anyway", name: `Make a ticket of ${key}`,
       run: () => confirmAction({ title: `Make a ticket of ${key}?`, message: `${key} is triaged again with your decision and becomes a ticket in ${d.project} that automation can start. It is still stopped if it reads as spam or fails the safety review.`, label: "Create ticket" }, send("promote")) },
     RETRY.includes(d.outcome) && { id: "retry", icon: "sync", label: "Triage again", name: `Triage ${key} again`, run: send("retry") },
     { id: "close", icon: "x", label: closeLabel[state] ?? "Close report", name: `Close ${key}`,
-      run: () => confirmAction({ title: `Close ${key}?`, message: `${key} is cancelled in its inbox and leaves this page. Nothing is created from it.`, label: "Close report" }, send("close")) },
+      run: () => confirmAction(confirmation
+        ? { title: `Confirm ${key} as a duplicate of ${d.duplicateOf}?`, message: `This closes ${key} and links its feedback to ${d.duplicateOf}.`, label: "Confirm duplicate" }
+        : { title: `Close ${key}?`, message: `${key} is cancelled in its inbox and leaves this page. Nothing is created from it.`, label: "Close report" }, send("close")) },
   ].filter(Boolean);
 }
 // The decisions as a row's action props: the first stays on the row, the rest fold into its menu on a phone.
