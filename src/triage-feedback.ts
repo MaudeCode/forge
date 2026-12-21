@@ -4,20 +4,14 @@ import type { Inbox, TriageTracker, TriageStore } from './triage.ts';
 // An update receipt proves which report revision committed our decision. Replaying the
 // same PATCH closes the crash window before that receipt reaches the local store.
 type Patch = { version: number; changes: Record<string, unknown>; requestId: string };
-type Handoff = { destination: string; outcome: FeedbackOutcome; version: number; patch?: Patch; previous?: Handoff; delivered?: boolean; remove?: string; failed?: boolean; retryAfter?: number };
+export type Decision = { outcome?: FeedbackOutcome; candidate?: { targetId: string; relationId: string } };
+type Handoff = Decision & { destination: string; version: number; patch?: Patch; previous?: Handoff; delivered?: boolean; remove?: string; failed?: boolean; retryAfter?: number };
 export type Confirmation = { version: number; targetId: string };
 const key = (t: Ticket) => `feedback:${t.projectId}:${t.id}`;
 const matchKey = (t: Ticket) => `feedbackMatch:${t.projectId}:${t.id}`;
 export const match = (store: TriageStore, ticket: Ticket) =>
   JSON.parse(store.get(matchKey(ticket)) || 'null') as (Confirmation & { relationId: string }) | null;
 const receiptVersion = (receipt: unknown) => receipt && typeof receipt === 'object' && 'version' in receipt && typeof receipt.version === 'number' ? receipt.version : undefined;
-export function rememberMatch(store: TriageStore, ticket: Ticket, targetId: string, relation: unknown, receipt: unknown) {
-  const version = receiptVersion(receipt);
-  if (!version) return;
-  if (!relation || typeof relation !== 'object' || !('id' in relation) || typeof relation.id !== 'string') return;
-  store.set(matchKey(ticket), JSON.stringify({ version, targetId, relationId: relation.id }));
-}
-
 const conflict = (error: unknown) => error instanceof Error && 'code' in error && ['version_conflict', 'idempotency_conflict'].includes(String(error.code));
 const load = (store: TriageStore, ticket: Ticket) => JSON.parse(store.get(key(ticket)) || 'null') as Handoff | null;
 const save = (store: TriageStore, ticket: Ticket, pending: Handoff | null) => store.set(key(ticket), pending ? JSON.stringify(pending) : '');
@@ -26,6 +20,7 @@ const locked = <T>(store: TriageStore, ticket: Ticket, work: () => Promise<T>) =
 
 async function deliver(store: TriageStore, tracker: TriageTracker, ticket: Ticket, pending: Handoff) {
   const { projectId, id } = ticket, { version, outcome } = pending;
+  if (outcome === undefined) return;
   try {
     if (pending.remove && tracker.removeRelation) {
       try { await tracker.removeRelation(projectId, pending.remove, stableRequestId(`reject:${id}:${pending.remove}`)); }
@@ -64,6 +59,13 @@ async function commit(store: TriageStore, tracker: TriageTracker, ticket: Ticket
   }
   const version = receiptVersion(receipt);
   if (!version) throw new Error('Missing report update version');
+  // Suggestions need the update receipt even though they publish nothing.
+  // Keep the handoff until the match is durable, including across a restart.
+  if (pending.candidate) store.set(matchKey(ticket), JSON.stringify({ version, ...pending.candidate }));
+  if (pending.outcome === undefined) {
+    save(store, ticket, null);
+    return receipt;
+  }
   pending.version = version;
   delete pending.patch;
   delete pending.previous;
@@ -72,7 +74,7 @@ async function commit(store: TriageStore, tracker: TriageTracker, ticket: Ticket
   return receipt;
 }
 
-export function writeDecision(store: TriageStore, tracker: TriageTracker, target: Inbox, ticket: Ticket, patch: Patch, outcome: FeedbackOutcome) {
+export function writeDecision(store: TriageStore, tracker: TriageTracker, target: Inbox, ticket: Ticket, patch: Patch, decision: Decision) {
   if (!target.inbox.feedbackOutcomes || !tracker.setFeedbackOutcome)
     return tracker.updateTicket(ticket.projectId, ticket.id, patch.version, patch.changes, patch.requestId);
   return locked(store, ticket, async () => {
@@ -80,8 +82,8 @@ export function writeDecision(store: TriageStore, tracker: TriageTracker, target
     // when the scheduler was interrupted before the first response arrived.
     const earlier = load(store, ticket);
     if (earlier?.patch && earlier.destination === target.project.trackerProjectId) await commit(store, tracker, ticket, earlier);
-    const pending: Handoff = { previous: load(store, ticket) ?? undefined, destination: target.project.trackerProjectId, version: patch.version, patch, outcome,
-      remove: outcome === null ? match(store, ticket)?.relationId : undefined };
+    const pending: Handoff = { previous: load(store, ticket) ?? undefined, destination: target.project.trackerProjectId, version: patch.version, patch, ...decision,
+      remove: decision.outcome === null ? match(store, ticket)?.relationId : undefined };
     save(store, ticket, pending);
     return commit(store, tracker, ticket, pending);
   });

@@ -12,8 +12,8 @@ import { parse as parseHost } from 'tldts';
 import { z } from 'zod';
 import { SUPPORTED_DRIVERS, providerDisplayName, type Config, type Project, type ProviderDriver } from './config.ts';
 import type { Runtime } from './runtime.ts';
-import { match, rememberMatch, recoverFeedback, writeDecision, type Confirmation } from './triage-feedback.ts';
-import { stableRequestId, type FeedbackOutcome, type Ticket, type Tracker } from './tracker.ts';
+import { match, recoverFeedback, writeDecision, type Confirmation, type Decision } from './triage-feedback.ts';
+import { stableRequestId, type Ticket, type Tracker } from './tracker.ts';
 import { readModelQuota } from './models.ts';
 import type { Reservations } from './store.ts';
 import { log, safeError } from './scheduler.ts';
@@ -200,16 +200,14 @@ const versionConflict = (error: unknown) => kanvilCode(error, 'version_conflict'
  * since the intent was judged on the old text. `still` adds the caller's own condition on the fresh ticket.
  */
 async function updateWithReconcile(tracker: TriageTracker, ticket: Ticket, step: string, changes: (ticket: Ticket) => Record<string, unknown>,
-    { sameReport = true, still = () => true, decision, committed }: {
+    { sameReport = true, still = () => true, decision }: {
       sameReport?: boolean; still?: (fresh: Ticket) => boolean;
-      decision?: { store: Store; target: Inbox; outcome: FeedbackOutcome };
-      committed?: (receipt: unknown) => void;
+      decision?: { store: Store; target: Inbox; feedback: Decision };
     } = {}) {
   const write = async (current: Ticket) => {
     const patch = { version: current.version!, changes: changes(current), requestId: requestId(current, step) };
-    const receipt = decision ? await writeDecision(decision.store, tracker, decision.target, current, patch, decision.outcome)
-      : await tracker.updateTicket(current.projectId, current.id, patch.version, patch.changes, patch.requestId);
-    committed?.(receipt);
+    if (decision) await writeDecision(decision.store, tracker, decision.target, current, patch, decision.feedback);
+    else await tracker.updateTicket(current.projectId, current.id, patch.version, patch.changes, patch.requestId);
   };
   try { await write(ticket); }
   catch (error) {
@@ -235,6 +233,8 @@ const APPLY_ATTEMPTS = 3;
 async function apply(store: Store, target: Inbox, tracker: TriageTracker, ticket: Ticket, plan: Plan) {
   const { output } = plan, planned = { ...ticket, version: plan.version };
   const relation = plan.duplicateId && await tracker.addRelation(ticket.projectId, ticket.id, plan.duplicateId, 'duplicate', requestId(planned, 'relation'));
+  const candidate = plan.duplicateId && relation && typeof relation === 'object' && 'id' in relation && typeof relation.id === 'string'
+    ? { targetId: plan.duplicateId, relationId: relation.id } : undefined;
   await tracker.addComment(ticket.projectId, ticket.id, commentBody(output, plan.evidence, plan.commit, target.project.githubRepo), requestId(planned, 'comment'));
   return updateWithReconcile(tracker, ticket, 'update', current => ({
     kind: output.kind, difficulty: output.difficulty, priority: output.priority, scopes: output.scopes,
@@ -242,10 +242,9 @@ async function apply(store: Store, target: Inbox, tracker: TriageTracker, ticket
     labels: union(names(current).filter(name => !/^(verdict|validation):/.test(name)), [output.workType, output.difficulty, ...output.scopes, 'triaged', `verdict:${output.verdict}`, `validation:${output.validation}`], output.injectionSuspected ? ['injection-suspected'] : []),
     ...(output.verdict === 'spam' ? { status: 'cancelled' } : {}),
   }), {
-    decision: output.verdict === 'spam' ? { store, target, outcome: { disposition: 'closed', reason: 'no_action' } } : undefined,
-    committed: receipt => {
-      if (target.inbox.feedbackOutcomes && plan.duplicateId) rememberMatch(store, ticket, plan.duplicateId, relation, receipt);
-    },
+    decision: output.verdict === 'spam' || candidate ? { store, target, feedback: {
+      candidate, outcome: output.verdict === 'spam' ? { disposition: 'closed', reason: 'no_action' } : undefined,
+    } } : undefined,
   });
 }
 // A failure is kept in the factory's own state until its label is on the report, so a tracker that refuses the label cannot
@@ -673,7 +672,7 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
     const label = done.outcome, state = await updateWithReconcile(tracker, ticket, label, current => ({ labels: withOutcome(current, label), ...changes }), {
       sameReport: label !== 'promoted' || !!target.inbox.feedbackOutcomes,
       still: fresh => !target.inbox.feedbackOutcomes || awaitingPromotion(fresh, target.inbox),
-      decision: label === 'promoted' && done.promotedId ? { store, target, outcome: { disposition: 'promoted', targetId: done.promotedId } } : undefined,
+      decision: label === 'promoted' && done.promotedId ? { store, target, feedback: { outcome: { disposition: 'promoted', targetId: done.promotedId } } } : undefined,
     });
     if (label !== 'promotion-queued' || state !== 'written') store.set(triagedKey(ticket), '');
     return state === 'written' || label === 'promoted' ? done : unwritten(ticket, state);
@@ -1028,7 +1027,7 @@ async function reopenReport(store: Store, tracker: TriageTracker, target: Inbox,
     labels: names(current).filter(name => !['triaged', 'triage-failed', ...PROMOTION_LABELS].includes(name) && !/^(verdict|validation):/.test(name)),
     // The hold promotion placed goes with its label; an operator's own hold stays.
     ...(current.holdReason?.startsWith('Promotion needs the owner: ') ? { holdReason: inbox.intakeHold ?? null } : {}),
-  }), { sameReport: false, still: fresh => open(fresh, inbox), decision: { store, target, outcome: null } });
+  }), { sameReport: false, still: fresh => open(fresh, inbox), decision: { store, target, feedback: { outcome: null } } });
   store.set(`triagePlan:${ticket.id}`, '');
   store.set(failedKey(ticket), '');
   return state;
@@ -1055,8 +1054,8 @@ export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, t
     const step = confirmation ? `confirm-duplicate:${confirmation.targetId}` : `owner-${action}`;
     const state = action === 'close' ? await updateWithReconcile(tracker, ticket, step, () => ({ status: 'cancelled' }), {
       sameReport: false, still: fresh => !confirmation && open(fresh, inbox),
-      decision: { store, target, outcome: confirmation
-        ? { disposition: 'confirmed_duplicate', targetId: confirmation.targetId } : { disposition: 'closed', reason: 'no_action' } },
+      decision: { store, target, feedback: { outcome: confirmation
+        ? { disposition: 'confirmed_duplicate', targetId: confirmation.targetId } : { disposition: 'closed', reason: 'no_action' } } },
     }) : await reopenReport(store, tracker, target, ticket, step);
     // The approval is for the text the owner was shown.
     store.set(approvalKey(ticket), state === 'written' && action === 'promote' ? reportHash(ticket) : '');

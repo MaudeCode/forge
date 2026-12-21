@@ -976,8 +976,8 @@ test('feedback treats a plain close of a tentative match as neutral', async t =>
   assert.deepEqual(feedback(f), [{ disposition: 'closed', reason: 'no_action' }]);
 });
 
-test('feedback recovers the original report receipt when close committed but its response was lost', async t => {
-  const f = feedbackFixture(t), update = f.kanvil.updateTicket;
+function loseUpdateResponse(f: ReturnType<typeof fixture>) {
+  const update = f.kanvil.updateTicket;
   let receipt: unknown, original: unknown;
   f.kanvil.updateTicket = async (...args) => {
     if (receipt) { assert.deepEqual(args, original); return receipt; }
@@ -985,6 +985,24 @@ test('feedback recovers the original report receipt when close committed but its
     receipt = await update(...args);
     throw new Error('connection lost');
   };
+}
+
+test('feedback restores a tentative match after losing the committed verdict response', async t => {
+  const f = feedbackFixture(t);
+  loseUpdateResponse(f);
+  f.mode({ stdout: reply(output({ verdict: 'duplicate', duplicateOf: 'TAL-10' })) });
+  assert.equal((await pass(f))[0].outcome, 'error');
+  assert.ok(labelsOf(f.inbox[0]).includes('verdict:duplicate'));
+  await pass(f);
+  const [row] = openReports(f.c, f.kanvil, [], [], f.store);
+  assert.deepEqual(row.data.confirmation, { targetId: 'id-TAL-10', version: f.inbox[0].version });
+  assert.deepEqual(feedback(f), []);
+  assert.equal(f.calls().length, 1);
+});
+
+test('feedback recovers the original report receipt when close committed but its response was lost', async t => {
+  const f = feedbackFixture(t);
+  loseUpdateResponse(f);
   await assert.rejects(resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close'), /connection lost/);
   assert.deepEqual(feedback(f), []);
   await pass(f);
