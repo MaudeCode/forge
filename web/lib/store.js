@@ -13,6 +13,7 @@ export const authenticated = signal(null); // null while unknown
 export const loginError = signal("");
 export const unavailable = signal(false); // A failed state read or an offline browser, independent of SSE retry.
 export const connection = signal("connecting"); // connecting | live | retrying | polling | offline
+export const reconnecting = signal(false); // Retry connection was pressed and its read has not settled.
 export const config = signal(null);
 export const base = signal(null);
 const sectionSignals = new Map();
@@ -674,9 +675,14 @@ export function signIn() {
   holdSignIn();
   location.assign(auth.value.loginUrl + "?returnTo=" + encodeURIComponent(location.pathname + location.search));
 }
-let starting;
+let starting, startingSignal;
 export function initialize(signal) {
-  return starting ??= initializeOnce(signal).finally(() => { starting = undefined; });
+  // A replaced recovery read starts its own check instead of joining the aborted one.
+  if (!starting || startingSignal?.aborted) {
+    startingSignal = signal;
+    const run = starting = initializeOnce(signal).finally(() => { if (starting === run) starting = undefined; });
+  }
+  return starting;
 }
 async function initializeOnce(signal) {
   const first = firstCheck;
@@ -738,11 +744,16 @@ export function subscribe() {
       nextRead = Date.now() + 15000;
       if (typeof EventSource === "undefined" && !controller.signal.aborted) connection.value = "polling";
     } catch {
+      // A replaced or stopped read leaves the backoff to its successor.
+      if (controller.signal.aborted) return;
       nextRead = Date.now() + readDelay;
       readDelay = Math.min(readDelay * 2, 30000);
       if (!authenticated.value) close();
     } finally {
-      if (pending === controller) pending = null;
+      if (pending === controller) {
+        pending = null;
+        reconnecting.value = false;
+      }
     }
   };
   const open = () => {
@@ -808,12 +819,20 @@ export function subscribe() {
     if (document.hidden || stopped) return;
     clock.value = Date.now();
     if (offline) return;
+    // Returning or a new route starts recovery afresh: failures and a read stuck on the old route say nothing about it.
     nextStream = nextRead = 0;
+    streamDelay = readDelay = 1000;
     if (authenticated.value) connection.value = "retrying";
     close();
+    pending?.abort();
+    pending = null;
     tick();
   };
-  reconnect = () => { if (globalThis.navigator?.onLine !== false) resume({ type: "online" }); };
+  // An owner's retry always tries: a web view can keep reporting offline after its network is back.
+  reconnect = () => {
+    reconnecting.value = true;
+    resume({ type: "online" });
+  };
   widen = () => {
     if (stopped || offline || !authenticated.peek() || typeof EventSource === "undefined") return false;
     close();

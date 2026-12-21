@@ -1,5 +1,6 @@
 import AuthenticationServices
 import CryptoKit
+import Network
 import SwiftUI
 import UIKit
 import WebKit
@@ -134,6 +135,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var filterPath: String?
     private var unavailableView: UIContentUnavailableView?
     private var retryURL: URL?
+    private let network = NWPathMonitor()
+    private var route: NWPath?
 
     private var launchURL: URL?
 
@@ -191,6 +194,16 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         showLogin()
         loadPage(launchURL ?? lastPage ?? origin)
         launchURL = nil
+        network.pathUpdateHandler = { [weak self] path in self?.routeChanged(path) }
+        network.start(queue: .main)
+    }
+
+    // A new route (Wi-Fi, cellular, a VPN coming up) can reach Factory now, so recover at once instead of waiting
+    // for a missed heartbeat or the next backoff step. The page owns its recovery once its scripts run.
+    private func routeChanged(_ path: NWPath) {
+        defer { route = path }
+        guard let route, route != path, path.status == .satisfied, UIApplication.shared.applicationState != .background else { return }
+        if unavailableView != nil { retryUnavailable() } else { command("reconnect") }
     }
 
     // A cold launch reopens the page last shown, filters and open panel included. A link opens as supplied.
@@ -212,6 +225,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         signInTask?.cancel()
         authentication?.cancel()
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "factoryRail")
+        network.cancel()
     }
 
     private func page(_ item: Destination? = nil) -> UINavigationController {
@@ -472,9 +486,24 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         web.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 15))
     }
 
+    // Replaces any attempt still loading: a load started on a route that has gone can hang until it times out.
     func retryUnavailable() {
-        guard let url = retryURL, !web.isLoading else { return }
+        guard let url = retryURL, let unavailableView else { return }
+        web.stopLoading()
+        unavailableView.configuration = unavailableScreen(retrying: true)
         loadPage(url)
+    }
+
+    // Retry stays available while retrying, so an attempt that hangs can be replaced.
+    private func unavailableScreen(retrying: Bool = false, message: String? = nil) -> UIContentUnavailableConfiguration {
+        var config = retrying ? UIContentUnavailableConfiguration.loading() : .empty()
+        if !retrying { config.image = UIImage(systemName: "network.slash") }
+        config.text = retrying ? "Reconnecting" : "Factory is unreachable"
+        config.secondaryText = message ?? "Connect to your home network or Tailscale, then retry."
+        config.button.title = "Retry connection"
+        config.button.image = UIImage(systemName: "arrow.clockwise")
+        config.buttonProperties.primaryAction = UIAction(title: "Retry connection") { [weak self] _ in self?.retryUnavailable() }
+        return config
     }
 
     private func unavailable(_ url: URL?, message: String? = nil) {
@@ -483,13 +512,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if let url, isFactory(url), !url.path.hasPrefix("/api/"), !url.path.hasPrefix("/auth/") {
             retryURL = url
         } else { retryURL = origin }
-        var config = UIContentUnavailableConfiguration.empty()
-        config.image = UIImage(systemName: "network.slash")
-        config.text = "Factory is unreachable"
-        config.secondaryText = message ?? "Connect to your home network or Tailscale, then retry."
-        config.button.title = "Retry connection"
-        config.button.image = UIImage(systemName: "arrow.clockwise")
-        config.buttonProperties.primaryAction = UIAction(title: "Retry connection") { [weak self] _ in self?.retryUnavailable() }
+        let config = unavailableScreen(message: message)
         if let unavailableView { unavailableView.configuration = config; return }
         let screen = UIContentUnavailableView(configuration: config)
         screen.backgroundColor = .systemBackground
