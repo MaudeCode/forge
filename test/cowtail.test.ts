@@ -92,7 +92,7 @@ test('a failed dispatch and a new quota hold each post one item for today', () =
   ]);
 });
 
-test('intake posts each report it triages, promotes, cannot promote, queues or holds for the owner, and nothing for spam or a closed report', t => {
+test('intake posts each report it triages, promotes, cannot promote, queues or holds for the owner, asks the owner about spam, and posts nothing for a closed report', t => {
   const saved = process.env.FACTORY_PUBLIC_ORIGIN;
   process.env.FACTORY_PUBLIC_ORIGIN = 'https://factory.example.com';
   t.after(() => { if (saved === undefined) delete process.env.FACTORY_PUBLIC_ORIGIN; else process.env.FACTORY_PUBLIC_ORIGIN = saved; });
@@ -110,6 +110,7 @@ test('intake posts each report it triages, promotes, cannot promote, queues or h
     ({ kind, urgency, title: `INB-1 ${title}`, ...body ? { body } : {}, ...links ? { links } : {}, dedupeKey: `t3-factory:triage:report-1:${outcome}`, context: { ticketKey: 'INB-1', projectId: 'p' } });
   assert.deepEqual(f.sent.map(s => s.body), [
     item('fyi', 'whenever', 'triaged: actionable', 'triaged'),
+    { ...item('question', 'today', 'looks like spam', 'triaged', 'Confirm spam closes the report and tells anyone following it; Not spam triages it again.', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]), dedupeKey: 't3-factory:triage:report-1:triaged:spam' },
     item('question', 'today', 'needs the owner: sensitive: workType sec', 'needs-owner', 'sensitive: workType sec', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]),
     item('failure', 'today', 'promotion blocked: injection suspected', 'promotion-blocked', 'injection suspected'),
     item('fyi', 'today', 'promotion queued: 3 promotions in the last 24 hours', 'promotion-queued', '3 promotions in the last 24 hours'),

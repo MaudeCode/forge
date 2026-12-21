@@ -9,6 +9,7 @@ import { existsSync, unlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { z } from 'zod';
 import type { Confirmation } from './triage-feedback.ts';
+import { CLOSE_REASONS, type CloseReason } from './tracker.ts';
 import type { Job } from './store.ts';
 import { canonicalPath } from './workspace.ts';
 
@@ -27,7 +28,7 @@ export type ControlCommand =
   | { type: 'plan-order'; planIds: string[] }
   | { type: 'session-dismiss'; taskId: string }
   | { type: 'triage-run'; ticketId?: string }
-  | { type: 'triage-report'; ticketId: string; action: 'retry' | 'close' | 'promote'; confirmation?: Confirmation; override?: true }
+  | { type: 'triage-report'; ticketId: string; action: 'retry' | 'close' | 'promote'; confirmation?: Confirmation; override?: true; reason?: CloseReason }
   | { type: 'ticket'; key: string; agent?: true }
   | { type: 'cleanup'; input: CleanupRequest; operator?: string }
   | { type: 'cleanup-cancel'; inspectionId: string }
@@ -113,6 +114,11 @@ export function commandFor(args: string[]): ControlCommand | undefined {
     const version = Number(args[4]);
     if (owner[1] !== 'close' || args[2] !== '--confirm-duplicate' || !args[3] || !Number.isSafeInteger(version) || version <= 0) return undefined;
     return { type: 'triage-report', ticketId: args[1], action: 'close', confirmation: { targetId: args[3], version } };
+  }
+  if (owner && args[1] && args.includes('--reason')) {
+    const reason = args[args.indexOf('--reason') + 1];
+    if (owner[1] !== 'close' || !CLOSE_REASONS.includes(reason as CloseReason)) return undefined;
+    return { type: 'triage-report', ticketId: args[1], action: 'close', reason: reason as CloseReason };
   }
   if (owner && args[1]) return { type: 'triage-report', ticketId: args[1], action: owner[1] as 'retry' | 'close' | 'promote', ...args.includes('--override-limits') ? { override: true as const } : {} };
   if (args[0] !== 'dispatch') return undefined;

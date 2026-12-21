@@ -36,22 +36,25 @@ function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof Cowtail
   if (event.kind === 'dispatch.failed') return { key: 'failed', body: `${stage}: ${message}` };
   if (event.kind === 'quota.hold') return { key: 'quotaHold' };
   if (event.kind === 'plan.state' && state === 'done' && event.text.endsWith('finished')) return { key: 'finished' };
-  // Intake: a closed report settles without the owner, and spam is cancelled on triage.
+  // Intake: a closed report settles without the owner. A spam verdict waits for the owner to confirm it or send it back.
   // A hold because the tracker refuses the factory's writes needs the owner to fix the key; a quota pause ends by itself.
   if (event.kind === 'triage.hold') return { key: event.data.cause === 'tracker' ? 'intakeProblems' : 'intakeHeld' };
   if (event.kind === 'triage') {
+    if (event.data.outcome === 'triaged' && event.data.verdict === 'spam') return { key: 'intakeNeedsYou', title: `${event.data.ticket} looks like spam`, body: SPAM };
     const key = TRIAGE[String(event.data.outcome)];
-    if (key && !(key === 'intake' && event.data.verdict === 'spam')) return { key };
+    if (key) return { key };
   }
 }
+const SPAM = 'Confirm spam closes the report and tells anyone following it; Not spam triages it again.';
 const TRIAGE: Record<string, keyof CowtailEvents> = {
   triaged: 'intake', 'needs-owner': 'intakeNeedsYou', promoted: 'intakePromoted', 'promotion-queued': 'intakeHeld',
   'triage-failed': 'intakeProblems', 'promotion-blocked': 'intakeProblems', 'promotion-failed': 'intakeProblems', error: 'intakeProblems',
 };
 
 // A report's failure is keyed on its reason too: the same failure again posts nothing, a different one posts.
+// A spam verdict is keyed apart from the report's other verdicts, so it never replaces an earlier triage item.
 const failureReason = (event: FactoryEvent) => event.kind === 'triage' && ['triage-failed', 'error'].includes(String(event.data.outcome)) && typeof event.data.reason === 'string'
-  ? `:${createHash('sha256').update(event.data.reason).digest('hex').slice(0, 16)}` : '';
+  ? `:${createHash('sha256').update(event.data.reason).digest('hex').slice(0, 16)}` : event.kind === 'triage' && event.data.verdict === 'spam' ? ':spam' : '';
 
 export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => string[], events: CowtailEvents, origin = process.env.FACTORY_PUBLIC_ORIGIN): CowtailItem | undefined {
   const { reason, projectId } = event.data, ticketKey = event.data.ticketKey ?? event.data.ticket, state = event.data.state ?? event.data.outcome;

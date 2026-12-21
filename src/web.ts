@@ -21,6 +21,7 @@ import { TokenError, type Tokens } from "./tokens.ts";
 import { overrideLimitsSchema, dispatchProviderSchema, type Config } from "./config.ts";
 import { spawn } from "node:child_process";
 import { z } from "zod";
+import { CLOSE_REASONS } from "./tracker.ts";
 
 const privateAddress = (host: string) =>
   /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) &&
@@ -585,12 +586,12 @@ export function createFactoryWeb(options: {
         // `run` forces a pass for this report alone, past the same limits as Triage now; the others are the owner's decisions.
         const report = path.match(/^\/api\/triage\/reports\/([\w-]{1,64})\/(retry|close|promote|run)$/);
         if (report && req.method === "POST") {
-          const { override, confirmation } = z.object({
-            override: z.boolean().optional(),
+          const { override, confirmation, reason } = z.object({
+            override: z.boolean().optional(), reason: z.enum(CLOSE_REASONS).optional(),
             confirmation: z.object({ targetId: z.string().regex(/^\w[\w-]{0,63}$/), version: z.number().int().positive() }).optional(),
           }).parse(await body(req));
           const result = await run([`triage-${report[2]}`, report[1],
-            ...confirmation && report[2] === "close" ? ["--confirm-duplicate", confirmation.targetId, String(confirmation.version)] : [], ...override && report[2] !== "run" ? ["--override-limits"] : []]);
+            ...confirmation && report[2] === "close" ? ["--confirm-duplicate", confirmation.targetId, String(confirmation.version)] : reason && report[2] === "close" ? ["--reason", reason] : [], ...override && report[2] !== "run" ? ["--override-limits"] : []]);
           return json(res, result.code ? 409 : 200, result.data);
         }
         const plan = path.match(/^\/api\/plans\/([\w-]{1,64})\/cancel$/);

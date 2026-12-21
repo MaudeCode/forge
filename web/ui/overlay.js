@@ -1,8 +1,8 @@
 // Dialog and toast. Both stay mounted so open and close can animate.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
 import { isBackdropClick, selectPosition } from "../lib/format.js";
-import { Button } from "./controls.js";
-import { confirmation, finishConfirmation } from "../lib/confirmation.js";
+import { Button, Segmented } from "./controls.js";
+import { chooseConfirmation, confirmation, finishConfirmation } from "../lib/confirmation.js";
 
 // Small panel anchored under `anchor` (a ref to the trigger); follows it while the page scrolls or resizes,
 // and closes on an outside pointer or Escape.
@@ -127,9 +127,10 @@ export function Confirmation() {
     title=${prompt?.title ?? "Confirm"}
     descriptionId="confirmation-message"
     actions=${html`<${Button} variant="ghost" autofocus onClick=${() => finishConfirmation()}>Cancel<//>
-      <${Button} variant="danger" onClick=${() => finishConfirmation(true)}>${prompt?.label}<//>`}
+      <${Button} variant="danger" disabled=${!!prompt?.choices && !prompt.choice} onClick=${() => finishConfirmation(true)}>${prompt?.label}<//>`}
   >
     <p id="confirmation-message">${prompt?.message}</p>
+    ${prompt?.choices && html`<${Segmented} label=${prompt.choices.label} options=${prompt.choices.options} value=${prompt.choice} onChange=${chooseConfirmation} />`}
   <//>`;
 }
 

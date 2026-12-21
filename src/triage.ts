@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { SUPPORTED_DRIVERS, providerDisplayName, type Config, type Project, type ProviderDriver } from './config.ts';
 import type { Runtime } from './runtime.ts';
 import { match, recoverFeedback, writeDecision, type Confirmation, type Decision } from './triage-feedback.ts';
-import { stableRequestId, type Ticket, type Tracker } from './tracker.ts';
+import { stableRequestId, type CloseReason, type Ticket, type Tracker } from './tracker.ts';
 import { readModelQuota } from './models.ts';
 import type { Reservations } from './store.ts';
 import { log, safeError } from './scheduler.ts';
@@ -98,7 +98,7 @@ const ownerApproved = (store: Pick<Store, 'get'>, t: Ticket) => store.get(approv
 // A triage result made under the approval counts only while the approval still stands, so one withdrawn mid-run lifts nothing.
 const stillApproved = (store: Pick<Store, 'get'>, t: Ticket, saved: { ownerApproved?: boolean }) => saved.ownerApproved === true && ownerApproved(store, t);
 const oldestFirst = (a: Ticket, b: Ticket) => a.createdAt.localeCompare(b.createdAt) || (a.key ?? '').localeCompare(b.key ?? '');
-const isSpam = (t: Ticket) => t.status === 'cancelled' && names(t).includes('verdict:spam');
+const isSpam = (t: Ticket) => names(t).includes('verdict:spam');
 const exportLine = (t: Ticket, body: boolean) => ({
   key: t.key, title: t.title, status: t.status, kind: t.kind ?? null, labels: names(t), scopes: t.scopes ?? [], updatedAt: t.updatedAt ?? null,
   ...(body ? { description: (t.description ?? '').slice(0, DESCRIPTION_CHARS) } : {}),
@@ -240,12 +240,8 @@ async function apply(store: Store, target: Inbox, tracker: TriageTracker, ticket
     kind: output.kind, difficulty: output.difficulty, priority: output.priority, scopes: output.scopes,
     // A re-triage replaces the earlier verdict and validation.
     labels: union(names(current).filter(name => !/^(verdict|validation):/.test(name)), [output.workType, output.difficulty, ...output.scopes, 'triaged', `verdict:${output.verdict}`, `validation:${output.validation}`], output.injectionSuspected ? ['injection-suspected'] : []),
-    ...(output.verdict === 'spam' ? { status: 'cancelled' } : {}),
-  }), {
-    decision: output.verdict === 'spam' || candidate ? { store, target, feedback: {
-      candidate, outcome: output.verdict === 'spam' ? { disposition: 'closed', reason: 'no_action' } : undefined,
-    } } : undefined,
-  });
+    // A spam verdict closes nothing: the report waits for the owner, who confirms it or sends it through triage again.
+  }), { decision: candidate ? { store, target, feedback: { candidate } } : undefined });
 }
 // A failure is kept in the factory's own state until its label is on the report, so a tracker that refuses the label cannot
 // send the report back to the model. It names the report text it failed on: the owner's retry or an edit makes it eligible again.
@@ -986,7 +982,7 @@ export function promotedTickets(c: Pick<Config, 'projects'>, tracker: Pick<Triag
 }
 
 // Outcomes no later pass acts on: the report stays open in the inbox until the owner closes or relabels it.
-const OWNER_OUTCOMES = ['triage-failed', 'promotion-failed', 'needs-owner', 'promotion-blocked'], OWNER_VERDICTS = ['needs-info', 'duplicate', 'already-exists'];
+const OWNER_OUTCOMES = ['triage-failed', 'promotion-failed', 'needs-owner', 'promotion-blocked'], OWNER_VERDICTS = ['needs-info', 'duplicate', 'already-exists', 'spam'];
 /**
  * Every open report with the stage it is in, read from the live inbox projection so a report stays listed however many
  * are triaged after it. `stage` is `owner` when no later pass acts on it and `working` while triage or promotion will.
@@ -1013,7 +1009,7 @@ export function openReports(c: Pick<Config, 'projects'>, tracker: Pick<TriageTra
     const candidate = store && inbox.feedbackOutcomes && outcome === 'triaged' && verdict === 'duplicate' ? match(store, t) : null;
     const duplicate = candidate && tracker.cachedTickets?.(project.trackerProjectId)?.find(other => other.id === candidate.targetId && !other.archived);
     const decision = candidate && duplicate?.key ? { duplicateOf: duplicate.key, confirmation: { version: candidate.version, targetId: candidate.targetId } } : {};
-    return [{ ...event, data: { ...event.data, ...decision, outcome, ...(outcome === 'triaged' ? { verdict } : {}), stage, ticket: t.key, ticketId: t.id, inboxId: inbox.trackerProjectId, projectId: project.trackerProjectId, project: project.name } }];
+    return [{ ...event, data: { ...event.data, ...decision, outcome, ...(outcome === 'triaged' ? { verdict } : {}), stage, ...(inbox.feedbackOutcomes ? { feedback: true } : {}), ticket: t.key, ticketId: t.id, inboxId: inbox.trackerProjectId, projectId: project.trackerProjectId, project: project.name } }];
   }));
 }
 
@@ -1037,10 +1033,10 @@ export type OwnerAction = 'retry' | 'close' | 'promote';
 /**
  * The owner's decision on an open report: `retry` clears its triage and promotion labels so the next pass triages it
  * again, `promote` does the same and records the owner's approval of this report text so that pass makes a ticket of
- * it, and `close` cancels it. Any decision replaces an earlier approval. Only a report open in a configured inbox is
- * written; null for anything else.
+ * it, and `close` cancels it and tells the report's followers `reason`. Any decision replaces an earlier approval. Only a
+ * report open in a configured inbox is written; null for anything else.
  */
-export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, tracker: TriageTracker, ticketId: string, action: OwnerAction, confirmation?: Confirmation) {
+export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, tracker: TriageTracker, ticketId: string, action: OwnerAction, confirmation?: Confirmation, reason: CloseReason = 'no_action') {
   for (const target of inboxes(c)) {
     const { inbox } = target;
     const ticket = tracker.cachedTickets?.(inbox.trackerProjectId)?.find(t => t.id === ticketId);
@@ -1055,7 +1051,7 @@ export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, t
     const state = action === 'close' ? await updateWithReconcile(tracker, ticket, step, () => ({ status: 'cancelled' }), {
       sameReport: false, still: fresh => !confirmation && open(fresh, inbox),
       decision: { store, target, feedback: { outcome: confirmation
-        ? { disposition: 'confirmed_duplicate', targetId: confirmation.targetId } : { disposition: 'closed', reason: 'no_action' } } },
+        ? { disposition: 'confirmed_duplicate', targetId: confirmation.targetId } : { disposition: 'closed', reason } } },
     }) : await reopenReport(store, tracker, target, ticket, step);
     // The approval is for the text the owner was shown.
     store.set(approvalKey(ticket), state === 'written' && action === 'promote' ? reportHash(ticket) : '');

@@ -35,6 +35,8 @@ export interface Job {
   lastPersonalActivity: string | null; reportPath: string; command?: unknown; branch?: string;
   // The secret a run sends with mark_phase. Saved to job_phase_keys, never with the job: no read returns it, and the run prompt is its only carrier.
   phaseKey?: string;
+  // A published user-feedback outcome points at this ticket when the run started; its prompt refuses a skip release note.
+  feedbackTarget?: true;
   lastExecutionAt?: string;
   // When reconciliation last saw the job resume from waiting; an awaiting-human report written earlier has been answered.
   resumedAt?: string;
@@ -744,6 +746,7 @@ export class Store {
   hasValue(key: string) { return !!this.statement('SELECT 1 FROM metadata WHERE key=? AND octet_length(value)>0').get(key); }
   get(key: string): string | null { return this.statement('SELECT value FROM metadata WHERE key=?').get(key)?.value as string ?? null; }
   set(key: string, value: string) { if (this.statement('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE metadata.value != excluded.value').run(key, value).changes && ADMISSION_KEYS.test(key)) this.revision++; }
+  values(prefix: string): string[] { return this.statement('SELECT value FROM metadata WHERE substr(key, 1, length(?1)) = ?1').all(prefix).map(row => row.value as string); }
   // Delete the keys under a prefix whose remainder is not in `keep`, in one statement.
   deleteUnlisted(prefix: string, keep: string[]) { this.statement('DELETE FROM metadata WHERE substr(key, 1, length(?1)) = ?1 AND substr(key, length(?1) + 1) NOT IN (SELECT value FROM json_each(?2))').run(prefix, JSON.stringify(keep)); }
   claim(): boolean {

@@ -4,6 +4,7 @@ import { html, render } from '../../web/lib/h.js';
 import '../../web/lib/theme.js';
 import { applyState, actions, config, notice, operations, issues, sessionOverrides } from '../../web/lib/store.js';
 import { confirmation, finishConfirmation } from '../../web/lib/confirmation.js';
+import { Confirmation } from '../../web/ui/overlay.js';
 import { Triage, ReadyReports, readyReportCount, InboxReports, TriageSettings } from '../../web/views/Triage.js';
 const root = document.querySelector('#root');
 const pause = () => new Promise(resolve => setTimeout(resolve, 60));
@@ -59,7 +60,7 @@ window.fetch = async (url, init) => {
     state.config = body.config;
     return Response.json(body.config);
   }
-  if (url.startsWith('/api/triage/reports/')) { decisions.push(url.slice(20) + (JSON.parse(init.body).override ? '+override' : '')); return Response.json({ state: 'written' }); }
+  if (url.startsWith('/api/triage/reports/')) { const body = JSON.parse(init.body); decisions.push(url.slice(20) + (body.override ? '+override' : '') + (body.reason ? `:${body.reason}` : '')); return Response.json({ state: 'written' }); }
   if (url === '/api/triage/run') { runs++; return Response.json({ queued: true }); }
   if (url.startsWith('/api/tickets/')) return Response.json({ message: 'Ticket not found' }, { status: 404 });
   if (url === '/api/triage/enabled') {
@@ -342,6 +343,44 @@ async function inbox() {
   for (const r of rows()) assert(r.getBoundingClientRect().right <= innerWidth, `row ${r.querySelector('.key').textContent} stays within the viewport`);
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
+// With confirmed feedback a spam verdict waits for the owner, and a close tells followers the reason the owner picks.
+// The reports stay in the fixture state until `restore` runs, since each decision reloads it.
+const openReports = state.status.triageReports;
+async function showFeedback() {
+  state.status.triageReports = [
+    { id: 0, time: ago(8), kind: 'triage', text: 'PIN-14 triaged: spam', data: { ticket: 'PIN-14', ticketId: 't14', inboxId: 'pin', projectId: 'p', project: 'Example', stage: 'owner', outcome: 'triaged', verdict: 'spam', feedback: true } },
+    { ...openReports[1], data: { ...openReports[1].data, feedback: true } },
+  ];
+  await show();
+  render(null, root); render(html`<${Triage} /><${Confirmation} />`, root); await pause();
+}
+const restore = () => { finishConfirmation(); state.status.triageReports = openReports; };
+async function feedback() {
+  try { return await feedbackChecks(); } finally { restore(); }
+}
+async function feedbackChecks() {
+  await showFeedback();
+  const spam = row('PIN-14', 'Needs you'), labelled = (name) => root.querySelector(`[aria-label="${name}"]`);
+  assert(spam.textContent.includes('Looks like spam') && labelled('Confirm PIN-14 is spam') && labelled('PIN-14 is not spam: triage it again') && !labelled('Make a ticket of PIN-14') && !labelled('Triage PIN-14 again'), 'a spam verdict offers Confirm spam and Not spam');
+  labelled('PIN-14 is not spam: triage it again').click(); await pause(); await pause();
+  assert(decisions.join() === 't14/retry+override', `Not spam sends the report through triage again: ${decisions}`);
+  labelled('Confirm PIN-14 is spam').click(); await pause();
+  assert(confirmation.value?.title === 'Close PIN-14 as spam?' && !confirmation.value.choices && confirmation.value.message.includes('anyone following it is told'), 'Confirm spam asks first and says followers hear about it');
+  finishConfirmation(true); await pause(); await pause();
+  assert(decisions.join() === 't14/retry+override,t14/close:no_action', `Confirm spam closes the report: ${decisions}`);
+  labelled('Close PIN-12').click(); await pause();
+  const dialog = document.querySelector('dialog[open]'), submit = [...dialog.querySelectorAll('.dialog-actions button')].at(-1);
+  const reasons = [...dialog.querySelectorAll('[role="radiogroup"] [role="radio"]')].map((b) => b.textContent);
+  assert(reasons.join() === "Can't reproduce,Out of scope,Won't change" && submit.disabled, `a close asks for its reason before it can go: ${reasons}`);
+  finishConfirmation(true); await pause();
+  assert(confirmation.value && decisions.length === 2, 'a close without a reason does not post');
+  dialog.querySelectorAll('[role="radio"]')[1].click(); await pause();
+  assert(!submit.disabled && dialog.querySelectorAll('[role="radio"]')[1].getAttribute('aria-checked') === 'true', 'choosing a reason enables the close');
+  assert(document.documentElement.scrollWidth <= innerWidth && dialog.getBoundingClientRect().right <= innerWidth, 'the dialog stays within the viewport');
+  submit.click(); await pause(); await pause();
+  assert(decisions.at(-1) === 't12/close:out_of_scope' && notice.value?.text === 'PIN-12 closed.', `the chosen reason is posted: ${decisions}`);
+  return { passed: true, viewport: [innerWidth, innerHeight] };
+}
 async function phoneHeader() { await showReady(); return checkPageHead(); }
-window.triageTests = { phoneHeader, show, showReady, showInbox, inbox, run, ready, promotion, triageNow, showProviders, providers };
+window.triageTests = { phoneHeader, show, showReady, showInbox, inbox, run, ready, promotion, triageNow, showProviders, providers, showFeedback, feedback };
 await show();
