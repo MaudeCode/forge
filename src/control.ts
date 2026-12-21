@@ -8,6 +8,7 @@ import { createServer, request, type Server } from 'node:http';
 import { existsSync, unlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { z } from 'zod';
+import type { Confirmation } from './triage-feedback.ts';
 import type { Job } from './store.ts';
 import { canonicalPath } from './workspace.ts';
 
@@ -26,7 +27,7 @@ export type ControlCommand =
   | { type: 'plan-order'; planIds: string[] }
   | { type: 'session-dismiss'; taskId: string }
   | { type: 'triage-run'; ticketId?: string }
-  | { type: 'triage-report'; ticketId: string; action: 'retry' | 'close' | 'promote'; override?: true }
+  | { type: 'triage-report'; ticketId: string; action: 'retry' | 'close' | 'promote'; confirmation?: Confirmation; override?: true }
   | { type: 'ticket'; key: string; agent?: true }
   | { type: 'cleanup'; input: CleanupRequest; operator?: string }
   | { type: 'cleanup-cancel'; inspectionId: string }
@@ -108,6 +109,11 @@ export function commandFor(args: string[]): ControlCommand | undefined {
   if (args[0] === 'triage-run') return { type: 'triage-run', ...args[1] ? { ticketId: args[1] } : {} };
   if (args[0] === 'ticket' && args[1]) return { type: 'ticket', key: args[1] };
   const owner = /^triage-(retry|close|promote)$/.exec(args[0] ?? '');
+  if (owner && args[1] && args.includes('--confirm-duplicate')) {
+    const version = Number(args[4]);
+    if (owner[1] !== 'close' || args[2] !== '--confirm-duplicate' || !args[3] || !Number.isSafeInteger(version) || version <= 0) return undefined;
+    return { type: 'triage-report', ticketId: args[1], action: 'close', confirmation: { targetId: args[3], version } };
+  }
   if (owner && args[1]) return { type: 'triage-report', ticketId: args[1], action: owner[1] as 'retry' | 'close' | 'promote', ...args.includes('--override-limits') ? { override: true as const } : {} };
   if (args[0] !== 'dispatch') return undefined;
   return { type: 'dispatch', options: dispatchOptions(args.slice(1)) };

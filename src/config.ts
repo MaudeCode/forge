@@ -161,6 +161,7 @@ export const configSchema = z.preprocess(input => {
       reproUrls: z.object({
         enabled: z.boolean().default(false), minDomainAgeDays: z.number().int().min(0).default(180),
       }).strict().optional(),
+      feedbackOutcomes: z.boolean().optional(),
       intakeHold: z.string().trim().min(1).optional(),
     }).strict().optional(),
     // Regular expressions that mark a run's shell command as this project's tests or build in its time report, ahead of the built-in table.

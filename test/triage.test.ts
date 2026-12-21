@@ -135,7 +135,7 @@ function fixture(t: TestContext) {
       log.push({ name: 'updateTicket', args });
       const [projectId, id, , changes] = args as [string, string, number, Record<string, unknown>], list = projects[projectId] ?? [], at = list.findIndex(t => t.id === id);
       if (at >= 0) list[at] = { ...list[at], ...changes, ...changes.labels ? { labels: (changes.labels as string[]).map(name => ({ name })) } : {}, version: ++version } as Ticket;
-      return {};
+      return list[at];
     },
     addComment: async (...args: unknown[]) => { log.push({ name: 'addComment', args }); return {}; },
     addRelation: async (...args: unknown[]) => { log.push({ name: 'addRelation', args }); return {}; },
@@ -814,14 +814,18 @@ test('the Kanvil client exposes no projection while not synchronized and writes 
   const kanvil = new Kanvil({ kind: 'kanvil', url: 'https://kanvil.example.test', workspaceId: 'workspace' });
   assert.equal(kanvil.cachedTickets('TALIN'), undefined);
   const sent: { url: string; method?: string; body: unknown }[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => { sent.push({ url: String(url), method: init.method, body: JSON.parse(String(init.body)) }); return new Response('{}', { status: 200 }); });
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => { sent.push({ url: String(url), method: init.method, body: JSON.parse(String(init.body)) }); return Response.json({ version: 5 }); });
   await kanvil.updateTicket('P', 'T', 3, { labels: ['triaged'] }, 'r1');
   await kanvil.addComment('P', 'T', 'hi', 'r2');
   await kanvil.addRelation('P', 'T', 'X', 'duplicate', 'r3');
+  assert.equal(await kanvil.setFeedbackOutcome('P', 'T', 4, { disposition: 'promoted', targetId: 'X' }, 'r4'), 5);
+  await kanvil.removeRelation('P', 'E', 'r5');
   assert.deepEqual(sent, [
     { url: 'https://kanvil.example.test/api/v1/projects/P/tickets/T', method: 'PATCH', body: { expectedVersion: 3, changes: { labels: ['triaged'] }, requestId: 'r1' } },
     { url: 'https://kanvil.example.test/api/v1/projects/P/tickets/T/comments', method: 'POST', body: { body: 'hi', requestId: 'r2' } },
     { url: 'https://kanvil.example.test/api/v1/projects/P/tickets/T/relations', method: 'POST', body: { targetId: 'X', type: 'duplicate', requestId: 'r3' } },
+    { url: 'https://kanvil.example.test/api/v1/projects/P/tickets/T/feedback-outcome', method: 'POST', body: { expectedVersion: 4, outcome: { disposition: 'promoted', targetId: 'X' }, requestId: 'r4' } },
+    { url: 'https://kanvil.example.test/api/v1/projects/P/relations/E', method: 'DELETE', body: { requestId: 'r5' } },
   ]);
   await kanvil.close();
 });
@@ -864,6 +868,166 @@ const pass = (f: ReturnType<typeof fixture>, extra: Parameters<typeof triagePass
 const named = (f: ReturnType<typeof fixture>, name: string) => writes(f.log).filter(e => e.name === name) as { args: unknown[] }[];
 const current = (f: ReturnType<typeof fixture>, key: string) => Object.values(f.projects).flat().find(t => t.key === key)!;
 const labelsOf = (t: Ticket) => (t.labels ?? []).map(l => l.name);
+function feedbackFixture(t: TestContext) {
+  const f = fixture(t);
+  f.tal.inbox.feedbackOutcomes = true;
+  f.kanvil.addRelation = async (...args) => { f.log.push({ name: 'addRelation', args }); return { id: 'edge-' + args[2] }; };
+  f.kanvil.removeRelation = async (...args) => { f.log.push({ name: 'removeRelation', args }); };
+  f.kanvil.setFeedbackOutcome = async (...args) => {
+    f.log.push({ name: 'feedback', args });
+    const [projectId, id, expected] = args, tickets = f.projects[projectId], at = tickets.findIndex(ticket => ticket.id === id);
+    if (tickets[at].version !== expected) throw conflict();
+    tickets[at] = { ...tickets[at], version: expected + 1 };
+    return tickets[at].version!;
+  };
+  return f;
+}
+
+test('feedback recovers a committed promotion after an interrupted handoff without another create', async t => {
+  const f = feedbackFixture(t);
+  f.mode({ stdout: reply(promotable()), review: safe });
+  await pass(f);
+  const send = f.kanvil.setFeedbackOutcome!;
+  f.kanvil.setFeedbackOutcome = async (...args) => { f.log.push({ name: 'offline', args }); throw new Error(MARKER); };
+  assert.equal((await pass(f))[0].outcome, 'promoted');
+  const closed = current(f, 'TALIN-5');
+  assert.equal(closed.status, 'done');
+  f.kanvil.setFeedbackOutcome = send;
+  await pass(f);
+  await pass(f);
+  assert.deepEqual(named(f, 'feedback').map(e => e.args.slice(0, 4)), [
+    ['TALIN', f.report.id, closed.version, { disposition: 'promoted', targetId: 'id-TAL-100' }],
+  ]);
+  assert.deepEqual(named(f, 'offline')[0].args, named(f, 'feedback')[0].args);
+  assert.equal(named(f, 'createTicket').length, 1);
+  assert.ok(!JSON.stringify(f.journal).includes(MARKER));
+});
+
+const feedback = (f: ReturnType<typeof fixture>) => named(f, 'feedback').map(e => e.args[3]);
+async function suggestDuplicate(f: ReturnType<typeof fixture>, key = 'TAL-10') {
+  f.mode({ stdout: reply(output({ verdict: 'duplicate', duplicateOf: key })) });
+  await pass(f);
+  // Even after the event ages out, the confirmation must name exactly the target shown.
+  const rows = openReports(f.c, f.kanvil, [], [], f.store);
+  return rows.map(row => {
+    assert.equal(row.data.duplicateOf, key);
+    assert.ok(row.data.confirmation);
+    return { ticketId: row.data.ticketId, confirmation: row.data.confirmation };
+  });
+}
+
+test('feedback requires an explicit current confirmation for each report sharing a target', async t => {
+  const f = feedbackFixture(t);
+  f.inbox.push(task('TALIN-6', { labels: [{ name: 'intake' }] }));
+  const matches = await suggestDuplicate(f);
+  assert.equal(matches.length, 2);
+  assert.deepEqual(feedback(f), []);
+  for (const { ticketId, confirmation } of matches) {
+    assert.equal(await resolveReport(f.c, f.store, f.kanvil, ticketId, 'close', { ...confirmation, targetId: 'id-TAL-11' }), null);
+    const command = commandFor(['triage-close', ticketId, '--confirm-duplicate', 'id-TAL-10', String(confirmation.version)]);
+    assert.ok(command?.type === 'triage-report');
+    await resolveReport(f.c, f.store, f.kanvil, command.ticketId, command.action, command.confirmation);
+  }
+  assert.deepEqual(named(f, 'feedback').map(e => [e.args[1], e.args[3]]), [
+    ['id-TALIN-5', { disposition: 'confirmed_duplicate', targetId: 'id-TAL-10' }],
+    ['id-TALIN-6', { disposition: 'confirmed_duplicate', targetId: 'id-TAL-10' }],
+  ]);
+});
+
+test('feedback never transfers an owner confirmation to a newer report version', async t => {
+  const f = feedbackFixture(t), [candidate] = await suggestDuplicate(f);
+  conflictOn(f, 'TALIN-5', seen);
+  assert.equal(await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close', candidate.confirmation), null);
+  await pass(f);
+  assert.equal(current(f, 'TALIN-5').status, 'todo');
+  assert.deepEqual(feedback(f), []);
+});
+
+test('feedback clears a reopened duplicate and accepts a corrected target only after re-triage and confirmation', async t => {
+  const f = feedbackFixture(t), [first] = await suggestDuplicate(f);
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close', first.confirmation);
+  f.inbox[0] = { ...f.inbox[0], status: 'todo', version: f.inbox[0].version! + 1 };
+  await pass(f);
+  assert.equal(feedback(f).at(-1), null);
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'retry');
+  const [second] = await suggestDuplicate(f, 'TAL-11');
+  assert.equal(await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close', first.confirmation), null);
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close', second.confirmation);
+  assert.deepEqual(feedback(f).at(-1), { disposition: 'confirmed_duplicate', targetId: 'id-TAL-11' });
+});
+
+test('feedback removes a rejected candidate before publishing a verified manual promotion', async t => {
+  const f = feedbackFixture(t);
+  await suggestDuplicate(f);
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'promote');
+  assert.deepEqual(named(f, 'removeRelation').map(e => e.args.slice(0, 2)), [['TALIN', 'edge-id-TAL-10']]);
+  assert.deepEqual(feedback(f), [null]);
+  f.mode({ stdout: reply(promotable()), review: safe });
+  await pass(f);
+  assert.deepEqual(feedback(f), [null]);
+  await pass(f);
+  assert.deepEqual(feedback(f), [null, { disposition: 'promoted', targetId: 'id-TAL-100' }]);
+});
+
+test('feedback treats a plain close of a tentative match as neutral', async t => {
+  const f = feedbackFixture(t);
+  await suggestDuplicate(f);
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close');
+  assert.deepEqual(feedback(f), [{ disposition: 'closed', reason: 'no_action' }]);
+});
+
+test('feedback recovers the original report receipt when close committed but its response was lost', async t => {
+  const f = feedbackFixture(t), update = f.kanvil.updateTicket;
+  let receipt: unknown, original: unknown;
+  f.kanvil.updateTicket = async (...args) => {
+    if (receipt) { assert.deepEqual(args, original); return receipt; }
+    original = args;
+    receipt = await update(...args);
+    throw new Error('connection lost');
+  };
+  await assert.rejects(resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close'), /connection lost/);
+  assert.deepEqual(feedback(f), []);
+  await pass(f);
+  assert.deepEqual(feedback(f), [{ disposition: 'closed', reason: 'no_action' }]);
+});
+
+test('feedback keeps a pending close when a second owner acts on an old projection', async t => {
+  const f = feedbackFixture(t), send = f.kanvil.setFeedbackOutcome!;
+  f.kanvil.setFeedbackOutcome = async () => { throw new Error('offline'); };
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close');
+  f.kanvil.cachedTickets = () => [f.report];
+  const update = f.kanvil.updateTicket;
+  f.kanvil.updateTicket = async () => { throw conflict(); };
+  assert.equal(await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'retry'), null);
+  f.kanvil.updateTicket = update;
+  f.kanvil.setFeedbackOutcome = send;
+  await pass(f);
+  assert.deepEqual(feedback(f), [{ disposition: 'closed', reason: 'no_action' }]);
+});
+
+test('feedback drops a stale pending write without retrying at the new version', async t => {
+  const f = feedbackFixture(t), send = f.kanvil.setFeedbackOutcome!;
+  f.kanvil.setFeedbackOutcome = async () => { throw new Error('offline'); };
+  await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close');
+  const closed = f.inbox[0];
+  f.inbox[0] = { ...closed, version: closed.version! + 1 };
+  f.kanvil.setFeedbackOutcome = send;
+  await pass(f);
+  await pass(f);
+  assert.deepEqual(named(f, 'feedback').map(e => e.args[2]), [closed.version]);
+});
+
+test('feedback leaves other inboxes alone and an unsupported endpoint cannot hold triage', async t => {
+  const f = feedbackFixture(t), holds = new Map<string, string>();
+  f.projects.OTHIN.push(task('OTHIN-1', { labels: [{ name: 'report' }] }));
+  f.kanvil.setFeedbackOutcome = async (...args) => { f.log.push({ name: 'unsupported', args }); throw Object.assign(new Error(MARKER), { status: 404 }); };
+  f.mode({ stdout: reply(output({ verdict: 'spam', validation: 'not-applicable', scopes: [] })) });
+  await pass(f, { holds });
+  assert.deepEqual(named(f, 'unsupported').map(e => [e.args[0], e.args[3]]), [['TALIN', { disposition: 'closed', reason: 'no_action' }]]);
+  assert.deepEqual([f.inbox[0].status, f.projects.OTHIN[0].status], ['cancelled', 'cancelled']);
+  assert.equal(holds.size, 0);
+});
+
 /** Commits a file to the fixture remote's main and leaves it in the working tree. */
 const pushFile = (f: ReturnType<typeof fixture>, path: string, content = 'x\n') => {
   const checkout = join(f.dir, 'checkout');
@@ -1423,12 +1587,13 @@ test('a needs-owner report names the check in holdReason and promotes nothing', 
 });
 
 test('unsafe tickets are blocked; a source-supported bug reaches independent safety review after follow-up', async t => {
-  const f = fixture(t);
+  const f = feedbackFixture(t);
   f.mode({ stdout: reply(promotable()), review: reply({ safe: false, reason: 'The ticket asks to change the release script.' }) });
   await pass(f);
   assert.deepEqual(await pass(f), [{ ticket: 'TALIN-5', outcome: 'promotion-blocked', reason: 'safety review: The ticket asks to change the release script.' }]);
   assert.deepEqual(named(f, 'createTicket'), []);
   assert.ok(labelsOf(current(f, 'TALIN-5')).includes('promotion-blocked'));
+  assert.deepEqual(feedback(f), []);
   const review = f.calls()[1];
   assert.equal(review.argv[review.argv.indexOf('--tools') + 1], '');
   assert.ok(!review.cwd.includes('t3-factory-triage-'), 'no snapshot cwd');
@@ -1580,13 +1745,14 @@ test('the Triage page gets each promoted ticket from the target projection, star
 });
 
 test('a readback mismatch marks promotion-failed, leaves the created ticket held, and is never retried', async t => {
-  const f = fixture(t);
+  const f = feedbackFixture(t);
   f.mode({ stdout: reply(promotable()), review: safe });
   await pass(f);
   const read = f.kanvil.task;
   f.kanvil.task = async (id, projectId) => { const ticket = await read(id, projectId); return projectId === 'TAL' ? { ...ticket, labels: [{ name: 'bug' }] } : ticket; };
   assert.deepEqual(await pass(f), [{ ticket: 'TALIN-5', outcome: 'promotion-failed', reason: 'readback mismatch: labels', promoted: 'TAL-100', promotedId: current(f, 'TAL-100').id }]);
   assert.ok(labelsOf(current(f, 'TALIN-5')).includes('promotion-failed'));
+  assert.deepEqual(feedback(f), []);
   assert.deepEqual([current(f, 'TAL-100').automationReady, current(f, 'TAL-100').holdReason], [false, VERIFYING_HOLD], 'nothing dispatchable is left behind');
   assert.ok(!named(f, 'updateTicket').some(e => e.args[0] === 'TAL'));
   assert.deepEqual(await pass(f), []);
@@ -1632,13 +1798,14 @@ test('without a limit, 50 eligible reports in one inbox all promote', async t =>
 });
 
 test('a daily limit queues one inbox while another keeps promoting, then the window allows it', async t => {
-  const f = fixture(t);
+  const f = feedbackFixture(t);
   f.mode({ stdout: reply(promotable()), review: safe });
   const [a1, a2, a3] = seed(f, 'TALIN', 3), b = seed(f, 'OTHIN', 3, 3);
   const c = withLimits(f, 2, null);
   let now = Date.parse('2026-02-01T00:00:00Z');
   const results = await pass(f, { now: () => now }, c);
   assert.deepEqual(results.map(r => [r.ticket, r.outcome]), [[a1.key, 'promoted'], [a2.key, 'promoted'], [a3.key, 'promotion-queued'], ...b.map(t => [t.key, 'promoted'])]);
+  assert.deepEqual(named(f, 'feedback').map(e => e.args[1]), [a1.id, a2.id]);
   assert.equal(results[2].reason, '2 promotions in the last 24 hours');
   assert.ok(labelsOf(current(f, a3.key!)).includes('promotion-queued'));
   assert.deepEqual(triageQueue(c, f.kanvil).map(r => [r.promoted, r.queued, r.limit]), [[2, 1, 2], [3, 0, null]]);

@@ -218,7 +218,7 @@ export class FactoryService {
         this.store.set('triageStreams', JSON.stringify(triageQueue(c, tracker, running)));
         this.store.set('triagePromoted', JSON.stringify(promotedTickets(c, tracker, this.store.events(TRIAGE_RESULTS, undefined, 'triage'))));
         // ponytail: a result older than the newest 500 triage entries loses its reason and shows its label alone.
-        this.store.set('triageReports', JSON.stringify(openReports(c, tracker, this.store.events(500, undefined, 'triage'), running)));
+        this.store.set('triageReports', JSON.stringify(openReports(c, tracker, this.store.events(500, undefined, 'triage'), running, this.store)));
       };
       const active = new Map<string, number>();
       let providers: Admission['providers'];
@@ -397,7 +397,7 @@ export class FactoryService {
     if (command.type === 'wake') { this.wake(command.reason ?? 'command'); return { code: 0, data: { ok: true } }; }
     if (command.type === 'triage-run') { this.forceTriagePass(command.ticketId ? new Set([command.ticketId]) : undefined); this.triage(); return { code: 0, data: { queued: true } }; }
     if (command.type === 'triage-report') {
-      const c = this.configure(), result = await resolveReport(c, this.store, await this.ensureTracker(c), command.ticketId, command.action);
+      const c = this.configure(), result = await resolveReport(c, this.store, await this.ensureTracker(c), command.ticketId, command.action, command.confirmation);
       // A decision that was written and sent with the override is forced like Triage now, so the report reaches its ticket past the pause and the reserve.
       if (result && command.override && command.action !== 'close') this.forceTriagePass();
       this.triage();

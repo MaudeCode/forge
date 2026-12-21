@@ -73,6 +73,10 @@ export interface Epics {
   epic(epicId: string): Promise<{ epic: Epic; comments: { id: string; actorId: string; body: string; createdAt: string }[]; members: { userId: string; name: string }[] }>;
   epicTickets(epicId: string, fresh?: boolean): Promise<{ tickets: Ticket[]; restrictedCount: number }>;
 }
+// The only facts the optional feedback writer accepts. A null decision clears the association.
+export type FeedbackOutcome = { disposition: 'promoted' | 'confirmed_duplicate'; targetId: string }
+  | { disposition: 'closed'; reason: 'no_action' } | null;
+
 /**
  * The tracker surface Factory uses. A capability a tracker lacks is absent (`ChangeFeed`, `Claims`, `Epics`); optimistic
  * versions are optional per ticket: a ticket without `version` is written with no expected version.
@@ -97,6 +101,8 @@ export interface Tracker extends Partial<ChangeFeed>, Partial<Claims>, Partial<E
   createTicket(projectId: string, fields: Record<string, unknown>, requestId: string): Promise<{ id: string }>;
   updateTicket(projectId: string, ticketId: string, expectedVersion: number | undefined, changes: Record<string, unknown>, requestId: string): Promise<unknown>;
   addComment(projectId: string, ticketId: string, body: string, requestId: string): Promise<unknown>;
+  setFeedbackOutcome?(projectId: string, ticketId: string, expectedVersion: number, outcome: FeedbackOutcome, requestId: string): Promise<number>;
+  removeRelation?(projectId: string, relationId: string, requestId: string): Promise<unknown>;
   addRelation(projectId: string, ticketId: string, targetId: string, type: 'duplicate', requestId: string): Promise<unknown>;
 }
 
