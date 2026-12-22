@@ -9,7 +9,8 @@ test('queue projections retain actual labels and metadata for ready, dependency-
   f.tasks[1].priority = 'low';
   f.tasks[1].labels!.push({ name: 'blocker-only' });
   f.tasks[0].labels!.push({ name: 'root-only' });
-  f.tasks.push({ ...f.task('held', 3, 'todo'), labels: [{ name: 'sf' }, { name: 'bug' }] });
+  f.tasks[0].epicId = 'epic-1';
+  f.tasks.push({ ...f.task('held', 3, 'todo'), labels: [{ name: 'sf' }, { name: 'bug' }], epicId: 'epic-2' });
   const queue = await inventory(f.c, f.kanvil, [], [], f.store);
   const result = upNext(f.c, f.store, queue);
   const root = result.tickets.find(t => t.id === 'root')!;
@@ -17,6 +18,7 @@ test('queue projections retain actual labels and metadata for ready, dependency-
   assert.deepEqual(root.labels, ['sf', 'med', 'root-only'], 'projected tickets retain their own actual tags');
   assert.deepEqual(blocker.labels, ['sf', 'med', 'blocker-only']);
   assert.equal(blocker.priority, 'high', 'effective queue priority still inherits');
+  assert.deepEqual([root.epicId, blocker.epicId, result.held[0].epicId], ['epic-1', null, 'epic-2'], 'rows name their Epic so the Queue can hide Epic members');
   assert.deepEqual(result.held.map(h => [h.key, h.projectId, h.priority, h.labels, h.difficulty]), [['FIX-3', 'FIX', 'high', ['sf', 'bug'], undefined]], 'held tickets carry metadata even without a difficulty label');
 });
 

@@ -1088,7 +1088,7 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
     if (blockers === 'cycle' || blockers.length) reason = 'Ticket or ancestor has an unfinished blocker or relation cycle';
     const children = nativeLeaf(t) ? [] : await openChildren(t.id);
     if (children.length) { reason = 'Umbrella has unfinished children; select leaves instead'; blockedBy.push(...children); }
-    const candidate = async (): Promise<Candidate> => ({ id: t.id, projectId: t.projectId, key, title: t.title, createdAt: t.createdAt, difficulty, automationReady: t.automationReady, labels: t.labels ?? [], ...await inheritedPriority(t, p) });
+    const candidate = async (): Promise<Candidate> => ({ id: t.id, projectId: t.projectId, key, title: t.title, createdAt: t.createdAt, difficulty, automationReady: t.automationReady, labels: t.labels ?? [], epicId: t.epicId ?? null, ...await inheritedPriority(t, p) });
     // A blocked ticket keeps what the queue needs to place it behind its blockers.
     if (reason && blockedBy.length) return { key, id: t.id, reason, blockedBy, ticket: await candidate() };
     if (reason) return { key, id: t.id, reason };
@@ -1122,7 +1122,7 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
       const task = all.get(v.id!)!;
       let difficulty: Candidate['difficulty'];
       try { difficulty = taskDifficulty(task); } catch { /* Keep the classification refusal. */ }
-      skipped.push({ ...v, ticket: { id: task.id, key: v.key, projectId: task.projectId, title: task.title, createdAt: task.createdAt, priority: task.priority, difficulty, automationReady: task.automationReady, ...v.ticket, labels: task.labels ?? [] } });
+      skipped.push({ ...v, ticket: { id: task.id, key: v.key, projectId: task.projectId, title: task.title, createdAt: task.createdAt, priority: task.priority, difficulty, automationReady: task.automationReady, epicId: task.epicId ?? null, ...v.ticket, labels: task.labels ?? [] } });
     }
   }
   return { ready, skipped, selected: selectTicket(ready, store.get('lastProject'), projects.map(p => p.trackerProjectId)) };
@@ -2366,9 +2366,9 @@ export function upNext(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'sk
     at: new Date().toISOString(),
     tickets: order.map(t => {
       const preset = c.models.find(m => m.automatic && acceptsDifficulty(m, t));
-      return { id: t.id, key: t.key, title: t.title ?? '', projectId: t.projectId, createdAt: t.createdAt, difficulty: t.difficulty, automationReady: t.automationReady, priority: t.priority, labels: (t.labels ?? []).map(l => l.name), labelRank: t.labelRank, after: t.after ?? [], model: preset?.name ?? null, modelId: preset?.id ?? null };
+      return { id: t.id, key: t.key, title: t.title ?? '', projectId: t.projectId, createdAt: t.createdAt, difficulty: t.difficulty, automationReady: t.automationReady, priority: t.priority, labels: (t.labels ?? []).map(l => l.name), labelRank: t.labelRank, after: t.after ?? [], epicId: t.epicId ?? null, model: preset?.name ?? null, modelId: preset?.id ?? null };
     }),
-    held: queue.skipped.filter(s => !s.id || !projected.has(s.id) && !owned.has(s.id)).map(s => ({ key: s.key, reason: s.reason, ...(s.conflict ? { conflict: s.conflict, evidence: s.evidence } : {}), ...(s.ticket ? { projectId: s.ticket.projectId, title: s.ticket.title, priority: s.ticket.priority, difficulty: s.ticket.difficulty, automationReady: s.ticket.automationReady, labels: (s.ticket.labels ?? []).map(l => l.name) } : {}) })),
+    held: queue.skipped.filter(s => !s.id || !projected.has(s.id) && !owned.has(s.id)).map(s => ({ key: s.key, reason: s.reason, ...(s.conflict ? { conflict: s.conflict, evidence: s.evidence } : {}), ...(s.ticket ? { projectId: s.ticket.projectId, title: s.ticket.title, priority: s.ticket.priority, difficulty: s.ticket.difficulty, automationReady: s.ticket.automationReady, labels: (s.ticket.labels ?? []).map(l => l.name), epicId: s.ticket.epicId ?? null } : {}) })),
   };
   const previous = JSON.parse(store.get('upNext') ?? 'null');
   return previous && JSON.stringify(previous.tickets) === JSON.stringify(result.tickets) && JSON.stringify(previous.held) === JSON.stringify(result.held) ? { ...result, at: previous.at } : result;

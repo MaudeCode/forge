@@ -834,7 +834,7 @@ test('task lookup errors without explicit absence remain retryable', async t => 
 
 test('reports across projects become one row per confirmed task, in priority order, with their provenance', async t => {
   const f = collectorFixture(t);
-  f.tasks.push(task('task-7', 7), task('task-3', 3, 'OTH', { status: 'todo', priority: 'urgent' }), task('task-9', 9, 'FIX', { priority: 'low' }), task('task-2', 2, 'FIX', { createdAt: '2026-02-01T00:00:00.000Z' }));
+  f.tasks.push(task('task-7', 7, 'FIX', { epicId: 'epic-1' }), task('task-3', 3, 'OTH', { status: 'todo', priority: 'urgent' }), task('task-9', 9, 'FIX', { priority: 'low' }), task('task-2', 2, 'FIX', { createdAt: '2026-02-01T00:00:00.000Z' }));
   f.labels.set('task-7', ['feat', 'web']);
   f.sessions.push(f.session('s1'), f.session('s2', { title: 'Second session' }), f.session('child', { lineage: { parentThreadId: 's1', relationshipToParent: 'subagent' } }), f.session('gone', { deletedAt: AT.threadEnd }));
   f.bounded.set('s1', { items: [
@@ -849,6 +849,7 @@ test('reports across projects become one row per confirmed task, in priority ord
   const s = f.status();
   assert.deepEqual(s.rows.map(r => [r.key, r.priority, r.project, r.unavailable]), [['OTH-3', 'urgent', 'Other', 'Project not configured in Factory'], ['FIX-7', 'high', 'Fixture', null], ['FIX-9', 'low', 'Fixture', null]]);
   assert.deepEqual(s.rows[1].labels, ['feat', 'web']);
+  assert.deepEqual(s.rows.map(r => r.epicId), [null, 'epic-1', null], 'rows name their Epic so the Queue can hide Epic members');
   assert.deepEqual(s.rows[1].sources.map(x => `${x.threadId}/${x.messageId}`), ['s1/message-a1', 's2/message-b1'], 'a duplicate report adds provenance, not a row');
   assert.deepEqual(s.rows[2].sources.map(x => x.threadId), ['s2'], 'user prompts, inherited items and subagent threads are not evidence');
   assert.equal(f.store.sessionTickets().some(r => r.key === 'FIX-2'), false, 'a ticket created before the session is only mentioned');

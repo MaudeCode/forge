@@ -4,12 +4,12 @@ import { config, projectUse, noteProjectUse, status, jobs, journal, history, bus
 import { useViewState, search, route, nativeFiltersEnabled, useRailCommand, backFromRun, follow, openTicket, runParentHref } from "../lib/router.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { duration, clockTime, PROVIDERS, stateLabel, toneOf, providerOf, providerName, providerIcon, isOpen, ticketLink, factoryTicket, projectLink, safeLink, prLabel, threadLink, modelName, projectOf, difficultyLabel, PENDING_KINDS, matchesRunFilters, projectsByUse, runsList, STOPS, stopOf, RUN_KINDS, runTitle } from "../lib/format.js";
-import { Button, Select, Segmented, Field, Dialog, Popover, Chips, Tag, Icon, Bars, Empty, Facts, Timeline, Page, Section, RelativeTime } from "../ui/index.js";
+import { Button, Select, Segmented, Field, Toggle, Dialog, Popover, Chips, Tag, Icon, Bars, Empty, Facts, Timeline, Page, Section, RelativeTime } from "../ui/index.js";
 import { RunList, OrderChoice, orderOptions } from "./Deck.js";
 
 // Shared by ticket, session, report and run lists. Keep only filter fields and the sort in the
 // address. Never carry panel parameters or view choices across destinations.
-const facetsInAddress = ["projects", "tags", "tagsNot", "sessions", "priorities", "difficulties", "providers"];
+const facetsInAddress = ["projects", "tags", "tagsNot", "sessions", "priorities", "difficulties", "providers", "epicTickets"];
 function writeAddress(values) {
   const url = new URL(location.href);
   for (const [key, list] of Object.entries(values)) {
@@ -41,9 +41,9 @@ export function useListOrder(options, fallback) {
   const [order, setOrder] = useState(() => new URLSearchParams(location.search).get("order"));
   return [options.includes(order) ? order : fallback, value => { setOrder(value); writeAddress({ order: [value] }); }];
 }
-// What a Queue view switch carries to the next view: search, the filters every view has, and the sort.
+// What a Queue view switch carries to the next view: search, the filters every view has, the Epic tickets choice, and the sort.
 // The Session facet stays with Sessions.
-const carried = ["q", "projects", "tags", "tagsNot", "tagMode", "priorities", "difficulties", "order"];
+const carried = ["q", "projects", "tags", "tagsNot", "tagMode", "priorities", "difficulties", "epicTickets", "order"];
 export function carryListFilters(href) {
   const from = new URLSearchParams(location.search), url = new URL(href, location.href);
   for (const key of carried) {
@@ -57,7 +57,8 @@ export function carryListFilters(href) {
 // show, so project and tag choices narrow each other to combinations that exist; `providers` adds the provider facet.
 // Tags are picked twice: the ones a row must carry, and the ones that hide a row.
 // `order` is the list's sort control; it leads the filter panel, which stays mounted so the choice is always in the page.
-export function RunFilters({ rows, filters, query, onFilters: setListFilters, onQuery, providers = false, sessions = false, facets, order, searchLabel = "Find a ticket", filterLabel = "Filter runs", activeCount }) {
+// `epics` offers the Epic tickets choice for lists whose rows carry `epicId`: they are hidden until it is on.
+export function RunFilters({ rows, filters, query, onFilters: setListFilters, onQuery, providers = false, sessions = false, epics = false, facets, order, searchLabel = "Find a ticket", filterLabel = "Filter runs", activeCount }) {
   const [open, setOpen] = useState(false);
   // The web panel applies picks at once, so it keeps the project order it opened with. The native sheet
   // records picks only on Apply, so it always reads the current order.
@@ -71,17 +72,18 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
   const button = useRef();
   const searchInput = useRef();
   const change = (key, value) => onFilters({ ...filters, [key]: value });
-  const active = activeCount ?? ["projects", "tags", "tagsNot", "difficulties", "priorities", ...(providers ? ["providers"] : []), ...(sessions ? ["sessions"] : [])].filter(key => filters[key]?.length).length;
+  const active = activeCount ?? ["projects", "tags", "tagsNot", "difficulties", "priorities", ...(providers ? ["providers"] : []), ...(sessions ? ["sessions"] : []), ...(epics ? ["epicTickets"] : [])].filter(key => filters[key]?.length).length;
   const badge = active + Number(!!query.trim());
   function catalog(selection) {
     const sessionNames = new Map(sessions ? rows.flatMap(row => row.sources ?? []).map(source => [source.threadId, source.title || "Untitled session"]) : []);
     for (const id of sessions ? selection.sessions ?? [] : []) if (!sessionNames.has(id)) sessionNames.set(id, "Session no longer listed");
     const sessionOptions = [...sessionNames].sort((a, b) => a[1].localeCompare(b[1]));
     // Project and tag choices narrow each other: only tags seen in the chosen projects, only projects that have the chosen tags.
-    const picked = (key) => selection[key] ?? [];
-    const tags = [...new Set([...picked("tags"), ...picked("tagsNot"), ...rows.filter(row => matchesRunFilters(row, { projects: picked("projects") })).flatMap(row => row.labels ?? [])])].sort();
+    // The choices come from the rows the list can show, so the Epic tickets choice applies to them as well.
+    const picked = (key) => selection[key] ?? [], epicTickets = picked("epicTickets");
+    const tags = [...new Set([...picked("tags"), ...picked("tagsNot"), ...rows.filter(row => matchesRunFilters(row, { projects: picked("projects"), epicTickets })).flatMap(row => row.labels ?? [])])].sort();
     const tagOptions = tags.map(tag => [tag, tag]);
-    const projectOptions = projectsByUse(config.value.projects, usage, rows).filter(p => !picked("tags").length || picked("projects").includes(p.trackerProjectId) || rows.some(row => row.projectId === p.trackerProjectId && matchesRunFilters(row, { tags: picked("tags"), tagMode: Array.isArray(selection.tagMode) ? selection.tagMode[0] : selection.tagMode, tagsNot: picked("tagsNot") })));
+    const projectOptions = projectsByUse(config.value.projects, usage, rows).filter(p => !picked("tags").length || picked("projects").includes(p.trackerProjectId) || rows.some(row => row.projectId === p.trackerProjectId && matchesRunFilters(row, { tags: picked("tags"), tagMode: Array.isArray(selection.tagMode) ? selection.tagMode[0] : selection.tagMode, tagsNot: picked("tagsNot"), epicTickets })));
     return { sessionOptions, tagOptions, projectOptions: projectOptions.map(p => [p.trackerProjectId, p.name]) };
   }
   const { sessionOptions, tagOptions, projectOptions } = catalog(filters);
@@ -89,6 +91,7 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
   const priorities = [["urgent", "Urgent", "alert"], ["high", "High", "arrowUp"], ["medium", "Medium", "dash"], ["low", "Low", "arrowDown"], ["none", "No priority", "circleSlash"]];
   const drivers = PROVIDERS.map(p => [p.driver, p.name]);
   const tagModes = [["or", "ANY"], ["and", "ALL"]];
+  const epicChoice = [["show", "Include Epic tickets"]];
   const picked = key => filters[key] ?? [];
   const anyTags = picked("tags").length + picked("tagsNot").length > 0;
 
@@ -108,6 +111,7 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
     } else {
       if (order) field("order", order.label, orderOptions(order.options), values?.order ?? [order.value], false, values?.order ?? [order.value]);
       if (sessions) field("sessions", "Session", options.sessionOptions);
+      if (epics) field("epicTickets", "Epic tickets", epicChoice);
       field("projects", "Project", options.projectOptions);
       field("tags", "Tags", options.tagOptions);
       field("tagsNot", "Without tags", options.tagOptions);
@@ -159,6 +163,7 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
       ${order && html`<${Field} group label="Order"><${OrderChoice} ...${order} /><//>`}
       ${facets ? facets.map(({ key, label, options }) => html`<${Field} group label=${key === "sort" ? "Order" : label}>
         <${Select} label=${label} value=${filters[key]} onChange=${v => change(key, v)} options=${options} /><//>`) : html`
+      ${epics && html`<${Toggle} label=${epicChoice[0][1]} checked=${picked("epicTickets").includes("show")} onChange=${e => change("epicTickets", e.target.checked ? ["show"] : [])} />`}
       ${sessions && html`<${Field} group label="Session"><${Select} multiple placeholder="Any" label="Session" value=${filters.sessions ?? []} options=${sessionOptions} onChange=${value => change("sessions", value)} /><//>`}
       <${Field} group label="Project"><${Select} multiple placeholder="Any" label="Project" value=${filters.projects ?? []} options=${projectOptions} onChange=${value => change("projects", value)} /><//>
       <${Field} group label="Tags">

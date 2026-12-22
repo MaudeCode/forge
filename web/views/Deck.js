@@ -488,7 +488,8 @@ export function UpNext({ limit = 5, children, filters, query = "", start, order 
   const c = config.value,
     q = needSection("upNext").value,
     visible = t => !startHold(t) && matchesRunFilters(t, filters, query),
-    tickets = (q?.tickets ?? []).filter(visible).toSorted(orderBy(order)),
+    ready = (q?.tickets ?? []).filter(t => !startHold(t)),
+    tickets = ready.filter(visible).toSorted(orderBy(order)),
     held = (q?.held ?? []).filter(visible).toSorted(orderBy(order)),
     all = limit === Infinity;
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
@@ -500,7 +501,7 @@ export function UpNext({ limit = 5, children, filters, query = "", start, order 
             ${t.after?.length > 0 && html`<b class="tone-attention">after ${t.after.join(", ")}</b>`}
           <//>`)}
           ${all && tickets.length > pages * UP_NEXT_PAGE && html`<${Button} variant="ghost" size="sm" onClick=${() => setPages(pages + 1)}>Show ${Math.min(UP_NEXT_PAGE, tickets.length - pages * UP_NEXT_PAGE)} more of ${tickets.length - pages * UP_NEXT_PAGE}<//>`}`
-        : html`<${Empty}>${query.trim() || hasRunFilters(filters) ? held.length ? "No ready tickets match." : "No tickets match." : "Nothing is ready to start."}<//>`}
+        : html`<${Empty}>${ready.length || query.trim() || hasRunFilters(filters) ? held.length ? "No ready tickets match." : "No tickets match." : "Nothing is ready to start."}<//>`}
     ${all && held.length > 0 && html`<h3 class="held-title">Held back<small>${held.length}</small></h3>
       ${Object.entries(Object.groupBy(held, (h) => h.reason)).map(([reason, list]) => html`<div class="held-group" key=${reason}>
         <p class="held-reason">${reason}<small>${list.length}</small></p>
