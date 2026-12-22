@@ -63,7 +63,7 @@ export const inboxes = (c: Pick<Config, 'projects'>): Inbox[] => c.projects.flat
 export type { Store as TriageStore };
 type Store = { exclusive?<T>(keys: string[], work: () => Promise<T>): Promise<T>; get(key: string): string | null; set(key: string, value: string): void; record?(kind: string, text: string, data?: Record<string, unknown>): void };
 // `admission` marks a `waiting` result whose reason stopped the whole pass, so it holds every report still waiting.
-type Result = { ticket?: string; outcome: string; verdict?: string; duplicateOf?: string | null; reason?: string; promoted?: string; promotedId?: string; admission?: true; provider?: ProviderDriver; providers?: TriageProviderStatus[] };
+type Result = { ticket?: string; outcome: string; verdict?: string; /** A spam verdict waiting for the owner's confirmation. */ ownerConfirms?: true; duplicateOf?: string | null; reason?: string; promoted?: string; promotedId?: string; admission?: true; provider?: ProviderDriver; providers?: TriageProviderStatus[] };
 // One journal entry per finished report, so the Triage and Activity pages can show what happened.
 const outcomeTexts: Record<string, (r: Result) => string> = {
   triaged: r => `triaged: ${r.verdict}${r.duplicateOf ? `, duplicate of ${r.duplicateOf}` : ''}`, 'triage-failed': r => `triage failed: ${r.reason}`,
@@ -240,7 +240,9 @@ async function apply(store: Store, target: Inbox, tracker: TriageTracker, ticket
     kind: output.kind, difficulty: output.difficulty, priority: output.priority, scopes: output.scopes,
     // A re-triage replaces the earlier verdict and validation.
     labels: union(names(current).filter(name => !/^(verdict|validation):/.test(name)), [output.workType, output.difficulty, ...output.scopes, 'triaged', `verdict:${output.verdict}`, `validation:${output.validation}`], output.injectionSuspected ? ['injection-suspected'] : []),
-    // A spam verdict closes nothing: the report waits for the owner, who confirms it or sends it through triage again.
+    // With confirmed feedback a spam verdict closes nothing, since followers would hear it: the report waits for the owner,
+    // who confirms it or sends it through triage again. An inbox without followers cancels spam on the verdict alone.
+    ...(output.verdict === 'spam' && !target.inbox.feedbackOutcomes ? { status: 'cancelled' } : {}),
   }), { decision: candidate ? { store, target, feedback: { candidate } } : undefined });
 }
 // A failure is kept in the factory's own state until its label is on the report, so a tracker that refuses the label cannot
@@ -280,7 +282,8 @@ export async function triageTicket(c: Config, store: Store, tracker: TriageTrack
     if (state !== 'written') return unwritten(ticket, state);
     // Promotion reads this output in a later pass, while the report text is unchanged.
     rememberTriage(store, ticket, plan.output.verdict === 'actionable' ? plan : null);
-    return { ticket: ticket.key, outcome: 'triaged', verdict: plan.output.verdict, duplicateOf: plan.output.duplicateOf, ...plan.provider && { provider: plan.provider } };
+    return { ticket: ticket.key, outcome: 'triaged', verdict: plan.output.verdict, duplicateOf: plan.output.duplicateOf, ...plan.provider && { provider: plan.provider },
+      ...plan.output.verdict === 'spam' && target.inbox.feedbackOutcomes && { ownerConfirms: true as const } };
   };
   // Another write moves only the version; the plan stays valid while the report text is unchanged.
   if (saved && saved.report === reportHash(ticket)) return applyPlan(saved);
