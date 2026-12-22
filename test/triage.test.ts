@@ -1632,6 +1632,8 @@ test('the owner makes a ticket of a report triage would not promote, past the ch
 
 test('the owner sends a report through triage again or closes it; anything outside an inbox is refused', async t => {
   const f = fixture(t), labels = (...names: string[]) => names.map(name => ({ name }));
+  // A triage pass leaves the live projection unsettled while it writes; the owner's decision then reads the inbox fresh.
+  f.setCurrent(false);
   f.projects.TALIN.push(task('TALIN-6', { labels: labels('intake', 'bug', 'triaged', 'verdict:actionable', 'validation:plausible', 'needs-owner'), holdReason: 'Promotion needs the owner: research' }),
     task('TALIN-7', { labels: labels('intake', 'triaged', 'verdict:needs-info') }));
   assert.deepEqual(await resolveReport(f.c, f.store, f.kanvil, current(f, 'TALIN-6').id, 'retry'), { ticket: 'TALIN-6', action: 'retry', state: 'written' });

@@ -1061,15 +1061,17 @@ export type OwnerAction = 'retry' | 'close' | 'promote';
  * report open in a configured inbox is written; null for anything else.
  */
 export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, tracker: TriageTracker, ticketId: string, action: OwnerAction, confirmation?: Confirmation, reason: CloseReason = 'no_action') {
+  // The live projection is unsettled while a triage pass writes, which is when the owner most often decides; read fresh then.
+  const tickets = async (projectId: string) => tracker.cachedTickets?.(projectId) ?? await tracker.tasks(projectId, undefined, true);
   for (const target of inboxes(c)) {
     const { inbox } = target;
-    const ticket = tracker.cachedTickets?.(inbox.trackerProjectId)?.find(t => t.id === ticketId);
+    const ticket = (await tickets(inbox.trackerProjectId)).find(t => t.id === ticketId);
     if (!ticket || !open(ticket, inbox)) continue;
     if (confirmation) {
       const candidate = match(store, ticket);
       if (action !== 'close' || !inbox.feedbackOutcomes || !names(ticket).includes('verdict:duplicate')
           || confirmation.version !== ticket.version || candidate?.version !== confirmation.version || candidate.targetId !== confirmation.targetId
-          || !tracker.cachedTickets?.(target.project.trackerProjectId)?.some(t => t.id === confirmation.targetId && !t.archived)) return null;
+          || !(await tickets(target.project.trackerProjectId)).some(t => t.id === confirmation.targetId && !t.archived)) return null;
     }
     const step = confirmation ? `confirm-duplicate:${confirmation.targetId}` : `owner-${action}`;
     const state = action === 'close' ? await updateWithReconcile(tracker, ticket, step, () => ({ status: 'cancelled' }), {
