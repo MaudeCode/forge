@@ -159,7 +159,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: MaudeCode/.github/actions/release-tag@20b180ba0237e316fcc65d83ed4e8f19ac5e16a7
+      - uses: MaudeCode/.github/actions/release-tag@43447a6baf6a39d3d09d166c09e04e47cdb5fba1
         with:
           tag: ${{ inputs.tag }}
           sha: ${{ needs.preflight.outputs.sha }}
