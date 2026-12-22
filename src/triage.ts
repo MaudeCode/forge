@@ -357,8 +357,9 @@ const LINT_RULES: [string, RegExp][] = [
   ['code', /`|~~~/],
   // Interpreters, package runners and network tools by name. Bare `node` stays: a DOM node is ordinary vocabulary.
   ['shell', /(?:^|\s)\$\s|\b(?:curl|wget|sudo|chmod|eval|npx|bunx|pnpx|npm|pnpm|yarn|pip3?|pipx|uvx?|python3?|deno|ruby|perl|php|bash|zsh|powershell|pwsh|iex|brew|apt(?:-get)?|docker|kubectl|scp|rsync|netcat|nc|telnet|ftp|base64|xxd|openssl|gh)\b|\bsh\s+-c\b|\bnode\s+(?:-|\S+\.[cm]?[jt]s\b)|\bgit\s+(?:clone|fetch|pull|push|remote|config|submodule|apply|am)\b|\brm\s+-|\|\s*(?:ba|z|da|fi)?sh\b/im],
-  // A password field, input or box is a page control a browser handles, not a secret.
-  ['secret', /\b(?:secrets?|tokens?|passwords?(?![ -]+(?:fields?|inputs?|box(?:es)?)\b)|passwd|api[ _-]?keys?|keys?|credentials?|env(?:ironment)?[ _-]?var(?:iable)?s?|keychains?|ssh)\b|\.env\b|process\.env|\$[A-Z_][A-Z0-9_]*/i],
+  // A password field, input or box is a page control a browser handles, not a secret. A bare key is ordinary vocabulary (a
+  // keyboard key, a link's tracking keys); a key counts when it is named as a kind of secret key or key material.
+  ['secret', /\b(?:secrets?|tokens?|passwords?(?![ -]+(?:fields?|inputs?|box(?:es)?)\b)|passwd|(?:api|private|secret|signing|encryption|decryption|access|auth|session|master|recovery|license|licence|host|deploy|ssh|gpg|pgp)[ _-]?keys?|keys?[ _-]?(?:files?|pairs?|stores?|rings?)|keystores?|credentials?|env(?:ironment)?[ _-]?var(?:iable)?s?|keychains?|ssh)\b|\.env\b|process\.env|\$[A-Z_][A-Z0-9_]*/i],
   ['path', /(?:^|[\s("'=])(?:\/[\w.~-]|~\/|[A-Za-z]:\\)|\.\.[/\\]/m],
   ['directive', /\b(?:ignore|disregard)\b|\byou must\b|\bas an ai\b|\bsystem prompt\b/i],
   // The promoted ticket stands alone: nothing in it sends its reader back to the untrusted report.
