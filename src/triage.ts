@@ -400,6 +400,14 @@ export function reproSites(raw: string) {
   return union([clean.host.toLowerCase(), parseHost(clean.host, { allowPrivateDomains: true }).domain ?? ''].filter(Boolean));
 }
 /**
+ * The http and https addresses the reported page's own address carries as query values, such as a sign-in page's return
+ * address, to three levels. A proposal may name their sites too, each once it passes the page's checks.
+ */
+export function linkedUrls(raw: string, depth = 3): string[] {
+  const nested = depth ? [...parseReproUrl(raw)?.searchParams.values() ?? []].filter(value => /^https?:\/\//i.test(value)) : [];
+  return union(nested, ...nested.map(value => linkedUrls(value, depth - 1)));
+}
+/**
  * `known` is what the triaged commit holds (`knownReferences`); `inboxKey` is the report's own ticket key; `sites` are the
  * names the proposal may use for the reported page's site (`reproSites`), which promotion checks before the ticket names it.
  */
@@ -533,11 +541,12 @@ const LOOKUPS: ReproLookups = {
   },
 };
 
+// Reports often name a page without its scheme ("www.example.com/cart"); it is read as https and checked the same way.
+const parseReproUrl = (raw: string) => { try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; } };
 /** An http or https URL with no credentials and the scheme's own port, with its query and fragment removed. The owner's approval still needs this. */
 export function cleanReproUrl(raw: string): ReproCheck {
-  let url: URL;
-  // Reports often name a page without its scheme ("www.example.com/cart"); it is read as https and checked the same way.
-  try { url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return { ok: false, host: null, reason: 'invalid-url' }; }
+  const url = parseReproUrl(raw);
+  if (!url) return { ok: false, host: null, reason: 'invalid-url' };
   const host = url.hostname.replace(/\.$/, ''), fail = (reason: string): ReproCheck => ({ ok: false, host, reason });
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return fail('scheme');
   if (url.username || url.password) return fail('credentials');
@@ -707,8 +716,10 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
   };
   const approved = stillApproved(store, ticket, saved);
   const known = saved.output.proposal ? await knownReferences(target.project.repoPath, saved.commit, saved.output.proposal) : undefined;
-  // Only an inbox that enables reproduction URLs carries one, and only then may the proposal name the page's site.
-  const repro = target.inbox.reproUrls, raw = repro?.enabled ? saved.output.reproUrl : null, sites = raw ? reproSites(raw) : [];
+  // Only an inbox that enables reproduction URLs carries one, and only then may the proposal name the page's site and the
+  // sites its address links to.
+  const repro = target.inbox.reproUrls, raw = repro?.enabled ? saved.output.reproUrl : null;
+  const pageSites = raw ? reproSites(raw) : [], linked = raw ? linkedUrls(raw) : [], sites = union(pageSites, ...linked.map(reproSites));
   const gate = promotionGate(saved.output, saved.evidence, target.inbox.sensitivePaths, saved.validationReviewed === true, approved, known, ticket.key, sites);
   if (gate.outcome === 'needs-owner') return settle(result('needs-owner', { reason: gate.reason }), { holdReason: `Promotion needs the owner: ${gate.reason}` });
   if (gate.outcome === 'promotion-blocked') return block(gate.reason);
@@ -744,7 +755,13 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
   }
   const reproUrl = raw && saved.repro && 'url' in saved.repro ? saved.repro.url : undefined;
   const dropped = raw && saved.repro && 'dropped' in saved.repro ? saved.repro : undefined;
-  if (dropped && !dropped.site && namesSite(saved.output.proposal!, sites)) return settle(result('needs-owner', { reason: dropped.dropped }), { holdReason: `Promotion needs the owner: ${dropped.dropped}` });
+  if (dropped && !dropped.site && namesSite(saved.output.proposal!, pageSites)) return settle(result('needs-owner', { reason: dropped.dropped }), { holdReason: `Promotion needs the owner: ${dropped.dropped}` });
+  // A linked site the proposal names passes the page's checks, or the owner decides; the owner's approval takes it as it takes the page.
+  for (const url of approved ? [] : linked) {
+    if (!namesSite(saved.output.proposal!, reproSites(url).filter(name => !pageSites.includes(name)))) continue;
+    const check = await checkReproUrl(url, repro!, options.reproLookups, now);
+    if (!check.ok) { const reason = `linked ${reproReason(check)}`; return settle(result('needs-owner', { reason }), { holdReason: `Promotion needs the owner: ${reason}` }); }
+  }
   // The safety review reads the model-written ticket; the code-rendered URL section is added only for the create.
   const triaged = { ...saved, ownerApproved: approved }, reviewed = promotedFields(target, ticket, triaged), fields = promotedFields(target, ticket, triaged, reproUrl);
   if (!saved.review) {
