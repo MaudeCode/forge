@@ -155,7 +155,7 @@ function Setup({ index, project }) {
 const Scheduling = ({ index, project }) => html`<${Section} title="Priority" hint="Drag ranks to reorder. Rank 1 goes first, across every project. Labels in one rank are equal: a low ticket in rank 1 goes before an urgent ticket in rank 2.">
     <${PriorityTiers} index=${index} project=${project} />
   <//>
-  <${Section} title="Runs at once by label" hint="Full block counts running and waiting runs; Running block frees slots while waiting for you. A manual label-limit override may exceed either limit.">
+  <${Section} title="Runs at once by label" hint="Full block counts running and waiting runs; Running block frees slots while waiting for you or for pull request checks. A manual label-limit override may exceed either limit.">
     <${LabelLimits} index=${index} project=${project} />
   <//>`;
 
