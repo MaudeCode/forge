@@ -89,6 +89,25 @@ test('full label blocks retain waiting resource reservations independently of pr
   assert.equal(fullLabel(c, jobs, [], ticket), undefined, 'only the same project counts');
 });
 
+test('a running label block releases a run only while its pull request checks run elsewhere', () => {
+  const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+  const projectId = c.projects[0].trackerProjectId;
+  c.projects[0].labelLimits = { app: 1 };
+  const jobs = [{ id: 'one', threadId: 'one', projectId, state: 'running', labels: ['app'], providerDriver: 'codex' } as Job];
+  const command = { taskId: 'build', kind: 'command' }, monitor = { taskId: 'monitor', kind: 'monitor' };
+  const watched = [{ url: 'https://github.com/fixture/repo/pull/1', source: 'explicit', watch: { checksPending: true } }];
+  for (const [name, thread, held] of [
+    ['a local command', { pendingBackgroundTasks: [command] }, 'app'],
+    ['a local command beside watched checks', { pendingBackgroundTasks: [command, monitor], pullRequests: watched }, 'app'],
+    ['a monitor with no watched pull request', { pendingBackgroundTasks: [monitor] }, 'app'],
+    ['watched checks alone', { pendingBackgroundTasks: [monitor], pullRequests: watched }, undefined],
+  ] as const) {
+    const runs = projectRuns([v2Thread({ id: 'one', updatedAt: new Date().toISOString(), ...thread })]);
+    assert.equal(fullLabel(c, jobs, runs, { projectId, labels: [{ name: 'app' }] }), held, name);
+    assert.equal(busyProviders(jobs, runs, new Map(), 30).has('codex'), false, `${name} leaves the provider free`);
+  }
+});
+
 test('label block modes validate and persist alongside legacy numeric limits', () => {
   const base = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
   base.projects[0].labelLimits = { app: 2, web: 1 };
