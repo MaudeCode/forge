@@ -2180,6 +2180,10 @@ test('checkReproUrl drops the query and fragment and looks up the registrable do
   const stubs = lookups();
   const checked = await checkReproUrl('https://Shop.Example.co.uk/p/1?session=x#top', REPRO, stubs);
   assert.equal(checked.ok && checked.url, 'https://shop.example.co.uk/p/1');
+  // A report that names the page without a scheme is read as https.
+  const bare = await checkReproUrl('www.shop.example.com/cart', REPRO, lookups());
+  assert.equal(bare.ok && bare.url, 'https://www.shop.example.com/cart');
+  assert.deepEqual(reproSites('www.shop.example.com'), ['www.shop.example.com', 'example.com']);
   assert.deepEqual(stubs.calls, ['dns shop.example.co.uk', 'rdap example.co.uk']);
 });
 

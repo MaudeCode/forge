@@ -534,7 +534,8 @@ const LOOKUPS: ReproLookups = {
 /** An http or https URL with no credentials and the scheme's own port, with its query and fragment removed. The owner's approval still needs this. */
 export function cleanReproUrl(raw: string): ReproCheck {
   let url: URL;
-  try { url = new URL(raw); } catch { return { ok: false, host: null, reason: 'invalid-url' }; }
+  // Reports often name a page without its scheme ("www.example.com/cart"); it is read as https and checked the same way.
+  try { url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return { ok: false, host: null, reason: 'invalid-url' }; }
   const host = url.hostname.replace(/\.$/, ''), fail = (reason: string): ReproCheck => ({ ok: false, host, reason });
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return fail('scheme');
   if (url.username || url.password) return fail('credentials');
