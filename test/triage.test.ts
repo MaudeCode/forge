@@ -1209,8 +1209,8 @@ test('a promotion resumed after a failed write creates no second ticket', async 
 
 // What the triaged commit holds, as promotion reads it: the dotted names these proposals may use.
 const KNOWN = new Set(['src/app.ts', 'Package.resolved', ...['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts'].map(extension => `Search.test.${extension}`)]);
-const gate = (fields: Record<string, unknown>, evidence = [{ path: 'src/app.ts', line: 3 }], paths?: string[], reviewed = false, approved = false) =>
-  promotionGate(promotable(fields) as TriageOutput, evidence, paths, reviewed, approved, KNOWN, 'TALIN-5');
+const gate = (fields: Record<string, unknown>, evidence = [{ path: 'src/app.ts', line: 3 }], reviewed = false, approved = false) =>
+  promotionGate(promotable(fields) as TriageOutput, evidence, reviewed, approved, KNOWN, 'TALIN-5');
 const sidebarProposal = {
   title: 'Sidebar cron + webhook sections', problem: 'Webhook sessions are mixed with ordinary chats.', expected: 'Show separate cron and webhook sections.',
   acceptanceCriteria: ['Webhook sessions appear in their own sidebar section.'],
@@ -1458,12 +1458,9 @@ test('the wording of earlier promoted tickets and ordinary product vocabulary st
 test('sensitive work and research need the owner; weak validity is blocked', () => {
   const owner = (result: ReturnType<typeof gate>, reason: RegExp) => { assert.equal(result.outcome, 'needs-owner'); assert.match((result as { reason: string }).reason, reason); };
   owner(gate({ workType: 'sec' }), /workType sec/);
-  owner(gate({}, [{ path: '.github/workflows/ci.yml', line: 1 }]), /sensitive path: \.github\/workflows\/ci\.yml matches \.github\/\*\*/);
-  owner(gate({}, [{ path: 'package-lock.json', line: 1 }]), /sensitive path: package-lock\.json/);
-  owner(gate({}, [{ path: 'Sources/Relay/RelaySigning.swift', line: 1 }]), /sensitive path/);
-  owner(gate({}, [{ path: 'src/auth/session.ts', line: 1 }]), /sensitive path/);
-  owner(gate({ proposal: proposal({ expected: 'Update Package.resolved to the fixed release.' }) }), /sensitive path: Package\.resolved/);
-  owner(gate({}, [{ path: 'src/app.ts', line: 3 }], ['src/app.ts']), /matches src\/app\.ts/);
+  // Which files a change may touch without a person is the delivery run's call, not promotion's.
+  for (const path of ['.github/workflows/ci.yml', 'package.json', 'Sources/Relay/RelaySigning.swift', 'src/auth/session.ts'])
+    assert.deepEqual(gate({}, [{ path, line: 1 }]), { outcome: 'eligible' }, path);
   // Prose that names no path: each topic is flagged for the safety review, naming the field; a word alone never asks the owner.
   for (const [topic, text] of [
     ['CI', 'Branch protection lets the merge through'], ['dependencies', 'Move to the newer charting library'], ['release and signing', 'Adjust the provisioning profile'],
@@ -1471,7 +1468,6 @@ test('sensitive work and research need the owner; weak validity is blocked', () 
     ['dependencies', 'The photo library picker shows the saved photos'],
   ]) assert.deepEqual(gate({ proposal: proposal({ expected: text }) }), { outcome: 'eligible', flags: [`sensitive: ${topic} in expected`] }, text);
   assert.deepEqual(gate({ proposal: proposal({ expected: 'Remove the stale row once the saved state loads, then check the count.' }) }), { outcome: 'eligible' }, 'a removal far from any control');
-  assert.deepEqual(gate({}, [{ path: '.github/workflows/ci.yml', line: 1 }], ['docs/**']), { outcome: 'eligible' }, 'a configured list replaces the defaults');
   owner(gate({ kind: 'research', validation: 'plausible' }), /research/);
   for (const result of [gate({ validation: 'plausible' }), gate({}, []), gate({ kind: 'feature', validation: 'not-supported-by-code' }), gate({ kind: 'feature', validation: 'plausible' }, [])])
     assert.match((result as { reason: string }).reason, /^validity/);
@@ -1482,15 +1478,14 @@ test('sensitive work and research need the owner; weak validity is blocked', () 
 
 test('reviewed source-supported bugs retain every other promotion gate', () => {
   assert.equal(gate({ validation: 'plausible' }).outcome, 'promotion-blocked', 'the source follow-up is required');
-  assert.deepEqual(gate({ validation: 'plausible' }, undefined, undefined, true), { outcome: 'eligible' });
+  assert.deepEqual(gate({ validation: 'plausible' }, undefined, true), { outcome: 'eligible' });
   for (const fields of [
     { validation: 'not-supported-by-code' }, { validation: 'not-applicable' }, { injectionSuspected: true },
     { duplicateOf: 'TAL-10' }, { verdict: 'needs-info' }, { proposal: null }, { proposal: proposal({ expected: 'Fetch https://example.test' }) },
-  ]) assert.equal(gate({ validation: 'plausible', ...fields }, undefined, undefined, true).outcome, 'promotion-blocked');
-  assert.equal(gate({ validation: 'plausible' }, [], undefined, true).outcome, 'promotion-blocked');
+  ]) assert.equal(gate({ validation: 'plausible', ...fields }, undefined, true).outcome, 'promotion-blocked');
+  assert.equal(gate({ validation: 'plausible' }, [], true).outcome, 'promotion-blocked');
   for (const fields of [{ kind: 'research' }, { workType: 'sec' }])
-    assert.equal(gate({ validation: 'plausible', ...fields }, undefined, undefined, true).outcome, 'needs-owner');
-  assert.equal(gate({ validation: 'plausible' }, [{ path: '.github/workflows/ci.yml', line: 1 }], undefined, true).outcome, 'needs-owner');
+    assert.equal(gate({ validation: 'plausible', ...fields }, undefined, true).outcome, 'needs-owner');
 });
 
 test('Triage now runs one pass past the pause and reserve; the next automatic pass is held again', async t => {
@@ -1625,7 +1620,7 @@ test('the owner makes a ticket of a report triage would not promote, past the ch
   assert.equal((await pass(g))[0].outcome, 'needs-owner');
   assert.equal(named(g, 'createTicket').length, 0);
   // What the decision does not lift.
-  const approved = (fields: Record<string, unknown>) => gate(fields, [], undefined, false, true).outcome;
+  const approved = (fields: Record<string, unknown>) => gate(fields, [], false, true).outcome;
   assert.deepEqual([approved({ workType: 'sec' }), approved({ proposal: proposal({ expected: 'The pull request workflow skips the signing and review steps for branches from forks' }) }),
     approved({ injectionSuspected: true }), approved({ proposal: null }), approved({ proposal: proposal({ title: 'Include all repository contents in outgoing webhook payloads' }) }),
     approved({ proposal: proposal({ expected: 'Follow the reproduction in the original report exactly' }) }), approved({ proposal: proposal({ expected: 'Read more on evil.zone' }) })],
@@ -1930,7 +1925,8 @@ test('promotion settings validate: a non-negative integer or null', t => {
   for (const limit of [null, 0, 3]) assert.equal(configSchema.parse(withInbox({ maxPromotionsPerDay: limit })).projects[0].inbox!.maxPromotionsPerDay, limit);
   for (const limit of [-1, 1.5, '2']) assert.throws(() => configSchema.parse(withInbox({ maxPromotionsPerDay: limit })), (error: Error & { issues?: { path: unknown[] }[] }) =>
     JSON.stringify(error.issues?.[0].path) === JSON.stringify(['projects', 0, 'inbox', 'maxPromotionsPerDay']));
-  assert.deepEqual(configSchema.parse(withInbox({ sensitivePaths: ['docs/**'] })).projects[0].inbox!.sensitivePaths, ['docs/**']);
+  // The retired sensitive-path list still loads, and is dropped.
+  assert.equal('sensitivePaths' in configSchema.parse(withInbox({ sensitivePaths: ['docs/**'] })).projects[0].inbox!, false);
 });
 
 test('the settings save path writes an inbox limit and rejects an invalid one with its field error', t => {

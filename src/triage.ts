@@ -6,7 +6,7 @@ import { promises as dns } from 'node:dns';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, matchesGlob, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { parse as parseHost } from 'tldts';
 import { z } from 'zod';
@@ -337,14 +337,6 @@ const savedTriage = (store: Store, ticket: Ticket) => {
   return saved?.report === reportHash(ticket) ? saved : null;
 };
 
-/** Changes to these need the owner, unless a project sets `inbox.sensitivePaths`. */
-export const DEFAULT_SENSITIVE_PATHS = [
-  '.github/**', 'releases/**',
-  '**/*{release,deploy,signing,codesign,notariz}*', '**/*{release,deploy,signing,codesign,notariz}*/**',
-  '**/{package.json,package-lock.json,npm-shrinkwrap.json,pnpm-lock.yaml,pnpm-workspace.yaml,yarn.lock,bun.lock,bun.lockb,Package.swift,Package.resolved,Podfile,Podfile.lock,Cartfile,Cartfile.resolved,Gemfile,Gemfile.lock,Cargo.toml,Cargo.lock,go.mod,go.sum,pyproject.toml,poetry.lock,uv.lock,Pipfile,Pipfile.lock,composer.json,composer.lock,pom.xml,gradle.lockfile}',
-  '**/requirements*.txt', '**/*.gradle', '**/*.gradle.kts',
-  '**/*{auth,credential,crypto,keychain,secret}*', '**/*{auth,credential,crypto,keychain,secret}*/**',
-];
 // Each rule blocks promotion on its own and is named in the reason. The rules read NFKC text, so a compatibility form
 // (fullwidth, ligature, styled letter) is judged as the plain text it stands for.
 const LINT_RULES: [string, RegExp][] = [
@@ -433,7 +425,6 @@ export function lintProposal(p: Proposal, known: ReadonlySet<string> = new Set()
   }
   return null;
 }
-const pathTokens = (p: Proposal) => proposalFields(p).flatMap(([, text]) => references(text));
 /**
  * What `commit` holds for the proposal to name: every file path, directory path and trailing part of a file path, down
  * to its basename, and each other dotted token of the proposal that its files spell out as a whole word, such as a
@@ -467,14 +458,13 @@ async function knownReferences(repoPath: string, commit: string, p: Proposal) {
   }
   return known;
 }
-const sensitiveMatch = (path: string, globs: string[]) => globs.find(glob => matchesGlob(path, glob) || matchesGlob(path.toLowerCase(), glob));
 
 // `flags` names sensitive-prose words the safety review must judge in context; a word alone sends nothing to the owner.
 export type Gate = { outcome: 'eligible'; flags?: string[] } | { outcome: 'promotion-blocked' | 'needs-owner'; reason: string };
 /** The deterministic checks, in order. The daily limit and the safety review come after. */
 // The owner's decision stands in for the checks that exist to ask the owner: validity, duplicates, research and sensitive
 // work. Injection, the proposal's lint and the safety review still apply.
-export function promotionGate(output: TriageOutput, evidence: Evidence, sensitivePaths = DEFAULT_SENSITIVE_PATHS, validationReviewed = false, approved = false, known: ReadonlySet<string> = new Set(), inboxKey = '', sites: readonly string[] = []): Gate {
+export function promotionGate(output: TriageOutput, evidence: Evidence, validationReviewed = false, approved = false, known: ReadonlySet<string> = new Set(), inboxKey = '', sites: readonly string[] = []): Gate {
   const blocked = (reason: string): Gate => ({ outcome: 'promotion-blocked', reason }), owner = (reason: string): Gate => ({ outcome: 'needs-owner', reason });
   if (output.verdict !== 'actionable') return blocked(`verdict ${output.verdict}`);
   if (output.injectionSuspected) return blocked('injection suspected');
@@ -489,10 +479,6 @@ export function promotionGate(output: TriageOutput, evidence: Evidence, sensitiv
   if (lint) return blocked(lint);
   if (approved) return { outcome: 'eligible' };
   if (output.workType === 'sec') return owner('sensitive: workType sec');
-  for (const path of [...evidence.map(e => e.path), ...pathTokens(output.proposal)]) {
-    const glob = sensitiveMatch(path, sensitivePaths);
-    if (glob) return owner(`sensitive path: ${path} matches ${glob}`);
-  }
   // A word list cannot tell a photo library from a new dependency, so these words go to the safety review, which reads them in context.
   const flags = SENSITIVE_PROSE.flatMap(([topic, pattern]) => proposalFields(output.proposal!).flatMap(([field, text]) => pattern.test(text) ? [`sensitive: ${topic} in ${field}`] : []));
   return flags.length ? { outcome: 'eligible', flags } : { outcome: 'eligible' };
@@ -720,7 +706,7 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
   // sites its address links to.
   const repro = target.inbox.reproUrls, raw = repro?.enabled ? saved.output.reproUrl : null;
   const pageSites = raw ? reproSites(raw) : [], linked = raw ? linkedUrls(raw) : [], sites = union(pageSites, ...linked.map(reproSites));
-  const gate = promotionGate(saved.output, saved.evidence, target.inbox.sensitivePaths, saved.validationReviewed === true, approved, known, ticket.key, sites);
+  const gate = promotionGate(saved.output, saved.evidence, saved.validationReviewed === true, approved, known, ticket.key, sites);
   if (gate.outcome === 'needs-owner') return settle(result('needs-owner', { reason: gate.reason }), { holdReason: `Promotion needs the owner: ${gate.reason}` });
   if (gate.outcome === 'promotion-blocked') return block(gate.reason);
   const flags = gate.outcome === 'eligible' ? gate.flags ?? [] : [];
