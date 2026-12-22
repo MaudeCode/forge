@@ -9,7 +9,7 @@ import { configSchema } from '../src/config.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import type { Ticket } from '../src/tracker.ts';
 import { commandFor } from '../src/control.ts';
-import { admitTriage as admit, checkReproUrl, inboxes, lintProposal, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, reproSites, triagePass, triagePrompt, triageQueue, triageTicket, triageRulesVersion, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
+import { admitTriage as admit, checkReproUrl, inboxes, lintProposal, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, reproSites, linkedUrls, triagePass, triagePrompt, triageQueue, triageTicket, triageRulesVersion, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
 import { log, triageResults, triageRows } from '../src/scheduler.ts';
 import { FactoryService } from '../src/service.ts';
 import { Store } from '../src/store.ts';
@@ -2250,6 +2250,21 @@ test('a URL that fails a check is left out without a URL review, but a proposal 
     const [result] = await pass(f, { reproLookups: lookups({}, { 'example.com': Date.now() - 30 * DAY }) }, c);
     assert.deepEqual([result.outcome, result.reason], [outcome, `${outcome === 'promoted' ? 'left out ' : ''}reproUrl: shop.example.com domain-too-new`]);
     assert.equal(urlCalls(f).length, 0);
+  }
+});
+
+// A sign-in page carries the address it returns to, twice encoded when that address carries its own.
+const SIGN_IN = `https://shop.example.com/sign-in?to=${encodeURIComponent(`https://maker.example.org/api/ticket?to=${encodeURIComponent('https://maker.example.org/models/7')}`)}`;
+test('a proposal may name a site the page\'s address links to once that site passes the page\'s checks', async t => {
+  assert.deepEqual(linkedUrls(SIGN_IN), ['https://maker.example.org/api/ticket?to=https%3A%2F%2Fmaker.example.org%2Fmodels%2F7', 'https://maker.example.org/models/7']);
+  const naming = promotable({ reproUrl: SIGN_IN, proposal: proposal({ title: 'The cookie banner on the example.com sign-in for maker.example.org stays open' }) });
+  for (const [registered, outcome] of [[Date.now() - 365 * DAY, 'promoted'], [Date.now() - 30 * DAY, 'needs-owner']] as const) {
+    const f = fixture(t), c = reproConfig(f, { enabled: true }), stubs = lookups({}, { 'example.org': registered });
+    f.mode({ stdout: reply(naming), review: safe, urlReview: reply({ verdict: 'clear', reason: null }) });
+    await pass(f, {}, c);
+    const [result] = await pass(f, { reproLookups: stubs }, c);
+    assert.deepEqual([result.outcome, result.reason], [outcome, outcome === 'promoted' ? undefined : 'linked reproUrl: maker.example.org domain-too-new']);
+    assert.ok(stubs.calls.includes('rdap example.org'), 'the linked site gets the page\'s checks');
   }
 });
 
