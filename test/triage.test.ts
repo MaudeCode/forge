@@ -1445,6 +1445,10 @@ test('the wording of earlier promoted tickets and ordinary product vocabulary st
   assert.equal(lintProposal(proposal({ title: 'Cart totals are wrong on example.com and www.shop.example.com' }), new Set(), 'TALIN-4', sites), null);
   assert.equal(lintProposal(proposal({ title: 'Cart totals on example.com differ from evil.example.com' }), new Set(), 'TALIN-4', sites),
     'lint: network in title (matched "evil.example.com")');
+  // A parsed host keeps characters that are regex syntax; they are matched literally.
+  const odd = reproSites('https://a(b*.example.com/');
+  assert.deepEqual(odd, ['a(b*.example.com']);
+  assert.equal(lintProposal(proposal({ title: 'Cart totals on ab.example.com' }), new Set(), 'TALIN-4', odd), 'lint: network in title (matched "ab.example.com")');
 });
 
 test('sensitive work and research need the owner; weak validity is blocked', () => {

@@ -384,8 +384,9 @@ const unknownReferences = (text: string, known: ReadonlySet<string>) => referenc
 const WEBHOOK_DISPLAY_WORDS = new Set(`a an and are as at be because between both by can do does each existing few for from has have ideally in is it its like not of on only or out own same s should so still than that the their them then these they this those through to two under was when whether which while with without
   add all also app appear appears archive archived based behave chat chats classify client clients collapsed collapsible control count counts cron current date dates differ disclosure disclosures display displays expand expanded filtered filtering group grouped grouping groups hide hidden limited list lists match matches matching menu mix mixed mobile navigation non number ordinary panel pinned planned preview previews recent recents row rows scheduled searchable section sections select selected selection separate separately server session sessions sessionlistpanel settings show shows shown sidebar sidebars sourced starts stay supplies today unchanged view visible web webhook webhooks yesterday show_cron_sessions show_webhook_sessions`.split(/\s+/));
 // The reported page's host and registrable domain, as whole names: a browser report names the site it is about. A parsed
-// host holds only letters, digits, hyphens and dots.
-const siteNames = (sites: readonly string[]) => sites.length ? new RegExp(`(?<![\\w.-])(?:${sites.map(site => site.replaceAll('.', '\\.')).join('|')})(?![\\w-]|\\.\\w)`, 'gi') : null;
+// host can still hold regex syntax, such as `(` or `*`, so every name is escaped.
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const siteNames = (sites: readonly string[]) => sites.length ? new RegExp(`(?<![\\w.-])(?:${sites.map(escapeRegExp).join('|')})(?![\\w-]|\\.\\w)`, 'gi') : null;
 const namesSite = (p: Proposal, sites: readonly string[]) => { const names = siteNames(sites); return !!names && proposalFields(p).some(([, text]) => text.search(names) >= 0); };
 /** Where the report's page is: its host and registrable domain, the names a proposal may use for the site. */
 export function reproSites(raw: string) {
