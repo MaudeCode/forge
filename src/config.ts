@@ -152,18 +152,19 @@ export const configSchema = z.preprocess(input => {
     scopes: z.array(z.string().trim().min(1)).refine(scopes => new Set(scopes).size === scopes.length, 'Scopes must be unique').optional(),
     // A tracker project of untrusted reports about this project; triage targets this project and its repository.
     // Promotion: at most `maxPromotionsPerDay` reports per rolling 24 hours (null or absent is unlimited, 0 pauses);
-    // `sensitivePaths` globs replace the built-in list of paths whose change needs the owner. `intakeHold` is the holdReason the
-    // intake puts on every report; promotion ignores exactly that one, and any other hold stops it.
+    // `intakeHold` is the holdReason the intake puts on every report; promotion ignores exactly that one, and any other hold stops it.
     // `reproUrls` lets a checked reproduction URL from the report reach the promoted ticket; off unless enabled.
     inbox: z.object({
       trackerProjectId: z.string().min(1), label: z.string().trim().min(1).default('intake'),
-      maxPromotionsPerDay: z.number().int().min(0).nullable().optional(), sensitivePaths: z.array(z.string().trim().min(1)).optional(),
+      maxPromotionsPerDay: z.number().int().min(0).nullable().optional(),
+      // Accept and discard the retired sensitive-path list: whether a change needs a person is the delivery run's call.
+      sensitivePaths: z.array(z.string()).optional(),
       reproUrls: z.object({
         enabled: z.boolean().default(false), minDomainAgeDays: z.number().int().min(0).default(180),
       }).strict().optional(),
       feedbackOutcomes: z.boolean().optional(),
       intakeHold: z.string().trim().min(1).optional(),
-    }).strict().optional(),
+    }).strict().transform(({ sensitivePaths, ...inbox }) => inbox).optional(),
     // Regular expressions that mark a run's shell command as this project's tests or build in its time report, ahead of the built-in table.
     timing: z.object({ test: z.array(pattern).optional(), build: z.array(pattern).optional() }).strict().optional(),
     upstreams: z.array(z.object({
