@@ -585,7 +585,7 @@ async function showEpicMembers() {
   const sessionRow = (taskId, key, epicId) => ({ taskId, projectId: "p", project: "Alpha", key, number: Number(key.split("-")[1]), title: `Session ${key}`, priority: "medium", status: "todo", labels: [], difficulty: "med", createdAt: now, refreshedAt: now, refreshError: null, sources: [{ threadId: `thread-${taskId}`, messageId: "m", title: "Plan", at: now }], unavailable: null, epicId });
   const upNext = filterState.status.upNext;
   const epicState = { ...filterState, status: { ...filterState.status, jobs: [], upNext: { ...upNext,
-    tickets: [...upNext.tickets, { ...ticket(6), title: "In an Epic", epicId: "launch" }],
+    tickets: [...upNext.tickets, { ...ticket(6), title: "In an Epic", labels: ["epic-only"], epicId: "launch" }],
     held: [...upNext.held, { key: "APP-7", projectId: "p", title: "Held Epic member", labels: [], priority: "low", reason: "Waits for its Epic to start", epicId: "launch" }] },
     sessionTickets: { at: now, error: null, rows: [sessionRow("s8", "APP-8", "launch"), sessionRow("s9", "APP-9", null)] } } };
   window.fetch = (url) => Promise.resolve(Response.json(url === "/api/history" ? [] : epicState));
@@ -603,7 +603,9 @@ async function epicMembers() {
     assert(!filterChips() && !filterButton().getAttribute("aria-label").includes("active"), "hiding Epic members is the default, not an active filter");
     await openFilters();
     assert(epicSwitch() && !epicSwitch().checked, "the filter offers Epic tickets, off");
+    assert(!(await choicesOf("Tags")).includes("epic-only"), "a tag only hidden Epic members carry is not a choice");
     epicSwitch().click(); await pause();
+    assert((await choicesOf("Tags")).includes("epic-only"), "once Epic members show, their tags are choices");
     assert(shown().includes("APP-6") && heldKeys().includes("APP-7"), `the switch shows ready and held Epic members: ${queueKeys()} / ${heldKeys()}`);
     assert(new URLSearchParams(location.search).get("epicTickets") === "show", `the choice is in the address: ${location.search}`);
     await closeFilters();

@@ -995,12 +995,12 @@ export type TriageRow = ReturnType<typeof triageQueue>[number];
 
 /** Each recent promoted result's ticket from the live target projection, keyed by journal event id, so the Triage page can start it. */
 export function promotedTickets(c: Pick<Config, 'projects'>, tracker: Pick<TriageTracker, 'cachedTickets'>, results: { id: number; data: Record<string, unknown> }[]) {
-  const found: Record<number, { taskId: string; projectId: string; key: string; title: string; status: string; priority: string; difficulty: string | null; labels: string[]; automationReady: boolean }> = {};
+  const found: Record<number, { taskId: string; projectId: string; key: string; title: string; status: string; priority: string; difficulty: string | null; labels: string[]; automationReady: boolean; epicId: string | null }> = {};
   for (const { id, data } of results) {
     if (typeof data.promoted !== 'string') continue;
     const target = inboxes(c).find(i => i.inbox.trackerProjectId === data.inboxId)?.project;
     const t = target && tracker.cachedTickets?.(target.trackerProjectId)?.find(t => data.promotedId ? t.id === data.promotedId : t.key === data.promoted);
-    if (t) found[id] = { taskId: t.id, projectId: t.projectId, key: t.key ?? data.promoted, title: t.title, status: t.status, priority: t.priority, difficulty: t.difficulty ?? null, labels: names(t), automationReady: !!t.automationReady };
+    if (t) found[id] = { taskId: t.id, projectId: t.projectId, key: t.key ?? data.promoted, title: t.title, status: t.status, priority: t.priority, difficulty: t.difficulty ?? null, labels: names(t), automationReady: !!t.automationReady, epicId: t.epicId ?? null };
   }
   return found;
 }

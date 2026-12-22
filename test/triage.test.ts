@@ -1792,7 +1792,9 @@ test('the Triage page gets each promoted ticket from the target projection, star
   const old = { ...data, promotedId: undefined, projectId: undefined }, other = { ticket: 'TALIN-9', outcome: 'needs-owner', inboxId: 'TALIN' };
   const found = promotedTickets(f.c, f.kanvil, [{ id: 7, data }, { id: 6, data: old }, { id: 5, data: other }]);
   assert.deepEqual(Object.keys(found), ['6', '7'], 'only promoted results with a projected ticket');
-  assert.deepEqual(found[7], { taskId: created.id, projectId: 'TAL', key: 'TAL-100', title: 'Launch crash with empty saved state', status: created.status, priority: 'high', difficulty: 'med', labels: labelsOf(created), automationReady: true });
+  assert.deepEqual(found[7], { taskId: created.id, projectId: 'TAL', key: 'TAL-100', title: 'Launch crash with empty saved state', status: created.status, priority: 'high', difficulty: 'med', labels: labelsOf(created), automationReady: true, epicId: null });
+  created.epicId = 'epic-1';
+  assert.equal(promotedTickets(f.c, f.kanvil, [{ id: 7, data }])[7].epicId, 'epic-1', 'a promoted ticket names its Epic so Reports can hide Epic members');
   assert.equal(found[6].taskId, created.id, 'an older entry with only the key is found by key');
 
   const events = [{ id: 7, time: '2026-01-01T00:00:00Z', kind: 'triage', jobId: null, text: 'TALIN-5 promoted to TAL-100', data }, { id: 5, time: '2026-01-01T00:00:00Z', kind: 'triage', jobId: null, text: 'TALIN-9 needs the owner', data: other }];

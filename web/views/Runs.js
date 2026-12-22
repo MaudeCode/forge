@@ -79,10 +79,11 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
     for (const id of sessions ? selection.sessions ?? [] : []) if (!sessionNames.has(id)) sessionNames.set(id, "Session no longer listed");
     const sessionOptions = [...sessionNames].sort((a, b) => a[1].localeCompare(b[1]));
     // Project and tag choices narrow each other: only tags seen in the chosen projects, only projects that have the chosen tags.
-    const picked = (key) => selection[key] ?? [];
-    const tags = [...new Set([...picked("tags"), ...picked("tagsNot"), ...rows.filter(row => matchesRunFilters(row, { projects: picked("projects") })).flatMap(row => row.labels ?? [])])].sort();
+    // The choices come from the rows the list can show, so the Epic tickets choice applies to them as well.
+    const picked = (key) => selection[key] ?? [], epicTickets = picked("epicTickets");
+    const tags = [...new Set([...picked("tags"), ...picked("tagsNot"), ...rows.filter(row => matchesRunFilters(row, { projects: picked("projects"), epicTickets })).flatMap(row => row.labels ?? [])])].sort();
     const tagOptions = tags.map(tag => [tag, tag]);
-    const projectOptions = projectsByUse(config.value.projects, usage, rows).filter(p => !picked("tags").length || picked("projects").includes(p.trackerProjectId) || rows.some(row => row.projectId === p.trackerProjectId && matchesRunFilters(row, { tags: picked("tags"), tagMode: Array.isArray(selection.tagMode) ? selection.tagMode[0] : selection.tagMode, tagsNot: picked("tagsNot") })));
+    const projectOptions = projectsByUse(config.value.projects, usage, rows).filter(p => !picked("tags").length || picked("projects").includes(p.trackerProjectId) || rows.some(row => row.projectId === p.trackerProjectId && matchesRunFilters(row, { tags: picked("tags"), tagMode: Array.isArray(selection.tagMode) ? selection.tagMode[0] : selection.tagMode, tagsNot: picked("tagsNot"), epicTickets })));
     return { sessionOptions, tagOptions, projectOptions: projectOptions.map(p => [p.trackerProjectId, p.name]) };
   }
   const { sessionOptions, tagOptions, projectOptions } = catalog(filters);
