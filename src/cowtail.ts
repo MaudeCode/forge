@@ -36,11 +36,13 @@ function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof Cowtail
   if (event.kind === 'dispatch.failed') return { key: 'failed', body: `${stage}: ${message}` };
   if (event.kind === 'quota.hold') return { key: 'quotaHold' };
   if (event.kind === 'plan.state' && state === 'done' && event.text.endsWith('finished')) return { key: 'finished' };
-  // Intake: a closed report settles without the owner. A spam verdict waits for the owner to confirm it or send it back.
+  // Intake: a closed report settles without the owner. With confirmed feedback a spam verdict waits for the owner to confirm
+  // it or send it back; anywhere else triage cancels spam and nothing is posted.
   // A hold because the tracker refuses the factory's writes needs the owner to fix the key; a quota pause ends by itself.
   if (event.kind === 'triage.hold') return { key: event.data.cause === 'tracker' ? 'intakeProblems' : 'intakeHeld' };
   if (event.kind === 'triage') {
-    if (event.data.outcome === 'triaged' && event.data.verdict === 'spam') return { key: 'intakeNeedsYou', title: `${event.data.ticket} looks like spam`, body: SPAM };
+    if (event.data.outcome === 'triaged' && event.data.verdict === 'spam')
+      return event.data.ownerConfirms === true ? { key: 'intakeNeedsYou', title: `${event.data.ticket} looks like spam`, body: SPAM } : undefined;
     const key = TRIAGE[String(event.data.outcome)];
     if (key) return { key };
   }

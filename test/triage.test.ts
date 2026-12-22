@@ -635,11 +635,13 @@ for (const key of ['TALIN-2', 'TAL-11']) test(`a duplicate of ${key} adds exactl
   for (const write of writes(f.log) as { args: unknown[] }[]) assert.deepEqual(write.args.slice(0, 2), ['TALIN', f.report.id]);
 });
 
-test('spam waits for the owner and suspected injection is labelled', async t => {
+test('spam is cancelled on an inbox without confirmed feedback, and suspected injection is labelled', async t => {
   const f = fixture(t); f.mode({ stdout: reply(output({ verdict: 'spam', validation: 'not-applicable', injectionSuspected: true, scopes: [] })) });
-  await f.run();
+  const result = await f.run();
   const changes = (writes(f.log).at(-1) as { args: unknown[] }).args[3] as Record<string, unknown>;
-  assert.ok(!('status' in changes), 'a model verdict never closes the report');
+  assert.equal(changes.status, 'cancelled', 'with no followers to tell, spam closes on the verdict');
+  assert.ok(!('ownerConfirms' in result), 'nothing waits for the owner');
+  assert.deepEqual(openReports(f.c, f.kanvil, []).filter(r => r.data.ticket === 'TALIN-5'), [], 'no Needs you item');
   assert.ok((changes.labels as string[]).includes('injection-suspected'));
   assert.ok((changes.labels as string[]).includes('verdict:spam'));
   for (const key of ['automationReady', 'holdReason', 'projectId', 'stateId']) assert.ok(!(key in changes), key);
@@ -1044,14 +1046,14 @@ test('feedback leaves other inboxes alone and an unsupported endpoint cannot hol
   await pass(f, { holds });
   await resolveReport(f.c, f.store, f.kanvil, f.report.id, 'close');
   assert.deepEqual(named(f, 'unsupported').map(e => [e.args[0], e.args[3]]), [['TALIN', { disposition: 'closed', reason: 'no_action' }]]);
-  assert.deepEqual([current(f, 'TALIN-5').status, f.projects.OTHIN[0].status], ['cancelled', 'todo']);
+  assert.deepEqual([current(f, 'TALIN-5').status, f.projects.OTHIN[0].status], ['cancelled', 'cancelled'], 'the inbox without confirmed feedback still cancels its spam');
   assert.equal(holds.size, 0);
 });
 
 test('a spam verdict publishes nothing until the owner confirms it, and Not spam triages it again', async t => {
   const f = feedbackFixture(t);
   f.mode({ stdout: reply(output({ verdict: 'spam', validation: 'not-applicable', scopes: [] })) });
-  await pass(f);
+  assert.equal((await pass(f)).find(r => r.ticket === 'TALIN-5')?.ownerConfirms, true, 'the result asks the owner to confirm');
   assert.deepEqual(feedback(f), [], 'followers hear nothing from the model verdict');
   assert.equal(current(f, 'TALIN-5').status, 'todo');
   const row = openReports(f.c, f.kanvil, [], [], f.store).find(r => r.data.ticket === 'TALIN-5');

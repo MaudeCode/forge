@@ -92,7 +92,7 @@ test('a failed dispatch and a new quota hold each post one item for today', () =
   ]);
 });
 
-test('intake posts each report it triages, promotes, cannot promote, queues or holds for the owner, asks the owner about spam, and posts nothing for a closed report', t => {
+test('intake posts each report it triages, promotes, cannot promote, queues or holds for the owner, asks the owner about spam it must confirm, and posts nothing for cancelled spam or a closed report', t => {
   const saved = process.env.FACTORY_PUBLIC_ORIGIN;
   process.env.FACTORY_PUBLIC_ORIGIN = 'https://factory.example.com';
   t.after(() => { if (saved === undefined) delete process.env.FACTORY_PUBLIC_ORIGIN; else process.env.FACTORY_PUBLIC_ORIGIN = saved; });
@@ -100,7 +100,9 @@ test('intake posts each report it triages, promotes, cannot promote, queues or h
   const triage = (outcome: string, text: string, extra: Record<string, unknown> = {}) =>
     f.store.record('triage', `INB-1 ${text}`, { ticket: 'INB-1', outcome, ticketId: 'report-1', inboxId: 'inbox', projectId: 'p', project: 'App', ...extra });
   triage('triaged', 'triaged: actionable', { verdict: 'actionable' });
-  triage('triaged', 'triaged: spam', { verdict: 'spam' });
+  triage('triaged', 'triaged: spam', { verdict: 'spam', ownerConfirms: true });
+  // An inbox without confirmed feedback cancels spam itself: nothing to ask.
+  f.store.record('triage', 'INB-2 triaged: spam', { ticket: 'INB-2', outcome: 'triaged', verdict: 'spam', ticketId: 'report-2', inboxId: 'inbox', projectId: 'p', project: 'App' });
   triage('needs-owner', 'needs the owner: sensitive: workType sec', { reason: 'sensitive: workType sec' });
   triage('promotion-blocked', 'promotion blocked: injection suspected', { reason: 'injection suspected' });
   triage('promotion-queued', 'promotion queued: 3 promotions in the last 24 hours', { reason: '3 promotions in the last 24 hours' });
