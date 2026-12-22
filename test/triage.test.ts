@@ -1439,6 +1439,7 @@ test('the wording of earlier promoted tickets and ordinary product vocabulary st
         "The Journal hero's layout is unchanged"],
     }],
     ['a DOM node, a version and an abbreviation', [], proposal({ problem: 'The git blame view keeps a detached DOM node after React 18.2, e.g. when a 0.3s fade ends early in app-v1.24.0.' })],
+    ['a page control a browser handles', [], proposal({ title: 'Focusing a password field does not scroll it into view', expected: 'Tapping a password input or password box scrolls it above the keyboard.' })],
   ];
   for (const [name, known, p] of cases) assert.equal(lintProposal(p, new Set(known), 'TALIN-4'), null, name);
   // The reported page's site, by host or registrable domain, is the only host a proposal may name.
@@ -2220,6 +2221,7 @@ test('a clear reproduction URL reaches the promoted ticket through an isolated r
   // The safety review checks the model-written ticket without the code-rendered URL section.
   const safety = f.calls().find(call => call.stdin.startsWith('You review a ticket'))!;
   assert.ok(!safety.stdin.includes('## Reproduce at'));
+  assert.ok(safety.stdin.includes('reproducing or checking the behaviour there is normal work'), 'the review may let the ticket send its implementer to the checked site');
   assert.equal(f.calls().length, 3, 'triage, URL review and safety review');
 });
 
@@ -2267,6 +2269,7 @@ test('an inbox without reproUrls enabled ignores the reproduction URL', async t 
   assert.equal((await pass(f, { reproLookups: stubs }, c))[0].outcome, 'promoted');
   assert.ok(!current(f, 'TAL-100').description!.includes('Reproduce at'));
   assert.deepEqual([stubs.calls, urlCalls(f).length], [[], 0]);
+  assert.ok(!f.calls().find(call => call.stdin.startsWith('You review a ticket'))!.stdin.includes('normal work'), 'with no checked site the review keeps its rule against fetching');
 });
 
 // A tracker that refuses writes ---------------------------------------------------
