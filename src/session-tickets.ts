@@ -248,7 +248,7 @@ async function lookup(c: Config, t3: Runtime, tracker: Tracker, cat: Catalog, th
 export function refreshTicket(row: SessionTicket, task: Ticket, project: Pick<CatalogProject, 'slug'>, reading: { at: string; now: number; changed: boolean }) {
   Object.assign(row, { projectId: task.projectId, key: task.key ?? `${project.slug}-${task.number}`, number: task.number,
     difficulty: task.difficulty, automationReady: task.automationReady, holdReason: task.holdReason,
-    title: task.title, priority: task.priority, status: task.status, archived: task.archived, labels: (task.labels ?? []).map(l => l.name),
+    title: task.title, priority: task.priority, status: task.status, archived: task.archived, labels: (task.labels ?? []).map(l => l.name), epicId: task.epicId ?? null,
     refreshedAt: reading.at, refreshAfter: new Date(reading.changed ? 0 : reading.now + REFRESH_MS).toISOString(), refreshError: undefined, missing: undefined });
 }
 
@@ -513,7 +513,7 @@ export function sessionTicketStatus(c: Config, store: Store) {
     let difficulty: ReturnType<typeof ticketDifficulty>;
     try { difficulty = 'difficulty' in r ? r.difficulty ?? undefined : ticketDifficulty(r.labels.map(name => ({ name }))); } catch { difficulty = undefined; }
     const name = project?.name ?? known?.name ?? r.projectId;
-    return [{ taskId: r.taskId, projectId: r.projectId, project: name, key: r.key, number: r.number, title: r.title, priority: r.priority, status: r.status, labels: r.labels, difficulty, automationReady: r.automationReady, createdAt: r.createdAt, refreshedAt: r.refreshedAt, refreshError: r.refreshError ?? null,
+    return [{ taskId: r.taskId, projectId: r.projectId, project: name, key: r.key, number: r.number, title: r.title, priority: r.priority, status: r.status, labels: r.labels, difficulty, automationReady: r.automationReady, epicId: r.epicId ?? null, createdAt: r.createdAt, refreshedAt: r.refreshedAt, refreshError: r.refreshError ?? null,
       sources: sources.map(s => ({ threadId: s.threadId, messageId: s.messageId, title: s.title, at: s.at })),
       unavailable: projectUnavailable(project) }];
   }).toSorted((a, b) => (PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority)) || a.key.replace(/-\d+$/, '').localeCompare(b.key.replace(/-\d+$/, '')) || a.number - b.number);

@@ -2,11 +2,13 @@
 export const clone = (value) => structuredClone(value);
 
 // The same ticket metadata is projected on queued tickets, held rows, and recorded runs.
+// A ticket in an Epic is hidden unless the Epic tickets choice is on; only Queue ticket rows carry `epicId`.
 export function matchesRunFilters(row, filters = {}, query = "") {
   const includes = (values, value) => !values?.length || values.includes(value);
   const tags = filters.tags ?? [], labels = row.labels ?? [];
   const text = query.trim().toLowerCase();
-  return includes(filters.projects, row.projectId) &&
+  return (!row.epicId || !!filters.epicTickets?.includes("show")) &&
+    includes(filters.projects, row.projectId) &&
     includes(filters.difficulties, row.difficulty) &&
     includes(filters.priorities, row.priority) &&
     (!filters.sessions?.length || (row.sources ?? []).some(source => filters.sessions.includes(source.threadId))) &&

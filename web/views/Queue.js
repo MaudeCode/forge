@@ -279,7 +279,7 @@ function QueueList({ view, tabs, up, epics, start }) {
   const rows = [...(up?.tickets ?? []), ...(up?.held ?? []), ...[...epics.open, ...epics.finished].flatMap((epic) => epic.tickets)];
   // Both views have a count, so the title block keeps its shape and the toolbar stays put.
   const count = view === "next" ? (up?.tickets ?? []).filter((t) => matchesRunFilters(t, filters, query)).length : matchEpics(epics.open, filters, query).length;
-  return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: orders }} />`}>
+  return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} epics=${view === "next"} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: orders }} />`}>
     ${view === "next"
       ? html`<${Queued} /><${Operations} /><${UpNext} limit=${Infinity} filters=${filters} query=${query} start=${start} order=${order} />`
       : html`<${Epics} filters=${filters} query=${query} order=${order} />`}

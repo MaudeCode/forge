@@ -576,6 +576,52 @@ async function queueViews() {
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { window.history.replaceState(null, "", oldUrl); }
 }
+// Tickets in an Epic stay off Up next, Sessions and Reports until the filter's Epic tickets choice is on. The choice is
+// in the address, carries between those views, shows as a removable chip, and the Epics view does not offer it.
+const epicSwitch = () => dialog()?.querySelector('input[role="switch"][aria-label="Include Epic tickets"]');
+// Up next and Sessions with Epic members among their rows; returns the state so a check can change it.
+async function showEpicMembers() {
+  const now = new Date().toISOString();
+  const sessionRow = (taskId, key, epicId) => ({ taskId, projectId: "p", project: "Alpha", key, number: Number(key.split("-")[1]), title: `Session ${key}`, priority: "medium", status: "todo", labels: [], difficulty: "med", createdAt: now, refreshedAt: now, refreshError: null, sources: [{ threadId: `thread-${taskId}`, messageId: "m", title: "Plan", at: now }], unavailable: null, epicId });
+  const upNext = filterState.status.upNext;
+  const epicState = { ...filterState, status: { ...filterState.status, jobs: [], upNext: { ...upNext,
+    tickets: [...upNext.tickets, { ...ticket(6), title: "In an Epic", epicId: "launch" }],
+    held: [...upNext.held, { key: "APP-7", projectId: "p", title: "Held Epic member", labels: [], priority: "low", reason: "Waits for its Epic to start", epicId: "launch" }] },
+    sessionTickets: { at: now, error: null, rows: [sessionRow("s8", "APP-8", "launch"), sessionRow("s9", "APP-9", null)] } } };
+  window.fetch = (url) => Promise.resolve(Response.json(url === "/api/history" ? [] : epicState));
+  operations.value = []; history.value = [];
+  applyState(epicState, true);
+  navigate("/queue", true);
+  render(null, root); render(html`<${Views} />`, root); await pause();
+  return { epicState, sessionRow };
+}
+async function epicMembers() {
+  const oldUrl = location.href, oldFetch = window.fetch, shown = () => queueKeys().split(",");
+  try {
+    const { epicState, sessionRow } = await showEpicMembers();
+    assert(!shown().includes("APP-6") && !heldKeys().includes("APP-7") && shown().includes("APP-1"), `Up next hides Epic members by default: ${queueKeys()} / ${heldKeys()}`);
+    assert(!filterChips() && !filterButton().getAttribute("aria-label").includes("active"), "hiding Epic members is the default, not an active filter");
+    await openFilters();
+    assert(epicSwitch() && !epicSwitch().checked, "the filter offers Epic tickets, off");
+    epicSwitch().click(); await pause();
+    assert(shown().includes("APP-6") && heldKeys().includes("APP-7"), `the switch shows ready and held Epic members: ${queueKeys()} / ${heldKeys()}`);
+    assert(new URLSearchParams(location.search).get("epicTickets") === "show", `the choice is in the address: ${location.search}`);
+    await closeFilters();
+    assert(filterChips() === "Include Epic tickets" && filterButton().getAttribute("aria-label").endsWith("1 active"), `the choice is an active filter with a chip: ${filterChips()}`);
+    stateTab("Sessions").click(); await pause();
+    assert(shown().includes("APP-8") && shown().includes("APP-9") && filterChips() === "Include Epic tickets", `Sessions keeps the choice: ${queueKeys()}`);
+    root.querySelector(".filter-chips button").click(); await pause();
+    assert(!shown().includes("APP-8") && shown().includes("APP-9") && !new URLSearchParams(location.search).has("epicTickets"), `removing the chip hides Epic members again: ${queueKeys()}`);
+    epicState.status.sessionTickets = { ...epicState.status.sessionTickets, rows: [sessionRow("s8", "APP-8", "launch")] };
+    applyState(epicState, true); await pause();
+    assert(root.textContent.includes("No session tickets match."), "a list of only Epic members says nothing matches");
+    stateTab("Epics").click(); await pause();
+    await openFilters();
+    assert(!epicSwitch(), "the Epics view does not offer the choice");
+    await closeFilters();
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); }
+}
 // A reload keeps each list as it was left: a tab's last address and a view's own state. The runner reloads the page
 // between keepViews and keptViews, so only what the browser stored can carry them.
 const runsState = () => [...root.querySelectorAll('[role="radiogroup"][aria-label="State"] [role="radio"]')];
@@ -1168,7 +1214,7 @@ async function investigate() {
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
 
-window.queueTests = { queueViews, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

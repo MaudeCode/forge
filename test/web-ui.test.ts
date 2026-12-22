@@ -77,6 +77,9 @@ test('run filters combine categories, support tag AND/OR, and preserve missing m
   assert.equal(matchesRunFilters(row, {}, 'other'), false);
   assert.equal(matchesRunFilters({ label: 'APP-1' }, {}, 'app-1'), true);
   assert.equal(matchesRunFilters({}), true);
+  assert.equal(matchesRunFilters({ ...row, epicId: 'e' }), false, 'a ticket in an Epic is hidden by default');
+  assert.equal(matchesRunFilters({ ...row, epicId: 'e' }, { epicTickets: ['show'] }), true, 'the Epic tickets choice shows it');
+  assert.equal(matchesRunFilters({ ...row, epicId: null }), true, 'a ticket outside an Epic is unaffected');
   const reported = { ...row, sources: [{ threadId: 'first' }, { threadId: 'second' }] };
   assert.equal(matchesRunFilters(reported, { sessions: ['second', 'other'], tags: ['bug'] }), true, 'any reported source can match, combined with metadata');
   assert.equal(matchesRunFilters(reported, { sessions: ['other'] }), false);
