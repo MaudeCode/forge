@@ -9,7 +9,7 @@ import { configSchema } from '../src/config.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import type { Ticket } from '../src/tracker.ts';
 import { commandFor } from '../src/control.ts';
-import { admitTriage as admit, checkReproUrl, inboxes, lintProposal, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, triagePass, triagePrompt, triageQueue, triageTicket, triageRulesVersion, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
+import { admitTriage as admit, checkReproUrl, inboxes, lintProposal, openReports, resolveReport, needsTriage, promotionGate, quoteSummary, rememberTriage, VERIFYING_HOLD, promotedTickets, reproSites, triagePass, triagePrompt, triageQueue, triageTicket, triageRulesVersion, type TriageTracker, type TriageOutput, type Admission } from '../src/triage.ts';
 import { log, triageResults, triageRows } from '../src/scheduler.ts';
 import { FactoryService } from '../src/service.ts';
 import { Store } from '../src/store.ts';
@@ -1441,6 +1441,16 @@ test('the wording of earlier promoted tickets and ordinary product vocabulary st
     ['a DOM node, a version and an abbreviation', [], proposal({ problem: 'The git blame view keeps a detached DOM node after React 18.2, e.g. when a 0.3s fade ends early in app-v1.24.0.' })],
   ];
   for (const [name, known, p] of cases) assert.equal(lintProposal(p, new Set(known), 'TALIN-4'), null, name);
+  // The reported page's site, by host or registrable domain, is the only host a proposal may name.
+  const sites = reproSites('https://www.shop.example.com/cart?id=1');
+  assert.deepEqual(sites, ['www.shop.example.com', 'example.com']);
+  assert.equal(lintProposal(proposal({ title: 'Cart totals are wrong on example.com and www.shop.example.com' }), new Set(), 'TALIN-4', sites), null);
+  assert.equal(lintProposal(proposal({ title: 'Cart totals on example.com differ from evil.example.com' }), new Set(), 'TALIN-4', sites),
+    'lint: network in title (matched "evil.example.com")');
+  // A parsed host keeps characters that are regex syntax; they are matched literally.
+  const odd = reproSites('https://a(b*.example.com/');
+  assert.deepEqual(odd, ['a(b*.example.com']);
+  assert.equal(lintProposal(proposal({ title: 'Cart totals on ab.example.com' }), new Set(), 'TALIN-4', odd), 'lint: network in title (matched "ab.example.com")');
 });
 
 test('sensitive work and research need the owner; weak validity is blocked', () => {
@@ -2207,39 +2217,41 @@ test('a clear reproduction URL reaches the promoted ticket through an isolated r
   assert.equal(f.calls().length, 3, 'triage, URL review and safety review');
 });
 
-test('a questionable URL needs the owner, and the owner\'s approval promotes it with the URL and no second review', async t => {
-  const f = fixture(t), c = reproConfig(f, { enabled: true }), stubs = lookups();
-  f.mode({ stdout: reply(promotable({ reproUrl: SHOP })), review: safe, urlReview: reply({ verdict: 'questionable', reason: 'user-content' }) });
+// A browser's reports are about web pages: the page's site may be named, and a page that is not cleared is left out
+// of the ticket rather than holding the report.
+const namingSite = (fields: Record<string, unknown> = {}) => promotable({ reproUrl: SHOP, proposal: proposal({ title: 'Checkout crashes on example.com product pages' }), ...fields });
+test('a questionable URL is left out of the ticket, which may still name the page\'s site', async t => {
+  const f = fixture(t), c = reproConfig(f, { enabled: true });
+  f.mode({ stdout: reply(namingSite()), review: safe, urlReview: reply({ verdict: 'questionable', reason: 'login-or-account-page' }) });
   await pass(f, {}, c);
-  const reason = 'reproUrl: shop.example.com user-content';
-  assert.deepEqual(await pass(f, { reproLookups: stubs }, c), [{ ticket: 'TALIN-5', outcome: 'needs-owner', reason }]);
-  assert.equal(current(f, 'TALIN-5').holdReason, `Promotion needs the owner: ${reason}`);
-  assert.equal(named(f, 'createTicket').length, 0);
-
-  await resolveReport(c, f.store, f.kanvil, current(f, 'TALIN-5').id, 'promote');
-  await pass(f, {}, c);
-  const lookupsBefore = stubs.calls.length;
-  assert.equal((await pass(f, { reproLookups: stubs }, c))[0].outcome, 'promoted');
-  assert.ok(current(f, 'TAL-100').description!.includes('<https://shop.example.com/products/42>'));
-  assert.deepEqual([stubs.calls.length, urlCalls(f).length], [lookupsBefore, 1], 'the approved URL needs no lookups and no second review');
+  const [result] = await pass(f, { reproLookups: lookups() }, c);
+  assert.deepEqual([result.outcome, result.reason], ['promoted', 'left out reproUrl: shop.example.com login-or-account-page']);
+  const ticket = current(f, 'TAL-100');
+  assert.equal(ticket.title, 'Checkout crashes on example.com product pages');
+  assert.ok(!ticket.description!.includes('Reproduce at') && !ticket.description!.includes('shop.example.com'), ticket.description ?? '');
 });
 
-test('a URL that fails a check needs the owner without a URL review', async t => {
-  const f = fixture(t), c = reproConfig(f, { enabled: true });
-  f.mode({ stdout: reply(promotable({ reproUrl: SHOP })), review: safe });
-  await pass(f, {}, c);
-  assert.deepEqual(await pass(f, { reproLookups: lookups({}, { 'example.com': Date.now() - 30 * DAY }) }, c),
-    [{ ticket: 'TALIN-5', outcome: 'needs-owner', reason: 'reproUrl: shop.example.com domain-too-new' }]);
-  assert.deepEqual([urlCalls(f).length, named(f, 'createTicket').length], [0, 0]);
+test('a URL that fails a check is left out without a URL review, but a proposal naming its site needs the owner', async t => {
+  for (const [stdout, outcome] of [[promotable({ reproUrl: SHOP }), 'promoted'], [namingSite(), 'needs-owner']] as const) {
+    const f = fixture(t), c = reproConfig(f, { enabled: true });
+    f.mode({ stdout: reply(stdout), review: safe });
+    await pass(f, {}, c);
+    const [result] = await pass(f, { reproLookups: lookups({}, { 'example.com': Date.now() - 30 * DAY }) }, c);
+    assert.deepEqual([result.outcome, result.reason], [outcome, `${outcome === 'promoted' ? 'left out ' : ''}reproUrl: shop.example.com domain-too-new`]);
+    assert.equal(urlCalls(f).length, 0);
+  }
 });
 
-test('the owner\'s approval does not take a URL past the credential check', async t => {
-  const f = fixture(t), c = reproConfig(f, { enabled: true });
-  await resolveReport(c, f.store, f.kanvil, current(f, 'TALIN-5').id, 'promote');
-  f.mode({ stdout: reply(promotable({ reproUrl: 'https://user:pw@shop.example.com/' })), review: safe });
-  await pass(f, {}, c);
-  assert.deepEqual(await pass(f, { reproLookups: lookups() }, c), [{ ticket: 'TALIN-5', outcome: 'promotion-blocked', reason: 'reproUrl: shop.example.com credentials' }]);
-  assert.equal(named(f, 'createTicket').length, 0);
+test('the owner\'s approval takes a URL with no lookups and no review, but not past the credential check', async t => {
+  for (const [url, rendered] of [[SHOP, true], ['https://user:pw@shop.example.com/', false]] as const) {
+    const f = fixture(t), c = reproConfig(f, { enabled: true }), stubs = lookups();
+    await resolveReport(c, f.store, f.kanvil, current(f, 'TALIN-5').id, 'promote');
+    f.mode({ stdout: reply(promotable({ reproUrl: url })), review: safe });
+    await pass(f, {}, c);
+    assert.equal((await pass(f, { reproLookups: stubs }, c))[0].outcome, 'promoted');
+    assert.equal(current(f, 'TAL-100').description!.includes('<https://shop.example.com/products/42>'), rendered, url);
+    assert.deepEqual([stubs.calls, urlCalls(f).length], [[], 0]);
+  }
 });
 
 test('an inbox without reproUrls enabled ignores the reproduction URL', async t => {

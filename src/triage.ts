@@ -67,7 +67,7 @@ type Result = { ticket?: string; outcome: string; verdict?: string; /** A spam v
 // One journal entry per finished report, so the Triage and Activity pages can show what happened.
 const outcomeTexts: Record<string, (r: Result) => string> = {
   triaged: r => `triaged: ${r.verdict}${r.duplicateOf ? `, duplicate of ${r.duplicateOf}` : ''}`, 'triage-failed': r => `triage failed: ${r.reason}`,
-  promoted: r => `promoted to ${r.promoted}`, 'promotion-blocked': r => `promotion blocked: ${r.reason}`, 'needs-owner': r => `needs the owner: ${r.reason}`,
+  promoted: r => `promoted to ${r.promoted}${r.reason ? `; ${r.reason}` : ''}`, 'promotion-blocked': r => `promotion blocked: ${r.reason}`, 'needs-owner': r => `needs the owner: ${r.reason}`,
   'promotion-queued': r => `promotion queued: ${r.reason}`, 'promotion-failed': r => `promotion failed: ${r.reason}`, closed: r => r.reason!,
 };
 const outcomeText = (r: Result) => `${r.ticket} ${(outcomeTexts[r.outcome] ?? (r => `triage error: ${r.reason}`))(r)}`;
@@ -386,9 +386,23 @@ const unknownReferences = (text: string, known: ReadonlySet<string>) => referenc
 // A webhook exception admits only presentation vocabulary throughout the proposal, never arbitrary surrounding prose.
 const WEBHOOK_DISPLAY_WORDS = new Set(`a an and are as at be because between both by can do does each existing few for from has have ideally in is it its like not of on only or out own same s should so still than that the their them then these they this those through to two under was when whether which while with without
   add all also app appear appears archive archived based behave chat chats classify client clients collapsed collapsible control count counts cron current date dates differ disclosure disclosures display displays expand expanded filtered filtering group grouped grouping groups hide hidden limited list lists match matches matching menu mix mixed mobile navigation non number ordinary panel pinned planned preview previews recent recents row rows scheduled searchable section sections select selected selection separate separately server session sessions sessionlistpanel settings show shows shown sidebar sidebars sourced starts stay supplies today unchanged view visible web webhook webhooks yesterday show_cron_sessions show_webhook_sessions`.split(/\s+/));
-/** `known` is what the triaged commit holds (`knownReferences`); `inboxKey` is the report's own ticket key. */
-export function lintProposal(p: Proposal, known: ReadonlySet<string> = new Set(), inboxKey = '') {
-  const fields = proposalFields(p);
+// The reported page's host and registrable domain, as whole names: a browser report names the site it is about. A parsed
+// host can still hold regex syntax, such as `(` or `*`, so every name is escaped.
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const siteNames = (sites: readonly string[]) => sites.length ? new RegExp(`(?<![\\w.-])(?:${sites.map(escapeRegExp).join('|')})(?![\\w-]|\\.\\w)`, 'gi') : null;
+const namesSite = (p: Proposal, sites: readonly string[]) => { const names = siteNames(sites); return !!names && proposalFields(p).some(([, text]) => text.search(names) >= 0); };
+/** Where the report's page is: its host and registrable domain, the names a proposal may use for the site. */
+export function reproSites(raw: string) {
+  const clean = cleanReproUrl(raw);
+  if (!clean.host || isIP(clean.host.replace(/^\[|\]$/g, ''))) return [];
+  return union([clean.host.toLowerCase(), parseHost(clean.host, { allowPrivateDomains: true }).domain ?? ''].filter(Boolean));
+}
+/**
+ * `known` is what the triaged commit holds (`knownReferences`); `inboxKey` is the report's own ticket key; `sites` are the
+ * names the proposal may use for the reported page's site (`reproSites`), which promotion checks before the ticket names it.
+ */
+export function lintProposal(p: Proposal, known: ReadonlySet<string> = new Set(), inboxKey = '', sites: readonly string[] = []) {
+  const names = siteNames(sites), fields = proposalFields(p).map(([field, text]): [string, string] => [field, names ? text.replace(names, 'site') : text]);
   // Any ticket key of the inbox project points at a report.
   const inboxKeys = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(inboxKey) ? new RegExp(`\\b${inboxKey.split('-')[0]}-\\d+\\b`, 'i') : null;
   // Response and destination are allowed only in these local list/navigation phrases.
@@ -450,7 +464,7 @@ export type Gate = { outcome: 'eligible'; flags?: string[] } | { outcome: 'promo
 /** The deterministic checks, in order. The daily limit and the safety review come after. */
 // The owner's decision stands in for the checks that exist to ask the owner: validity, duplicates, research and sensitive
 // work. Injection, the proposal's lint and the safety review still apply.
-export function promotionGate(output: TriageOutput, evidence: Evidence, sensitivePaths = DEFAULT_SENSITIVE_PATHS, validationReviewed = false, approved = false, known: ReadonlySet<string> = new Set(), inboxKey = ''): Gate {
+export function promotionGate(output: TriageOutput, evidence: Evidence, sensitivePaths = DEFAULT_SENSITIVE_PATHS, validationReviewed = false, approved = false, known: ReadonlySet<string> = new Set(), inboxKey = '', sites: readonly string[] = []): Gate {
   const blocked = (reason: string): Gate => ({ outcome: 'promotion-blocked', reason }), owner = (reason: string): Gate => ({ outcome: 'needs-owner', reason });
   if (output.verdict !== 'actionable') return blocked(`verdict ${output.verdict}`);
   if (output.injectionSuspected) return blocked('injection suspected');
@@ -461,7 +475,7 @@ export function promotionGate(output: TriageOutput, evidence: Evidence, sensitiv
     if (!valid || !evidence.length) return blocked(`validity: ${output.kind} with ${output.validation} and ${evidence.length} valid evidence`);
   }
   if (!output.proposal) return blocked('no proposal');
-  const lint = lintProposal(output.proposal, known, inboxKey);
+  const lint = lintProposal(output.proposal, known, inboxKey, sites);
   if (lint) return blocked(lint);
   if (approved) return { outcome: 'eligible' };
   if (output.workType === 'sec') return owner('sensitive: workType sec');
@@ -570,8 +584,12 @@ ${url}
 ${facts}
 </facts nonce="${nonce}">`;
 
-/** What promotion decided about the reproduction URL; `approved` ties it to the owner's decision it was made under. */
-type ReproOutcome = { approved: boolean } & ({ url: string } | { owner: string } | { blocked: string });
+/**
+ * What promotion decided about the reproduction URL; `approved` ties it to the owner's decision it was made under. A URL
+ * that is not cleared is left out of the ticket, never holding the report; `site` says whether its host passed the
+ * domain checks, so the proposal may still name it.
+ */
+type ReproOutcome = { approved: boolean } & ({ url: string } | { dropped: string; site: boolean });
 const reproReason = (check: Extract<ReproCheck, { ok: false }>) => `reproUrl: ${check.host ?? 'unparsed'} ${check.reason}`;
 
 // The ticket is created held and not ready, and released only once its readback matches, so a failed check leaves nothing dispatchable.
@@ -682,7 +700,9 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
   };
   const approved = stillApproved(store, ticket, saved);
   const known = saved.output.proposal ? await knownReferences(target.project.repoPath, saved.commit, saved.output.proposal) : undefined;
-  const gate = promotionGate(saved.output, saved.evidence, target.inbox.sensitivePaths, saved.validationReviewed === true, approved, known, ticket.key);
+  // Only an inbox that enables reproduction URLs carries one, and only then may the proposal name the page's site.
+  const repro = target.inbox.reproUrls, raw = repro?.enabled ? saved.output.reproUrl : null, sites = raw ? reproSites(raw) : [];
+  const gate = promotionGate(saved.output, saved.evidence, target.inbox.sensitivePaths, saved.validationReviewed === true, approved, known, ticket.key, sites);
   if (gate.outcome === 'needs-owner') return settle(result('needs-owner', { reason: gate.reason }), { holdReason: `Promotion needs the owner: ${gate.reason}` });
   if (gate.outcome === 'promotion-blocked') return block(gate.reason);
   const flags = gate.outcome === 'eligible' ? gate.flags ?? [] : [];
@@ -701,23 +721,23 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
       return { value: await review(modelOptions(options, admission)), provider: admission.provider };
     } finally { admission.settled?.(); }
   };
-  // Only an inbox that enables reproduction URLs carries one. The owner's approval takes the URL without the lookups
-  // or the review, but not past the scheme, credential and port checks.
-  const repro = target.inbox.reproUrls, raw = repro?.enabled ? saved.output.reproUrl : null;
+  // A URL that fails a check or its review is left out of the ticket. The owner's approval takes the URL without the
+  // lookups or the review, but not past the scheme, credential and port checks.
   if (raw && saved.repro?.approved !== approved) {
     const check = approved ? cleanReproUrl(raw) : await checkReproUrl(raw, repro!, options.reproLookups, now);
-    if (!check.ok) saved.repro = approved ? { approved, blocked: reproReason(check) } : { approved, owner: reproReason(check) };
+    if (!check.ok) saved.repro = { approved, dropped: reproReason(check), site: approved };
     else if (approved) saved.repro = { approved, url: check.url };
     else {
       const review = await admitted(o => urlReview(check, o));
       if ('wait' in review) return review.wait;
-      saved.repro = review.value ? { approved, owner: reproReason({ ok: false, host: check.host, reason: review.value }) } : { approved, url: check.url };
+      // The review judges the page; only a host imitating another site keeps the site's name out of the ticket too.
+      saved.repro = review.value ? { approved, dropped: reproReason({ ok: false, host: check.host, reason: review.value }), site: review.value !== 'looks-like-phishing' } : { approved, url: check.url };
     }
     store.set(triagedKey(ticket), JSON.stringify(saved));
   }
   const reproUrl = raw && saved.repro && 'url' in saved.repro ? saved.repro.url : undefined;
-  if (raw && saved.repro && 'owner' in saved.repro) return settle(result('needs-owner', { reason: saved.repro.owner }), { holdReason: `Promotion needs the owner: ${saved.repro.owner}` });
-  if (raw && saved.repro && 'blocked' in saved.repro) return block(saved.repro.blocked);
+  const dropped = raw && saved.repro && 'dropped' in saved.repro ? saved.repro : undefined;
+  if (dropped && !dropped.site && namesSite(saved.output.proposal!, sites)) return settle(result('needs-owner', { reason: dropped.dropped }), { holdReason: `Promotion needs the owner: ${dropped.dropped}` });
   // The safety review reads the model-written ticket; the code-rendered URL section is added only for the create.
   const triaged = { ...saved, ownerApproved: approved }, reviewed = promotedFields(target, ticket, triaged), fields = promotedFields(target, ticket, triaged, reproUrl);
   if (!saved.review) {
@@ -742,8 +762,8 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
   if (!readback.automationReady) await tracker.updateTicket(target.project.trackerProjectId, readback.id, readback.version!, { automationReady: true, holdReason: null }, requestId(readback, 'release'));
   // The inbox ticket then shows the vetted title, not the reporter's, wherever it is listed or related.
   await tracker.addRelation(ticket.projectId, ticket.id, readback.id, 'duplicate', requestId(ticket, 'promoted-relation', false));
-  await tracker.addComment(ticket.projectId, ticket.id, `Promoted to ${readback.key}.`, requestId(ticket, 'promoted-comment', false));
-  return settle(result('promoted', { promoted: readback.key, promotedId: readback.id }), { title: fields.title, status: 'done' });
+  await tracker.addComment(ticket.projectId, ticket.id, `Promoted to ${readback.key}.${dropped ? ` Its reproduction URL was left out: ${dropped.dropped}.` : ''}`, requestId(ticket, 'promoted-comment', false));
+  return settle(result('promoted', { promoted: readback.key, promotedId: readback.id, ...dropped && { reason: `left out ${dropped.dropped}` } }), { title: fields.title, status: 'done' });
 }
 
 /**
