@@ -90,7 +90,9 @@ async function intake() {
 async function origins() {
   const session = { taskId: "id-APP-1", projectId: "p", key: "APP-1", title: "Synthetic ticket APP-1", labels: [], createdAt: ago(1), sources: [{ threadId: "th-9", title: "Plan the import", at: ago(1) }], unavailable: null };
   const result = { id: 1, time: ago(1), kind: "triage", text: "IN-7 promoted", data: { ticket: "IN-7", ticketId: "id-IN-7", outcome: "promoted" }, promotedTicket: { taskId: "id-APP-1", key: "APP-1", listed: false } };
-  await show("/queue?ticket=APP-1", { ...state.status, sessionTickets: { at: ago(1), error: null, rows: [session] }, triageResults: [result] });
+  // Until a page asks for the section, the server sends its count without the rows.
+  state.status.sessionTickets = { at: ago(1), error: null, rows: [session] };
+  await show("/?ticket=APP-1", { ...state.status, sessionTickets: { at: ago(1), error: null, total: 1 }, triageResults: [result] });
   await until(() => panel()?.textContent.includes("Plan the import"), "the panel names the session that reported the ticket");
   assert(button("Open the session that reported APP-1 in T3 Code").getAttribute("href") === "/api/threads/th-9/open", "the panel opens the reporting session");
   assert([...panel().querySelectorAll('a[href="?ticket=IN-7"]')].length === 1, "the panel links the report the ticket came from");
@@ -105,10 +107,10 @@ async function run() {
   sectionRead = new Promise((resolve) => { arrive = resolve; });
   const { upNext, ...withoutQueue } = state.status;
   await show("/?ticket=APP-2", withoutQueue);
-  await until(() => sectionReads.length && panel()?.textContent.includes("Synthetic ticket APP-2"), "the panel asks for Up next");
+  await until(() => sectionReads.length && panel()?.textContent.includes("Synthetic ticket APP-2"), "the panel asks for Up next and the session tickets");
   await until(() => runReads.length, "ticket history arrives");
   assert(runReads.join() === "/api/history?taskId=id-APP-2" && !store.history.value, "the panel requests only matching runs and leaves full history unloaded");
-  assert(sectionReads.join() === "upNext" && !panel().textContent.includes("Up next:") && !panel().querySelector(".icon-alert") && !button("Retry"), "while Up next is on its way the panel shows the ticket without an error");
+  assert(sectionReads.join() === "upNext,sessionTickets" && !panel().textContent.includes("Up next:") && !panel().querySelector(".icon-alert") && !button("Retry"), "while Up next is on its way the panel shows the ticket without an error");
   arrive();
   await until(() => panel().textContent.includes("Up next: 2 of 3"), "the panel shows the Up next position once the section arrives");
   sectionRead = null;

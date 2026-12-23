@@ -58,7 +58,7 @@ function Detail({ ticket: t, tab }) {
   const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict;
   const advice = { "needs-info": "The reporter cannot be asked from here. Make a ticket from what the report says, or close it.", duplicate: "Confirm it if that ticket covers this report. If not, make this a ticket of its own.", spam: "Nothing is closed until you confirm it. Not spam sends the report through triage again." }[verdict];
   // Listed on the Queue page as a session's ticket or a user report: where it came from, and that row's other actions.
-  const session = statusSection("sessionTickets").value?.rows.find((r) => r.taskId === t.id), source = reportOf(t.id);
+  const session = needSection("sessionTickets").value?.rows?.find((r) => r.taskId === t.id), source = reportOf(t.id);
   // Where the ticket stands, for the panel's bar: a mark and a few words. The property list says it in full.
   const standing = t.inbox ? (report ? { tone: report.data.stage === "owner" ? "attention" : "", label: report.data.stage === "owner" ? "Needs you" : "In progress" } : {})
     : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(current.thread?.pending ? PENDING_KINDS[current.thread.pending] ?? current.reason : current.reason) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }
