@@ -410,7 +410,7 @@ export function QueuePage({ tools, tabs, children, ...props }) {
   const { onAt, offAt } = live.value.schedule;
   const queueSwitch = html`<${SectionSwitch} kind="queue" label="Queued runs" on=${offAt ? html`Holds <${RelativeTime} at=${offAt} form="in" />` : "Queue on"} off=${onAt ? html`Starts <${RelativeTime} at=${onAt} form="in" />` : "Queue held"} />`;
   return html`<div ref=${frame}>
-    <${Page} ...${props} title="Queue" tabs=${tabs?.(props.count)} lead=${summary} actions=${queueSwitch} tools=${html`${tools}${!wide && html`<${StartOptions} />`}`}>
+    <${Page} ...${props} title="Queue" pinned tabs=${tabs?.(props.count)} lead=${summary} actions=${queueSwitch} tools=${html`${tools}${!wide && html`<${StartOptions} />`}`}>
       <div class=${wide ? "queue-columns" : "queue-body"}>
         <div class="queue-list">${children}</div>
         ${wide && html`<aside><h2>Start options</h2><${StartOptions} dock /></aside>`}

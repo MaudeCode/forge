@@ -271,6 +271,36 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         await page.getByRole("radio", { name: /^Up next/ }).click();
         await page.waitForFunction(() => window.railItems?.some(a => a.name === "Filter") && !window.railItems.some(a => a.name.includes("selecting") || a.name === "Select tickets"));
       }],
+      ["Sessions opens before its rows arrive, and Select then works on the one page", "session-tickets", "sessionTests", 382, async page => {
+        // The server sends this section as a count until a page asks for its rows.
+        await page.evaluate(async () => {
+          await sessionTests.show();
+          (await import("/web/lib/router.js")).navigate("/queue");
+          const { applyState, statusSection } = await import("/web/lib/store.js"), rows = statusSection("sessionTickets").value;
+          const send = sessionTickets => applyState({ delta: true, status: { sessionTickets } });
+          window.arrive = () => send(rows);
+          send({ at: rows.at, error: null, total: rows.rows.length });
+        });
+        await installRail(page);
+        await page.getByRole("radio", { name: /^Sessions/ }).tap();
+        await page.getByText("Sessions have not been read yet.").waitFor();
+        await page.evaluate(() => window.arrive());
+        await tapRail(page, "Select tickets");
+        await page.getByRole("button", { name: "Run selected tickets" }).waitFor();
+        assert.equal(await page.locator(".shell").count(), 1);
+        assert.equal(await page.locator(".page.queue").count(), 1);
+      }],
+      ["a page that fails to draw says so and leaves the others usable", "session-tickets", "sessionTests", 382, async page => {
+        await page.evaluate(async () => {
+          await sessionTests.show();
+          (await import("/web/lib/store.js")).applyState({ delta: true, status: { sessionTickets: { at: null, error: null, rows: [null] } } });
+        });
+        await page.getByRole("alert").filter({ hasText: "Couldn’t load this page" }).waitFor();
+        await page.locator(".tabbar").getByRole("link", { name: "Controls" }).tap();
+        await page.getByRole("heading", { name: "Controls" }).waitFor();
+        assert.equal(await page.locator(".shell").count(), 1);
+        assert.equal(await page.locator("main").count(), 1);
+      }],
       ["rail opens the selected run's T3 thread", "runs", "runsTests", 382, async page => {
         await page.evaluate(() => runsTests.show("/runs/run-1"));
         await installRail(page);
@@ -428,6 +458,22 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
     for (const width of [360, 382, 385, 594, 669, 951]) cases.push(["Epics tab", "queue", "queueTests", width, async page => {
       assert((await page.evaluate(() => queueTests.epics())).coarse, "Epics check ran with touch input");
     }]);
+    // The Queue's tabs, and on a phone its controls, stay on top of the rows that scroll under them.
+    for (const [width, height] of [[382, 400], [594, 368], [669, 368], [951, 368]]) cases.push(["the Queue header stays while its list scrolls", "session-tickets", "sessionTests", width, async page => {
+      await page.evaluate(() => sessionTests.show());
+      const tops = () => page.evaluate(async () => {
+        const { pageScroller } = await import("/web/lib/router.js"), pane = pageScroller();
+        const parts = [document.querySelector('[aria-label="Queue view"]'), document.querySelector('[role="switch"][aria-label="Queued runs"]').closest("label")];
+        const at = parts.map(el => { const r = el.getBoundingClientRect(); return { top: r.top, shown: el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }; });
+        const start = document.querySelector(".page.queue").getBoundingClientRect().top + (pane === window ? scrollY : pane.scrollTop);
+        pane.scrollTo(0, 1e6);
+        return { at, start, scrolled: pane === window ? scrollY : pane.scrollTop };
+      });
+      const before = await tops(), after = await tops();
+      assert(before.scrolled > before.start, "the list scrolls the page past the header's own place");
+      if (width > 700) return assert(after.at[0].shown && after.at[0].top >= 0, `the tabs stay on top at ${after.at[0].top}`);
+      for (const [i, part] of after.at.entries()) assert(part.shown && Math.abs(part.top - (before.at[i].top - before.start)) <= 1, `header part ${i} stays on top at ${part.top}`);
+    }, height]);
     // Held rows and the ticket panel keep their icon-only Investigate in T3 button usable at every pose.
     for (const width of [360, 382, 385, 594, 669, 951]) cases.push(["Investigate in T3", "queue", "queueTests", width, async page => {
       assert((await page.evaluate(() => queueTests.investigate())).coarse, "Investigate check ran with touch input");

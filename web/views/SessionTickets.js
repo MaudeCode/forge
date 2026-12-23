@@ -1,6 +1,6 @@
 // Tickets that T3 sessions reported creating: start one through the ordinary checks, or take it off the list.
 import { html, useEffect, useState } from "../lib/h.js";
-import { config, needSection, busy, serverNow, actions, issuesOpen, launchOperations, SESSION_ORIGIN, TRIAGE_ORIGIN, runtimeName, runtimeShortName } from "../lib/store.js";
+import { config, sessionTicketList, busy, serverNow, actions, issuesOpen, launchOperations, SESSION_ORIGIN, TRIAGE_ORIGIN, runtimeName, runtimeShortName } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { ago, orderBy, matchesRunFilters, threadLink, ticketKey, operationText, overrideText } from "../lib/format.js";
 import { Button, Check, Icon, Empty, Section, RelativeTime } from "../ui/index.js";
@@ -32,7 +32,7 @@ export function SessionTickets({ lead } = {}) {
   const [selected, setSelected] = useState([]);
   const start = startOptions(), { overrideLimits } = start;
   const c = config.value,
-    s = needSection("sessionTickets").value;
+    s = sessionTicketList();
   // A ticket being started moves to the top and shows its progress in place; failures go to the notification area.
   const requests = launchOperations.value;
   const progress = (t) => requests.find((op) => ["queued", "running"].includes(op.state) && ticketKey(op.input.ticket) === ticketKey(t.key));
