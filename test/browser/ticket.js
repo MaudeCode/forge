@@ -86,6 +86,19 @@ async function intake() {
   await until(() => panel()?.textContent.includes("Needs you") && panel().textContent.includes("Waiting for owner confirmation"), "a real hold still shows the owner's reason");
 }
 
+// A phone's Queue rows show Run alone, so the panel carries what a session ticket's and a promoted report's row offers besides.
+async function origins() {
+  const session = { taskId: "id-APP-1", projectId: "p", key: "APP-1", title: "Synthetic ticket APP-1", labels: [], createdAt: ago(1), sources: [{ threadId: "th-9", title: "Plan the import", at: ago(1) }], unavailable: null };
+  const result = { id: 1, time: ago(1), kind: "triage", text: "IN-7 promoted", data: { ticket: "IN-7", ticketId: "id-IN-7", outcome: "promoted" }, promotedTicket: { taskId: "id-APP-1", key: "APP-1", listed: false } };
+  await show("/queue?ticket=APP-1", { ...state.status, sessionTickets: { at: ago(1), error: null, rows: [session] }, triageResults: [result] });
+  await until(() => panel()?.textContent.includes("Plan the import"), "the panel names the session that reported the ticket");
+  assert(button("Open the session that reported APP-1 in T3 Code").getAttribute("href") === "/api/threads/th-9/open", "the panel opens the reporting session");
+  assert([...panel().querySelectorAll('a[href="?ticket=IN-7"]')].length === 1, "the panel links the report the ticket came from");
+  button("Remove APP-1 from Session tickets").click(); await pause();
+  assert([...document.querySelectorAll("dialog[open]")].some((d) => d.textContent.includes("Remove APP-1 from the session list?")), "the panel's Remove asks first");
+  return { passed: true, viewport: [innerWidth, innerHeight] };
+}
+
 async function run() {
   // Now holds no Up next section: the panel asks for it, and shows the position once it arrives.
   let arrive;
@@ -223,6 +236,6 @@ async function run() {
   assert(document.documentElement.scrollWidth <= innerWidth, "the clearance adds no sideways scroll");
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
-window.ticketTests = { show, run, open, intake };
+window.ticketTests = { show, run, open, intake, origins };
 // The fixture opens on Now, which reads no on-demand section: run()'s first step needs a page that has not asked for Up next.
 await show("/");

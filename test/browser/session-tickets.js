@@ -4,7 +4,7 @@ import "../../web/lib/theme.js";
 import { applyState, operations, status, notice, blocked, serverNow, sessionOverrides, setSessionOverrides, sessionProvider, setSessionProvider } from "../../web/lib/store.js";
 import { App } from "../../web/views/App.js";
 import { navigate, route, match } from "../../web/lib/router.js";
-import { openSearch, checkPageHead, checkTimesFollowClock } from "./search.js";
+import { openSearch, checkPageHead, checkTimesFollowClock, swipeLeft } from "./search.js";
 
 const root = document.querySelector("#root");
 const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -45,7 +45,10 @@ const button = (label) => [...root.querySelectorAll(`[aria-label="${label}"]`)].
 // A row folds its secondary actions into a menu by the width of its `page` container, which the app shell's sidebar
 // narrows below the window: the page at 951px is folded. The checks ask the page, never the window.
 const folded = () => [...root.querySelectorAll('.next-more')].some(el => el.getClientRects().length);
+// The Queue's phone rows show Run alone and bring the others in on a left swipe.
+const phone = () => !folded() && ![...root.querySelectorAll('.next:not(.swiped) .next-secondary')].some(el => el.getClientRects().length);
 async function more(key) {
+  if (phone()) { swipeLeft(button(`Run ${key} now`).closest('.next').querySelector('.next-ticket')); await pause(); }
   if (folded() && !document.querySelector(`.popover[aria-label="More actions for ${key}"]`)) {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await pause();
     button(`More actions for ${key}`).click(); await pause();
@@ -283,6 +286,18 @@ async function controls() {
   assert(document.documentElement.scrollWidth <= innerWidth, 'sorting and filtering controls fit the viewport');
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
+// Titles as long as the tracker's longest, one with an unbroken word, under a project filter.
+async function showLongTitles() {
+  const createdAt = new Date(serverNow() - (3600 + 52 * 60) * 1000).toISOString(), long = 'Show the whole ticket title on a folded phone even when it carries a testNameThatNeverBreaksAndIsWiderThanTheRowItSitsIn and ends with the words that say what is wrong';
+  const sources = [{ threadId: 'thread-long', title: 'Factory: a session with a long name of its own', at }];
+  await show({ sessionTickets: { at, error: null, rows: [
+    row('t2', 'APP-2', 'high', { title: long, labels: ['bug', 'app'], createdAt, sources }), row('t5', 'APP-5', 'medium', { title: long, createdAt, sources }), row('t1', 'APP-1', 'low', { createdAt }),
+    row('t9', 'WEB-9', 'urgent', { projectId: 'q', project: 'Other project' }),
+  ] } });
+  render(null, root); // a page reads its filters from the address as it mounts
+  navigate('/queue?origin=sessions&projects=p', true);
+  render(html`<${App} />`, root); await pause();
+}
 async function showError() {
   const stream = "Kanvil project stream is not synchronized";
   await show({ sessionTickets: { at, error: { at, message: "Couldn't confirm 3 reported tickets: Kanvil live updates are reconnecting", problems: [
@@ -350,11 +365,11 @@ async function compactRows() {
   const first = root.querySelector('.next');
   assert(first.textContent.includes('Plan WEB-9') && !first.textContent.includes('from Plan'), 'session names have no from prefix');
   assert(!first.textContent.includes('created ') && !first.textContent.includes('checked '), 'rows omit created and checked labels');
-  assert(first.textContent.includes('1h 52m ago'), 'creation age uses compact units');
+  assert(first.querySelector('.meta .muted').textContent === '1h', 'creation age is one unit');
   assert(first.querySelector(`[data-tip="${new Date(createdAt).toLocaleString()}"]`), 'creation age retains its absolute date tooltip');
   assert(root.textContent.includes('tracker read failed') && !root.querySelectorAll('.next')[2].textContent.includes('checked '), 'failed reads retain a concise warning');
   const rects = [...first.querySelectorAll('.next-run')].filter(el => el.getClientRects().length).map(el => el.getBoundingClientRect());
-  assert(rects.length === (folded() ? 2 : 3), 'a folded row shows Start and its menu while a wide one keeps all actions');
+  assert(rects.length === (phone() ? 1 : folded() ? 2 : 3), 'a phone row shows Start alone, a folded one adds its menu and a wide one keeps all actions');
   assert(!matchMedia('(pointer: coarse)').matches || rects.every(r => r.width >= 44 && r.height >= 44), 'touch actions retain 44px targets');
   assert(rects.every(r => Math.abs(r.top - rects[0].top) < 1), 'actions never force a vertical stack');
   assert(document.documentElement.scrollWidth <= innerWidth, 'long sources and stacked actions fit the viewport');
@@ -395,7 +410,7 @@ async function overflowEdges() {
 // The page shows the start provider and overrides as one icon button; its panel names each choice.
 async function startOptionsPanel() {
   const trigger = [...root.querySelectorAll('button')].find(b => b.getAttribute('aria-label')?.startsWith('Start options: '));
-  assert(trigger?.querySelector('svg') && !trigger.textContent.trim() && trigger.dataset.tip === trigger.getAttribute('aria-label'), 'the start options are one icon button named by the current choices');
+  assert(trigger?.querySelector('svg') && trigger.textContent.trim() === String(sessionOverrides.value.length || '') && trigger.dataset.tip === trigger.getAttribute('aria-label'), 'the start options are one icon button named by the current choices, counting the overridden limits');
   if (trigger.getAttribute('aria-expanded') !== 'true') { trigger.click(); await pause(); }
 }
 const touchTarget = control => !matchMedia('(pointer: coarse)').matches || (control.getBoundingClientRect().width >= 44 && control.getBoundingClientRect().height >= 44);
@@ -486,7 +501,7 @@ async function providerChoice() {
 
 // A three-digit count makes the title as wide as it gets on a real list.
 async function phoneHeader() { await show({ sessionTickets: { at, error: null, rows: Array.from({ length: 149 }, (_, i) => row(`t${i}`, `APP-${i}`, 'high')) } }); return checkPageHead(); }
-window.sessionTests = { phoneHeader, overrides, providerChoice, unavailableProjects, readiness, run, startNotices, show, showControls, controls, bulk, compactRows, rowHeight, density, overflowEdges, showError, showEmpty };
+window.sessionTests = { phoneHeader, overrides, providerChoice, unavailableProjects, readiness, run, startNotices, show, showControls, controls, bulk, compactRows, rowHeight, density, overflowEdges, showLongTitles, showError, showEmpty };
 await show();
 
 async function unavailableProjects() {

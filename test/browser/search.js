@@ -36,6 +36,15 @@ export async function checkTimesFollowClock(where, read, also) {
   if (after === before) throw new Error(`a time on ${where} follows the clock: ${before}`);
 }
 
+// The gesture that shows a row's other actions.
+export function swipeLeft(row) {
+  for (const [type, x] of [["touchstart", 210], ["touchmove", 125], ["touchend", 125]]) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: x, clientY: 90 }] });
+    row.dispatchEvent(event);
+  }
+}
+
 // Open the shared list search before driving a page's ordinary filtering checks.
 export async function openSearch() {
   const button = document.querySelector('button.list-filter');
@@ -80,6 +89,15 @@ export async function checkPageHead() {
   while (page && !getComputedStyle(page).containerName.split(' ').includes('page')) page = page.parentElement;
   assert(page, 'the head sits in a page container');
   const box = getComputedStyle(page), narrow = page.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight) <= 900;
+  // On a phone the Queue's tabs name the page: its heading is for assistive technology, and one row holds the controls.
+  if (head.parentElement.matches('.queue') && t.width && r(title.parentElement).width <= 1) {
+    const row = [...tools.querySelectorAll('button'), strip.querySelector('[role="switch"]')].filter(el => el.getClientRects().length).map(r);
+    assert(row.every(b => Math.abs(b.top + b.height / 2 - row[0].top - row[0].height / 2) <= 1), 'the page controls share one row');
+    assert(row.at(-1).right <= page.getBoundingClientRect().right, 'the queue switch fits the page');
+    const tabs = document.querySelector('[aria-label="Queue view"]');
+    assert(!tabs || row[0].top >= r(tabs).bottom - 1, 'the view tabs come first');
+    return { ...done(1), height: Math.round(r(tools).height) };
+  }
   // A strip beside the title must not squeeze the title block below its own words.
   const block = r(title.parentElement), words = document.createRange();
   words.selectNodeContents(title);

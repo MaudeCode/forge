@@ -2,7 +2,7 @@
 import { Skyline } from "./skyline.js";
 import { markdown } from "../lib/markdown.js";
 import { html, useEffect, useState } from "../lib/h.js";
-import { clockTime, dayLabel, stateLabel, toneOf, formatBytes, ago, duration, until } from "../lib/format.js";
+import { clockTime, dayLabel, stateLabel, toneOf, formatBytes, ago, brief, duration, until } from "../lib/format.js";
 import { serverNow } from "../lib/store.js";
 import { Help } from "./controls.js";
 import { ICONS } from "../vendor/icons.js?v=cdb3fdbf76b9";
@@ -33,13 +33,13 @@ export const Meter = ({ label, value, marker, note, lowBelow }) => {
   </div>`;
 };
 
-// A time said relative to now: `at` in one `form`, "ago" ("3 min ago"), "for" ("2 h 5 min") or "in" ("in 5 min").
+// A time said relative to now: `at` in one `form`, "ago" ("3 min ago"), "age" ("3m", one unit), "for" ("2 h 5 min") or "in" ("in 5 min").
 // It reads the one-second clock itself, so a tick re-renders this text and not the page or row around it. `text`, a
 // function of the current server time, replaces the form for text that names several times or changes its words
 // with the time; `title` is a string or such a function. Without `class` or `title` it is bare text.
 export const RelativeTime = ({ at, form = "ago", compact, text, title, class: extra }) => {
   const now = serverNow();
-  const shown = text ? text(now) : form === "for" ? duration(at, now) : form === "in" ? until(at, now) : ago(at, now, compact);
+  const shown = text ? text(now) : form === "for" ? duration(at, now) : form === "in" ? until(at, now) : form === "age" ? brief((now - Date.parse(at)) / 1000) : ago(at, now, compact);
   return extra || title ? html`<span class=${extra} title=${typeof title === "function" ? title(now) : title}>${shown}</span>` : shown;
 };
 
@@ -83,18 +83,18 @@ export const Meta = ({ project, kind, model, priority, difficulty, difficultyTit
   return html`<span class=${`meta ${extra ?? ""}`}>
   ${children}
   ${project && html`<span class="meta-project" title="Project">${project}</span>`}
-  ${automationReady === true && html`<${Tag} tone="ok" title="Automation ready"><${Icon} name="zap" label="Automation ready" /><//>`}
+  ${automationReady === true && html`<${Tag} tone="ok" class="meta-ready" title="Automation ready"><${Icon} name="zap" label="Automation ready" /><//>`}
   ${model}
   ${kind && html`<${Tag} title="Kind of run">${kind}<//>`}
   ${priority && priority !== "none" && (all || priority !== "medium") && html`<${Tag} class=${`facet${priority === "urgent" ? " tag-attention" : ""}`} title=${`Priority: ${priority}`}>${PRIORITY_ICONS[priority] && html`<${Icon} name=${PRIORITY_ICONS[priority]} />`}${priority}<//>`}
-  ${difficulty ? html`<${Tag} class="facet" title=${difficultyTitle ?? `Difficulty: ${difficulty}`}><${Bars} level=${difficulty} />${difficulty}<//>` : difficulty === false ? html`<${Tag} tone="attention" title="Needs a difficulty label before it can run">no difficulty<//>` : null}
+  ${difficulty ? html`<${Tag} class="facet" title=${difficultyTitle ?? `Difficulty: ${difficulty}`}><${Bars} level=${difficulty} /><span class="meta-level">${difficulty}</span><//>` : difficulty === false ? html`<${Tag} tone="attention" title="Needs a difficulty label before it can run">no difficulty<//>` : null}
   ${labels.map((l) => html`<${Tag} key=${l} class="label" tone=${highlight.includes(l) ? "on" : "label"} title=${highlight.includes(l) ? "Priority label: moves the ticket up the queue" : "Label"}>${l}<//>`)}
   ${rest.length > 0 && html`<${Tag} class="more-labels" title=${`More labels: ${rest.join(", ")}`}>+${rest.length}<//>`}
 </span>`;
 };
 
-// Title line and detail line of a list row; both truncate to one line, so every row is the same height however long
-// its title. `tip` is the whole title, for a pointer; the row itself opens the thing it names.
+// Title and detail line of a list row. A wide list keeps both to one line, so its rows are one height; a narrow one
+// wraps the title in full. `tip` is the whole title, for a pointer; the row itself opens the thing it names.
 export const RowBody = ({ title, children, tip }) => html`<span class="row-body"><span title=${tip}>${title}</span>${children && html`<small>${children}</small>`}</span>`;
 
 // Titled block of a page. `aside` sits on the title line; `hint` explains the block from a question mark beside

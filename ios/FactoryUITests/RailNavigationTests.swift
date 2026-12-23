@@ -104,25 +104,19 @@ final class RailNavigationTests: XCTestCase {
         tap(app.buttons["Back"].firstMatch)
         XCTAssertTrue(start.waitForExistence(timeout: timeout))
         tap(queue)
-        let options = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options")).firstMatch
+        let options = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options")).firstMatch
+        // The page owns its start options; the app's toolbar draws no button for them.
         tap(options)
-        XCTAssertTrue(app.navigationBars["Start options"].waitForExistence(timeout: timeout))
-        XCTAssertFalse(app.textFields["Find a ticket"].exists)
-        try auditContrast(in: app, title: "Start options")
-        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Provider")).firstMatch)
-        let codex = app.buttons["Codex"].firstMatch
-        XCTAssertTrue(codex.waitForExistence(timeout: timeout))
-        try auditContrast(in: app, title: "Provider")
-        codex.tap()
-        tap(app.buttons["BackButton"].firstMatch)
-        tap(app.buttons["Apply options"].firstMatch)
-        XCTAssertTrue(app.buttons["Start options · Codex"].firstMatch.waitForExistence(timeout: timeout))
+        tap(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Codex")).firstMatch)
+        XCTAssertTrue(app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options: Codex")).firstMatch.waitForExistence(timeout: timeout))
+        tap(options)
         // The page runs under the floating toolbar and tab bar instead of stopping above them.
         XCTAssertEqual(app.webViews.firstMatch.frame.maxY, app.windows.firstMatch.frame.maxY, accuracy: 0.5)
         tap(app.buttons["Filter"].firstMatch)
         let search = app.textFields["Find a ticket"].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: timeout))
         XCTAssertFalse(app.webViews.textFields["Find a ticket"].exists)
+        try auditContrast(in: app, title: "Filters")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project")).firstMatch)
         tap(app.buttons["Example"].firstMatch)
         tap(app.buttons["BackButton"].firstMatch)

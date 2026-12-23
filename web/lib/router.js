@@ -18,10 +18,9 @@ export const RAIL_ACTIONS = { "/": [startRun], "/runs": [startRun] };
 
 // Only a wrapper that can invoke in-place commands enables this capability.
 export const railCommandsEnabled = signal(false);
-export const nativeOptionsEnabled = signal(false);
 export const nativeFiltersEnabled = signal(false);
 export const railCommands = signal([]);
-export function useRailCommand(eligible, key, name, symbol, invoke, { badge = 0, disabled = false, editFilters, value } = {}) {
+export function useRailCommand(eligible, key, name, symbol, invoke, { badge = 0, disabled = false, editFilters } = {}) {
   const enabled = railCommandsEnabled.value && eligible;
   const scope = route.value.path + search.value;
   const callback = useRef(invoke);
@@ -31,13 +30,13 @@ export function useRailCommand(eligible, key, name, symbol, invoke, { badge = 0,
   const hasEditor = !!editFilters;
   useLayoutEffect(() => {
     if (!enabled) return;
-    const command = { path: `${scope}#${key}`, scope, name, symbol, value, badge, disabled, invoke: () => callback.current() };
+    const command = { path: `${scope}#${key}`, scope, name, symbol, badge, disabled, invoke: () => callback.current() };
     if (hasEditor) command.editFilters = draft => editor.current(draft);
     // One command per path: the newest registration replaces any copy a missed cleanup left behind,
     // so the rail never shows duplicates or sends a tap to a view that has unmounted.
     railCommands.value = [...railCommands.peek().filter(item => item.path !== command.path), command].sort((a, b) => a.path.localeCompare(b.path));
     return () => { railCommands.value = railCommands.peek().filter(item => item !== command); };
-  }, [enabled, scope, key, name, symbol, value, badge, disabled, hasEditor]);
+  }, [enabled, scope, key, name, symbol, badge, disabled, hasEditor]);
   return enabled;
 }
 

@@ -691,6 +691,9 @@ h2 .help {
   color: var(--muted);
   font-weight: 400;
 }
+.meta .label {
+  gap: 0;
+}
 .meta .label::before {
   content: "#";
   opacity: 0.55;
@@ -3250,8 +3253,7 @@ h1 .crumb::after {
   .queued-item {
     gap: var(--space-2);
   }
-  /* A phone row gives its title two lines before it cuts it, and a long Epic title three. */
-  /* A phone row is two lines whatever its title: the title alone on the first, its key leading the facets on the second. */
+  /* The title alone comes first; its key leads the facets under it. */
   .row-body:has(.row-key) > span > .key {
     display: none;
   }
@@ -3301,7 +3303,16 @@ h1 .crumb::after {
     animation-timeline: scroll(self inline);
   }
 }
+/* A narrow list reads its titles in full: the row grows instead of cutting them. */
+.ticket-panel .chain-row .row-body > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @container page (max-width: 900px) {
+  :is(.next-ticket, .chain-row, .held-ticket) .row-body > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .next-secondary {
     display: none;
   }
@@ -4643,7 +4654,6 @@ body:has(.split-panel[open]) .shell > .content > main {
   mask-image:linear-gradient(to right,transparent,black 22%,black 94%,transparent);
 }
 .queue .skyline { right:var(--gutter-right); width:min(48%,610px); }
-.queue .page-head:has(.page-tools > button) .skyline { right:calc(var(--gutter-right) + 56px); }
 /* Beside the head's controls the skyline joins the row and ends where they start, as on other pages. */
 @container page (min-width: 701px) {
   .queue > .page-head:has(.page-actions) .skyline { position:static; flex:0 1 auto; min-width:0; align-self:flex-end; margin:0 0 calc(-1 * var(--space-2)) auto; object-fit:cover; object-position:75% bottom; }
@@ -4756,7 +4766,6 @@ body:has(.split-panel[open]) .shell > .content > main {
 @container page (max-width: 1060px) {
   .queue > .page-head { min-height:var(--page-head); }
   .queue > .page-head h1 { font-size:var(--text-2xl); }
-  .queue .page-head:has(.start-options) .skyline { right:calc(var(--gutter-right) + 100px); }
   .queue .skyline { max-height:calc(var(--page-head) - 5px); object-fit:cover; object-position:75% bottom; width:min(38%,260px); }
 }
 @container page (max-width: 700px) {
@@ -4774,10 +4783,6 @@ body:has(.split-panel[open]) .shell > .content > main {
   .now .machine header { gap:6px; }
   .now-section .now-more { min-height:44px; }
   .counted-tabs.segmented { gap:2px; }
-  .queue .skyline { width:clamp(0px, 100cqi - 252px, 210px); height:46px; }
-  /* The view's controls take their own row under the title; the skyline sits beside the title, above them. */
-  .queue > .page-head:has(.page-actions) .skyline { top:10px; bottom:auto; }
-  .factory-rail .queue .skyline { right:var(--gutter-right); width:46%; }
   .factory-rail .now-head { min-height:0; }
 }
 @media (max-height:440px) {
@@ -4830,9 +4835,9 @@ body:has(.split-panel[open]) .shell > .content > main {
 .queue-list { min-width:0; }
 .queue .next { border-radius:0; }
 .queue .counted-tabs button { border-color:transparent; }
-.next.swiped .next-actions > button { background:var(--accent); color:var(--accent-ink); }
-.next.swiped .next-actions > button::after { content:attr(aria-label); font-size:var(--text-sm); max-width:34cqi; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.next.swiped .next-actions > button.btn-icon { width:auto; padding-inline:10px; }
+.next.swiped:not(:has(.next-secondary)) .next-actions > button { background:var(--accent); color:var(--accent-ink); }
+.next.swiped:not(:has(.next-secondary)) .next-actions > button::after { content:attr(aria-label); font-size:var(--text-sm); max-width:34cqi; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.next.swiped:not(:has(.next-secondary)) .next-actions > button.btn-icon { width:auto; padding-inline:10px; }
 .filter-chips { display:flex; gap:6px; max-width:min(28cqi,380px); overflow-x:auto; scrollbar-width:none; }
 .filter-chips button { display:flex; align-items:center; gap:4px; color:var(--accent-text); background:var(--surface-2); border:0; border-radius:6px; padding:6px; min-height:var(--control); flex:none; }
 .filter-chips span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:14cqi; }
@@ -5026,6 +5031,114 @@ body:has(.split-panel[open]) .shell > .content > main {
   .view-bar { grid-template-columns: minmax(0, 1fr) auto; }
   .view-bar .segmented { width: 100%; }
   .view-bar .counted-tabs button { flex: 1 1 auto; padding-inline: 2px; }
+}
+
+/* The Queue on a phone, on a foldable's inner portrait display and beside an open ticket: the view tabs, one row of
+   controls, then tickets. The page lays out both groups of the head and the view bar itself, so the filter's chips
+   share the controls' row. */
+@container page (max-width: 700px) {
+  .page.queue {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-content: flex-start;
+    column-gap: var(--space-2);
+    padding-top: var(--space-1);
+  }
+  .queue > :is(.page-head, .view-bar) { display: contents; }
+  /* The tabs name the page; its heading stays for assistive technology. */
+  .queue > .page-head > div:first-child {
+    position: absolute;
+    align-self: flex-start;
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .queue > .page-head :is(.title-meta, .skyline) { display: none; }
+  .page.queue > .view-bar > .segmented {
+    order: 1;
+    flex: 1 0 100%;
+    width: auto;
+    min-width: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  /* A browser has the filter button at the end of the tabs; the app has it in its own toolbar. */
+  .page.queue > .view-bar:has(.list-filter) > .segmented { flex-basis: calc(100% - var(--control) - 2 * var(--space-2)); }
+  .queue .counted-tabs button { flex: 1 1 auto; }
+  .queue > .view-bar > span:has(> .list-filter) { order: 2; }
+  .page.queue[data-view] > .view-bar > .filter-chips {
+    order: 3;
+    flex: 1 1 calc(var(--control) + 2 * var(--space-2));
+    max-width: none;
+    padding: 0;
+  }
+  .queue .filter-chips span { max-width: 30cqi; }
+  /* A small chip inside a full touch target. */
+  .queue .filter-chips button {
+    border-block: 7px solid transparent;
+    border-radius: 8px / 15px;
+    background-clip: padding-box;
+    padding-block: 0;
+  }
+  .queue > .page-head > .page-tools { order: 4; margin-left: auto; }
+  .queue > .page-head > .page-actions { order: 5; flex: none; overflow: visible; mask-image: none; }
+  .queue > .queue-body { order: 6; flex: 0 0 100%; min-width: 0; }
+  .queue .section { padding-block: 0 var(--space-3); }
+  .queue .section > header { padding-top: var(--space-3); }
+  /* The open tab already names and counts the list that follows it. */
+  .queue-list > .section:first-child:not(.queued) > header { display: none; }
+  .queue .epic + .epic { border-top: 1px solid var(--line); }
+
+  /* A row's facets wrap, and leave the project, session and readiness to the ticket's own page. */
+  .queue .next-ticket { padding-block: var(--space-2); }
+  .queue .next-ticket .meta { flex-wrap: wrap; align-items: baseline; mask-image: none; }
+  .queue .next-ticket .meta .facet { align-items: baseline; }
+  .queue .next-ticket .meta .facet > .icon { translate: 0 0.15em; }
+  .queue .next-ticket .meta > * { flex: 0 1 auto; }
+  .queue .meta > :is(.meta-project, .session-sources, .meta-ready) { display: none; }
+  .queue .meta-level {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* One button per row. The others wait past its right edge until a left swipe slides them in. */
+  .queue .next-more:not(.next-more-always) { display: none; }
+  .queue-list {
+    --reveal: 56px;
+    margin-inline: calc(-1 * var(--gutter-left)) calc(-1 * var(--gutter-right));
+    padding-inline: var(--gutter-left) var(--gutter-right);
+    overflow-x: clip;
+  }
+  .queue .next {
+    position: relative;
+    transition: translate var(--fast);
+  }
+  .queue .next.swiped:has(.next-secondary) { translate: calc(var(--gutter-right) - var(--reveal)); }
+  .queue .next.swiped:has(.next-secondary > :nth-child(2)) { translate: calc(var(--gutter-right) - 2 * var(--reveal)); }
+  .queue .next.swiped .next-secondary {
+    position: absolute;
+    inset-block: 0;
+    left: 100%;
+    display: flex;
+    gap: 0;
+  }
+  .queue .next.swiped .next-secondary > .btn {
+    width: var(--reveal);
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: color-mix(in srgb, var(--accent) 28%, var(--bg));
+    color: var(--accent-text);
+  }
+  .queue .next.swiped .next-secondary > button.btn {
+    background: color-mix(in srgb, var(--danger) 26%, var(--bg));
+    color: var(--danger);
+  }
 }
 
 /* The selected run and its steps, then the events that led to it. */

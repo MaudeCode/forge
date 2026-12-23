@@ -116,7 +116,7 @@ export function EpicDetail({ epic, detail }) {
   const tracker = safeLink(detail?.url), done = percentDone(epic);
   return html`<${PanelBar} tone=${tone} progress=${epic ? done : undefined} label=${label} detail=${progress}>
       ${tracker && html`<a class="btn btn-icon btn-ghost" href=${tracker} target="_blank" rel="noopener noreferrer" aria-label="Open in tracker" title="Open in tracker"><${Icon} name="issueOpened" /></a>`}
-      ${epic && !epic.state && html`<${StartOptions} detail /><${EpicStart} epic=${epic} panel />`}
+      ${epic && !epic.state && html`<${StartOptions} /><${EpicStart} epic=${epic} panel />`}
       ${running && html`<${CancelPlan} plan=${epic} title=${`Cancel Epic ${epic.title}?`} label="Cancel Epic" danger />`}
     <//>
     <h3 class="ticket-title">${detail?.title ?? epic.title}</h3>
@@ -264,8 +264,10 @@ export function Queue() {
     navigate(`/queue?${q}`, true, true);
   }, [search.value]);
   const start = startOptions(), epics = epicLists(), up = needSection("upNext").value;
-  const tabs = html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v], carryListFilters)}
-    options=${[["next", "Up next", up?.tickets.length ?? 0], ["epics", "Epics", epics.open.length], ["sessions", "Sessions", sessionTicketCount()], ["reports", "Reports", readyReportCount()], ["inbox", "Inbox", inboxReportCount()]]} />`;
+  // The open view counts what its filters leave, as its rows do; the others count everything they hold.
+  const totals = { next: up?.tickets.length ?? 0, epics: epics.open.length, sessions: sessionTicketCount(), reports: readyReportCount(), inbox: inboxReportCount() };
+  const tabs = (count) => html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v], carryListFilters)}
+    options=${[["next", "Up next"], ["epics", "Epics"], ["sessions", "Sessions"], ["reports", "Reports"], ["inbox", "Inbox"]].map(([id, name]) => [id, name, (id === view ? count : null) ?? totals[id]])} />`;
   if (view === "sessions") return html`<${SessionTickets} lead=${tabs} />`;
   if (view === "reports") return html`<${ReadyReports} lead=${tabs} />`;
   if (view === "inbox") return html`<${InboxReports} lead=${tabs} />`;

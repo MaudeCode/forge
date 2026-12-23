@@ -2,7 +2,7 @@ import { html, signal, useState, useEffect, useRef } from "../lib/h.js";
 import { authenticated, auth, version, connection, unavailable, retryConnection, reconnecting, config, statusSection, live, jobs, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issuesOpen } from "../lib/store.js";
 import { route, NAV, TABS, CONTROLS, follow, visitTab, forgetViews } from "../lib/router.js";
 import { Page as PageFrame, useTooltips, Button, Dialog, Confirmation, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
-import { ago, until, moment, span } from "../lib/format.js";
+import { ago, brief, until, moment } from "../lib/format.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { THEMES, APPEARANCES, theme, choose, appearance } from "../lib/theme.js";
 import { display } from "../lib/display.js";
@@ -176,8 +176,7 @@ function usePhone() {
 
 // The automation switch with one word of state and, beside a clock, when the scheduler last looked or looks next,
 // in the compact form ("1m", "in 20s"); the tooltip says it in full. `bare` leaves the time out.
-// One unit only, so the row it shares with the switch and Start never outgrows the sidebar: "36m", "2h", "4d".
-const brief = (seconds) => span(Math.max(0, seconds), true).split(" ")[0];
+// One unit only (`brief`), so the row it shares with the switch and Start never outgrows the sidebar.
 const compactIn = (at, now) => `in ${brief((new Date(at) - now) / 1000)}`;
 function Automation({ bare, named }) {
   const on = live.value.enabled, d = statusSection("decision").value;
