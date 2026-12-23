@@ -1,7 +1,7 @@
 import { html, signal, useState, useEffect, useRef } from "../lib/h.js";
 import { authenticated, auth, version, connection, unavailable, retryConnection, reconnecting, config, statusSection, live, jobs, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issuesOpen } from "../lib/store.js";
-import { route, NAV, TABS, CONTROLS, follow, visitTab, forgetViews } from "../lib/router.js";
-import { Page as PageFrame, useTooltips, Button, Dialog, Confirmation, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
+import { route, search, NAV, PAGES, TABS, CONTROLS, follow, visitTab, forgetViews } from "../lib/router.js";
+import { Page as PageFrame, Contain, useTooltips, Button, Dialog, Confirmation, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
 import { ago, brief, until, moment } from "../lib/format.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { THEMES, APPEARANCES, theme, choose, appearance } from "../lib/theme.js";
@@ -14,6 +14,9 @@ import { Runs } from "./Runs.js";
 import { Queue } from "./Queue.js";
 import { Sources } from "./Sources.js";
 
+const LoadFailed = ({ title }) => html`<${PageFrame} title=${title} actions=${html`<${Button} icon="sync" label="Reload page" onClick=${() => location.reload()} />`}>
+  <p role="alert">Couldn’t load this page.</p>
+<//>`;
 // Share a single load per route. A late completion updates only its own component, never the current URL.
 function deferredPage(name, title) {
   const view = signal(null);
@@ -22,9 +25,7 @@ function deferredPage(name, title) {
     const Page = view.value;
     if (Page) return html`<${Page} ...${props} />`;
     // Reload the document to clear failed child imports as well as the route module.
-    if (Page === false) return html`<${PageFrame} title=${title} actions=${html`<${Button} icon="sync" label="Reload page" onClick=${() => location.reload()} />`}>
-      <p role="alert">Couldn’t load this page.</p>
-    <//>`;
+    if (Page === false) return html`<${LoadFailed} title=${title} />`;
     if (!pending) {
       pending = true;
       import(`./${name}.js`).then(module => { view.value = module[name]; }, () => { view.value = false; });
@@ -245,7 +246,9 @@ function Shell() {
         <div class="factory-control-row"><${Automation} named /><${Updates} /><${Start} /></div>
         <nav class="more-list" aria-label="Factory controls">${inMore.map(item => link(item))}</nav>
         ${version.value && html`<p class="more-version">Version ${version.value}</p>`}
-      <//>` : html`<${Page} id=${param} initialTicket=${page === "/start" ? param : undefined} />`}</main>
+      <//>` : html`<${Contain} at=${route.value.path + search.value} fallback=${html`<${LoadFailed} title=${PAGES.findLast(([path]) => underlying.startsWith(path))[1]} />`}>
+        <${Page} id=${param} initialTicket=${page === "/start" ? param : undefined} />
+      <//>`}</main>
       ${composerParent && html`<main><${NewRun} /></main>`}
     </div>
     ${phone && html`<nav class="tabbar" aria-label="Pages">

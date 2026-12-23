@@ -56,6 +56,11 @@ async function readWanted() {
     writeStatus(Object.fromEntries(missing.map(key => [key, status[key]])), true);
   } catch { /* the next stream or fallback read includes the requested sections */ }
 }
+// Until its rows arrive the section is a count, which a list reads as not there yet.
+export const sessionTicketList = () => {
+  const s = needSection("sessionTickets").value;
+  return s?.rows ? s : undefined;
+};
 // Without its rows the stream still sends the session-ticket count and collection error.
 export const sessionTicketCount = () => {
   const s = statusSection("sessionTickets").value;

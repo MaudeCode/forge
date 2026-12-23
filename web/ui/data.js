@@ -1,7 +1,7 @@
 // Read-only display pieces: gauges, tags, tables, timelines.
 import { Skyline } from "./skyline.js";
 import { markdown } from "../lib/markdown.js";
-import { html, useEffect, useState } from "../lib/h.js";
+import { html, Component, useEffect, useState } from "../lib/h.js";
 import { clockTime, dayLabel, stateLabel, toneOf, formatBytes, ago, brief, duration, until } from "../lib/format.js";
 import { serverNow } from "../lib/store.js";
 import { Help } from "./controls.js";
@@ -105,16 +105,29 @@ export const Section = ({ title, hint, count, aside, children, class: extra, col
     ${children}
   </section>`;
 
+// An error while drawing stops here. Without a boundary Preact loses track of what is on screen and draws the whole
+// app again beside it, with the native toolbar's taps going to either copy. Another address (`at`) tries again.
+export class Contain extends Component {
+  componentDidCatch(error) {
+    console.error(error);
+    this.setState({ failedAt: this.props.at });
+  }
+  render({ at, fallback, children }, { failedAt }) { return failedAt === at ? fallback : children; }
+}
+
 // Page frame: title, optional explanation, then the controls that set how the page behaves (`actions`)
 // and the icon buttons that act on it (`tools`). Desktop shows all of them on the title line; phones keep
 // the tools beside the title and give the actions one scrolling strip underneath. Lists with
-// view tabs can put their filter beside the tabs, leaving selection and start controls in the head.
-export const Page = ({ title, count, hint, lead, actions, tools, tabs, filter, narrow, class: extra, children }) =>
-  html`<div data-view=${typeof title === "string" ? title : undefined} class=${`page ${narrow ? "narrow" : ""} ${extra ?? ""}`}>
-    ${title && html`<div class="page-head"><div><h1>${title}${(count != null || hint) && html`<span class="title-meta">${count != null && html`<small>${count}</small>`}<${Help} text=${hint} /></span>`}</h1>${lead && html`<p>${lead}</p>`}</div>${typeof title === "string" && html`<${Skyline} scene=${title} />`}${actions && html`<div class="page-actions">${actions}</div>`}${tools && html`<div class="page-tools">${tools}</div>`}</div>`}
-    ${(tabs || filter) && html`<div class="view-bar">${tabs}${filter}<//>`}
+// view tabs can put their filter beside the tabs, leaving selection and start controls in the head. `pinned` puts
+// the head and the tabs in one block, for a page that keeps both on top of its list.
+export const Page = ({ title, count, hint, lead, actions, tools, tabs, filter, narrow, pinned, class: extra, children }) => {
+  const top = html`${title && html`<div class="page-head"><div><h1>${title}${(count != null || hint) && html`<span class="title-meta">${count != null && html`<small>${count}</small>`}<${Help} text=${hint} /></span>`}</h1>${lead && html`<p>${lead}</p>`}</div>${typeof title === "string" && html`<${Skyline} scene=${title} />`}${actions && html`<div class="page-actions">${actions}</div>`}${tools && html`<div class="page-tools">${tools}</div>`}</div>`}
+    ${(tabs || filter) && html`<div class="view-bar">${tabs}${filter}<//>`}`;
+  return html`<div data-view=${typeof title === "string" ? title : undefined} class=${`page ${narrow ? "narrow" : ""} ${extra ?? ""}`}>
+    ${pinned ? html`<div class="page-top">${top}</div>` : top}
     ${children}
   </div>`;
+};
 
 // `head` is a list of column labels; `rows` is a list of cell arrays (strings or nodes).
 export const Table = ({ head, rows, stack = true }) =>

@@ -2,11 +2,11 @@
 // Read-only apart from starting a run; the tracker stays one link away. Its Factory tab holds what the scheduler
 // knows about the ticket: where it stands and its latest run.
 import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/h.js";
-import { config, needSection, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
+import { config, needSection, sessionTicketList, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
 import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
 import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, PENDING_KINDS, ticketRefusal, evidenceLines, planLaunchBlock, holdNote, modelName } from "../lib/format.js";
-import { Button, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
+import { Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
 import { startHold, runNow, forceStart, startOptions, Investigate, DismissPlanTicket, PanelBar } from "./Deck.js";
 import { RunDetail } from "./Runs.js";
 import { decisions, outcomeText, DuplicateLink, reportOf } from "./Triage.js";
@@ -58,7 +58,7 @@ function Detail({ ticket: t, tab }) {
   const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict;
   const advice = { "needs-info": "The reporter cannot be asked from here. Make a ticket from what the report says, or close it.", duplicate: "Confirm it if that ticket covers this report. If not, make this a ticket of its own.", spam: "Nothing is closed until you confirm it. Not spam sends the report through triage again." }[verdict];
   // Listed on the Queue page as a session's ticket or a user report: where it came from, and that row's other actions.
-  const session = needSection("sessionTickets").value?.rows?.find((r) => r.taskId === t.id), source = reportOf(t.id);
+  const session = sessionTicketList()?.rows.find((r) => r.taskId === t.id), source = reportOf(t.id);
   // Where the ticket stands, for the panel's bar: a mark and a few words. The property list says it in full.
   const standing = t.inbox ? (report ? { tone: report.data.stage === "owner" ? "attention" : "", label: report.data.stage === "owner" ? "Needs you" : "In progress" } : {})
     : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(current.thread?.pending ? PENDING_KINDS[current.thread.pending] ?? current.reason : current.reason) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }
@@ -224,6 +224,7 @@ export function TicketPanel() {
     <p><${Icon} name="alert" /> ${mine.error.status === 404 ? `${noun} was not found in Factory's configured ${key ? "projects" : "workspaces"}.` : key ? `Could not read ${key}. ${mine.error.message}` : mine.error.message}</p>
     ${(mine.error.status !== 404 || !key) && html`<${Button} size="sm" icon="sync" label="Retry" onClick=${() => setRetry((value) => value + 1)} />`}
   </div>` : !mine.data && html`<p class="ticket-state" role="status"><i class="spinner"></i> Reading ${noun}</p>`;
+  const failed = html`<p class="ticket-state" role="alert"><${Icon} name="alert" /> Could not show ${noun}.</p>`;
   const epic = epicKey ? epicById(epicKey) : undefined;
   // A member ticket opens over its Epic; closing it remounts the Epic with a fresh tracker read.
   const mode = usePanelMode(Boolean(path)), side = mode !== "modal";
@@ -246,11 +247,11 @@ export function TicketPanel() {
   const shape = `ticket-panel${side ? " docked" : ""}${mode === "split" ? " split-panel" : ""}`;
   if (epicKey) return html`<${Dialog} key="epic" class=${shape} modal=${!side} open onClose=${closeEpic} title="Epic" head=${side && html`<${PanelGrip} />`}>
     ${state}
-    ${mine.error?.status !== 404 && (mine.data || epic) && html`<${EpicDetail} epic=${epic} detail=${mine.data} />`}
+    ${mine.error?.status !== 404 && (mine.data || epic) && html`<${Contain} at=${path} fallback=${failed}><${EpicDetail} epic=${epic} detail=${mine.data} /><//>`}
   <//>`;
   return html`<${Dialog} key="ticket" class=${shape} modal=${!side} open=${!!key} onClose=${closeTicket} title=${key}
     head=${html`${side && html`<${PanelGrip} />`}${mine.data && html`<${Segmented} label="Ticket view" value=${tab} onChange=${setTab} options=${[["ticket", "Ticket"], ["factory", "Runs"]]} />`}`}>
     ${state}
-    ${mine.data && html`<${Detail} ticket=${mine.data} tab=${tab} />`}
+    ${mine.data && html`<${Contain} at=${path} fallback=${failed}><${Detail} ticket=${mine.data} tab=${tab} /><//>`}
   <//>`;
 }
