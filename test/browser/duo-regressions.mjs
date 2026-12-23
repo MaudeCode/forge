@@ -11,6 +11,8 @@ async function installRail(page) {
   await page.addScriptTag({ url: "/ios/Factory/FactoryRail.js" });
   await page.waitForFunction(() => !!window.factoryRail);
 }
+// A native form field by key, so checks survive fields being added or reordered.
+const field = (form, key) => form.fields.find(f => f.key === key);
 async function tapRail(page, name) {
   const action = await page.waitForFunction(name => window.railItems?.find(a => a.name === name && !a.disabled && a.path.startsWith(location.pathname + location.search + "#")), name);
   await page.evaluate(({ path }) => factoryRail.openAction(path), action);
@@ -111,13 +113,30 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         const edit = draft => page.evaluate(([path, draft]) => factoryRail.editFilters(path, draft), [path, draft]);
         const form = await edit({});
         const values = { provider: ["codex"], limits: ["labels"] };
-        assert.equal((await edit({ values })).fields[0].selected[0], "codex");
+        assert.equal(field(await edit({ values }), "provider").selected[0], "codex");
         assert.deepEqual(await edit({}), form);
         await edit({ values, apply: true });
         await page.waitForFunction(() => window.railItems.some(a => a.name.includes("Codex") && a.badge === 1));
-        assert.deepEqual((await edit({})).fields[1].selected, ["labels"]);
+        assert.deepEqual(field(await edit({}), "limits").selected, ["labels"]);
         await page.evaluate(() => factoryRail.navigate("/runs"));
         assert.equal(await edit({ values, apply: true }), null);
+      }],
+      ["a command left behind by a missed cleanup gives way to the live view's", "session-tickets", "sessionTests", 382, async page => {
+        await page.evaluate(() => sessionTests.show());
+        await installRail(page);
+        const scope = await page.evaluate(() => location.pathname + location.search);
+        await page.evaluate(() => factoryRail.navigate("/"));
+        await page.evaluate(async scope => {
+          const { railCommands } = await import("/lib/router.js");
+          const dead = { path: `${scope}#filter`, scope, name: "Filter", symbol: "line.3.horizontal.decrease", badge: 0, invoke() {}, editFilters: () => null };
+          railCommands.value = [...railCommands.peek(), dead];
+        }, scope);
+        await page.evaluate(() => factoryRail.navigate("/queue"));
+        await page.waitForFunction(scope => location.pathname + location.search === scope && window.railItems?.some(a => a.path === `${scope}#filter`), scope);
+        const listed = await page.evaluate(() => window.railItems.filter(a => a.path.endsWith("#filter")));
+        assert.equal(listed.length, 1);
+        const form = await page.evaluate(path => factoryRail.editFilters(path, {}), listed[0].path);
+        assert(form, "the listed Filter reaches the mounted view");
       }],
       ["native composer Back keeps Now expanded", "runs", "runsTests", 382, async page => {
         await page.evaluate(() => runsTests.show("/"));
@@ -203,7 +222,6 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         let path = (await action.jsonValue()).path;
         const edit = draft => page.evaluate(([path, draft]) => factoryRail.editFilters(path, draft), [path, draft]);
         const form = await edit({});
-        const field = (form, key) => form.fields.find(f => f.key === key);
         const project = field(form, "projects").options.find(o => o.title === "Example");
         assert(project && field(form, "sessions") && field(form, "order"));
         const values = { projects: [project.id], order: ["oldest"] };
