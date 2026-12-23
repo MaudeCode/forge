@@ -33,7 +33,9 @@ export function useRailCommand(eligible, key, name, symbol, invoke, { badge = 0,
     if (!enabled) return;
     const command = { path: `${scope}#${key}`, scope, name, symbol, value, badge, disabled, invoke: () => callback.current() };
     if (hasEditor) command.editFilters = draft => editor.current(draft);
-    railCommands.value = [...railCommands.peek(), command].sort((a, b) => a.path.localeCompare(b.path));
+    // One command per path: the newest registration replaces any copy a missed cleanup left behind,
+    // so the rail never shows duplicates or sends a tap to a view that has unmounted.
+    railCommands.value = [...railCommands.peek().filter(item => item.path !== command.path), command].sort((a, b) => a.path.localeCompare(b.path));
     return () => { railCommands.value = railCommands.peek().filter(item => item !== command); };
   }, [enabled, scope, key, name, symbol, value, badge, disabled, hasEditor]);
   return enabled;
