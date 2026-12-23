@@ -1,7 +1,7 @@
 // Pieces shared by the pages that list runs and tickets: provider meters, the start bar, requests, rows.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
 import { config, statusSection, needSection, live, busy, jobs, launchOperations, quotaFor, actions, startRun, pendingRun, retryRequest, showBlockedChoice, sessionOverrides, setSessionOverrides, sessionProvider, setSessionProvider, sessionModel, setSessionModel, knownDriver, providers, catalog, runtimeName, runtimeShortName } from "../lib/store.js";
-import { useViewState, nativeOptionsEnabled, useRailCommand, route, follow, followRun, ticketClick, ticketPanel } from "../lib/router.js";
+import { useViewState, follow, followRun, ticketClick, ticketPanel } from "../lib/router.js";
 import { confirmAction } from "../lib/confirmation.js";
 import {
   ago,
@@ -231,8 +231,6 @@ export const PanelBar = ({ tone, progress, label, detail, children }) => html`<d
   <span class="panel-actions">${children}</span>
 </div>`;
 
-// The actions that follow a row's main one: beside it where the row has room, behind one More button where it has not.
-// Each action carries a `.next-action-label`, which the menu shows beside its icon.
 // One gesture for all actionable rows. Swiping discloses the existing controls, never
 // executes a command. Keep vertical scrolling, drag handles and the system edge gesture.
 export function swipeActions(event) {
@@ -247,7 +245,7 @@ export function swipeActions(event) {
     const finger = e.touches[0];
     if (e.touches.length !== 1 || Math.abs(finger.clientY - start.clientY) > 18) return stop();
     const distance = start.clientX - finger.clientX;
-    if (distance < -12) return stop();
+    if (distance < -12) { row.classList.remove("swiped"); return stop(); }
     if (distance < 48) return;
     stop();
     if (e.cancelable) e.preventDefault();
@@ -256,16 +254,26 @@ export function swipeActions(event) {
       if (menu.getAttribute("aria-expanded") !== "true") menu.click();
       return;
     }
-    const action = row.querySelector(".next-actions > button:not(:disabled)");
+    // A phone row keeps its secondary actions out of sight until now; a row without any names its main one.
+    const secondary = row.querySelector(".next-secondary");
+    const action = (secondary && !secondary.getClientRects().length ? secondary : row).querySelector(".next-secondary > a, button:not(:disabled)");
     if (!action) return;
-    action.focus({ preventScroll: true });
     row.classList.add("swiped");
-    action.addEventListener("blur", () => row.classList.remove("swiped"), { once: true });
+    // A swipe is a touch: no focus ring, and no tooltip over the header.
+    action.focus({ preventScroll: true, focusVisible: false });
+    // Safari takes focus off the revealed action as another one is pressed, so a blur must not put them away.
+    const away = new AbortController();
+    const putAway = e => { if (row.contains(e.target)) return; row.classList.remove("swiped"); away.abort(); };
+    for (const name of ["pointerdown", "focusin"]) document.addEventListener(name, putAway, { signal: away.signal });
   };
   row.addEventListener("touchmove", move, { signal: controller.signal, passive: false });
   for (const name of ["touchend", "touchcancel"]) row.addEventListener(name, stop, { signal: controller.signal });
 }
 
+// The actions that follow a row's main one: beside it where the row has room, behind one More button where it has not.
+// On a phone the Queue's rows show neither: a left swipe brings the actions in, and the ticket's or Epic's panel has
+// them too. `menu` keeps the More button at every width, for actions no panel has.
+// Each action carries a `.next-action-label`, which the menu shows beside its icon.
 export function RowActions({ label, menu = false, children }) {
   const [open, setOpen] = useState(false), button = useRef();
   return html`${!menu && html`<div class="next-secondary">${children}</div>`}
@@ -374,7 +382,8 @@ export function OverrideChips({ value, onChange, limits, disabled }) {
 // All Queue views have the same heading, view switch and start controls. Use the
 // width of the list beside an open ticket, not the width of the whole display. The queue's switch leads every
 // view's page controls, so a hold can be seen and released from any view.
-export function QueuePage({ tools, actions: controls, children, ...props }) {
+// `tabs` draws the view switch, given the count of the open view.
+export function QueuePage({ tools, tabs, children, ...props }) {
   const frame = useRef();
   const [wide, setWide] = useState(false);
   useLayoutEffect(() => {
@@ -391,7 +400,6 @@ export function QueuePage({ tools, actions: controls, children, ...props }) {
     observer.observe(element);
     return () => { observer.disconnect(); cancelAnimationFrame(pending); };
   }, []);
-  const dock = wide && !nativeOptionsEnabled.value;
   const up = statusSection("upNext").value;
   const queued = (statusSection("plans").value ?? []).filter(p => p.state === "active");
   const summary = up && html`<span class="queue-summary">
@@ -402,54 +410,28 @@ export function QueuePage({ tools, actions: controls, children, ...props }) {
   const { onAt, offAt } = live.value.schedule;
   const queueSwitch = html`<${SectionSwitch} kind="queue" label="Queued runs" on=${offAt ? html`Holds <${RelativeTime} at=${offAt} form="in" />` : "Queue on"} off=${onAt ? html`Starts <${RelativeTime} at=${onAt} form="in" />` : "Queue held"} />`;
   return html`<div ref=${frame}>
-    <${Page} ...${props} title="Queue" lead=${summary} actions=${html`${queueSwitch}${controls}`} tools=${html`${tools}${!dock && html`<${StartOptions} />`}`}>
-      <div class=${dock ? "queue-columns" : "queue-body"}>
+    <${Page} ...${props} title="Queue" tabs=${tabs?.(props.count)} lead=${summary} actions=${queueSwitch} tools=${html`${tools}${!wide && html`<${StartOptions} />`}`}>
+      <div class=${wide ? "queue-columns" : "queue-body"}>
         <div class="queue-list">${children}</div>
-        ${dock && html`<aside><h2>Start options</h2><${StartOptions} dock /></aside>`}
+        ${wide && html`<aside><h2>Start options</h2><${StartOptions} dock /></aside>`}
       </div>
     <//>
   </div>`;
 }
 
-// Share the native filter sheet's preview/apply contract. Only a wrapper that supports a
-// search-free form takes ownership. Details and old wrappers keep the web control.
-function editStartOptions({ values, apply } = {}) {
-  const choices = [["auto", "Auto"], ...PROVIDERS.map(p => [p.driver, p.name])];
-  const provider = values?.provider?.[0] ?? sessionProvider.value;
-  const selected = values?.limits ?? sessionOverrides.value;
-  if (!choices.some(([id]) => id === provider) || !Array.isArray(selected)) return null;
-  const model = startModel(provider, values?.model?.[0] ?? sessionModel.value);
-  const limits = OVERRIDES.map(([id]) => id).filter(id => selected.includes(id));
-  if (apply) {
-    setSessionProvider(provider);
-    setSessionModel(model);
-    setSessionOverrides(limits);
-  }
-  const options = list => list.map(([id, title]) => ({ id, title }));
-  const models = providerModels(provider);
-  return { title: "Start options", text: "", searchLabel: "", fields: [
-    { key: "provider", label: "Provider", options: options(choices), multiple: false, selected: [provider], reset: ["auto"] },
-    ...models.length ? [{ key: "model", label: "Model", options: options([["auto", "Auto"], ...models.map(m => [m.id, m.name])]), multiple: false, selected: [model], reset: ["auto"] }] : [],
-    { key: "limits", label: "Override limits", options: options(OVERRIDES), multiple: true, selected: limits, reset: [] },
-  ] };
-}
-// Details keep their own start control while the rail is showing Back.
-export function StartOptions({ limits, detail = false, dock = false } = {}) {
+// What a manual start uses: a panel under one icon button, counting the overridden limits, or `dock`ed open beside the
+// list. The page keeps the button in the app too, where the native rail has the filter and selection.
+export function StartOptions({ limits, dock = false } = {}) {
   const anchor = useRef(), [open, setOpen] = useState(false);
-  const provider = sessionProvider.value, model = startModel(provider, sessionModel.value);
-  const name = startSummary(provider, model);
-  const inRail = useRailCommand(!limits && !detail && nativeOptionsEnabled.value && route.value.path === "/queue",
-    "options", "Start options · " + name, "slider.horizontal.3", () => setOpen(true),
-    { value: name, badge: sessionOverrides.value.length, editFilters: editStartOptions });
-  if (inRail) return null;
+  const provider = sessionProvider.value, model = startModel(provider, sessionModel.value), overrides = sessionOverrides.value.length;
   if (limits) return html`<${OverrideChips} value=${sessionOverrides.value} onChange=${setSessionOverrides} limits=${limits} />`;
-  const summary = `${name}, ${overrideText(sessionOverrides.value).toLowerCase()}`;
+  const summary = `${startSummary(provider, model)}, ${overrideText(sessionOverrides.value).toLowerCase()}`;
   const fields = html`
       <${ProviderModelFields} provider=${provider} model=${model} onProvider=${setSessionProvider} onModel=${setSessionModel} providerField="Start on" providerLabel="Start provider" modelLabel="Start model" named=${dock} />
       <div class="field"><span class="field-label">Override limits</span><${OverrideChips} value=${sessionOverrides.value} onChange=${setSessionOverrides} /></div>
   `;
   if (dock) return fields;
-  return html`<span ref=${anchor} class="start-options"><${Button} size="sm" icon=${provider === "auto" ? "zap" : providerIcon(provider)} label=${`Start options: ${summary}`} aria-expanded=${open} onClick=${() => setOpen(!open)} /></span>
+  return html`<span ref=${anchor} class="start-options"><${Button} size="sm" icon=${provider === "auto" ? "zap" : providerIcon(provider)} label=${`Start options: ${summary}`} aria-expanded=${open} onClick=${() => setOpen(!open)}>${overrides || null}<//></span>
     <${Popover} mounted class="start-options-panel" open=${open} onClose=${() => setOpen(false)} anchor=${anchor} label="Start options" width=${320}>
       ${fields}
     <//>`;

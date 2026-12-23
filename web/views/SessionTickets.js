@@ -15,6 +15,15 @@ function SessionLink({ ticket: t, latest }) {
   return html`<a class="btn btn-sm btn-icon next-run" href=${threadLink(latest)} aria-label=${`Open the session that reported ${t.key} in ${runtimeName()}`} title=${label}><${Icon} name="commentDiscussion" /><span class="next-action-label">Open session</span></a>`;
 }
 
+const dismiss = (tickets) => {
+  const ids = tickets.map(t => t.taskId), keys = tickets.map(t => t.key).join(", ");
+  confirmAction({ title: `Remove ${tickets.length === 1 ? keys : `${tickets.length} tickets`} from the session list?`, message: `${keys}. Kanvil tickets, their runs and automatic scheduling are unchanged. Removed entries do not come back when a session reports them again.`, label: "Remove" }, () => actions.dismissSessionTicket(ids));
+};
+// What a listed ticket offers besides Run, on its row and in its panel: the session of its latest report, and leaving the list.
+export const SessionActions = ({ ticket: t }) => html`<${SessionLink} ticket=${t} latest=${t.sources.reduce((a, b) => (b.at > a.at ? b : a))} />
+  <${Button} size="sm" icon class="next-run" aria-label=${`Remove ${t.key} from Session tickets`} title="Remove from this list. The ticket is unchanged." disabled=${busy.value} onClick=${() => dismiss([t])}><${Icon} name="dash" /><span class="next-action-label">Remove</span><//>`;
+export const sessionNames = (t) => [...new Set(t.sources.map((src) => src.title || `a ${runtimeShortName()} session`))].join(", ");
+
 // The Queue page's Sessions view; `lead` is the Queue's view switch.
 export function SessionTickets({ lead } = {}) {
   const [filters, setFilters, query, setQuery] = useListFilters();
@@ -37,10 +46,6 @@ export function SessionTickets({ lead } = {}) {
   const picked = rows.filter(t => selected.includes(t.taskId));
   const held = picked.map(t => startHold({ ...t, id: t.taskId }) ?? t.unavailable).find(Boolean);
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
-  const dismiss = (tickets) => {
-    const ids = tickets.map(t => t.taskId), keys = tickets.map(t => t.key).join(", ");
-    confirmAction({ title: `Remove ${tickets.length === 1 ? keys : `${tickets.length} tickets`} from the session list?`, message: `${keys}. Kanvil tickets, their runs and automatic scheduling are unchanged. Removed entries do not come back when a session reports them again.`, label: "Remove" }, () => actions.dismissSessionTicket(ids));
-  };
   return html`<${QueuePage} class="queue" tabs=${lead} count=${s ? rows.length : null} hint=${sessionHint()} filter=${html`<${RunFilters} rows=${s?.rows ?? []} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} sessions epics order=${{ label: "Creation order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
     ${s?.error && html`<p class="hint tone-attention stale-list"><${Icon} name="alert" />${s.error.message} <${Button} variant="ghost" size="sm" icon="alert" label="See issues" onClick=${() => (issuesOpen.value = true)} /></p>`}
     <${Operations} list=${requests.filter((op) => op.origin !== SESSION_ORIGIN && op.origin !== TRIAGE_ORIGIN)} />
@@ -49,22 +54,21 @@ export function SessionTickets({ lead } = {}) {
         <${Check} label="Select visible" aria-label="Select visible tickets" checked=${picked.length === rows.length} indeterminate=${picked.length > 0 && picked.length < rows.length} disabled=${busy.value} onChange=${() => setSelected(picked.length === rows.length ? [] : rows.map(t => t.taskId))} />
         <span class="muted">${picked.length} selected</span>
         <${Button} size="sm" icon="play" label="Run selected tickets" disabled=${!picked.length || !!held} title=${held ?? `${overrideText(overrideLimits)} and start selected tickets.`} onClick=${() => runSelected(picked, SESSION_ORIGIN, start, () => setSelected([]))} />
-        <${Button} size="sm" icon="x" label="Remove selected tickets" disabled=${!picked.length || busy.value} onClick=${() => dismiss(picked)} />
+        <${Button} size="sm" icon="dash" label="Remove selected tickets" disabled=${!picked.length || busy.value} onClick=${() => dismiss(picked)} />
       </div>`}
       ${!s
         ? html`<${Empty}>Sessions have not been read yet.<//>`
         : rows.length
           ? rows.map((t) => {
               // One session action per row, for the latest report; the facet line names every session.
-              const ticket = { ...t, id: t.taskId }, hold = startHold(ticket) ?? t.unavailable, latest = t.sources.reduce((a, b) => (b.at > a.at ? b : a)), op = progress(t);
+              const ticket = { ...t, id: t.taskId }, hold = startHold(ticket) ?? t.unavailable, op = progress(t);
               return html`<${TicketRow} key=${t.taskId} ticket=${ticket} project=${project(t.projectId)}
                 selection=${selecting && html`<${Check} aria-label=${`Select ${t.key}`} checked=${selected.includes(t.taskId)} disabled=${busy.value} onChange=${e => setSelected(previous => e.target.checked ? [...previous, t.taskId] : previous.filter(id => id !== t.taskId))} />`}
                 actions=${html`<${RunNow} ticket=${ticket} hold=${hold} origin=${SESSION_ORIGIN} ...${start} />`}
-                secondaryActions=${html`<${SessionLink} ticket=${t} latest=${latest} />
-                  <${Button} size="sm" icon class="next-run" aria-label=${`Remove ${t.key} from Session tickets`} title="Remove from this list. The ticket is unchanged." disabled=${busy.value} onClick=${() => dismiss([t])}><${Icon} name="x" /><span class="next-action-label">Remove</span><//>`}>
+                secondaryActions=${html`<${SessionActions} ticket=${t} />`}>
                 ${op && html`<span class="row-progress" role="status"><i class="spinner"></i>${operationText(op)}</span>`}
-                <span class="session-sources" title=${`The ${runtimeShortName()} session that reported creating this ticket`}>${t.sources.map((src) => src.title || `a ${runtimeShortName()} session`).join(", ")}</span>
-                <${RelativeTime} class="muted" at=${t.createdAt} compact title=${new Date(t.createdAt).toLocaleString()} />
+                <span class="session-sources" title=${`The ${runtimeShortName()} session that reported creating this ticket`}>${sessionNames(t)}</span>
+                <${RelativeTime} class="muted" at=${t.createdAt} form="age" title=${new Date(t.createdAt).toLocaleString()} />
                 ${t.refreshError && html`<span class="tone-attention" title=${`Last read failed: ${t.refreshError}`}>tracker read failed</span>`}
                 ${t.unavailable && html`<b class="tone-attention" title=${t.unavailable}><${Icon} name="circleSlash" label=${t.unavailable} /></b>`}
               <//>`;

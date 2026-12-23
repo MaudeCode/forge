@@ -10,6 +10,7 @@ from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import secrets
 import subprocess
+import sys
 import tempfile
 from threading import Event, Lock, Thread
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -103,7 +104,7 @@ with tempfile.TemporaryDirectory() as directory:
                 "xcodebuild", "-quiet", "-project", str(ios / "Factory.xcodeproj"),
                 "-scheme", "Factory", "-configuration", "Debug", "-parallel-testing-enabled", "NO",
                 "-destination", os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=latest"),
-                "FACTORY_HOST=localhost:" + str(server.server_port), "test",
+                "FACTORY_HOST=localhost:" + str(server.server_port), "test", *sys.argv[1:],
             ], check=True)
         finally:
             SignInFixture.release.set()

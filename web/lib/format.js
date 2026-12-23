@@ -60,6 +60,8 @@ export const span = (seconds, compact = false) => {
 
 // Dates arrive as ISO strings from the server or as millisecond numbers computed here.
 const ms = (date) => (typeof date === "number" ? date : Date.parse(date));
+// An age in one unit, for a place with room for a few characters: "36m", "2h", "4d".
+export const brief = (seconds) => span(Math.max(0, seconds), true).split(" ")[0];
 export const ago = (date, now = Date.now(), compact = false) => (date ? `${span(Math.max(0, (now - ms(date)) / 1000), compact)} ago` : "never");
 // One inbox queue row from status, in pipeline order: waiting and the oldest report's age, the running report, queued, promoted.
 export const triageSummary = (row, now = Date.now()) => {

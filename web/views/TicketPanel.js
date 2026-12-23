@@ -9,7 +9,8 @@ import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticket
 import { Button, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
 import { startHold, runNow, forceStart, startOptions, Investigate, DismissPlanTicket, PanelBar } from "./Deck.js";
 import { RunDetail } from "./Runs.js";
-import { decisions, outcomeText, DuplicateLink } from "./Triage.js";
+import { decisions, outcomeText, DuplicateLink, reportOf } from "./Triage.js";
+import { SessionActions, sessionNames } from "./SessionTickets.js";
 import { epicById, EpicDetail } from "./Queue.js";
 
 const CLOSED = ["done", "cancelled"];
@@ -56,6 +57,8 @@ function Detail({ ticket: t, tab }) {
   // An inbox report still open: what triage made of it and what the owner can do about it.
   const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict;
   const advice = { "needs-info": "The reporter cannot be asked from here. Make a ticket from what the report says, or close it.", duplicate: "Confirm it if that ticket covers this report. If not, make this a ticket of its own.", spam: "Nothing is closed until you confirm it. Not spam sends the report through triage again." }[verdict];
+  // Listed on the Queue page as a session's ticket or a user report: where it came from, and that row's other actions.
+  const session = needSection("sessionTickets").value?.rows?.find((r) => r.taskId === t.id), source = reportOf(t.id);
   // Where the ticket stands, for the panel's bar: a mark and a few words. The property list says it in full.
   const standing = t.inbox ? (report ? { tone: report.data.stage === "owner" ? "attention" : "", label: report.data.stage === "owner" ? "Needs you" : "In progress" } : {})
     : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(current.thread?.pending ? PENDING_KINDS[current.thread.pending] ?? current.reason : current.reason) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }
@@ -69,6 +72,7 @@ function Detail({ ticket: t, tab }) {
   // What can be done, least to most likely, so the main action is the last in the bar.
   const bar = html`<${PanelBar} ...${standing}>
     ${tracker && html`<a class="btn btn-icon btn-ghost" href=${tracker} target="_blank" rel="noopener noreferrer" aria-label="Open in tracker" title="Open in tracker"><${Icon} name="issueOpened" /></a>`}
+    ${session && html`<${SessionActions} ticket=${session} />`}
     ${report?.data.stage === "owner" && decisions(report.data).toReversed().map((a, i, all) => html`<${Button} key=${a.id} variant=${i === all.length - 1 ? "primary" : ""} icon=${a.icon} label=${a.label} disabled=${busy.value} onClick=${a.run} />`)}
     ${project && !t.inbox && !current && block && !pendingRun(t.key) && html`<${Investigate} held=${{ ...block, key: t.key, id: t.id }} onStart=${() => refused && actions.dismissOperation(refused.id)} />`}
     ${!t.inbox && !current && blockedPlans.length > 0 && !pendingRun(t.key) && html`<${DismissPlanTicket} planIds=${blockedPlans.map((x) => x.plan.id)} ticket=${row} />`}
@@ -107,6 +111,8 @@ function Detail({ ticket: t, tab }) {
       ["Epic", t.epic ? html`<ul class="ticket-related"><li>${memberOf
         ? html`<a href=${epicHref(memberOf.epic?.id ?? memberOf.id)} onClick=${(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); navigate(epicHref(memberOf.epic?.id ?? memberOf.id), false, true); }} title=${t.epic}><span>${t.epic}</span></a>`
         : html`<span class="ticket-related-plain">${t.epic}</span>`}</li></ul>` : null],
+      ["Session", session ? sessionNames(session) : null],
+      ["Report", source ? html`<ul class="ticket-related"><li><a href=${`?ticket=${encodeURIComponent(source)}`} onClick=${ticketClick(ticketKey(source))} title=${`Open the report ${source}`}><b class="key">${source}</b></a></li></ul>` : null],
       ["Created", html`<${RelativeTime} at=${t.createdAt} />`],
     ]} />
     <h4>Description</h4><${Text}>${t.description}<//>

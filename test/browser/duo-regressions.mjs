@@ -1,5 +1,6 @@
 // Run against a static server for the repository's synthetic browser fixtures.
 // PLAYWRIGHT_MODULE optionally names an installed Playwright module outside this repo.
+// FIXTURE_TEST runs only the cases whose name contains it, to rerun one failure.
 import assert from "node:assert/strict";
 
 const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -17,6 +18,7 @@ async function tapRail(page, name) {
   const action = await page.waitForFunction(name => window.railItems?.find(a => a.name === name && !a.disabled && a.path.startsWith(location.pathname + location.search + "#")), name);
   await page.evaluate(({ path }) => factoryRail.openAction(path), action);
 }
+const swipeLeft = target => target.evaluate(async row => (await import("/test/browser/search.js")).swipeLeft(row));
 const results = [];
 for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
   const browser = await engine.launch();
@@ -105,21 +107,18 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         await page.getByRole("heading", { name: /^Queue/ }).first().waitFor();
         assert.equal(await page.evaluate(() => window.railAttention), 4);
       }],
-      ["native start options stay drafts until applied and follow the active view", "session-tickets", "sessionTests", 382, async page => {
+      ["the app leaves start options to the page", "session-tickets", "sessionTests", 382, async page => {
         await page.evaluate(() => sessionTests.show());
         await installRail(page);
-        const action = await page.waitForFunction(() => window.railItems?.find(a => a.path.endsWith("#options")));
-        const path = (await action.jsonValue()).path;
-        const edit = draft => page.evaluate(([path, draft]) => factoryRail.editFilters(path, draft), [path, draft]);
-        const form = await edit({});
-        const values = { provider: ["codex"], limits: ["labels"] };
-        assert.equal(field(await edit({ values }), "provider").selected[0], "codex");
-        assert.deepEqual(await edit({}), form);
-        await edit({ values, apply: true });
-        await page.waitForFunction(() => window.railItems.some(a => a.name.includes("Codex") && a.badge === 1));
-        assert.deepEqual(field(await edit({}), "limits").selected, ["labels"]);
-        await page.evaluate(() => factoryRail.navigate("/runs"));
-        assert.equal(await edit({ values, apply: true }), null);
+        await page.waitForFunction(() => window.railItems?.some(a => a.name === "Filter"));
+        assert.deepEqual(await page.evaluate(() => window.railItems.map(a => a.path.split("#")[1])), ["filter", "select"]);
+        const options = page.getByRole("button", { name: /^Start options: / });
+        await options.tap();
+        await page.getByRole("radio", { name: "Codex", exact: true }).tap();
+        assert.match(await options.getAttribute("aria-label"), /^Start options: Codex, /);
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "Run APP-2 now" }).tap();
+        assert.equal(await page.evaluate(async () => (await import("/web/lib/store.js")).operations.value.at(-1).input.provider), "codex");
       }],
       ["a command left behind by a missed cleanup gives way to the live view's", "session-tickets", "sessionTests", 382, async page => {
         await page.evaluate(() => sessionTests.show());
@@ -314,13 +313,7 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         const ticket = page.locator(".queued .queued-run .chain-row").filter({ hasText: "APP-30" });
         const move = page.getByRole("button", { name: "Move APP-30 to the top" });
         assert.equal(await move.isVisible(), false);
-        await ticket.evaluate(row => {
-          for (const [type, x] of [["touchstart", 210], ["touchmove", 125], ["touchend", 125]]) {
-            const event = new Event(type, { bubbles: true, cancelable: true });
-            Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: x, clientY: 90 }] });
-            row.dispatchEvent(event);
-          }
-        });
+        await swipeLeft(ticket);
         await move.waitFor();
         assert.equal(await page.locator(".operation").count(), 0);
         assert.equal(await page.locator("dialog:modal").count(), 0);
@@ -346,6 +339,7 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
           }
         }
       }],
+      ["the ticket panel carries a phone row's other actions", "ticket", "ticketTests", 382, page => page.evaluate(() => ticketTests.origins())],
       ["landscape header fits", "start", "startTests", 951, async page => {
         await page.evaluate(() => startTests.show("/"));
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "landscape header stays inside the viewport");
@@ -383,6 +377,41 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         assert.equal(await page.locator("input.search").count(), 0, "Enter closes Search once without reopening it");
       }],
     ];
+    // The Queue on the outer display: 382 in a browser, 371 beside the app's native rail.
+    for (const width of [371, 382]) cases.push(["phone Queue rows read in full under one compact header", "session-tickets", "sessionTests", width, async page => {
+      await page.evaluate(() => sessionTests.showLongTitles());
+      await installRail(page);
+      const row = page.locator(".next").filter({ hasText: "APP-2" }), title = row.locator(".row-body > span");
+      assert.deepEqual(await title.evaluate(el => {
+        const text = document.createRange(), box = el.closest(".next-ticket").getBoundingClientRect(), run = el.closest(".next").querySelector(".next-actions").getBoundingClientRect();
+        text.selectNodeContents(el);
+        return { cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1, escapes: [...text.getClientRects()].some(line => line.left < box.left || line.right > run.left + 1) };
+      }), { cut: false, escapes: false }, "a long title and a long unbroken word are read in full beside Run");
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the rows fit the page");
+      // Header: the first ticket is near the top, and the filter chip shares one row with the page's controls.
+      const box = locator => locator.first().boundingBox(), middle = b => b.y + b.height / 2;
+      const chip = await box(page.getByRole("button", { name: "Remove Example" })), options = await box(page.getByRole("button", { name: /^Start options: / })), hold = await box(page.getByRole("switch", { name: "Queued runs" }));
+      assert(Math.abs(middle(chip) - middle(options)) <= 1 && Math.abs(middle(chip) - middle(hold)) <= 1 && chip.x + chip.width <= options.x + 1, "the chip, Start options and the queue switch share one row");
+      const top = (await box(page.locator(".next"))).y - (await box(page.locator(".page"))).y;
+      assert(top <= 130, `the first ticket starts ${top}px down the page`);
+      // Row: one button, and a facet line that leads with the key and age.
+      const buttons = row.locator(".next-actions").locator("a, button");
+      const shown = async () => (await buttons.evaluateAll(list => list.filter(el => el.getClientRects().length).map(el => el.getAttribute("aria-label"))));
+      assert.deepEqual(await shown(), ["Run APP-2 now"]);
+      assert.equal((await row.locator(".meta").innerText()).split(/\s+/).filter(Boolean).join(" "), "APP-2 1h high med bug app");
+      assert.equal(await page.getByRole("radio", { name: /^Sessions/ }).locator("small").textContent(), "3", "the open view counts what the filter leaves");
+      // A swipe shows the other actions and runs none; a touch elsewhere puts them away.
+      await swipeLeft(row.locator(".next-ticket"));
+      const revealed = await shown();
+      assert(revealed.includes("Open the session that reported APP-2 in T3 Code") && revealed.includes("Remove APP-2 from Session tickets"), `a swipe shows the row's other actions: ${revealed}`);
+      assert.equal(await page.getByRole("tooltip").count(), 0, "a swipe opens no tooltip over the header");
+      for (const b of await buttons.all()) if (await b.isVisible()) assert((await b.boundingBox()).width >= 44, "revealed actions are touch targets");
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "revealed actions fit the page");
+      assert.equal(await page.locator("dialog:modal").count(), 0);
+      assert.equal(await page.evaluate(async () => (await import("/web/lib/store.js")).operations.value.length), 0);
+      await page.locator(".next").filter({ hasText: "APP-5" }).locator(".meta").dispatchEvent("pointerdown", { bubbles: true });
+      assert.deepEqual(await shown(), ["Run APP-2 now"]);
+    }]);
     // The Queue page's three ticket views share one head; at each width, heads with the same layout must agree in height.
     // At 951px only the Session tickets fixture mounts the sidebar, which narrows its page to the phone head.
     const heads = {};
@@ -413,7 +442,7 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
     for (const [width, height] of [[382, 580], [594, 368], [385, 571], [669, 867], [951, 585]]) cases.push([
       "workspace project selection", "projects", "projectsTests", width, page => page.evaluate(() => projectsTests.workspaces()), height,
     ]);
-    for (const [test, fixture, api, width, run, height = 800] of cases) {
+    for (const [test, fixture, api, width, run, height = 800] of cases.filter(([test]) => test.includes(process.env.FIXTURE_TEST ?? ""))) {
       const context = await browser.newContext({ viewport: { width, height }, hasTouch: true });
       const page = await context.newPage();
       try {

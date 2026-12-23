@@ -97,7 +97,7 @@ function Result({ row, selection, start, progress, decision, held }) {
   const c = config.value, d = row.event?.data;
   const [tone, label] = !d ? ["", "user report"] : d.outcome === "triaged" ? [verdictTone[d.verdict] ?? "", d.verdict] : outcomeTag[d.outcome] ?? ["attention", "error"];
   const tag = html`<${Tag} tone=${tone}>${label}<//>`;
-  const report = d?.ticketId && d.inboxId && trackerLink(c, "projects", d.inboxId, "tickets", d.ticketId), when = html`<${RelativeTime} class="muted" at=${row.createdAt} title=${new Date(row.createdAt).toLocaleString()} />`;
+  const report = d?.ticketId && d.inboxId && trackerLink(c, "projects", d.inboxId, "tickets", d.ticketId), when = html`<${RelativeTime} class="muted" at=${row.createdAt} form="age" title=${new Date(row.createdAt).toLocaleString()} />`;
   const provider = d?.provider && html`<span>${providerName(d.provider)}</span>`;
   if (row.reportTicket) {
     const hold = startHold(row) ?? row.unavailable;
@@ -201,6 +201,8 @@ export function ReadyReports({ lead }) {
     <//>
   <//>`;
 }
+// The inbox report a promoted ticket came from, while the recent results still name it: its key.
+export const reportOf = (ticketId) => (statusSection("triageResults").value ?? []).find((e) => e.promotedTicket?.taskId === ticketId)?.data.ticket;
 export const readyReportCount = () => reportTickets(config.value).length;
 
 // The Sources page's Inbox triage view; `lead` is its view switch.
