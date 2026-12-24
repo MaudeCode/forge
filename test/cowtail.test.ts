@@ -104,6 +104,7 @@ test('intake posts each report it triages, promotes, cannot promote, queues or h
   // An inbox without confirmed feedback cancels spam itself: nothing to ask.
   f.store.record('triage', 'INB-2 triaged: spam', { ticket: 'INB-2', outcome: 'triaged', verdict: 'spam', ticketId: 'report-2', inboxId: 'inbox', projectId: 'p', project: 'App' });
   triage('needs-owner', 'needs the owner: sensitive: workType sec', { reason: 'sensitive: workType sec' });
+  triage('unconfirmed', 'not confirmed as a duplicate of EX-1: no answer', { reason: 'no answer' });
   triage('promotion-blocked', 'promotion blocked: injection suspected', { reason: 'injection suspected' });
   triage('promotion-queued', 'promotion queued: 3 promotions in the last 24 hours', { reason: '3 promotions in the last 24 hours' });
   triage('closed', 'closed during triage', { reason: 'closed during triage' });
@@ -114,6 +115,7 @@ test('intake posts each report it triages, promotes, cannot promote, queues or h
     item('fyi', 'whenever', 'triaged: actionable', 'triaged'),
     { ...item('question', 'today', 'looks like spam', 'triaged', 'Confirm spam closes the report and tells anyone following it; Not spam triages it again.', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]), dedupeKey: 't3-factory:triage:report-1:triaged:spam' },
     item('question', 'today', 'needs the owner: sensitive: workType sec', 'needs-owner', 'sensitive: workType sec', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]),
+    item('question', 'today', 'not confirmed as a duplicate of EX-1: no answer', 'unconfirmed:ad03eb5e16bba9a9', 'no answer', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]),
     item('failure', 'today', 'promotion blocked: injection suspected', 'promotion-blocked', 'injection suspected'),
     item('fyi', 'today', 'promotion queued: 3 promotions in the last 24 hours', 'promotion-queued', '3 promotions in the last 24 hours'),
     item('done', 'whenever', 'promoted to APP-9', 'promoted'),
