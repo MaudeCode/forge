@@ -137,9 +137,20 @@ export class Kanvil implements Tracker {
   async addRelation(projectId: string, ticketId: string, targetId: string, type: 'duplicate' | 'related', requestId: string) {
     return this.send('POST', `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}/relations`, { targetId, type, requestId });
   }
+  async removeComments(projectId: string, ticketId: string, mine: (body: string) => boolean) {
+    const project = `/projects/${encodeURIComponent(projectId)}`;
+    const { items } = await this.allPages(`${project}/tickets/${encodeURIComponent(ticketId)}/comments`, z.object({ id: z.string(), body: z.string(), version: z.number().int().positive() }));
+    for (const { id, version } of items.filter(comment => mine(comment.body))) await this.send('DELETE', `${project}/comments/${encodeURIComponent(id)}`, { expectedVersion: version });
+  }
+  private async duplicates(projectId: string, ticketId: string) {
+    const rows = z.array(z.object({ sourceId: z.string(), targetId: z.string(), type: z.string(), sourceProjectId: z.string().optional() })).parse(await this.request(`/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}/relations`));
+    return rows.filter(row => row.type === 'duplicate');
+  }
   async duplicateOf(projectId: string, ticketId: string) {
-    const rows = z.array(z.object({ sourceId: z.string(), targetId: z.string(), type: z.string() })).parse(await this.request(`/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}/relations`));
-    return rows.find(row => row.type === 'duplicate' && row.sourceId === ticketId)?.targetId ?? null;
+    return (await this.duplicates(projectId, ticketId)).find(row => row.sourceId === ticketId)?.targetId ?? null;
+  }
+  async duplicatesOf(projectId: string, ticketId: string) {
+    return (await this.duplicates(projectId, ticketId)).filter(row => row.targetId === ticketId && row.sourceProjectId === projectId).map(row => row.sourceId);
   }
   private async failure(response: Response): Promise<never> {
     const error = z.object({ error: z.object({ code: z.string().regex(/^[a-z_]+$/) }) }).safeParse(await response.json().catch(() => null));

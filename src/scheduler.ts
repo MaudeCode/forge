@@ -1785,9 +1785,11 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
       const reservations = () => JSON.stringify(store.instanceReservations(preset.model.instanceId));
       const quotaGeneration = reservations(), streamingQuota = !!runtime.provider && !!runtime.peekProvider?.(preset.model.instanceId), streamingShell = !!runtime.peekSnapshot?.();
       const trackerRevision = tracker.generations?.();
+      // The ticket this run can deliver. People may follow it through a report linked to it or to a ticket merged into it.
+      const subjectId = queue.selected?.id ?? review?.reconcile?.taskId;
       // Each final phase owns fresh snapshots; only independent reads overlap. Artifact cache writes stay after the reads.
-      let { fresh, currentQuota, checked, currentActivity, artifacts, space } = await backgroundRead(async () => {
-        const [fresh, currentQuota, checked, space] = await readAll([
+      let { fresh, currentQuota, checked, currentActivity, artifacts, space, followed } = await backgroundRead(async () => {
+        const [fresh, currentQuota, checked, space, followed] = await readAll([
           runtime.snapshot(false, true),
           readSelectedQuota(true),
           (async () => {
@@ -1804,12 +1806,13 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
           })(),
           // Read with the other final snapshots; the verdict below stays inside the synchronous admission checks.
           c.minFreeSpaceBytes ? availableBytes(project!.repoPath).then(bytes => ({ bytes }), (error: unknown) => ({ error })) : Promise.resolve(undefined),
+          subjectId ? feedbackTarget(store, tracker, project!.trackerProjectId, subjectId) : Promise.resolve(false),
         ]);
         const [artifacts, currentActivity] = await readAll([
           checked && queue.selected ? ticketArtifacts(project!, queue.selected.key, checked.task.id, fresh.runs, store.jobs(), store, Promise.resolve(checked.prs), !preview) : Promise.resolve(undefined),
           readActivity(fresh.runs),
         ]);
-        return { fresh, currentQuota, checked, artifacts, currentActivity, space };
+        return { fresh, currentQuota, checked, artifacts, currentActivity, space, followed };
       });
       const currentJobs = store.jobSummaries();
       const latestShell = runtime.peekSnapshot?.();
@@ -1909,7 +1912,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         job.reconcile = evidence;
         job.labels = labels;
       }
-      if (job.taskId && (job.kind === 'ticket' || job.kind === 'reconcile') && feedbackTarget(store, job.taskId)) job.feedbackTarget = true;
+      if (followed) job.feedbackTarget = true;
       const answer = checked && answerFor(store, checked.task);
       if (answer?.text) job.holdAnswer = { reason: answer.holdReason, text: answer.text };
       const u = job.upstream, r = job.repair;

@@ -49,13 +49,13 @@ function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof Cowtail
 }
 const SPAM = 'Confirm spam closes the report and tells anyone following it; Not spam triages it again.';
 const TRIAGE: Record<string, keyof CowtailEvents> = {
-  triaged: 'intake', 'needs-owner': 'intakeNeedsYou', promoted: 'intakePromoted', 'promotion-queued': 'intakeHeld',
+  triaged: 'intake', 'needs-owner': 'intakeNeedsYou', unconfirmed: 'intakeNeedsYou', promoted: 'intakePromoted', 'promotion-queued': 'intakeHeld',
   'triage-failed': 'intakeProblems', 'promotion-blocked': 'intakeProblems', 'promotion-failed': 'intakeProblems', error: 'intakeProblems',
 };
 
-// A report's failure is keyed on its reason too: the same failure again posts nothing, a different one posts.
+// A report's failure is keyed on its reason too: the same failure again posts nothing, a different one posts. So is a match Forge left to the owner.
 // A spam verdict is keyed apart from the report's other verdicts, so it never replaces an earlier triage item.
-const failureReason = (event: FactoryEvent) => event.kind === 'triage' && ['triage-failed', 'error'].includes(String(event.data.outcome)) && typeof event.data.reason === 'string'
+const failureReason = (event: FactoryEvent) => event.kind === 'triage' && ['triage-failed', 'error', 'unconfirmed'].includes(String(event.data.outcome)) && typeof event.data.reason === 'string'
   ? `:${createHash('sha256').update(event.data.reason).digest('hex').slice(0, 16)}` : event.kind === 'triage' && event.data.verdict === 'spam' ? ':spam' : '';
 
 export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => string[], events: CowtailEvents, origin = process.env.FORGE_PUBLIC_ORIGIN): CowtailItem | undefined {

@@ -57,8 +57,8 @@ function Detail({ ticket: t, tab }) {
   const onHold = t.inbox ? undefined : answerable(t);
   const waits = planned && !force && t.blockedBy.filter((b) => !b.done).map((b) => b.key);
   // An inbox report still open: what triage made of it and what the owner can do about it.
-  const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict;
-  const advice = { "needs-info": "The reporter cannot be asked from here. Make a ticket from what the report says, or close it.", duplicate: "Confirm it if that ticket covers this report. If not, make this a ticket of its own.", spam: "Nothing is closed until you confirm it. Not spam sends the report through triage again." }[verdict];
+  const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict, checking = report?.data.checking;
+  const advice = { "needs-info": "The reporter cannot be asked from here. Make a ticket from what the report says, or close it.", duplicate: checking ? "Forge confirms it once a second check agrees. You can decide first." : "Confirm it if that ticket covers this report. If not, make this a ticket of its own.", spam: "Nothing is closed until you confirm it. Not spam sends the report through triage again." }[verdict];
   // Listed on the Queue page as a session's ticket or a user report: where it came from, and that row's other actions.
   const session = sessionTicketList()?.rows.find((r) => r.taskId === t.id), source = reportOf(t.id);
   // Where the ticket stands, for the panel's bar: a mark and a few words. The property list says it in full.
@@ -75,7 +75,7 @@ function Detail({ ticket: t, tab }) {
   const bar = html`<${PanelBar} ...${standing}>
     ${tracker && html`<a class="btn btn-icon btn-ghost" href=${tracker} target="_blank" rel="noopener noreferrer" aria-label="Open in tracker" title="Open in tracker"><${Icon} name="issueOpened" /></a>`}
     ${session && html`<${SessionActions} ticket=${session} />`}
-    ${report?.data.stage === "owner" && decisions(report.data).toReversed().map((a, i, all) => html`<${Button} key=${a.id} variant=${i === all.length - 1 ? "primary" : ""} icon=${a.icon} label=${a.label} disabled=${busy.value} onClick=${a.run} />`)}
+    ${(report?.data.stage === "owner" || checking) && decisions(report.data).toReversed().map((a, i, all) => html`<${Button} key=${a.id} variant=${i === all.length - 1 ? "primary" : ""} icon=${a.icon} label=${a.label} disabled=${busy.value} onClick=${a.run} />`)}
     ${project && !t.inbox && !current && block && !pendingRun(t.key) && html`<${Investigate} held=${{ ...block, key: t.key, id: t.id }} onStart=${() => refused && actions.dismissOperation(refused.id)} />`}
     ${!t.inbox && !current && blockedPlans.length > 0 && !pendingRun(t.key) && html`<${DismissPlanTicket} planIds=${blockedPlans.map((x) => x.plan.id)} ticket=${row} />`}
     ${!t.inbox && (current

@@ -409,7 +409,7 @@ export class FactoryService {
       // A decision that was written and sent with the override is forced like Triage now, so the report reaches its ticket past the pause and the reserve.
       if (result && command.override && command.action !== 'close') this.forceTriagePass();
       this.triage();
-      return result ? { code: 0, data: result } : { code: 1, data: { message: 'That report is not open in a configured inbox' } };
+      return result ? { code: 0, data: result } : { code: 1, data: { message: 'That report is not open in a configured inbox, and has no confirmed match to take back' } };
     }
     if (command.type === 'ticket') {
       // A read for the web app's ticket panel; nothing is queued and no state changes.

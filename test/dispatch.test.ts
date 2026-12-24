@@ -646,3 +646,14 @@ for (const entry of ['manual', 'automatic', 'dry-run'] as const) for (const scen
   if (scenario === 'disabled') assert.deepEqual(reads, [], 'zero disables the reading');
   else assert.ok(reads.includes(repo), 'the target repository filesystem is read');
 });
+
+test('a run is told about feedback followers when a ticket they follow was merged into its own', async t => {
+  for (const [followed, told] of [['merged', true], ['blocker', false]] as const) {
+    const f = dispatchFixture(t);
+    t.mock.method(f.kanvil, 'duplicatesOf', async (_projectId: string, ticketId: string) => ticketId === 'root' ? ['merged'] : []);
+    f.store.set('feedback:INBOX:report', JSON.stringify({ destination: 'FIX', version: 2, delivered: true, outcome: { disposition: 'confirmed_duplicate', targetId: followed } }));
+    await f.run();
+    assert.equal(f.launches.length, 1);
+    assert.equal(JSON.stringify(f.launches[0]).includes('Feedback followers:'), told, followed);
+  }
+});

@@ -109,6 +109,10 @@ export interface Tracker extends Partial<ChangeFeed>, Partial<Claims>, Partial<E
   addRelation(projectId: string, ticketId: string, targetId: string, type: 'duplicate' | 'related', requestId: string): Promise<unknown>;
   /** The ticket this one is marked a duplicate of, read fresh. */
   duplicateOf?(projectId: string, ticketId: string): Promise<string | null>;
+  /** The tickets of the same project marked duplicates of this one, read fresh. */
+  duplicatesOf?(projectId: string, ticketId: string): Promise<string[]>;
+  /** Removes Forge's own comments on the ticket whose body `mine` recognizes. */
+  removeComments?(projectId: string, ticketId: string, mine: (body: string) => boolean): Promise<unknown>;
 }
 
 export const listTickets = (tracker: Tracker, projectId: string, statuses?: string[]) => backgroundRead(() => tracker.tasks(projectId, statuses));

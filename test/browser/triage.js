@@ -382,21 +382,25 @@ async function feedbackChecks() {
 }
 // What a report's match leads to: one waits for the report it matches, and one the owner must decide says why.
 const wait = { id: 0, time: ago(50), kind: 'triage', text: 'PIN-16 waiting for PIN-12', data: { ticket: 'PIN-16', ticketId: 't16', inboxId: 'pin', projectId: 'p', project: 'Example', stage: 'working', outcome: 'waiting', waitsOn: 'PIN-12', feedback: true } };
+// A report matched to a ticket: Forge still checks it, or left it to the owner with a reason.
+const match = (n, duplicateOf, fields) => ({ id: 0, time: ago(3), kind: 'triage', text: `PIN-${n} triaged: duplicate, duplicate of ${duplicateOf}`, data: { ticket: `PIN-${n}`, ticketId: `t${n}`, inboxId: 'pin', projectId: 'p', project: 'Example', outcome: 'triaged', verdict: 'duplicate', duplicateOf, confirmation: { targetId: 't12x', version: 3 }, feedback: true, ...fields } });
 async function showMatches(view = Triage) {
   state.status.triageReports = [
     { id: 0, time: ago(9), kind: 'triage', text: 'PIN-15 needs the owner: EX-12 covers this problem and was cancelled', data: { ticket: 'PIN-15', ticketId: 't15', inboxId: 'pin', projectId: 'p', project: 'Example', stage: 'owner', outcome: 'needs-owner', feedback: true } },
     { id: 0, time: ago(20), kind: 'triage', text: 'PIN-17 needs the owner: the code shows no defect, but EX-11 was first released in 1.9.0, reported from 1.9.1', data: { ticket: 'PIN-17', ticketId: 't17', inboxId: 'pin', projectId: 'p', project: 'Example', stage: 'owner', outcome: 'needs-owner', feedback: true } },
-    openReports[1], wait, openReports[3],
+    openReports[1], wait, openReports[3], match(28, 'EX-41', { stage: 'working', checking: true }),
+    match(27, 'EX-12', { stage: 'owner', unconfirmed: 'The ticket is about video playback, while the report describes a page that never loads after sign-in' }),
   ];
   // EX-12 has enough reports to wrap on a phone; EX-41 has the one it was made from and one match.
   state.status.triageMatches = [
-    { ticketId: 't12x', projectId: 'p', inboxId: 'pin', project: 'Example', key: 'EX-12', title: 'Pages go blank after the phone switches from Wi-Fi to mobile data while a video plays', status: 'in_progress', priority: 'high', at: ago(30), reports: [3, 18, 19, 20, 21, 22, 23, 24, 25].map((n) => ({ ticketId: `t${n}`, key: `PIN-${n}` })) },
-    { ticketId: 't41', projectId: 'p', inboxId: 'pin', project: 'Example', key: 'EX-41', title: 'Settings sheet forgets the chosen theme after relaunch', status: 'done', priority: 'medium', at: ago(300), reports: [{ ticketId: 't8', key: 'PIN-8' }, { ticketId: 't26', key: 'PIN-26' }] },
+    { ticketId: 't12x', projectId: 'p', inboxId: 'pin', project: 'Example', key: 'EX-12', title: 'Pages go blank after the phone switches from Wi-Fi to mobile data while a video plays', status: 'in_progress', priority: 'high', at: ago(30), reports: [3, 18, 19, 20, 21, 22, 23, 24, 25].map((n) => ({ ticketId: `t${n}`, key: `PIN-${n}`, confirmedBy: n % 2 ? 'owner' : 'forge' })) },
+    { ticketId: 't41', projectId: 'p', inboxId: 'pin', project: 'Example', key: 'EX-41', title: 'Settings sheet forgets the chosen theme after relaunch', status: 'done', priority: 'medium', at: ago(300), reports: [{ ticketId: 't8', key: 'PIN-8' }, { ticketId: 't26', key: 'PIN-26', confirmedBy: 'forge' }] },
   ];
   const results = state.status.triageResults;
-  state.status.triageResults = [{ id: 26, time: ago(1), kind: 'triage', text: 'PIN-25 added to EX-12; left out reproUrl: shop.example.com domain-too-new', data: { ticket: 'PIN-25', ticketId: 't25', inboxId: 'pin', projectId: 'p', project: 'Example', outcome: 'matched', duplicateOf: 'EX-12', reason: 'reproUrl: shop.example.com domain-too-new' } }, ...results];
+  state.status.triageResults = [{ id: 26, time: ago(1), kind: 'triage', text: 'PIN-25 added to EX-12; left out reproUrl: shop.example.com domain-too-new', data: { ticket: 'PIN-25', ticketId: 't25', inboxId: 'pin', projectId: 'p', project: 'Example', outcome: 'matched', duplicateOf: 'EX-12', reason: 'reproUrl: shop.example.com domain-too-new' } },
+    { id: 27, time: ago(2), kind: 'triage', text: 'PIN-26 confirmed by Forge as a duplicate of EX-41: Both lose the chosen theme after a relaunch', data: { ticket: 'PIN-26', ticketId: 't26', inboxId: 'pin', projectId: 'p', project: 'Example', outcome: 'confirmed', duplicateOf: 'EX-41' } }, ...results];
   const decision = state.status.triageDecision;
-  state.status.triageDecision = { at: ago(1), results: [{ ticket: 'PIN-16', outcome: 'waiting', reason: 'waiting for PIN-12' }, { ticket: 'PIN-13', outcome: 'waiting', reason: 'quota-budget', admission: true }] };
+  state.status.triageDecision = { at: ago(1), results: [{ ticket: 'PIN-16', outcome: 'waiting', reason: 'waiting for PIN-12' }, { ticket: 'PIN-28', outcome: 'waiting', reason: 'the report or its ticket changed during the check' }, { ticket: 'PIN-13', outcome: 'waiting', reason: 'quota-budget', admission: true }] };
   try { await show(); } finally { state.status.triageDecision = decision; delete state.status.triageMatches; state.status.triageResults = results; }
   render(null, root); render(html`<${view} />`, root); await pause();
 }
@@ -407,9 +411,26 @@ async function matches() {
     const waiting = row('PIN-16', 'In progress'), said = waiting.textContent.match(/waiting for PIN-12/gi);
     assert(said?.length === 1 && [...waiting.querySelectorAll('a')].some((a) => a.textContent === 'Open PIN-12'), `a waiting report says once what it waits for and links it: ${waiting.textContent}`);
     assert(row('PIN-13', 'In progress').querySelector('.tone-attention'), 'a report held for allowance still says so');
+    const checking = row('PIN-28', 'In progress');
+    assert(/checking/.test(checking.textContent) && checking.textContent.includes('the report or its ticket changed during the check') && checking.querySelector('[aria-label="Close PIN-28"]'), `a match Forge is checking says why it waits and can still be decided: ${checking.textContent}`);
+    assert(row('PIN-27', 'Needs you').textContent.includes('Duplicate of EX-12, not confirmed: The ticket is about video playback'), 'a match Forge left to the owner says why');
     const links = (key) => [...row(key, 'Matched tickets').querySelectorAll('.meta a')];
     assert(keys('Matched tickets') === 'EX-12,EX-41' && links('EX-12').map((a) => a.textContent).join() === 'PIN-3,PIN-18,PIN-19,PIN-20,PIN-21,PIN-22,PIN-23,PIN-24,PIN-25' && links('EX-41').map((a) => a.textContent).join() === 'PIN-8,PIN-26', `each matched ticket lists its reports: ${section('Matched tickets')?.textContent}`);
     for (const link of links('EX-12')) { const box = link.getBoundingClientRect(); assert(box.width && box.right <= innerWidth && box.bottom <= row('EX-12', 'Matched tickets').getBoundingClientRect().bottom, `${link.textContent} is shown inside its row`); }
+    const reports = (key) => [...row(key, 'Matched tickets').querySelectorAll('.report-link')].map((el) => el.textContent);
+    assert(reports('EX-41').join() === 'PIN-8,PIN-26 by Forge' && reports('EX-12')[0] === 'PIN-3 by you', `the page names who confirmed each match: ${reports('EX-41')}`);
+    row('EX-41', 'Matched tickets').querySelector('[aria-label^="More actions"]').click(); await pause();
+    const undo = [...document.querySelectorAll('.next-menu button')].filter((b) => b.getClientRects().length);
+    assert(undo.length === 1 && undo[0].getAttribute('aria-label') === 'Undo PIN-26: not a duplicate', 'only a confirmed match can be taken back');
+    const posted = [], realFetch = window.fetch;
+    window.fetch = async (url, options) => { if (options?.method === 'POST') posted.push([String(url), JSON.parse(options.body)]); return realFetch(url, options); };
+    try {
+      undo[0].click(); await pause();
+      assert(confirmation.value?.title === 'PIN-26 is not a duplicate of EX-41?' && !posted.length, 'taking a match back asks first');
+      finishConfirmation(true); await pause();
+    } finally { window.fetch = realFetch; }
+    assert(posted[0]?.[0].endsWith('/api/triage/reports/t26/promote'), `the match is taken back: ${JSON.stringify(posted)}`);
+    await showMatches();
     links('EX-12')[4].click(); await pause(); await pause();
     assert(new URLSearchParams(location.search).get('ticket') === 'PIN-21', `a report link opens that report: ${location.search}`);
     history.back(); await pause(); await pause();

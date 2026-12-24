@@ -7,16 +7,17 @@ import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, StartOpt
 import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
 import { useViewState, follow, ticketClick } from "../lib/router.js";
 
-const HINT = "Untrusted inbox reports are checked against each project's tickets and code in a read-only sandbox. Actionable reports that pass the promotion checks become ready tickets in the project, written by Forge code without the report's text. Every open report is listed once by what it waits on: under Needs you until you make a ticket of it, send it through triage again or close it, and under In progress while triage or promotion will act on it.";
+const HINT = "Untrusted inbox reports are checked against each project's tickets and code in a read-only sandbox. Actionable reports that pass the promotion checks become ready tickets in the project, written by Forge code without the report's text. Every open report is listed once by what it waits on: under Needs you until you make a ticket of it, send it through triage again or close it, and under In progress while Forge will act on it. A clear duplicate is confirmed without you once a second check agrees; take one back under Matched tickets.";
 const verdictTone = { actionable: "on", "needs-info": "attention", duplicate: "ok", "already-exists": "ok", spam: "label" };
 // Tags for the outcomes other than a triage verdict.
 const outcomeTag = {
   "triage-failed": ["attention", "failed"], promoted: ["on", "promoted"], "promotion-queued": ["", "queued"],
   "promotion-blocked": ["label", "blocked"], "needs-owner": ["attention", "needs owner"], "promotion-failed": ["attention", "promotion failed"],
   closed: ["label", "closed"], waiting: ["", "waiting"], triaging: ["on", "triaging"], "awaiting-promotion": ["", "to promote"], held: ["attention", "on hold"], matched: ["ok", "matched"],
+  confirmed: ["ok", "confirmed"], unconfirmed: ["attention", "not confirmed"],
 };
 // A verdict in the owner's words; the journal's own wording covers the rest.
-const verdictTitle = { spam: () => "Looks like spam", "needs-info": () => "Needs more information", duplicate: (d) => (d.duplicateOf ? `Duplicate of ${d.duplicateOf}` : "Duplicate"), "already-exists": () => "Already in the code" };
+const verdictTitle = { spam: () => "Looks like spam", "needs-info": () => "Needs more information", duplicate: (d) => (d.duplicateOf ? `Duplicate of ${d.duplicateOf}${d.unconfirmed ? `, not confirmed: ${d.unconfirmed}` : ""}` : "Duplicate"), "already-exists": () => "Already in the code" };
 // The outcomes a second triage can change. The others repeat until the owner acts in the tracker.
 const RETRY = ["triaged", "triage-failed", "promotion-blocked", "needs-owner"];
 
@@ -95,7 +96,7 @@ export const reportRow = (event, id, c = config.value) => ({ id, event, key: eve
 // A report ticket that can be started, or the inbox report with its outcome.
 function Result({ row, selection, start, progress, decision, held }) {
   const c = config.value, d = row.event?.data;
-  const [tone, label] = !d ? ["", "user report"] : d.outcome === "triaged" ? [verdictTone[d.verdict] ?? "", d.verdict] : outcomeTag[d.outcome] ?? ["attention", "error"];
+  const [tone, label] = !d ? ["", "user report"] : d.checking ? ["", "checking"] : d.outcome === "triaged" ? [verdictTone[d.verdict] ?? "", d.verdict] : outcomeTag[d.outcome] ?? ["attention", "error"];
   const tag = html`<${Tag} tone=${tone}>${label}<//>`;
   const report = d?.ticketId && d.inboxId && trackerLink(c, "projects", d.inboxId, "tickets", d.ticketId), when = html`<${RelativeTime} class="muted" at=${row.createdAt} form="age" title=${new Date(row.createdAt).toLocaleString()} />`;
   const provider = d?.provider && html`<span>${providerName(d.provider)}</span>`;
@@ -112,12 +113,14 @@ function Result({ row, selection, start, progress, decision, held }) {
   // A promoted result the scheduler could not read back links its tag to the promoted ticket.
   const promoted = d.promoted && row.projectId && trackerLink(c, "projects", row.projectId, "tickets", d.promotedId ?? d.promoted);
   const badge = promoted ? html`<${Tag} tone=${tone} href=${promoted} onClick=${ticketClick(ticketKey(d.promoted))} title=${`Open ${d.promoted}`}>${label}<//>` : tag;
-  return html`<${TicketRow} ticket=${{ id: d.ticketId, projectId: d.inboxId, key: d.ticket, title: row.title }} project=${{ name: d.project }} badge=${badge} selection=${selection} ...${decision} plain><${DuplicateLink} of=${["triaged", "matched"].includes(d.outcome) ? d.duplicateOf : d.waitsOn} />${held && html`<b class="tone-attention">${streamReason(held)}</b>`}${provider}${when}<//>`;
+  return html`<${TicketRow} ticket=${{ id: d.ticketId, projectId: d.inboxId, key: d.ticket, title: row.title }} project=${{ name: d.project }} badge=${badge} selection=${selection} ...${decision} plain><${DuplicateLink} of=${["triaged", "matched", "confirmed", "unconfirmed"].includes(d.outcome) ? d.duplicateOf : d.waitsOn} />${held && html`<b class="tone-attention">${streamReason(held)}</b>`}${provider}${when}<//>`;
 }
 
-// A ticket that confirmed matches point at, with a link to each of its reports.
-const MatchedTicket = ({ row }) => html`<${TicketRow} ticket=${{ ...row, id: row.ticketId, labels: [] }} project=${{ name: row.project }} badge=${html`<${Tag} tone="ok">${row.reports.length} ${row.reports.length === 1 ? "report" : "reports"}<//>`} plain>
-  ${row.reports.map((r) => html`<span class="report-link" key=${r.ticketId}><${DuplicateLink} of=${r.key} label=${r.key} /></span>`)}<${RelativeTime} class="muted" at=${row.createdAt} form="age" title=${new Date(row.createdAt).toLocaleString()} />
+// A ticket that confirmed matches point at, with a link to each of its reports and who confirmed it. The menu takes a match back.
+const undoMatch = (row, r) => confirmAction({ title: `${r.key} is not a duplicate of ${row.key}?`, message: `${r.key} reopens and is triaged again into a ticket of its own. Its link to ${row.key} and the comment it added there are removed.`, label: "Not a duplicate" }, () => actions.triageReport(r.ticketId, r.key, "promote"));
+const MatchedTicket = ({ row }) => html`<${TicketRow} ticket=${{ ...row, id: row.ticketId, labels: [] }} project=${{ name: row.project }} badge=${html`<${Tag} tone="ok">${row.reports.length} ${row.reports.length === 1 ? "report" : "reports"}<//>`} plain menu
+  secondaryActions=${row.reports.filter((r) => r.confirmedBy).map((r) => html`<${Button} key=${r.ticketId} size="sm" icon class="next-run" aria-label=${`Undo ${r.key}: not a duplicate`} title=${`Undo ${r.key}: not a duplicate`} disabled=${busy.value} onClick=${() => undoMatch(row, r)}><${Icon} name="plus" /><span class="next-action-label">Undo ${r.key}</span><//>`)}>
+  ${row.reports.map((r) => html`<span class="report-link" key=${r.ticketId}><${DuplicateLink} of=${r.key} label=${r.key} />${r.confirmedBy && ` by ${r.confirmedBy === "forge" ? "Forge" : "you"}`}</span>`)}<${RelativeTime} class="muted" at=${row.createdAt} form="age" title=${new Date(row.createdAt).toLocaleString()} />
 <//>`;
 
 // Reports also arrive directly in the delivery project. A journal entry supplies provenance
@@ -139,10 +142,10 @@ function reportTickets(c) {
 const pendingFor = (t) => launchOperations.value.find((op) => ["queued", "running"].includes(op.state) && ticketKey(op.input.ticket) === ticketKey(t.key));
 const narrowedBy = (filters, query) => query.trim() || Object.values(filters).some((value) => Array.isArray(value) && value.length);
 
-// Why a report waiting for triage or promotion has not started, from the last pass. That pass stops at the first report
+// Why a report waiting for triage, promotion or the check of its match has not started, from the last pass. That pass stops at the first report
 // it could not admit, so that reason holds every report still waiting; any other wait belongs to its own report.
 function heldReason(row) {
-  if (!["waiting", "awaiting-promotion"].includes(row.event.data.outcome)) return;
+  if (!row.event.data.checking && !["waiting", "awaiting-promotion"].includes(row.event.data.outcome)) return;
   const waits = (statusSection("triageDecision").value?.results ?? []).filter((r) => r.outcome === "waiting");
   const { ticket, waitsOn } = row.event.data, own = waits.find((r) => r.ticket === ticket);
   // A report waiting for another one says so in its title, and allowance does not hold it.
@@ -151,7 +154,7 @@ function heldReason(row) {
   return wait?.providers?.length > 1 ? "waiting for a triage provider" : wait?.reason;
 }
 const triagingNow = (row) => row.event.data.outcome === "triaging";
-// Open reports that triage or promotion will still act on.
+// Open reports that Forge will still act on.
 const workingReports = (c = config.value) => (statusSection("triageReports").value || []).filter((event) => event.data.stage === "working").map((event) => ({ ...reportRow(event, `open-${event.data.ticketId}`, c), stage: "working" }));
 
 // Starts one report's triage or promotion now, past the triage switch, the quota reserve and the daily limit.
@@ -161,7 +164,7 @@ const RunReport = ({ row }) => {
     title=${running ? `${d.ticket} is running` : d.waitsOn ? `${d.ticket} waits for ${d.waitsOn}` : `Run ${d.ticket} now: the triage switch, quota reserve and daily limit overridden`} onClick=${() => actions.triageReport(d.ticketId, d.ticket, "run")} />`;
 };
 
-// Reports waiting for triage or promotion: the Queue page's Inbox view, each with its state and a button to run it now.
+// Reports Forge will still act on: the Queue page's Inbox view, each with its state and a button to run it now.
 export function InboxReports({ lead }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
   const [order, setOrder] = useListOrder(TICKET_ORDERS, "oldest"), sorted = orderBy(order);
@@ -220,7 +223,7 @@ export function Triage({ lead } = {}) {
   const c = config.value;
   const streams = statusSection("triageStreams").value || [], results = statusSection("triageResults").value || [];
   // Each open report is listed once from the inbox's live state, so newer results never push it out. Needs you: the
-  // reports no later pass acts on. In progress: the ones triage or promotion still will.
+  // reports no later pass acts on. In progress: the ones Forge still will; the owner can settle a match before its check.
   // History: the recent results as their reports, titled with their outcome. Promoted tickets waiting to start are
   // on the Queue page.
   const report = (event, id) => reportRow(event, id, c);
@@ -237,8 +240,8 @@ export function Triage({ lead } = {}) {
       <${Empty}>No inboxes. Add <code>inbox</code> and <code>scopes</code> to a project and a <code>triage</code> section to the config file to turn triage on.<//>
     <//>`;
   const narrowed = narrowedBy(filters, query);
-  // A report triaged but not yet a ticket is work for Triage now too; one queued behind the daily limit is not.
-  const waiting = streams.some((row) => row.untriaged) || working.some((row) => row.event.data.outcome === "awaiting-promotion"), triaging = streams.some((row) => row.running);
+  // A report triaged but not yet a ticket, or whose match is not checked yet, is work for Triage now too; one queued behind the daily limit is not.
+  const waiting = streams.some((row) => row.untriaged) || working.some((row) => row.event.data.outcome === "awaiting-promotion" || row.event.data.checking), triaging = streams.some((row) => row.running);
   const decision = statusSection("triageDecision").value;
   return html`<${Page} title="Sources" hint=${HINT} tabs=${lead}
     actions=${html`${c.triage && html`<${SectionSwitch} kind="triage" label="Inbox triage" on="Triage on" off="Triage paused" /><${StartOptions} limits=${["reserve"]} />`}`} filter=${html`<${RunFilters} rows=${[...open, ...activity]} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Result order", value: order, onChange: setOrder }} />`}>
@@ -255,7 +258,7 @@ export function Triage({ lead } = {}) {
         : html`<${Empty}>${narrowed ? "No reports match." : "No open report needs you."}<//>`}
     <//>
     ${moving.length > 0 && html`<${Section} title="In progress" count=${moving.length}>
-      ${moving.map((row) => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} />`)}
+      ${moving.map((row) => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} decision=${row.event.data.checking && decide(row)} />`)}
     <//>`}
     ${matched.length > 0 && html`<${Section} title="Matched tickets" count=${matched.length}>
       ${matched.map((row) => html`<${MatchedTicket} key=${row.id} row=${row} />`)}
