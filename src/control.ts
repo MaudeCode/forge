@@ -5,16 +5,17 @@ import { overridableLimits, dispatchProviderSchema, type DispatchProvider, type 
 // the web server hand work to the process that already holds the clients and the store instead of
 // racing it for the SQLite claim. Without a running scheduler, callers fall back to doing the work.
 import { createServer, request, type Server } from 'node:http';
-import { existsSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { z } from 'zod';
 import type { Confirmation } from './triage-feedback.ts';
 import { CLOSE_REASONS, type CloseReason } from './tracker.ts';
 import type { Job } from './store.ts';
+import { holdAnswerSchema, type HoldAnswer } from './hold-answer.ts';
 import { canonicalPath } from './workspace.ts';
 
 export type ControlCommand =
-  // callerCwd: an MCP dispatch with overrides, a model, a provider or an Epic, checked by refuseRunCaller.
+  // callerCwd: an MCP dispatch with overrides, a model, a provider or an Epic, or a CLI answer to a hold, checked by refuseRunCaller.
   | { type: 'dispatch'; options: Record<string, unknown>; callerCwd?: string }
   | { type: 'wake'; reason?: string }
   | { type: 'once'; options: Record<string, unknown> }
@@ -100,7 +101,7 @@ export function commandFor(args: string[]): ControlCommand | undefined {
   if (args[0] === 'plan-override' && args[1]) return { type: 'plan-override', planId: args[1], overrideLimits: dispatchOptions(args.slice(2)).overrideLimits ?? [] };
   if (args[0] === 'plan-provider' && args[1]) {
     const parsed = dispatchOptions(args.slice(2));
-    if (parsed.ticket || parsed.reconcile || parsed.upstream || parsed.epic || parsed.chain || parsed.overrideLimits !== undefined || parsed.dryRun || parsed.agent || parsed.requestId)
+    if (parsed.ticket || parsed.reconcile || parsed.upstream || parsed.epic || parsed.chain || parsed.overrideLimits !== undefined || parsed.dryRun || parsed.agent || parsed.answerFile || parsed.requestId)
       throw new Error('plan-provider only accepts --provider and --model');
     return { type: 'plan-provider', planId: args[1], ...(parsed.provider ? { provider: parsed.provider } : {}), ...(parsed.model ? { model: parsed.model } : {}) };
   }
@@ -125,10 +126,11 @@ export function commandFor(args: string[]): ControlCommand | undefined {
   return { type: 'dispatch', options: dispatchOptions(args.slice(1)) };
 }
 // The one parser for dispatch arguments, shared by the CLI and the socket.
-export function dispatchOptions(args: string[]): { manual: true; requestId?: string; ticket?: string; reconcile?: string; upstream?: string; epic?: string; model?: string; provider?: DispatchProvider; overrideLimits?: OverrideLimits; dryRun?: boolean; chain?: 'first' | 'all'; agent?: true } {
+export function dispatchOptions(args: string[]): { manual: true; requestId?: string; ticket?: string; reconcile?: string; upstream?: string; epic?: string; model?: string; provider?: DispatchProvider; overrideLimits?: OverrideLimits; dryRun?: boolean; chain?: 'first' | 'all'; agent?: true; answerFile?: string } {
   const options: ReturnType<typeof dispatchOptions> = { manual: true };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--ticket') { options.ticket = args[++i]; if (!options.ticket) throw new Error('--ticket requires a ticket key'); }
+    else if (args[i] === '--answer-file') { options.answerFile = args[++i]; if (!options.answerFile) throw new Error('--answer-file requires a path'); }
     else if (args[i] === '--request-id') options.requestId = z.uuid().parse(args[++i]);
     else if (args[i] === '--reconcile') { options.reconcile = args[++i]?.toUpperCase(); if (!/^[A-Z0-9]+-\d+$/.test(options.reconcile ?? '')) throw new Error('--reconcile requires a ticket key'); }
     else if (args[i] === '--upstream') {
@@ -159,11 +161,17 @@ export function dispatchOptions(args: string[]): { manual: true; requestId?: str
     else if (args[i] === '--agent') options.agent = true;
     else throw new Error(`Unknown dispatch argument: ${args[i]}`);
   }
+  if (options.answerFile && (!options.ticket || options.chain || options.agent || options.dryRun)) throw new Error('--answer-file answers the hold of one ticket: it needs --ticket and starts it');
   if (options.upstream && (options.ticket || options.chain)) throw new Error('--upstream cannot be combined with ticket options');
   if (options.epic && (options.ticket || options.chain || options.upstream)) throw new Error('--epic cannot be combined with ticket, chain or upstream options');
   if (options.reconcile && (options.ticket || options.chain || options.upstream || options.epic)) throw new Error('--reconcile names its own ticket and cannot be combined with ticket, chain, upstream or Epic options');
   if (options.provider && options.model && options.model !== 'auto') throw new Error('--provider requires automatic model selection');
   return options;
+}
+
+// The answer a dispatch carries: a text file from the CLI, or `-` for the JSON the web app passes beside its arguments.
+export function readAnswer<T extends { answerFile?: string }>({ answerFile, ...options }: T, input?: unknown): Omit<T, 'answerFile'> & { answer?: HoldAnswer } {
+  return answerFile === undefined ? options : { ...options, answer: holdAnswerSchema.parse(answerFile !== '-' ? { text: readFileSync(answerFile, 'utf8') } : input ?? JSON.parse(readFileSync(0, 'utf8'))) };
 }
 
 // Forge runs start their sessions in their worktree, so a dispatch sent from inside an unfinished run's worktree
@@ -174,9 +182,9 @@ export async function refuseRunCaller(command: ControlCommand, jobs: () => Job[]
   if (command.type !== 'dispatch' || typeof command.callerCwd !== 'string') return undefined;
   // Only owner requests omit `agent`; judge by that, not by which override options survived parsing.
   const options = command.options, overrides = !options.agent;
-  const rule = overrides ? 'Forge runs cannot override limits or choose a model or provider' : options.epic !== undefined && !options.dryRun ? 'Upstream reviews cannot queue an Epic' : undefined;
+  const rule = options.answer ? "Forge runs cannot answer a ticket's hold" : overrides ? 'Forge runs cannot override limits or choose a model or provider' : options.epic !== undefined && !options.dryRun ? 'Upstream reviews cannot queue an Epic' : undefined;
   if (!rule) return undefined;
-  const advice = overrides ? 'Dispatch without those arguments, or try again.' : 'Report the Epic for the owner to start.';
+  const advice = options.answer ? 'The owner answers it from the web app or their own terminal.' : overrides ? 'Dispatch without those arguments, or try again.' : 'Report the Epic for the owner to start.';
   const cwd = canonicalPath(command.callerCwd), checked = jobs().filter(j => j.state !== 'complete' && j.state !== 'dismissed' && (overrides || j.kind === 'upstream'));
   const live = checked.length ? await threads() : [];
   const refuse = (why: string) => ({ code: 1, data: { message: `${rule}: ${why}. ${advice}` } });

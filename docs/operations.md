@@ -45,6 +45,25 @@ Use your own ticket key and configured model ID. With `--model auto`, choosing a
 
 Manual jobs can overlap other runs and can start while automatic dispatch is paused. `--override-limits` skips the scheduler's idle-time, quota-reserve, label-limit and provider-limit thresholds for that run. `--override` skips only the ones you list, comma-separated from `idle`, `reserve`, `labels` and `providers`; for example, `--override idle,reserve` starts now but still waits for a free label slot. The web start bar offers the same four choices, all on by default. Without the provider override, manual starts respect provider run limits, including zero. Auto selects from providers with capacity; an explicitly chosen model is refused when its provider has no capacity. A start on a model you chose by name, with the reserve override on, also runs when that model's allowance is exhausted, so a run can use the account's extra usage credits; without the reserve override it is refused with `quota-exhausted` (`codex-quota-exhausted` for Codex). Automatic model selection (Auto) skips exhausted presets and tries the next eligible model, and chain continuations, queued runs and agent requests never start on an exhausted allowance. It does not bypass provider-enforced limits, difficulty ceilings, readiness, dependencies, duplicate ownership, or merge gates. Manual Codex runs already omit the scheduler's idle and reserve checks; they still require valid provider quota information.
 
+### Answer a hold
+
+A ticket on hold, or without agent work enabled, has the same Run button as a ready one, on the Queue page and in its ticket panel. It opens a dialog with the full hold reason and an answer box. **Answer and run** then starts the ticket with the page's model, provider and limit choices. The answer is required when there is a hold reason, and holds at most 4,000 characters. From a terminal:
+
+```sh
+forge dispatch --ticket APP-123 --answer-file answer.txt
+```
+
+The answer is saved as a comment on the ticket, so leave out passwords and keys.
+
+Forge first checks everything your answer cannot settle: the ticket's status, its blockers and open children, earlier work, difficulty and Kanvil's other readiness rules. If one of them holds the ticket back, or the hold changed after you opened the dialog, nothing changes and the message gives the reason. Otherwise Forge adds one comment with the hold and your answer, clears the hold, turns agent work on and starts the ticket. The run's prompt carries both texts. A run whose hold your answer does not settle asks in its own thread. Merge, review and CI gates do not change.
+
+- **A limit prevents the start:** the ticket is queued like any manual start, and your answer waits for it.
+- **The start is refused after the hold is cleared:** the hold stays cleared, and the ticket's next run receives your answer, whoever starts it. One run uses it. Putting the ticket on hold again drops it.
+- **The comment or the update fails:** no run starts, and the message names the failed step and what already changed. Start it again to retry; the same answer is not commented twice.
+- **Forge restarts in between:** it continues from the saved step.
+
+Only you can answer a hold: signed in to the web app, or from your own terminal. The MCP `dispatch` tool has no answer field, a call from inside a Forge run's worktree is refused, and starts without a ticket key, chains and Epic starts still refuse a held ticket.
+
 ### Tickets held back by earlier work
 
 The scheduler holds a ready ticket back when earlier work still references it: a T3 thread or branch, a Git branch, an open pull request whose title or branch names it, or a finished run whose work it cannot verify. A mention in a pull request's description does not hold a ticket back. The Queue's Held back list offers **Investigate and fix in T3** for those tickets. A named start refused for the ticket's status, readiness or another ticket-level gate also offers Investigate on Now and in the ticket panel. When an active Epic or chain has a blocked member, Now lists the member under Needs you, with the reason and the action. After confirmation, Investigate starts a reconcile run, the same request as:

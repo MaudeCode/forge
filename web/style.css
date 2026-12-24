@@ -262,7 +262,8 @@ a.btn:hover {
   text-decoration: none;
 }
 
-input {
+input,
+textarea {
   font: inherit;
   width: 100%;
   min-height: var(--control);
@@ -273,7 +274,13 @@ input {
   color: var(--ink);
   transition: border-color var(--fast);
 }
-input:focus {
+textarea {
+  display: block;
+  padding-block: var(--space-2);
+  resize: vertical;
+}
+input:focus,
+textarea:focus {
   border-color: var(--accent);
   outline: none;
 }
@@ -1071,6 +1078,17 @@ dialog.closing::backdrop {
 }
 .dialog-body > .hint {
   margin-top: var(--space-3);
+}
+/* What a dialog's answer replies to, in the ticket's own words and line breaks. */
+.dialog-body blockquote {
+  margin: 0 0 var(--space-4);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dialog-body blockquote + p {
+  margin-bottom: var(--space-4);
 }
 .dialog-actions {
   display: flex;
@@ -3486,6 +3504,7 @@ h1 .crumb::after {
     min-height: 44px;
   }
   input,
+  textarea,
   input.mono {
     font-size: 16px;
   }

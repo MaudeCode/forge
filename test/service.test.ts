@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { globalAgent } from 'node:http';
 import { readPhase, ReadContext } from '../src/read-context.ts';
 import { serveControl, callControl, commandFor } from '../src/control.ts';
+import { readOperation, saveOperation } from '../src/operations.ts';
 
 // The control socket is how the CLI and the web server hand work to the running scheduler.
 test('commands reach the running scheduler over its socket and fall back without one', async () => {
@@ -128,6 +129,22 @@ test('scheduler restart recovers accepted operation IDs without resending checks
     assert.equal(checks, before, 'recovery never executes an accepted request again');
     const collision = await internal.handle({ type: 'dispatch', options: { ...options(ids[0]), ticket: 'FIX-2' } });
     assert.match(collision.data.message, /another command/);
+  } finally { await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('scheduler restart continues an answered hold from its saved step', async t => {
+  const f = await maintenanceFixture(t), service = new FactoryService(f.path), internal = service as any, id = '11111111-1111-4111-8111-111111111111', at = new Date(0).toISOString();
+  const command = { ticket: 'FIX-9', requestId: id, manual: true, answer: { text: 'Ship CSV first.' } };
+  // The web server can record the lost control reply as uncertain before the scheduler is back.
+  saveOperation(f.c.stateDir, { id, input: {}, command, createdAt: at, state: 'uncertain', result: { code: 1, data: { uncertain: true } }, progress: { phase: 'checking', stage: 'clearing the hold', acceptedAt: at, updatedAt: at, deadlineAt: at } });
+  const store = new Store(f.c.stateDir);
+  store.set('holdAnswer:task-9', JSON.stringify({ ticketId: 'task-9', projectId: 'FIX', requestId: id, origin: id, holdReason: 'Choose a format.', text: 'Ship CSV first.', step: 'update', version: 4 })); store.close();
+  const passes: unknown[] = [];
+  t.mock.method(internal, 'pass', async (options: { ticket?: string }) => { if (options.ticket) passes.push(options); return { reason: options.ticket ? 'dispatched' : 'disabled' }; });
+  try {
+    await service.start(); await internal.idle;
+    assert.deepEqual(passes, [command]);
+    assert.deepEqual([readOperation(f.c.stateDir, id)!.state, readOperation(f.c.stateDir, id)!.result?.data.reason], ['done', 'dispatched']);
   } finally { await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }
 });
 

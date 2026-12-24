@@ -7,7 +7,7 @@ import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
 import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, PENDING_KINDS, ticketRefusal, evidenceLines, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
 import { Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
-import { startHold, runNow, forceStart, startOptions, Investigate, DismissPlanTicket, PanelBar } from "./Deck.js";
+import { startHold, runNow, answerable, answerTitle, forceStart, startOptions, Investigate, DismissPlanTicket, PanelBar } from "./Deck.js";
 import { RunDetail } from "./Runs.js";
 import { decisions, outcomeText, DuplicateLink, reportOf } from "./Triage.js";
 import { SessionActions, sessionNames } from "./SessionTickets.js";
@@ -53,6 +53,8 @@ function Detail({ ticket: t, tab }) {
   // every limit overridden; the plan stays as it is. Anything else starts through the ordinary checks.
   const force = !!planned && !current && !block && t.blockedBy.every((b) => b.done);
   const hold = CLOSED.includes(t.status) ? `${t.key} is ${ticketStatusLabel(t.status).toLowerCase()}.` : pendingRun(t.key) ? "A request for this ticket is already pending." : force ? null : startHold(row);
+  // An answer clears the ticket's own hold; its chain or Epic refuses the ticket until then.
+  const onHold = t.inbox ? undefined : answerable(t);
   const waits = planned && !force && t.blockedBy.filter((b) => !b.done).map((b) => b.key);
   // An inbox report still open: what triage made of it and what the owner can do about it.
   const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict;
@@ -78,8 +80,8 @@ function Detail({ ticket: t, tab }) {
     ${!t.inbox && !current && blockedPlans.length > 0 && !pendingRun(t.key) && html`<${DismissPlanTicket} planIds=${blockedPlans.map((x) => x.plan.id)} ticket=${row} />`}
     ${!t.inbox && (current
       ? current.threadId && html`<a class="btn btn-icon btn-primary" href=${threadLink(current)} aria-label=${`Open in ${runtimeName()}`} title=${`Open in ${runtimeName()}`}><${Icon} name="commentDiscussion" /></a>`
-      : html`<${Button} variant=${block ? undefined : "primary"} icon="play" disabled=${!!hold} aria-label="Run now" title=${hold ?? (force ? "Run now: every limit overridden" : `Run now: ${overrideText(start.overrideLimits).toLowerCase()} and start this ticket`)}
-          onClick=${() => force ? forceStart(t.key) : runNow(row, hold, undefined, start)} />`)}
+      : html`<${Button} variant=${block ? undefined : "primary"} icon="play" disabled=${!!hold} aria-label="Run now" title=${hold ?? (onHold ? answerTitle(onHold) : force ? "Run now: every limit overridden" : `Run now: ${overrideText(start.overrideLimits).toLowerCase()} and start this ticket`)}
+          onClick=${() => force && !onHold ? forceStart(t.key) : runNow(row, hold, undefined, { ...start, held: onHold })} />`)}
   <//>`;
   // A run link is ordinary navigation: it leaves the panel's address, which closes the panel without a second history step.
   if (tab === "factory") return html`${bar}${line && html`<p class="ticket-line">${line}</p>`}

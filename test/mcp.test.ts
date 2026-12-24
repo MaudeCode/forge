@@ -59,7 +59,9 @@ test('an owner session overrides limits, model and provider with the same comman
     assert.equal(ok.result.isError, undefined, ok.result.content[0].text);
     assert.deepEqual(seen.at(-1), { ...commandFor(['dispatch', ...cli]), callerCwd: process.cwd() });
   }
-  assert.equal((await call(dir, 'dispatch', { ticket: 'FIX-7', overrideLimits: ['quota'] })).result.isError, true);
+  const accepted = seen.length;
+  for (const invalid of [{ overrideLimits: ['quota'] }, { answer: { text: 'Go ahead' } }]) assert.equal((await call(dir, 'dispatch', { ticket: 'FIX-7', ...invalid })).result.isError, true);
+  assert.equal(seen.length, accepted, 'MCP never sends an answer to a hold');
 });
 
 test('a factory run cannot override from its worktree, symlinked paths included', async t => {
@@ -80,6 +82,7 @@ test('a factory run cannot override from its worktree, symlinked paths included'
   assert.equal(seen.length, 0, 'a refused override queues nothing');
   // A run launched since the last reconcile has no snapshot; T3's live binding still names its worktree.
   assert.match(await refusal([job('new', 'running')], [{ id: 'thread-new', worktreePath: owner }]) ?? '', /inside run new's worktree/);
+  assert.match(((await refuseRunCaller({ ...dispatch, options: { manual: true, ticket: 'FIX-7', answer: { text: 'Go ahead' } } }, () => [job('run-1', 'running', owner)], async () => []))?.data as { message: string }).message, /cannot answer a ticket's hold: the caller is inside run run-1's worktree/);
   assert.match(await refusal([job('new', 'dispatching')], []) ?? '', /run new's worktree is not known yet/, 'an unknown worktree fails closed');
   await assert.rejects(refusal([job('run-1', 'running', worktree)], new Error('T3 unreachable')), /T3 unreachable/);
   assert.equal(await refusal([job('run-1', 'running', `${owner}-other`)], []), undefined, 'a sibling path is outside the worktree');

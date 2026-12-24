@@ -1,8 +1,8 @@
 // Dialog and toast. Both stay mounted so open and close can animate.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
 import { isBackdropClick, selectPosition } from "../lib/format.js";
-import { Button, Segmented } from "./controls.js";
-import { chooseConfirmation, confirmation, finishConfirmation } from "../lib/confirmation.js";
+import { Button, Input, Segmented } from "./controls.js";
+import { chooseConfirmation, confirmation, confirmationUnanswered, finishConfirmation } from "../lib/confirmation.js";
 
 // Small panel anchored under `anchor` (a ref to the trigger); follows it while the page scrolls or resizes,
 // and closes on an outside pointer or Escape.
@@ -119,17 +119,22 @@ export function Dialog({ open, onClose, title, children, actions, descriptionId,
 }
 
 export function Confirmation() {
-  const prompt = confirmation.value;
+  const prompt = confirmation.value, input = prompt?.input, typed = prompt?.choice?.length ?? 0, field = useRef();
+  // Ready to type, with what the answer replies to still showing from its start (Safari scrolls to a field focused before the dialog is drawn). On a touch screen the keyboard would cover it, so typing starts with a tap.
+  useEffect(() => { if (input && !matchMedia("(pointer: coarse)").matches) field.current.querySelector("textarea").focus({ preventScroll: true }); }, [!!input]);
   useEffect(() => () => finishConfirmation(), []);
   return html`<${Dialog}
     open=${!!prompt}
     onClose=${() => finishConfirmation()}
     title=${prompt?.title ?? "Confirm"}
-    descriptionId="confirmation-message"
+    descriptionId=${prompt?.message || prompt?.quote ? "confirmation-message" : undefined}
     actions=${html`<${Button} variant="ghost" autofocus onClick=${() => finishConfirmation()}>Cancel<//>
-      <${Button} variant="danger" disabled=${!!prompt?.choices && !prompt.choice} onClick=${() => finishConfirmation(true)}>${prompt?.label}<//>`}
+      <${Button} variant=${input ? "primary" : "danger"} disabled=${confirmationUnanswered(prompt)} onClick=${() => finishConfirmation(true)}>${prompt?.label}<//>`}
   >
-    <p id="confirmation-message">${prompt?.message}</p>
+    <div id="confirmation-message">${prompt?.quote && html`<blockquote>${prompt.quote}</blockquote>`}${prompt?.message && html`<p>${prompt.message}</p>`}</div>
+    ${input && html`<label class="field" ref=${field}><span class="field-label">${input.label}</span>
+      <${Input} rows=${4} value=${prompt.choice} onChange=${chooseConfirmation} maxLength=${input.maxLength} required=${input.required} aria-describedby="confirmation-hint" /></label>
+      <p id="confirmation-hint" class="hint">${input.hint}${typed > input.maxLength * 0.9 ? ` ${typed} of ${input.maxLength} characters.` : ""}</p>`}
     ${prompt?.choices && html`<${Segmented} label=${prompt.choices.label} options=${prompt.choices.options} value=${prompt.choice} onChange=${chooseConfirmation} />`}
   <//>`;
 }

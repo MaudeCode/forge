@@ -11,7 +11,8 @@ import { join, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
-import { automationHold, taskDifficulty, taskHold } from './policy.ts';
+import { automationHold, taskDifficulty, taskHold, withoutHold } from './policy.ts';
+import { answerFor, clearHold, dropAnswer, dropAnswersHeldAgain, answerByRequest, holdAnswerSchema, type HoldAnswer } from './hold-answer.ts';
 import { openRuntime, DEFAULT_MONITORING_TIMEOUT_MINUTES, type Runtime, type RuntimeRun, type RuntimeSnapshot, type RuntimeProvider } from './runtime.ts';
 import { TicketNotFound, epicCatalog, listTickets, relationsSchema, stableRequestId, type Ticket, type Epic, type Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
@@ -1003,9 +1004,10 @@ function ticketStateBlock(project: Project, task: Ticket, owned?: Pick<Job, 'sta
     : owned ? `Ticket already has a ${owned.state} Forge run` : taskHold(task);
 }
 
-export async function inventory(c: Config, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], store: Store, ticketKey?: string, { persist = true, ignoredDone, off = false }: { persist?: boolean; ignoredDone?: ReadonlySet<string>; off?: boolean } = {}) {
+export async function inventory(c: Config, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], store: Store, ticketKey?: string, { persist = true, ignoredDone, off = false, answered = false }: { persist?: boolean; ignoredDone?: ReadonlySet<string>; off?: boolean; answered?: boolean } = {}) {
   // A project's switch stops only work Forge picks itself; a named ticket comes from any configured project.
   // `off` reads the projects left out of automatic work instead, for the list the owner starts from.
+  // `answered` judges a named ticket as if its hold were already cleared.
   const projects = ticketKey ? c.projects : c.projects.filter(p => p.enabled !== off);
   const heldForEpic = ticketKey ? () => '' : off ? runningPlanHold(store) : epicHold(c, store, c.holdEpicTicketsUntilStarted ? await epicCatalog(tracker).catch(() => undefined) : undefined);
   const all = new Map<string, Ticket>();
@@ -1014,7 +1016,7 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
   await readAll(listedProjects.map(async p => {
     try {
       const tasks = ticketKey ? [await tracker.findTask(ticketKey, p.trackerProjectId)] : await listTickets(tracker, p.trackerProjectId, p.readyStatuses);
-      for (const task of tasks) all.set(task.id, task);
+      for (const task of tasks) all.set(task.id, answered ? withoutHold(task) : task);
     } catch (error) { if (!(ticketKey && error instanceof TicketNotFound)) throw error; }
   }));
   const owned = taskOwners(jobs);
@@ -1148,11 +1150,12 @@ async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: 
   const manual = await inventory(c, tracker, threads, store.jobs(), store, undefined, { off: true }).catch(error => { log('manual-queue-read-failed', { message: safeError(error) }); return null; });
   store.set('upNext', JSON.stringify(upNext(c, store, queue, manual)));
   await refreshEpics(c, store, tracker);
+  await dropAnswersHeldAgain(store, tracker);
 }
 
 export interface Skipped extends TicketLaunchBlock { key: string; id?: string; blockedBy?: string[]; ticket?: Candidate; holdReason?: string }
 // `auto`: the scheduler resolved Auto to this model; the owner did not name it.
-export interface CycleOptions { auto?: boolean; requestId?: string; dryRun?: boolean; doctor?: boolean; manual?: boolean; overrideLimits?: OverrideLimits; ticket?: string; upstream?: string; epic?: string; reconcile?: string; model?: string; provider?: DispatchProvider; chain?: 'first' | 'all'; continuation?: boolean; agent?: boolean }
+export interface CycleOptions { auto?: boolean; requestId?: string; dryRun?: boolean; doctor?: boolean; manual?: boolean; overrideLimits?: OverrideLimits; ticket?: string; upstream?: string; epic?: string; reconcile?: string; model?: string; provider?: DispatchProvider; chain?: 'first' | 'all'; continuation?: boolean; agent?: boolean; answer?: HoldAnswer }
 // The thresholds this start skips; automatic work skips none.
 export const skips = (options: Pick<CycleOptions, 'manual' | 'overrideLimits'>) => new Set<OverridableLimit>(!options.manual ? [] : options.overrideLimits === true ? overridableLimits : options.overrideLimits || []);
 // The dependency rules every start obeys: unfinished blockers (a parent's count for its subtasks) and an umbrella's open children.
@@ -1320,12 +1323,24 @@ export async function cycle(c: Config, store: Store, options: CycleOptions = {},
   const preview = options.manual && options.dryRun;
   clients = { ...clients, decide: preview ? returnDecision : clients.decide ?? store.decisionRecorder({ workKind: clients.workKind ?? 'tickets', providerDriver: clients.providerDriver, manual: options.manual }) };
   if (options.reconcile && (!options.manual || options.ticket || options.chain || options.upstream || options.epic)) throw new Error('A reconcile run requires a manual request for one ticket and no other target');
+  if (options.answer) {
+    if (!options.manual || !options.ticket || !options.requestId || options.chain || options.upstream || options.epic || options.reconcile || options.agent || options.dryRun || options.doctor) throw new Error("Only the owner's start of one named ticket can answer its hold");
+    options = { ...options, answer: holdAnswerSchema.parse(options.answer) };
+  }
   // The owner starts every reconcile by hand, so it overrides every limit and starts at once; only a spent allowance refuses it.
   if (options.reconcile) options = { ...options, overrideLimits: true };
   // A held reconcile is refused, never queued: the queue would start whichever other ticket is ready.
   if (preview) return dispatchPreview(await cycleNow(c, store, options, clients), options.ticket);
   if (!options.manual || options.upstream || options.epic || options.reconcile || options.chain || options.doctor) return cycleNow(c, store, options, clients);
-  const run = () => queueManual(c, store, options, clients);
+  const run = async () => {
+    const answered = options.answer && await answerHold(c, store, options, clients);
+    if (answered && 'refusal' in answered) return answered.refusal;
+    const result = await queueManual(c, store, options, clients);
+    // The change just made can still arrive as an event during final validation, and an automatic start can already hold the ticket.
+    if (!answered || !attempts(result).some(attempt => ['ticket-changed-before-dispatch', 'ticket-preparing'].includes(attempt.reason))) return result;
+    await store.exclusive([`ticket:${answered.ticketId}`], async () => {});
+    return queueManual(c, store, options, clients);
+  };
   return options.ticket ? store.exclusive([`manual-ticket:${options.ticket.trim().toUpperCase()}`], run) : run();
 }
 
@@ -1333,6 +1348,38 @@ export async function cycle(c: Config, store: Store, options: CycleOptions = {},
 function dispatchModels(c: Config, instances: Map<string, string>, { model, provider }: Pick<CycleOptions, 'model' | 'provider'>) {
   if (model && model !== 'auto') return c.models.filter(preset => preset.id === model);
   return c.models.filter(preset => preset.automatic && (!provider || instances.get(preset.model.instanceId) === provider));
+}
+
+// A start's decision with those of the models it tried.
+const attempts = (result: Decision): Decision[] => [result, ...(result.dispatches as Decision[] | undefined ?? [])];
+
+// Clears a named ticket's hold with the owner's answer. Everything the answer cannot settle is checked before Kanvil changes.
+async function answerHold(c: Config, store: Store, options: CycleOptions, clients: Clients): Promise<{ refusal: Decision } | { ticketId: string }> {
+  const key = options.ticket!.trim().toUpperCase(), answer = options.answer!, project = c.projects.find(p => key.startsWith(`${p.key}-`));
+  if (!project) throw new Error('Ticket project is not configured in the Forge settings');
+  const refuse = (reason: string, extra: Record<string, unknown>) => {
+    const refusal = { reason, at: new Date().toISOString(), ticket: key, ...extra };
+    clients.decide!(refusal); log('decision', refusal); return { refusal };
+  };
+  const runtime = clients.runtime ?? openRuntime(c), tracker = clients.tracker ?? openTracker(c);
+  if (!clients.tracker) await tracker.connect();
+  try {
+    const task = await tracker.findTask(key, project.trackerProjectId), hold = automationHold(task);
+    // A resumed request passed these checks before its first write.
+    if (!answerByRequest(store, options.requestId!)) {
+      if (!hold) return refuse('hold-changed', { message: `Nothing changed: ${key} is not on hold. Start it without an answer.` });
+      const shown = answer.automationReady === undefined || answer.automationReady === task.automationReady && (answer.holdReason ?? null) === (task.holdReason ?? null);
+      if (!shown) return refuse('hold-changed', { message: `Nothing changed: the hold on ${key} changed after you opened it. ${hold}` });
+      if (task.holdReason && !answer.text) return refuse('answer-required', { message: `Nothing changed: answer the hold on ${key} first. ${hold}` });
+      const { ready, skipped } = await inventory(c, tracker, (await runtime.snapshot()).runs, store.jobs(), store, key, { answered: true });
+      if (!ready.length) return refuse('no-eligible-ticket', { skipped, message: 'Nothing changed: the answer does not settle what else holds this ticket.' });
+      const preset = options.model && options.model !== 'auto' ? c.models.find(p => p.id === options.model) : undefined;
+      if (options.model && options.model !== 'auto' && !preset) throw new Error('Unknown model; select a configured model');
+      if (preset && !acceptsDifficulty(preset, ready[0])) return refuse('difficulty-limit', { message: `Nothing changed: ${preset.name} does not take ${ready[0].difficulty} tickets.` });
+    }
+    await clearHold(store, tracker, task, options.requestId!, answer.text);
+    return { ticketId: task.id };
+  } finally { if (!clients.tracker) await tracker.close(); }
 }
 
 async function queueManual(c: Config, store: Store, options: CycleOptions, clients: Clients): Promise<Decision> {
@@ -1355,7 +1402,7 @@ async function queueManual(c: Config, store: Store, options: CycleOptions, clien
     });
   }
   const result = await cycleNow(c, store, options, clients);
-  const outcomes = [result, ...(result.dispatches as Decision[] | undefined ?? [])];
+  const outcomes = attempts(result);
   const hold = outcomes.find(outcome => limitHold(outcome.reason) || outcome.reason === 'no-ready-model' && (outcome.streams as { reason: string; models: { reason: string }[] }[] | undefined)?.some(stream => limitHold(stream.reason) || stream.models.some(model => limitHold(model.reason))));
   if (readContext()?.launched || outcomes.some(outcome => outcome.reason === 'dispatched') || !hold) return result;
   const runtime = clients.runtime ?? openRuntime(c), tracker = clients.tracker ?? openTracker(c);
@@ -1863,6 +1910,8 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         job.labels = labels;
       }
       if (job.taskId && (job.kind === 'ticket' || job.kind === 'reconcile') && feedbackTarget(store, job.taskId)) job.feedbackTarget = true;
+      const answer = checked && answerFor(store, checked.task);
+      if (answer?.text) job.holdAnswer = { reason: answer.holdReason, text: answer.text };
       const u = job.upstream, r = job.repair;
       const title = job.kind === 'ticket' ? `Forge: ${job.ticketKey}` : job.kind === 'reconcile' ? `Forge reconcile: ${job.ticketKey}` : u ? `Upstream review: ${u.name} ${u.base}..${u.candidate}` : r ? `CI repair: ${project.name} ${r.workflow} run ${r.runId}` : `Forge discovery: ${project.name}`;
       // Ticket branches carry the ticket's kind (fix, feat, perf, ...) so release tooling can bump versions from them.
@@ -1875,11 +1924,13 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         messageId: job.messageId, prompt: promptFor(job, project, c, manualPolicy),
       });
       job.branch = branch; job.command = launch.command;
-      job.requestId = options.requestId;
+      // An automatic start with a saved answer is the start its owner asked for.
+      job.requestId = options.requestId ?? answer?.requestId;
       prepared.check();
       const context = readContext();
-      if (context) context.own({ jobId: job.id, threadId: job.threadId }, () => store.save(job));
-      else store.save(job); // Durable ownership precedes the external write, including ambiguous timeouts.
+      const own = () => { store.save(job); if (answer) dropAnswer(store, answer.ticketId); };
+      if (context) context.own({ jobId: job.id, threadId: job.threadId }, own);
+      else own(); // Durable ownership precedes the external write, including ambiguous timeouts.
       clearPreparation?.(); // The durable job now accounts for its labels; do not count it twice.
       store.set('lastProject', project.trackerProjectId);
       if (job.kind === 'discovery') store.set(`discoveryLast:${project.trackerProjectId}`, String(Date.now()));

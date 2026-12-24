@@ -1,4 +1,5 @@
 import { cleanupOperationState, githubRepoPattern } from '../web/lib/format.js';
+import { holdAnswerSchema } from "./hold-answer.ts";
 import { readOperation, saveOperation, savedOperations, type Operation } from './operations.ts';
 import { cleanupRequestSchema } from './cleanup.ts';
 import {
@@ -69,6 +70,8 @@ const dispatchSchema = z
     overrideLimits: overrideLimitsSchema.default(true),
     provider: dispatchProviderSchema.optional(),
     chain: z.enum(["first", "all"]).optional(),
+    // The owner's answer to this ticket's hold, with the hold the dialog showed.
+    answer: holdAnswerSchema.required({ holdReason: true, automationReady: true }).optional(),
     ticketKeyRevision: z.string().min(1).optional(),
     upstream: z.string().trim().regex(githubRepoPattern).transform(repo => repo.toLowerCase()).optional(),
     epic: z.string().regex(/^\w[\w-]{0,63}$/).optional(),
@@ -77,6 +80,7 @@ const dispatchSchema = z
   })
   .strict()
   .refine(input => !input.reconcile || (!!input.ticket && !input.chain && !input.upstream && !input.epic), "A reconcile run names one ticket and nothing else")
+  .refine(input => !input.answer || (!!input.ticket && !input.chain && !input.reconcile), "An answer names one ticket and nothing else")
   .refine(input => !input.upstream || (!input.ticket && !input.chain), "An upstream review cannot include ticket options")
   .refine(input => !input.epic || (!input.ticket && !input.chain && !input.upstream), "An Epic start cannot include ticket, chain or upstream options")
   .refine(input => !input.provider || input.model === "auto", "A provider choice requires automatic model selection");
@@ -733,6 +737,7 @@ export function createFactoryWeb(options: {
             ...(dispatch.epic ? ["--epic", dispatch.epic] : []),
             ...overrideFlags(dispatch.overrideLimits),
             ...(dispatch.chain ? ["--chain", dispatch.chain] : []),
+            ...(dispatch.answer ? ["--answer-file", "-"] : []),
           ];
           const finish = (result: Result) => {
             const current = readOperation(dataDir, id) ?? operation;
@@ -743,7 +748,7 @@ export function createFactoryWeb(options: {
             }
             saveOperation(dataDir, { ...current, state: cleanup ? cleanupOperationState(result) : result.data?.uncertain ? "uncertain" : "done", result });
           };
-          void run(args, cleanup ? input : undefined).then(finish).catch(() => finish({ code: 1, data: {
+          void run(args, cleanup ? input : dispatch.answer).then(finish).catch(() => finish({ code: 1, data: {
             uncertain: true, message: "Operation response was lost. Inspect its result before submitting another request.",
           } }));
           return json(res, 202, operation);

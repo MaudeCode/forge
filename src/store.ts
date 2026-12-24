@@ -37,6 +37,8 @@ export interface Job {
   phaseKey?: string;
   // A published user-feedback outcome points at this ticket when the run started; its prompt refuses a skip release note.
   feedbackTarget?: true;
+  // The hold the owner answered to start this run, and the answer.
+  holdAnswer?: { reason: string | null; text: string };
   lastExecutionAt?: string;
   // When reconciliation last saw the job resume from waiting; an awaiting-human report written earlier has been answered.
   resumedAt?: string;

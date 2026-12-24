@@ -323,6 +323,12 @@ test("web controls require pairing, reject cross-origin requests and deduplicate
     ).json();
     assert.equal(result.state, "done");
     assert.equal(result.result.data.ticket, "APP-8");
+    const answerId = randomUUID(), answer = { text: " Ship CSV first. ", holdReason: "Choose a format.", automationReady: false };
+    const answered = (body: unknown, requestId = randomUUID()) => request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": requestId }, body: JSON.stringify(body) });
+    assert.equal((await answered({ ticket: "APP-1", model: "auto", overrideLimits: ["idle"], answer }, answerId)).status, 202);
+    assert.deepEqual(calls.at(-1), { args: ["dispatch", "--request-id", answerId, "--model", "auto", "--ticket", "APP-1", "--override", "idle", "--answer-file", "-"], input: { ...answer, text: "Ship CSV first." } }, "the answer travels beside the arguments, never in them");
+    finish({ code: 0, data: { reason: "dispatched" } });
+    for (const bad of [{ answer }, { ticket: "APP-1", chain: "all", answer }, { ticket: "APP-1", answer: { ...answer, text: "x".repeat(4001) } }, { ticket: "APP-1", answer: { text: "No shown hold" } }]) assert.equal((await answered(bad)).status, 400);
     const epicId = randomUUID();
     assert.equal((await request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": epicId }, body: JSON.stringify({ epic: "epic-1", model: "opus", overrideLimits: ["idle"] }) })).status, 202);
     assert.deepEqual(calls.at(-1)!.args, ["dispatch", "--request-id", epicId, "--model", "opus", "--epic", "epic-1", "--override", "idle"], "an Epic start uses the existing request flow and options");
