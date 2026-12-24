@@ -22,7 +22,6 @@ test('forge_status reads its fields from the Store, with each run labelled and w
   await f.run();
   const result = await call(f.c.stateDir, 'forge_status', {}, f.c);
   assert.equal(result.result.isError, undefined, result.result.content[0].text);
-  assert.deepEqual(await call(f.c.stateDir, 'factory_status', {}, f.c), result, 'a client that remembers the old name keeps working');
   const status = JSON.parse(result.result.content[0].text);
   assert.deepEqual(Object.keys(status), ['enabled', 'concurrency', 'work', 'decision', 'upNext', 'plans', 'jobs', 'recent']);
   assert.deepEqual(status.concurrency, f.c.concurrency);
@@ -233,11 +232,12 @@ test('a token lists every tool and calls only the tools its permissions grant', 
   const none = f.tokens.create({ name: 'none', permissions: [] });
   const listed = await (await f.post(rpc(1, 'tools/list'), f.as(none.secret))).json();
   assert.deepEqual(listed.result.tools.map((tool: { name: string }) => tool.name), toolNames);
-  const grants: Record<string, string[]> = { read: ['forge_status', 'factory_status', 'get_ticket'], dispatch: ['dispatch', 'mark_phase'], stop: ['stop_run'], dismiss: ['dismiss_run'], plans: ['cancel_plan', 'dismiss_plan_ticket', 'order_plans'] };
+  const grants: Record<string, string[]> = { read: ['forge_status', 'get_ticket'], dispatch: ['dispatch', 'mark_phase'], stop: ['stop_run'], dismiss: ['dismiss_run'], plans: ['cancel_plan', 'dismiss_plan_ticket', 'order_plans'] };
   assert.deepEqual(Object.keys(grants), [...PERMISSIONS]);
-  // The old status name is callable but not listed.
-  const callable = [...toolNames, 'factory_status'];
-  for (const name of callable) {
+  const unknown = await callAs(f, f.full.secret, 'factory_status');
+  assert.equal(unknown.isError, true);
+  assert.match(unknown.content[0].text, /Unknown tool: factory_status/);
+  for (const name of toolNames) {
     const refused = await callAs(f, none.secret, name);
     const needed = Object.keys(grants).find(p => grants[p].includes(name));
     assert.equal(refused.isError, true);
@@ -245,7 +245,7 @@ test('a token lists every tool and calls only the tools its permissions grant', 
   }
   for (const [permission, unlocked] of Object.entries(grants)) {
     const { secret } = f.tokens.create({ name: permission, permissions: [permission] });
-    for (const name of callable) {
+    for (const name of toolNames) {
       const result = await callAs(f, secret, name);
       assert.equal(/lacks the \w+ permission/.test(result.content[0].text), !unlocked.includes(name), `${permission} on ${name}: ${result.content[0].text}`);
     }
@@ -355,14 +355,14 @@ for (const prefix of ['forge_', 't3f_']) test(`logs redact a ${prefix} API token
   assert.ok(!safeError(new Error(`rejected ${secret}`)).includes(secret));
 });
 
-test('a token issued before the rename still works at /mcp and nowhere else, until it is regenerated', async t => {
-  const f = await httpEndpoint(t), secret = `t3f_${'B'.repeat(43)}`;
-  f.db.prepare('UPDATE api_tokens SET hash = ? WHERE id = ?').run(createHash('sha256').update(secret).digest('hex'), f.full.token.id);
+test('a token works at /mcp and nowhere else, and one issued before the rename nowhere until it is regenerated', async t => {
+  const f = await httpEndpoint(t), old = `t3f_${'B'.repeat(43)}`;
+  f.db.prepare('UPDATE api_tokens SET hash = ? WHERE id = ?').run(createHash('sha256').update(old).digest('hex'), f.full.token.id);
+  assert.equal((await f.post(rpc(1, 'tools/list'), f.as(old))).status, 401);
+  const { secret } = f.tokens.regenerate(f.full.token.id)!;
+  assert.match(secret, /^forge_[A-Za-z0-9_-]{43}$/);
   assert.equal((await f.post(rpc(1, 'tools/list'), f.as(secret))).status, 200);
   assert.equal((await f.send('/api/state', 'GET', undefined, f.as(secret))).status, 403);
-  const fresh = f.tokens.regenerate(f.full.token.id)!;
-  assert.match(fresh.secret, /^forge_[A-Za-z0-9_-]{43}$/);
-  assert.equal((await f.post(rpc(1, 'tools/list'), f.as(secret))).status, 401);
 });
 
 test('Streamable HTTP legacy clients initialize and dispatch with agent limits', async t => {

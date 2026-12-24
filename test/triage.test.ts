@@ -213,7 +213,7 @@ test('a pass reads projections first; the run itself makes no Kanvil reads and a
   assert.equal(call.argv[call.argv.indexOf('--tools') + 1], 'Read,Grep,Glob');
   assert.equal(call.argv[call.argv.indexOf('--permission-mode') + 1], 'dontAsk');
   assert.ok(!call.argv.includes('--add-dir'));
-  assert.match(call.cwd, /t3-factory-triage-/);
+  assert.match(call.cwd, /forge-triage-/);
   assert.equal(existsSync(call.cwd), false, 'snapshot removed after success');
   assert.ok(!Object.keys(call.env).some((key: string) => /KANVIL|GITHUB|^GH_|T3/.test(key)), Object.keys(call.env).join(','));
 
@@ -1133,7 +1133,7 @@ test('an actionable, confirmed bug becomes one templated, factory-ready ticket a
   // The safety review ran with no tools in an empty directory, seeing the rendered ticket and the raw report.
   const review = f.calls()[1];
   assert.equal(review.argv[review.argv.indexOf('--tools') + 1], '');
-  assert.match(review.cwd, /t3-factory-review-/);
+  assert.match(review.cwd, /forge-review-/);
   assert.deepEqual(review.files, {});
   assert.ok(!Object.keys(review.env).some((key: string) => /KANVIL|GITHUB|^GH_|T3/.test(key)));
   assert.match(review.stdin, /# Launch crash with empty saved state/);
@@ -1668,7 +1668,7 @@ test('unsafe tickets are blocked; a source-supported bug reaches independent saf
   assert.deepEqual(feedback(f), []);
   const review = f.calls()[1];
   assert.equal(review.argv[review.argv.indexOf('--tools') + 1], '');
-  assert.ok(!review.cwd.includes('t3-factory-triage-'), 'no snapshot cwd');
+  assert.ok(!review.cwd.includes('forge-triage-'), 'no snapshot cwd');
   assert.ok(!review.stdin.includes('A word check flagged'), 'an unflagged ticket carries no flags');
   assert.ok(review.stdin.includes('CI, dependency, release and auth files included, is normal work'), 'which files a change touches is the delivery run\'s call');
 

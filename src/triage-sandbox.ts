@@ -104,7 +104,7 @@ export async function runSandboxed(dir: string, snapshot: string | null, schema:
   // Antigravity discovers hooks, agents and MCP from HOME, and agy 1.5.31 has no flag or setting to
   // disable local conversation storage. A per-run private home removed in finally hides host config
   // and discards any conversation state written during the invocation.
-  const home = provider === 'antigravity' ? realpathSync(mkdtempSync(join(tmpdir(), 't3-factory-agy-'))) : null;
+  const home = provider === 'antigravity' ? realpathSync(mkdtempSync(join(tmpdir(), 'forge-agy-'))) : null;
   try {
     let args: string[];
     switch (provider) {
@@ -165,7 +165,7 @@ async function codexFilesystemCheck(command: string, snapshot: string, inside: s
 
 /** A synthetic run for each mode. Only the snapshot run may return its in-snapshot marker, and it must. */
 export async function triageCanary(options: RunOptions = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 't3-factory-canary-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'forge-canary-')));
   try {
     const dir = join(root, 'snapshot'), review = join(root, 'review');
     mkdirSync(dir); mkdirSync(review);

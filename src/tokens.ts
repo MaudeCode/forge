@@ -3,18 +3,18 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { tokenPrefixes } from './names.ts';
+import { retiredTokenPrefix, tokenPrefix } from './names.ts';
 
 export const PERMISSIONS = ['read', 'dispatch', 'stop', 'dismiss', 'plans'] as const;
 export type Permission = typeof PERMISSIONS[number];
 export type Token = { id: string; name: string; permissions: Permission[]; createdAt: string; lastUsedAt: string | null };
 
-const secretPattern = `(?:${tokenPrefixes.join('|')})[A-Za-z0-9_-]{43}`, wholeSecret = new RegExp(`^${secretPattern}$`), anySecret = new RegExp(secretPattern, 'g');
+const random = '[A-Za-z0-9_-]{43}', wholeSecret = new RegExp(`^${tokenPrefix}${random}$`), anySecret = new RegExp(`(?:${tokenPrefix}|${retiredTokenPrefix})${random}`, 'g');
 export const redactTokens = (text: string) => text.replace(anySecret, '[redacted token]');
 // Whether a bearer is presented as an API token, valid or not.
-export const isTokenBearer = (bearer: string) => tokenPrefixes.some(prefix => bearer.startsWith(prefix));
+export const isTokenBearer = (bearer: string) => bearer.startsWith(tokenPrefix);
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
-const newSecret = () => `${tokenPrefixes[0]}${randomBytes(32).toString('base64url')}`;
+const newSecret = () => `${tokenPrefix}${randomBytes(32).toString('base64url')}`;
 
 // Field errors for the token form, keyed by field.
 export class TokenError extends Error {

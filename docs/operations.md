@@ -266,7 +266,7 @@ The standard installer uses these paths:
 | Path | Purpose |
 | --- | --- |
 | `~/.local/share/forge/app` | Installed runtime and private `.env` copy |
-| `~/.local/bin/forge` | CLI launcher; `t3-factory` beside it is an alias |
+| `~/.local/bin/forge` | CLI launcher |
 | `~/Library/LaunchAgents/<label>.plist` | User service definition |
 | `~/Library/Logs/forge*.log` | Scheduler, web and deployer logs |
 | `~/.local/share/forge/deploy` | Deployer checkout and last tried tag |
@@ -276,47 +276,13 @@ The standard installer uses these paths:
 
 Re-run the relevant installer after source or environment changes. Existing configuration, credentials, and state are preserved. OIDC login sessions are stored privately under `stateDir` and survive web-service restarts. Caddy is operated separately; see [web access](web-access.md).
 
-### Names from T3 Factory
+### Upgrade from before v0.45.0
 
-Forge was called T3 Factory. An existing installation keeps running under its old names, and the Forge name wins wherever both are present:
+An installation from before Forge had its name keeps its data in another folder, which this version does not read. When only that folder exists, every `forge` command and installer stops before changing anything and names it. Starting anyway would begin with an empty state and could dispatch the same tickets again.
 
-| Forge name | Old name that still works |
-| --- | --- |
-| `forge` command | `t3-factory` |
-| `~/.local/share/forge`, `~/.config/forge` | `~/.local/share/t3-factory`, `~/.config/t3-factory`, each used while its Forge folder does not exist |
-| `local.forge` service label, `~/Library/Logs/forge*.log` | `local.t3-factory`, `~/Library/Logs/t3-factory*.log`, used with the old data folder |
-| `FORGE_CONFIG`, `FORGE_ENV`, `FORGE_SERVICE_LABEL`, `FORGE_LOG_VERBOSE` | `T3_FACTORY_` with the same endings |
-| `FORGE_WEB_HOST`, `FORGE_WEB_PORT`, `FORGE_PUBLIC_ORIGIN`, `FORGE_AUTH_MODE`, `FORGE_WEB_SESSION_SECRET`, `FORGE_HOSTNAME`, `FORGE_WEB_UPSTREAM` | `FACTORY_` with the same endings |
-| `forge_` API tokens | `t3f_` tokens, until they are regenerated |
-| `forge_status` MCP tool | `factory_status`, which `tools/list` leaves out |
-
-An explicit service label is used as given. Installing or upgrading never moves a folder; [move an installation to Forge](#move-an-installation-to-forge) does. Start the Caddy template with `node scripts/run-caddy.ts` when `.env` still has the old settings: Caddy itself reads only the Forge ones.
-
-### Move an installation to Forge
-
-`scripts/migrate-to-forge.ts` moves an installation from the T3 Factory folders, settings and services to the Forge ones in one run. It either finishes or puts everything back. Run it from a checkout of the release you want installed, after `npm ci`, with `FORGE_ENV` naming the installation's `.env`; without it the checkout's `.env` is used, then the installed copy.
-
-```sh
-export FORGE_ENV=/absolute/path/to/.env
-node scripts/migrate-to-forge.ts                              # lists the steps and changes nothing
-node scripts/migrate-to-forge.ts --apply --label local.forge  # moves the installation
-node scripts/migrate-to-forge.ts --rollback BACKUP            # undoes it
-```
-
-`--label` is the new service label, `local.forge` by default. Before changing anything, `--apply` refuses when a run is dispatching, running or waiting, when a Forge folder already has content, when a folder is on another volume, or when the new label is taken. It then:
-
-1. Unloads the old scheduler, web, DNS and deploy services and waits until launchd has removed each.
-2. Saves a backup.
-3. Renames both folders, and changes those paths in the stored report paths, `config.jsonc` and `dns.json`. Prompts already sent to sessions stay as written.
-4. Leaves a link at each old folder, so that sessions started before the move can still write their reports.
-5. Renames the `T3_FACTORY_` and `FACTORY_` settings in `.env` to `FORGE_` and sets `FORGE_SERVICE_LABEL`. Every other value stays, so a `FORGE_CONFIG` that names the old folder works through its link; the command says so. Change it before you remove the links.
-6. Installs and starts the same services under the new label, deletes the old definitions, and checks that the scheduler answers. Changes made by hand to a service definition are not carried over; the old definition is in the backup.
-
-When a step fails or the command is interrupted, it stops the new services, restores the folders, files and stored paths, and starts the old services again.
-
-The backup is `~/.local/share/forge-migration-<UTC time>`, readable only by you: a copy of the database, `.env`, `config.jsonc`, `dns.json`, the service definitions and the command, the previous runtime in `app`, and `migration.log` with the installers' output and the cause of a failure. It holds credentials, so delete it once you no longer need the rollback.
-
-`--rollback` works after a finished move and after one that was cut off, for example by a restart. It refuses while a run is active, because that run was told to write its report to the Forge folder. Runs recorded and settings saved in `config.jsonc` since the move are kept: the stored paths are changed back rather than the database replaced by its copy. `.env` returns to its earlier content, and the runtime to the version installed before the move; install the current release again afterwards.
+1. Check out and install v0.45.0, then follow "Move an installation to Forge" in that version's `docs/operations.md`. The move can be undone.
+2. Install this version with `./install-release`. A release deployer that already tried it does not try it again.
+3. In each MCP client, replace a token that starts with `t3f_`, also when you come from v0.45.0: regenerate it in Settings → Tokens. The old form gets 401.
 
 ## Cleanup management
 

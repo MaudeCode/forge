@@ -131,7 +131,7 @@ export async function buildSnapshot(project: Project, ticket: Ticket, exported: 
     return (await exec('git', ['-C', project.repoPath, 'rev-parse', '--verify', `refs/remotes/origin/${branch}^{commit}`])).stdout.trim();
   })().finally(() => snapshotRevisions.delete(key)));
   const commit = await snapshotRevisions.get(key)!;
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 't3-factory-triage-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'forge-triage-')));
   try {
     const code = join(dir, 'code'), archive = join(dir, 'code.tar');
     mkdirSync(code); mkdirSync(join(dir, 'tickets'));
@@ -644,7 +644,7 @@ ${report}
 async function toollessReview<T extends z.ZodType>(schema: T, data: string[], prompt: (nonce: string) => string, options: TriageOptions): Promise<{ ok: true; output: z.infer<T> } | { ok: false; reason: string }> {
   let nonce = randomBytes(16).toString('hex');
   while (data.some(text => text.includes(nonce))) nonce = randomBytes(16).toString('hex');
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 't3-factory-review-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'forge-review-')));
   try {
     const run = async () => { const r = await runSandboxed(dir, null, schema, prompt(nonce), options); options.signal?.throwIfAborted(); return r; };
     let result = await run();

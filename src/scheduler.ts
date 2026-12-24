@@ -282,7 +282,7 @@ async function released(project: Project, head: string, release = `refs/remotes/
     const base = await git(repo, ['merge-base', head, release], signal);
     const tree = await git(repo, ['rev-parse', `${head}^{tree}`], signal);
     if (tree === await git(repo, ['rev-parse', `${base}^{tree}`], signal)) return true;
-    const squashed = await git(repo, ['-c', 'user.name=t3-factory', '-c', 'user.email=cleanup@t3-factory.invalid', 'commit-tree', tree, '-p', base, '-m', 'squash-merge check'], signal);
+    const squashed = await git(repo, ['-c', 'user.name=forge', '-c', 'user.email=cleanup@forge.invalid', 'commit-tree', tree, '-p', base, '-m', 'squash-merge check'], signal);
     const cherry = await git(repo, ['cherry', release, squashed, base], signal);
     return cherry.split('\n').filter(Boolean).every(line => line.startsWith('-'));
   } catch { return false; }

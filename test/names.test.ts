@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dns, machine, newFolders, newKeys, oldFolders, oldKeys, settings, type Machine } from './install-fixture.ts';
+import { dns, machine, newFolders, oldFolders, settings, type Machine } from './install-fixture.ts';
 
 // What each installed service was given: its program, its logs and the settings in its definition.
 function installAll(m: Machine, label: string, env: Record<string, string>) {
@@ -15,50 +15,62 @@ function installAll(m: Machine, label: string, env: Record<string, string>) {
 }
 
 for (const [name, folders, env, expected] of [
-  ['old folders and old settings keep the old names', oldFolders, () => ({ T3_FACTORY_ENV: settings(oldKeys, {}) }), { name: 't3-factory' }],
-  ['old folders and Forge settings keep the old folders', oldFolders, () => ({ FORGE_ENV: settings(newKeys, {}) }), { name: 't3-factory' }],
-  ['Forge folders use the Forge names', newFolders, () => ({ FORGE_ENV: settings(newKeys, {}) }), { name: 'forge' }],
-  ['Forge folders win over old ones', [...oldFolders, ...newFolders], () => ({ T3_FACTORY_ENV: settings(oldKeys, {}) }), { name: 'forge' }],
-  ['a first install uses the Forge names', [], (m: Machine) => ({ FORGE_ENV: settings(newKeys, { config: join(m.home, 'own.jsonc') }) }), { name: 'forge', config: '~/own.jsonc' }],
-  ['an old explicit label and configuration path are used as given', oldFolders, (m: Machine) => ({ T3_FACTORY_ENV: settings(oldKeys, { config: join(m.home, 'own.jsonc'), label: 'com.example.scheduler' }) }),
-    { name: 't3-factory', config: '~/own.jsonc', label: 'com.example.scheduler' }],
-  ['Forge settings win over old ones', newFolders, (m: Machine) => ({
-    FORGE_ENV: settings(oldKeys, { config: '/unused/old.jsonc', label: 'local.unused' }) + settings(newKeys, { config: join(m.home, 'own.jsonc'), label: 'com.example.forge' }),
-    T3_FACTORY_ENV: 'T3_FACTORY_SERVICE_LABEL=local.unused\n' }), { name: 'forge', config: '~/own.jsonc', label: 'com.example.forge' }],
-] as [string, string[], (m: Machine) => Record<string, string>, { name: string; config?: string; label?: string }][]) {
+  ['a first install uses the Forge names', [], m => settings({ config: join(m.home, 'own.jsonc') }), { config: '~/own.jsonc' }],
+  ['old folders and old settings beside the Forge ones are ignored', [...oldFolders, ...newFolders],
+    () => `T3_FACTORY_CONFIG=/unused/old.jsonc\nT3_FACTORY_SERVICE_LABEL=local.unused\n${settings({})}`, {}],
+  ['an explicit label and configuration path are used as given', newFolders, m => settings({ config: join(m.home, 'own.jsonc'), label: 'com.example.forge' }),
+    { config: '~/own.jsonc', label: 'com.example.forge' }],
+] as [string, string[], (m: Machine) => string, { config?: string; label?: string }][]) {
   test(`services: ${name}`, t => {
-    const m = machine(t), data = `~/.local/share/${expected.name}`, logs = `~/Library/Logs/${expected.name}`;
+    const m = machine(t), data = '~/.local/share/forge', logs = '~/Library/Logs/forge';
     for (const folder of folders) mkdirSync(join(m.home, folder), { recursive: true });
     for (const folder of folders.filter(folder => folder.startsWith('.config'))) { m.file(join(m.home, folder, 'config.jsonc'), '{}'); dns(m, folder); }
     if (!folders.length) dns(m, '.config/forge');
     m.file(join(m.home, 'own.jsonc'), '{}');
-    const files = Object.fromEntries(Object.entries(env(m)).map(([key, text]) => [key, m.file(join(m.home, `${key}.env`), text)]));
-    const [scheduler, web, updater, deployer] = installAll(m, expected.label ?? `local.${expected.name}`, files);
+    const [scheduler, web, updater, deployer] = installAll(m, expected.label ?? 'local.forge', { FORGE_ENV: m.file(join(m.home, 'forge.env'), env(m)) });
     const has = (plist: string, ...values: string[]) => { for (const value of values) assert.ok(plist.includes(`<string>${value}</string>`), `${value} is not in ${plist}`); };
-    has(scheduler, `${data}/app/src/main.ts`, expected.config ?? `~/.config/${expected.name}/config.jsonc`, `${logs}.log`, `${logs}-error.log`);
+    has(scheduler, `${data}/app/src/main.ts`, expected.config ?? '~/.config/forge/config.jsonc', `${logs}.log`, `${logs}-error.log`);
     has(web, `${data}/app/src/main.ts`, `${logs}-web.log`, `${logs}-web-error.log`);
-    has(updater, `${data}/app/scripts/update-dns.ts`, `~/.config/${expected.name}/dns.json`, `${logs}-dns.log`, `${logs}-dns-error.log`);
+    has(updater, `${data}/app/scripts/update-dns.ts`, '~/.config/forge/dns.json', `${logs}-dns.log`, `${logs}-dns-error.log`);
     has(deployer, `${data}/app/scripts/deploy.ts`, `${data}/deploy/source`, `${data}/deploy/tag`, `${logs}-deploy.log`, `${logs}-deploy-error.log`);
   });
 }
 
-test('forge and t3-factory run the same installed program, replacing an earlier launcher', t => {
-  const m = machine(t), command = (name: string) => join(m.home, '.local/bin', name);
-  m.file(join(m.home, '.config/t3-factory/config.jsonc'), '{}');
-  m.file(command('t3-factory'), '#!/bin/sh\nexit 9\n');
-  m.script('install.ts');
-  const [forge, old] = ['forge', 't3-factory'].map(name => m.run(command(name), ['unknown-command']));
-  assert.match(forge.stderr, /^Usage: forge /);
-  assert.deepEqual([old.status, old.stderr], [forge.status, forge.stderr]);
-});
+for (const [name, command, args] of [
+  ['forge status', process.execPath, ['src/main.ts', 'status']],
+  ['install-release', './install-release', []],
+] as [string, string, string[]][]) {
+  test(`${name} stops before changing anything when only an old installation is present`, t => {
+    const m = machine(t);
+    for (const folder of oldFolders) mkdirSync(join(m.home, folder), { recursive: true });
+    cpSync(join(import.meta.dirname, '../install-release'), join(m.root, 'install-release'));
+    m.stub('node', `exec ${process.execPath} "$@"`);
+    m.stub('npm', `touch ${m.root}/npm-ran`);
+    // Everything either command needs to go ahead, so only the old installation can stop it.
+    const config = m.file(join(m.home, 'own.jsonc'), readFileSync(join(m.root, 'config.example.jsonc'), 'utf8').replace('/absolute/path/to/forge-state', join(m.home, 'state')));
+    const env = m.file(join(m.home, 'forge.env'), settings({ config }));
+    const before = readdirSync(m.dir, { recursive: true }).sort();
+    const { status, stderr } = m.run(command, args, { FORGE_ENV: env });
+    assert.equal(status, 1);
+    assert.match(stderr, /v0\.45\.0.*migrate-to-forge\.ts --apply/);
+    assert.deepEqual(readdirSync(m.dir, { recursive: true }).sort(), before);
+  });
+}
 
-test('every old setting reaches its reader under the Forge name, and a Forge value wins', t => {
-  const m = machine(t);
-  const old = { T3_FACTORY_CONFIG: 'config', T3_FACTORY_SERVICE_LABEL: 'label', T3_FACTORY_LOG_VERBOSE: '1', FACTORY_WEB_HOST: 'host', FACTORY_WEB_PORT: 'port', FACTORY_PUBLIC_ORIGIN: 'origin',
-    FACTORY_AUTH_MODE: 'mode', FACTORY_WEB_SESSION_SECRET: 'secret', FACTORY_HOSTNAME: 'hostname', FACTORY_WEB_UPSTREAM: 'old-upstream' };
-  const env = m.file(join(m.home, 'settings.env'), Object.entries({ ...old, FORGE_WEB_UPSTREAM: 'upstream' }).map(entry => entry.join('=')).join('\n'));
-  // The Caddy stand-in prints the environment it was started with, which is what deploy/Caddyfile reads.
-  const seen = m.script('run-caddy.ts', { T3_FACTORY_ENV: env, CLOUDFLARE_API_TOKEN: 'token' }).split('\n').filter(line => line.startsWith('FORGE_'));
-  assert.deepEqual(seen.filter(line => !line.startsWith('FORGE_ENV=')).sort(), ['FORGE_AUTH_MODE=mode', 'FORGE_CONFIG=config', 'FORGE_HOSTNAME=hostname', 'FORGE_LOG_VERBOSE=1', 'FORGE_PUBLIC_ORIGIN=origin',
-    'FORGE_SERVICE_LABEL=label', 'FORGE_WEB_HOST=host', 'FORGE_WEB_PORT=port', 'FORGE_WEB_SESSION_SECRET=secret', 'FORGE_WEB_UPSTREAM=upstream']);
-});
+for (const [name, prepare, kept] of [
+  ['removes the old command that v0.45.0 linked to it', (path: string) => symlinkSync('forge', path), false],
+  ['keeps an unrelated file under the old command name', (path: string) => writeFileSync(path, 'unrelated'), true],
+  ['keeps an unrelated link under the old command name', (path: string) => symlinkSync('/usr/bin/true', path), true],
+] as [string, (path: string) => void, boolean][]) {
+  test(`installing the command ${name}`, t => {
+    const m = machine(t), bin = join(m.home, '.local/bin'), old = join(bin, 't3-factory');
+    m.file(join(m.home, '.config/forge/config.jsonc'), '{}');
+    mkdirSync(bin, { recursive: true });
+    prepare(old);
+    const held = () => { const stat = lstatSync(old, { throwIfNoEntry: false }); return stat && (stat.isSymbolicLink() ? readlinkSync(old) : readFileSync(old, 'utf8')); };
+    const before = held();
+    m.script('install.ts');
+    assert.match(m.run(join(bin, 'forge'), ['unknown-command']).stderr, /^Usage: forge /);
+    assert.equal(held(), kept ? before : undefined);
+  });
+}

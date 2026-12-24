@@ -11,7 +11,7 @@ test('the deployer installs the newest release tag once and ignores prereleases'
   const root = mkdtempSync(join(tmpdir(), 'factory-deploy-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const remote = join(root, 'remote'), bin = join(root, 'bin'), log = join(root, 'installed'), tagFile = join(root, 'state/tag');
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, DEPLOY_LOG: log, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  const env = { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, DEPLOY_LOG: log, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', ...args], { cwd: remote, env });
   mkdirSync(join(remote, 'scripts'), { recursive: true });
   mkdirSync(bin);
@@ -19,7 +19,7 @@ test('the deployer installs the newest release tag once and ignores prereleases'
   chmodSync(join(bin, 'npm'), 0o755);
   for (const name of ['install', 'install-web'])
     writeFileSync(join(remote, `scripts/${name}.ts`), `import { appendFileSync, readFileSync } from 'node:fs';\nappendFileSync(process.env.DEPLOY_LOG!, '${name} ' + readFileSync('VERSION', 'utf8'));\n`);
-  cpSync(join(import.meta.dirname, '../install-release'), join(remote, 'install-release'));
+  for (const file of ['install-release', 'src/names.ts']) cpSync(join(import.meta.dirname, '..', file), join(remote, file));
   git('init', '-q', '-b', 'main');
   const release = (version: string) => {
     writeFileSync(join(remote, 'VERSION'), `${version}\n`);

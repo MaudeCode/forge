@@ -17,7 +17,7 @@ function launchctl(...args: string[]) {
   }
 }
 
-export function isLoaded(domain: string, label: string) {
+function isLoaded(domain: string, label: string) {
   try {
     launchctl("print", `${domain}/${label}`);
     return true;
