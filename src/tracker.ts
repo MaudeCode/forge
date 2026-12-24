@@ -106,7 +106,9 @@ export interface Tracker extends Partial<ChangeFeed>, Partial<Claims>, Partial<E
   addComment(projectId: string, ticketId: string, body: string, requestId: string): Promise<unknown>;
   setFeedbackOutcome?(projectId: string, ticketId: string, expectedVersion: number, outcome: FeedbackOutcome, requestId: string): Promise<number>;
   removeRelation?(projectId: string, relationId: string, requestId: string): Promise<unknown>;
-  addRelation(projectId: string, ticketId: string, targetId: string, type: 'duplicate', requestId: string): Promise<unknown>;
+  addRelation(projectId: string, ticketId: string, targetId: string, type: 'duplicate' | 'related', requestId: string): Promise<unknown>;
+  /** The ticket this one is marked a duplicate of, read fresh. */
+  duplicateOf?(projectId: string, ticketId: string): Promise<string | null>;
 }
 
 export const listTickets = (tracker: Tracker, projectId: string, statuses?: string[]) => backgroundRead(() => tracker.tasks(projectId, statuses));

@@ -10,6 +10,10 @@ const pageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().null
 const pageSchema = z.object({ repository: z.object({ pullRequests: z.object({ nodes: pullRequestsSchema, pageInfo }) }) });
 const query = 'query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){pullRequests(states:OPEN,first:100,after:$cursor){nodes{title headRefName}pageInfo{hasNextPage endCursor}}}}';
 
+const releasesSchema = z.object({ repository: z.object({ releases: z.object({ nodes: z.array(z.object({ tagName: z.string(), isDraft: z.boolean(), description: z.string().nullable() })), pageInfo }) }) });
+const releasesQuery = 'query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){releases(first:50,after:$cursor){nodes{tagName isDraft description}pageInfo{hasNextPage endCursor}}}}';
+export type Release = z.infer<typeof releasesSchema>['repository']['releases']['nodes'][number];
+
 const author = z.object({ login: z.string() }).nullable().transform(actor => actor?.login ?? null);
 const truncated = z.object({ hasNextPage: z.boolean() });
 const checkRun = z.object({ name: z.string(), startedAt: z.string().nullable(), completedAt: z.string().nullable(), conclusion: z.string().nullable() });
@@ -93,19 +97,23 @@ export class GitHub {
     if (payload.errors?.length) throw new Error('GitHub query returned partial or failed data');
     return payload.data;
   }
-  async pullRequests(repository: string, signal = readContext()?.signal) {
+  /** Every page of one connection of a repository. */
+  private async pages<T>(repository: string, text: string, page: (data: unknown) => { nodes: T[]; pageInfo: z.infer<typeof pageInfo> }, what: string, signal?: AbortSignal) {
     const { owner, repo, stop } = this.read(repository, signal);
-    const rows: z.infer<typeof pullRequestsSchema> = [], cursors = new Set<string>(); let cursor: string | null = null;
+    const rows: T[] = [], cursors = new Set<string>(); let cursor: string | null = null;
     for (;;) {
-      const page: z.infer<typeof pageSchema>['repository']['pullRequests'] = pageSchema.parse(await this.graphql(query, { owner, repo, cursor }, stop)).repository.pullRequests;
-      rows.push(...page.nodes);
-      if (rows.length > 1000 || page.pageInfo.hasNextPage && rows.length >= 1000) throw new Error('GitHub pull request inventory exceeds its verified limit');
-      if (!page.pageInfo.hasNextPage) return rows;
-      const next: string | null = page.pageInfo.endCursor;
-      if (!next || cursors.has(next) || !page.nodes.length) throw new Error('GitHub returned an invalid pull request cursor');
+      const { nodes, pageInfo } = page(await this.graphql(text, { owner, repo, cursor }, stop));
+      rows.push(...nodes);
+      if (rows.length > 1000 || pageInfo.hasNextPage && rows.length >= 1000) throw new Error(`GitHub ${what} inventory exceeds its verified limit`);
+      if (!pageInfo.hasNextPage) return rows;
+      const next = pageInfo.endCursor;
+      if (!next || cursors.has(next) || !nodes.length) throw new Error(`GitHub returned an invalid ${what} cursor`);
       cursors.add(next); cursor = next;
     }
   }
+  pullRequests(repository: string, signal = readContext()?.signal) { return this.pages(repository, query, data => pageSchema.parse(data).repository.pullRequests, 'pull request', signal); }
+  /** Every release with its notes, drafts included. */
+  releases(repository: string, signal = readContext()?.signal) { return this.pages(repository, releasesQuery, data => releasesSchema.parse(data).repository.releases, 'release', signal); }
   /** A pull request's commits with their check runs and timestamped statuses, its top-level comments, reviews and thumbs-up reactions, every page. */
   async prTimeline(repository: string, number: number, signal = readContext()?.signal): Promise<PrTimeline> {
     const { owner, repo, stop } = this.read(repository, signal);

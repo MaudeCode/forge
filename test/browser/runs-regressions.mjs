@@ -7,7 +7,7 @@ for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
   try {
     for (const width of [1280, 390, 669]) {
       const queue = ["runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicGroups", "epicPanel", "queueViews", "manualOnly", "holds", "foldLists"].map(test => ["queue", "queueTests", test]);
-      for (const [fixture, api, test] of [...queue, ["triage", "triageTests", "run"]]) {
+      for (const [fixture, api, test] of [...queue, ["triage", "triageTests", "run"], ["triage", "triageTests", "matches"]]) {
         const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width <= 900 });
         try {
           await page.goto(`${origin}/test/browser/${fixture}.html`);
