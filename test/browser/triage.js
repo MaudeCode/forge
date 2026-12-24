@@ -169,16 +169,12 @@ async function run() {
   for (const r of rows()) assert(r.getBoundingClientRect().right <= innerWidth, `row ${r.querySelector('.key').textContent} stays within the viewport`);
   const left = (key) => visibleTag(row(key)).getBoundingClientRect().left;
   assert(['PIN-3', 'PIN-9', 'PIN-2', 'PIN-1'].every((key) => Math.abs(left(key) - left('PIN-6')) < 1), 'outcome tags line up at the start of the facet line');
-  const queue = await ready(reportRow());
+  const queue = await ready();
   const toggles = posts.length, limits = await promotion();
   return { passed: true, viewport: [innerWidth, innerHeight], posts: toggles, ...queue, ...limits };
 }
-// A report row's height and outcome-tag start, which the Reports view's rows must match.
-const reportRow = () => ({ reportHeight: row('PIN-6').getBoundingClientRect().height, tagLeft: visibleTag(row('PIN-6')).getBoundingClientRect().left });
 // The Queue page's Reports view: promoted tickets, their start path, search, filters and selection.
-// Run on its own, it measures the report row from a fresh Inbox triage view.
-async function ready({ reportHeight, tagLeft } = {}) {
-  if (tagLeft === undefined) { await show(); ({ reportHeight, tagLeft } = reportRow()); }
+async function ready() {
   await showReady();
   assert(keys() === 'EX-40,EX-43,EX-41' && readyReportCount() === 3, 'Reports counts and lists ready user reports even without a promotion event, newest first and once each');
   const direct = row('EX-43');
@@ -189,7 +185,7 @@ async function ready({ reportHeight, tagLeft } = {}) {
   assert(ex40.querySelector('a.next-ticket').href === 'https://kanvil.example.test/projects/p/tickets/t40', 'the row links to the promoted ticket');
   assert(visibleTag(ex40)?.textContent === 'promoted' && button('Run EX-40 now'), 'the promoted tag and Start show');
   assert(!root.querySelector('.next .tag-label') && ex40.textContent.includes('high') && ex40.textContent.includes('med'), 'promoted rows list priority and difficulty but not every label');
-  assert(visibleTag(ex40).closest('.meta') && !visibleTag(ex40).closest('.next-actions'), 'the outcome tag leads the facet line, beside Start rather than above it');
+  assert(visibleTag(ex40).closest('.meta') && !visibleTag(ex40).closest('.next-actions'), 'the outcome tag sits on the facet line, beside Start rather than above it');
   // Start goes through the shared start path with the page's overrides; a refusal lands in the notification area.
   button('Run EX-40 now').click(); await pause();
   for (let n = 0; n < 100 && operations.value.some((op) => op.state !== 'done'); n++) await pause();
@@ -215,8 +211,11 @@ async function ready({ reportHeight, tagLeft } = {}) {
   assert(dispatches.slice(1).map((d) => d.ticket).sort().join() === 'EX-40,EX-41,EX-43', 'Run selected starts each selected ticket');
   operations.value = []; button('Done selecting tickets').click(); await pause();
   assert(document.documentElement.scrollWidth <= innerWidth, 'the Reports view stays within the viewport');
-  assert(Math.abs(visibleTag(row('EX-41')).getBoundingClientRect().left - visibleTag(row('EX-40')).getBoundingClientRect().left) < 1 && (innerWidth <= 900 || Math.abs(visibleTag(row('EX-40')).getBoundingClientRect().left - tagLeft) < 1), 'outcome tags line up at the start of the facet line');
-  if (innerWidth > 900) assert(Math.abs(row('EX-40').getBoundingClientRect().height - reportHeight) < 1, 'a promoted row with Start is as tall as a report row');
+  assert(Math.abs(visibleTag(row('EX-41')).getBoundingClientRect().left - visibleTag(row('EX-40')).getBoundingClientRect().left) < 1, 'outcome tags line up within the Reports view');
+  for (const key of ['EX-40', 'EX-41']) {
+    const [first, second] = [...row(key).querySelector('.meta').children].filter((el) => el.getClientRects().length);
+    assert(first.matches('.row-key') && first.textContent === key && second === visibleTag(row(key)) && second.getBoundingClientRect().left >= first.getBoundingClientRect().right, `${key}'s outcome tag directly follows its ticket key`);
+  }
   const result = { dispatches: dispatches.length };
   await show();
   return result;

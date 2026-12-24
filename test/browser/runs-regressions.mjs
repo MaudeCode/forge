@@ -6,22 +6,23 @@ for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
   const browser = await engine.launch();
   try {
     for (const width of [1280, 390, 669]) {
-      for (const test of ["runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicGroups", "epicPanel", "queueViews", "manualOnly", "holds", "foldLists"]) {
+      const queue = ["runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicGroups", "epicPanel", "queueViews", "manualOnly", "holds", "foldLists"].map(test => ["queue", "queueTests", test]);
+      for (const [fixture, api, test] of [...queue, ["triage", "triageTests", "run"]]) {
         const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width <= 900 });
         try {
-          await page.goto(`${origin}/test/browser/queue.html`);
-          await page.waitForFunction(() => !!window.queueTests);
+          await page.goto(`${origin}/test/browser/${fixture}.html`);
+          await page.waitForFunction(api => !!window[api], api);
           if (process.env.SCREENSHOT_DIR && name === "chromium" && ["runsHistory", "runsHeader"].includes(test)) {
             await page.evaluate(test => test === "runsHistory" ? queueTests.showRuns() : queueTests.showProjects(), test);
             await page.evaluate(() => document.activeElement.blur());
             await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/runs-${test}-${process.env.PROOF_STAGE}-${width}.png`, fullPage: true });
           }
-          const result = await page.evaluate(test => queueTests[test](), test);
+          const result = await page.evaluate(([api, test]) => window[api][test](), [api, test]);
           assert(result.passed);
-          console.log(JSON.stringify({ browser: name, width, test, passed: true }));
+          console.log(JSON.stringify({ browser: name, width, fixture, test, passed: true }));
         } catch (error) {
           process.exitCode = 1;
-          console.log(JSON.stringify({ browser: name, width, test, passed: false, error: error.message }));
+          console.log(JSON.stringify({ browser: name, width, fixture, test, passed: false, error: error.message }));
         } finally { await page.close(); }
       }
       // A reload between the two halves: only stored state can carry the lists across it.
