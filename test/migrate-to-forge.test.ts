@@ -40,7 +40,7 @@ function installation(t: TestContext) {
   m.stub('launchctl', launchctl(m.dir));
   m.stub('plutil', `[ ! -e "${m.dir}/launchd/invalid/$(basename "$2" .plist)" ]`);
   const configFile = m.file(join(config, 'config.jsonc'), `// Prompts live in ${config}.\n${readFileSync(join(m.root, 'config.example.jsonc'), 'utf8')
-    .replace('/absolute/path/to/factory-state', stateDir).replaceAll('/absolute/path/to/repository', at('.config/t3-factory-repository')).replaceAll('/absolute/path/to', config)}`);
+    .replace('/absolute/path/to/forge-state', stateDir).replaceAll('/absolute/path/to/repository', at('.config/t3-factory-repository')).replaceAll('/absolute/path/to', config)}`);
   dns(m, oldFolders[0]);
   writeFileSync(join(config, 'dns.json'), readFileSync(join(config, 'dns.json'), 'utf8').replace(at('dns-key'), m.file(join(config, 'dns-key'), 'key')));
   const env = m.file(at('factory.env'), `# Deployment\n${settings(oldKeys, { config: configFile, label: oldLabel })}KANVIL_API_KEY="kanvil secret=value"\n`);
