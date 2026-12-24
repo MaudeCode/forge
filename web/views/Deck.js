@@ -1,5 +1,5 @@
 // Pieces shared by the pages that list runs and tickets: provider meters, the start bar, requests, rows.
-import { html, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
+import { html, signal, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
 import { config, statusSection, needSection, live, busy, jobs, launchOperations, quotaFor, actions, startRun, pendingRun, retryRequest, showBlockedChoice, sessionOverrides, setSessionOverrides, sessionProvider, setSessionProvider, sessionModel, setSessionModel, knownDriver, providers, catalog, runtimeName, runtimeShortName } from "../lib/store.js";
 import { useViewState, follow, followRun, ticketClick, ticketPanel } from "../lib/router.js";
 import { confirmAction } from "../lib/confirmation.js";
@@ -463,12 +463,27 @@ export const Investigate = ({ held: h, quiet, onStart }) => html`<${Button} size
     : `A Forge run in a new ${runtimeShortName()} thread checks why the ticket cannot start and asks you if it needs a decision.`, label: "Start run" },
     () => { if (startRun({ ticket: h.key, reconcile: true, ...startOptions(), overrideLimits: true })) onStart?.(); })} />`;
 
+// The Queue page's lists the owner closed in this browser: `queue.` names, Epic states and project IDs.
+const FOLDED = "factoryEpicGroups";
+const folded = signal((() => {
+  try { const v = JSON.parse(globalThis.localStorage?.getItem(FOLDED) ?? "null"); return Array.isArray(v) ? v : []; } catch { return []; }
+})());
+// A details element also reports the open state it is drawn with, so only a change is kept.
+export const foldTo = (id, open) => {
+  if (folded.value.includes(id) !== open) return;
+  folded.value = open ? folded.value.filter((k) => k !== id) : [...folded.value, id];
+  try { globalThis.localStorage?.setItem(FOLDED, JSON.stringify(folded.value)); } catch { /* private window: the choice lasts until reload */ }
+};
+// One list of the Queue page. It closes and opens anywhere on its title bar, and stays as the owner left it.
+export const Fold = ({ id, class: extra, children, ...section }) => html`<${Section} ...${section} collapsible class=${`fold ${extra ?? ""}`}
+  open=${!folded.value.includes(id)} onToggle=${(e) => foldTo(id, e.currentTarget.open)}>${children}<//>`;
+
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.
 const UP_NEXT_PAGE = 60;
 // One list of `{ tickets, held }` rows. `list` is null until the queue has been read; `optional` leaves out a list with
-// no row to show. `pageKey` keeps how far this list was opened.
-function QueueRows({ title, hint, list, pageKey, optional, limit, aside, filters, query, start, order, children }) {
-  const [pages, setPages] = useViewState(pageKey, 1);
+// no row to show. `id` keeps whether this list is closed and how far it was opened.
+function QueueRows({ id, title, hint, list, optional, limit, filters, query, start, order, children }) {
+  const [pages, setPages] = useViewState(`${id}.pages`, 1);
   const c = config.value,
     visible = t => !startHold(t) && matchesRunFilters(t, filters, query),
     ready = (list?.tickets ?? []).filter(t => !startHold(t)),
@@ -477,7 +492,7 @@ function QueueRows({ title, hint, list, pageKey, optional, limit, aside, filters
     all = limit === Infinity;
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
   if (optional && !tickets.length && !held.length) return null;
-  return html`<${Section} title=${title} hint=${hint} count=${list ? tickets.length : null} aside=${aside}>
+  return html`<${Fold} id=${id} title=${title} hint=${hint} count=${list ? tickets.length : null}>
     ${!list
       ? html`<${Empty}>The queue has not been read yet.<//>`
       : tickets.length
@@ -496,12 +511,12 @@ function QueueRows({ title, hint, list, pageKey, optional, limit, aside, filters
 }
 // What Forge would start next, in order, then the tickets only the owner starts, from projects left out of automatic work.
 // `order` sorts the ready and held tickets; the scheduler's order is the default.
-export function UpNext({ limit = 5, children, filters, query = "", start, order = "queue" }) {
+export function UpNext({ limit = 5, filters, query = "", start, order = "queue" }) {
   const q = needSection("upNext").value, shared = { limit, filters, query, start, order };
-  return html`<${QueueRows} ...${shared} title="Up next" list=${q} pageKey="next.pages" aside=${children}>
+  return html`<${QueueRows} ...${shared} id="queue.next" title="Up next" list=${q}>
       ${(held) => q && html`<p class="hint">Queue read <${RelativeTime} at=${q.at} />${limit !== Infinity && held ? `. ${held} held back` : ""}.</p>`}
     <//>
-    <${QueueRows} ...${shared} optional title="Manual only" hint="These projects are left out of automatic work. Each ticket starts only when you run it." list=${q?.manual} pageKey="manual.pages" />`;
+    <${QueueRows} ...${shared} optional id="queue.manual" title="Manual only" hint="These projects are left out of automatic work. Each ticket starts only when you run it." list=${q?.manual} />`;
 }
 
 // One run. Used on the deck, the runs page, upstream reviews and CI repairs.

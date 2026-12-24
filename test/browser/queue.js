@@ -105,7 +105,7 @@ async function layout() {
     await show(limit);
     const rows = [...root.querySelectorAll(".next")];
     assert(rows.map(row => row.querySelector(".key").textContent).join() === "APP-1,APP-2,APP-3", "queue order is preserved");
-    assert(root.querySelector("h2 small").textContent === "3", "queue total is retained");
+    assert(root.querySelector("summary small").textContent === "3", "queue total is retained");
     assert(!rows.some(row => row.querySelector(".rank")), "queue order needs no row numbers");
     assert(!rows.some(row => /Sol|no automatic model/.test(row.textContent)), "queue omits predicted models");
     assert(rows[0].querySelector(".meta-project").textContent === "Example", "project sits beside the ticket");
@@ -216,7 +216,7 @@ async function runProjects() {
     assert(queueKeys() === "APP-1,APP-3", `Project Alpha must show only its queue tickets; got ${queueKeys()}`);
     assert(await choicesOf("Tags") === "bug,web", "tag choices come from the chosen projects");
     assert(heldKeys() === "APP-4", "held tickets follow project filtering");
-    assert(root.querySelector("h2 small").textContent === "2", "queue count follows filters");
+    assert(root.querySelector("summary small").textContent === "2", "queue count follows filters");
     await pickFilter("Project", "Beta");
     assert(queueKeys() === "APP-1,WEB-2,APP-3", "multiple projects use OR");
     await pickFilter("Project", "Beta");
@@ -446,7 +446,7 @@ async function queueTransitions() {
     operations.value = [{ ...op, state }]; await pause();
     assert(queueKeys() === 'WEB-2,APP-3', `${state} request replaces only its queue ticket`);
     assert(root.querySelectorAll('.operation').length === 1, `${state} request remains visible`);
-    assert(root.querySelector('h2 small').textContent === '2', 'visible queue count follows removed ticket');
+    assert(root.querySelector('summary small').textContent === '2', 'visible queue count follows removed ticket');
   }
   for (const state of ['done', 'error']) {
     operations.value = [{ ...op, state, result: { data: { reason: 'quota-exhausted' } } }]; await pause();
@@ -465,7 +465,7 @@ async function queueTransitions() {
   status.value = { ...filterState.status, plans: [{ ...plan, state: 'cancelled' }] }; await pause();
   assert(queueKeys() === 'APP-1,WEB-2,APP-3' && heldKeys() === 'APP-4,WEB-5', 'settled jobs and cancelled chains restore queue snapshot');
   await showQueued();
-  const queuedSections = () => [...root.querySelectorAll('section h2')].filter(h => h.textContent.startsWith('Your queue'));
+  const queuedSections = () => [...root.querySelectorAll('.fold > summary')].filter(h => h.textContent.startsWith('Your queue'));
   assert(queuedSections().length === 1 && queuedSections()[0].querySelector('small').textContent === '2', 'queued runs share one counted section');
   assert(root.querySelector('.chain-row').textContent.includes('APP-1') && root.querySelector('.chain-row').textContent.includes('no free app slot') && root.querySelector('.chain-row .meta-detail').dataset.tip === 'Waiting for a free app slot', 'a queued single run names its ticket and its waiting reason in a few words');
   assert(queueKeys() === 'APP-3', 'the plans replace the stale queue rows');
@@ -1128,7 +1128,7 @@ async function reorder() {
   await showOrder();
   const active = () => status.value.plans.filter(p => p.state === 'active').map(p => p.id), before = active();
   const rows = () => [...root.querySelectorAll('.queued .sortable-row')];
-  assert(root.querySelectorAll('.queued').length === 1 && root.querySelector('.queued h2 small').textContent === String(before.length), 'queued runs, chains and running Epics share one counted section');
+  assert(root.querySelectorAll('.queued').length === 1 && root.querySelector('.queued > summary small').textContent === String(before.length), 'queued runs, chains and running Epics share one counted section');
   assert(rows().length === before.length && rows().every(row => row.querySelector('.grip')), 'each one is a row with a handle');
   assert(before.join() === 'moving-plan,chain,queued-run' && rows()[0].querySelector('.epic'), 'the running Epic is listed with the chain and the queued run');
   assert(rows()[1].textContent.includes('Chain to APP-15') && rows()[1].querySelectorAll('.chain-row').length === 3, 'a chain keeps its tickets under its own row');
@@ -1224,9 +1224,36 @@ async function showManual() {
     manual: { tickets: upNext.tickets.filter(t => t.projectId === "q"), held: upNext.held.filter(t => t.projectId === "q") } } };
   await pause();
 }
+// Your queue, Up next and Manual only each close from their title bar and stay closed when the page is drawn again.
+async function showLists() {
+  await showManual();
+  status.value = { ...status.value, plans: [{ id: "queued-run", queued: true, state: "active", model: "auto", overrideLimits: [], tickets: [], target: { ...ticket(8), blockedBy: [] } }] };
+  await pause();
+}
+async function foldLists() {
+  const oldUrl = location.href, lists = () => [...root.querySelectorAll(".queue-list > .fold")], stored = () => localStorage.getItem("factoryEpicGroups");
+  const state = () => lists().map(l => `${l.querySelector("summary").firstChild.textContent}:${l.open}`).join();
+  try {
+    await showLists();
+    assert(state() === "Your queue:true,Up next:true,Manual only:true", `every list starts open: ${state()}`);
+    for (const list of lists()) {
+      const bar = list.querySelector("summary"), box = bar.getBoundingClientRect();
+      assert(box.height > 0 && (!matchMedia("(pointer: coarse)").matches || box.height >= 44), `the title bar shows at every width and is a full touch target: ${box.height}`);
+      bar.click(); await pause();
+    }
+    assert(state() === "Your queue:false,Up next:false,Manual only:false" && queueKeys(), "each title bar closes its own list");
+    assert(lists().every(l => l.querySelector("summary small").textContent), "a closed list still shows its count");
+    lists()[1].querySelector("summary").click(); await pause();
+    await showLists();
+    assert(state() === "Your queue:false,Up next:true,Manual only:false", `lists stay as the owner left them: ${state()}`);
+    for (const list of lists()) if (!list.open) { list.querySelector("summary").click(); await pause(); }
+    assert(stored() === "[]", `opened lists are forgotten: ${stored()}`);
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { window.history.replaceState(null, "", oldUrl); }
+}
 async function manualOnly() {
   const oldFetch = window.fetch, oldUrl = location.href, dispatches = [];
-  const sections = () => [...root.querySelectorAll(".queue-list .section")].map(s => [s.querySelector("h2").firstChild.textContent, [...s.querySelectorAll(".next .key, .held .key")].map(k => k.textContent).join()].join(":"));
+  const sections = () => [...root.querySelectorAll(".queue-list .section")].map(s => [s.querySelector("summary").firstChild.textContent, [...s.querySelectorAll(".next .key, .held .key")].map(k => k.textContent).join()].join(":"));
   try {
     setSessionProvider("auto"); setSessionOverrides([]);
     await showManual();
@@ -1248,7 +1275,7 @@ async function manualOnly() {
   } finally { window.fetch = oldFetch; operations.value = []; window.history.replaceState(null, "", oldUrl); }
 }
 
-window.queueTests = { showManual, manualOnly, queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { showManual, manualOnly, showLists, foldLists, queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 
