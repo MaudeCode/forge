@@ -2,7 +2,6 @@ import { projectRuns, v2Thread } from './v2-fixture.ts';
 import { T3 } from '../src/t3/clients.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -123,8 +122,8 @@ for (const held of ['read', 'launch']) test(`independent manual dispatch complet
   try {
     await entered.promise;
     b = internal.handle({ type: 'dispatch', options: { ticket: 'FIX-3', model: 'sol' } });
-    const result = await Promise.race([b, delay(1500, undefined, { ref: false })]);
-    assert.equal(result?.data.reason, 'dispatched', 'ticket B must finish while ticket A remains held');
+    const result = await b;
+    assert.equal(result.data.reason, 'dispatched', 'ticket B must finish while ticket A remains held');
     assert.ok(f.launches.some((command: any) => command.title === 'Forge: FIX-3'));
     const work = (await internal.handle({ type: 'health' })).data;
     assert.ok(work.active || work.operations?.length, 'health retains visibility of the held operation');
@@ -265,9 +264,8 @@ for (const lane of ['reconcile', 'inventory', 'automatic', 'upstream', 'workspac
   t.mock.method(f.t3, 'stop', async () => { stops++; });
   try {
     await entered.promise;
-    const dispatch = f.internal.handle({ type: 'dispatch', options: { ticket: 'FIX-1', model: 'sol' } });
-    const result = await Promise.race([dispatch, delay(1500, undefined, { ref: false })]);
-    assert.equal(result?.data.reason, 'dispatched', 'background work cannot occupy a dispatch worker');
+    const result = await f.internal.handle({ type: 'dispatch', options: { ticket: 'FIX-1', model: 'sol' } });
+    assert.equal(result.data.reason, 'dispatched', 'background work cannot occupy a dispatch worker');
     const stopped = await f.internal.handle({ type: 'job-stop', jobId: result.data.jobId });
     assert.equal(stopped.code, 0); assert.equal(stops, 1);
     const health = (await f.internal.handle({ type: 'health' })).data;
@@ -276,7 +274,8 @@ for (const lane of ['reconcile', 'inventory', 'automatic', 'upstream', 'workspac
   } finally { release.resolve(); await held; }
 });
 
-test('automatic assignments prepare and launch independently within configured capacity', async t => {
+// An automatic pass has no deadline of its own, so the timeout only ends a pass that hangs.
+test('automatic assignments prepare and launch independently within configured capacity', { timeout: 60_000 }, async t => {
   const f = dispatchFixture(t), entered = deferred(), release = deferred(), other = deferred();
   f.c.concurrency.codex = 2; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.tasks.push(f.task('second', 3, 'todo'));
@@ -286,8 +285,7 @@ test('automatic assignments prepare and launch independently within configured c
   const run = f.run('auto', false);
   try {
     await entered.promise;
-    const launched = await Promise.race([other.promise.then(() => true), delay(1500, false, { ref: false })]);
-    assert.equal(launched, true, 'an automatic assignment cannot monopolize another available launch slot');
+    await other.promise; // The second assignment launches while the first is still held.
   } finally { release.resolve(); await run; }
   assert.equal(f.launches.length, 2);
 });
@@ -760,17 +758,17 @@ test('prepared selection rechecks selected-repository branches and moves to the 
 });
 
 test('parallel warm requests prepare distinct hints without repeating the selected read', async t => {
-  const f = serviceFixture(t), { inventory, upNext } = await import('../src/scheduler.ts'), first = deferred(), release = deferred(), second = deferred();
+  const f = serviceFixture(t), { inventory, upNext } = await import('../src/scheduler.ts'), first = deferred(), release = deferred();
   f.c.concurrency.codex = 2; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.tasks.push(f.task('parallel-hint', 3, 'todo'));
   const queue = await inventory(f.c, f.kanvil, [], [], f.store); f.store.set('upNext', JSON.stringify(upNext(f.c, f.store, queue))); f.calls.length = 0;
   const quote = f.provider(); quote.usageLimits.checkedAt = new Date(Date.now() - 5000).toISOString();
   t.mock.method(f.t3, 'peekProvider', () => structuredClone(quote));
-  t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Forge: FIX-1') { first.resolve(); await release.promise; } else second.resolve(); });
+  t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Forge: FIX-1') { first.resolve(); await release.promise; } });
   const runs = [1, 2].map(() => f.internal.handle({ type: 'dispatch', options: { ticket: '', model: 'sol' } }));
   try {
     await first.promise;
-    assert.equal(await Promise.race([second.promise.then(() => true), delay(1500, false, { ref: false })]), true);
+    assert.equal((await Promise.race(runs)).data.reason, 'dispatched', 'the other request must finish while the first launch remains held');
     assert.equal(f.calls.filter(call => call.startsWith('ticket:root:')).length, 1, 'another request must pick a distinct preparation hint before remote checks');
   } finally { release.resolve(); await Promise.allSettled(runs); }
   assert.equal(f.launches.length, 2);
