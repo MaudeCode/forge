@@ -231,7 +231,7 @@ test('status revisions track source writes and rebuild only the affected section
     ticketKeyRevision: ['ticketKeyRevision'], serviceWork: ['work'], streams: ['streams'],
     lastDecision: ['decision'], chainDecision: ['decision'], upstreamDecision: ['decision'], upNext: ['upNext'],
     planOrder: ['epics', 'plans'], epics: ['epics'], epicDetailsRevision: ['epicDetailsRevision'], epicsError: ['epicsError'],
-    triageStreams: ['triageStreams'], triageDecision: ['triageDecision'], triageReports: ['triageReports'], triagePromoted: ['triageResults'],
+    triageStreams: ['triageStreams'], triageDecision: ['triageDecision'], triageReports: ['triageReports'], triageMatches: ['triageMatches'], triagePromoted: ['triageResults'],
     sessionCatalog: ['sessionTickets'], 'sessionTickets:error': ['sessionMeta'],
     'upstreamCheckedAt:repo': ['upstreams'], 'upstreamReviewed:repo': ['upstreams'], 'upstreamLatest:repo': ['upstreams'],
     'upstreamCandidate:repo': ['upstreams'], 'upstreamCheckError:repo': ['upstreams'], 'repairWatch:project:ci': ['repairs'],

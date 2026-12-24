@@ -2619,7 +2619,7 @@ function statusFields(c: Config, store: Store) {
     cleanupRevision: () => store.statusRevisions().cleanupRevision ?? 0,
     ticketKeyRevision: () => store.get('ticketKeyRevision') ?? undefined,
     work: () => JSON.parse(store.get('serviceWork') ?? 'null'),
-    triageEnabled: () => !!c.triage?.enabled, triageStreams: () => triageRows(c, store), triageDecision: () => JSON.parse(store.get('triageDecision') ?? 'null'), triageResults: () => triageResults(c, store), triageReports: () => JSON.parse(store.get('triageReports') || '[]'),
+    triageEnabled: () => !!c.triage?.enabled, triageStreams: () => triageRows(c, store), triageDecision: () => JSON.parse(store.get('triageDecision') ?? 'null'), triageResults: () => triageResults(c, store), triageReports: () => JSON.parse(store.get('triageReports') || '[]'), triageMatches: () => JSON.parse(store.get('triageMatches') || '[]'),
     enabled: () => c.enabled, upstreamEnabled: () => !!c.upstream?.enabled, concurrency: () => c.concurrency, at: () => new Date().toISOString(), upstreams: () => upstreamRows(c, store),
     repairEnabled: () => !!c.repair.enabled, repairs: () => repairRows(c, store), models: () => c.models, streams: () => JSON.parse(store.get('streams') ?? '[]'), decision: () => store.currentDecision(),
     discovery: () => c.projects.map(p => ({ projectId: p.trackerProjectId, lastAt: iso(store.get(`discoveryLast:${p.trackerProjectId}`)), nextAt: iso(store.get(`discoveryAfter:${p.trackerProjectId}`)) })),
