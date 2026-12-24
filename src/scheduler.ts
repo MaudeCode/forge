@@ -9,7 +9,7 @@ import { readFileSync, existsSync, writeFileSync, renameSync, statSync } from 'n
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join, sep } from 'node:path';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
 import { automationHold, taskDifficulty, taskHold } from './policy.ts';
 import { openRuntime, DEFAULT_MONITORING_TIMEOUT_MINUTES, type Runtime, type RuntimeRun, type RuntimeSnapshot, type RuntimeProvider } from './runtime.ts';
@@ -1003,10 +1003,11 @@ function ticketStateBlock(project: Project, task: Ticket, owned?: Pick<Job, 'sta
     : owned ? `Ticket already has a ${owned.state} Forge run` : taskHold(task);
 }
 
-export async function inventory(c: Config, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], store: Store, ticketKey?: string, { persist = true, ignoredDone }: { persist?: boolean; ignoredDone?: ReadonlySet<string> } = {}) {
+export async function inventory(c: Config, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], store: Store, ticketKey?: string, { persist = true, ignoredDone, off = false }: { persist?: boolean; ignoredDone?: ReadonlySet<string>; off?: boolean } = {}) {
   // A project's switch stops only work Forge picks itself; a named ticket comes from any configured project.
-  const projects = ticketKey ? c.projects : c.projects.filter(p => p.enabled);
-  const heldForEpic = ticketKey ? () => '' : epicHold(c, store, c.holdEpicTicketsUntilStarted ? await epicCatalog(tracker).catch(() => undefined) : undefined);
+  // `off` reads the projects left out of automatic work instead, for the list the owner starts from.
+  const projects = ticketKey ? c.projects : c.projects.filter(p => p.enabled !== off);
+  const heldForEpic = ticketKey ? () => '' : off ? runningPlanHold(store) : epicHold(c, store, c.holdEpicTicketsUntilStarted ? await epicCatalog(tracker).catch(() => undefined) : undefined);
   const all = new Map<string, Ticket>();
   const listedProjects = ticketKey ? projects.filter(p => ticketKey.startsWith(`${p.key}-`)) : projects;
   // Only ready columns can yield work; a named ticket is read from every column so its real status can be reported.
@@ -1131,10 +1132,13 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
 
 // Queue display is independent of provider admission and completion verification.
 export async function refreshInventory(c: Config, store: Store, runtime: Runtime, tracker: Tracker) {
-  await publishQueue(c, store, tracker, await inventory(c, tracker, (await runtime.snapshot()).runs, store.jobs(), store));
+  const { runs } = await runtime.snapshot();
+  await publishQueue(c, store, tracker, runs, await inventory(c, tracker, runs, store.jobs(), store));
 }
-async function publishQueue(c: Config, store: Store, tracker: Tracker, queue: Pick<Queue, 'ready' | 'skipped'>) {
-  store.set('upNext', JSON.stringify(upNext(c, store, queue)));
+async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], queue: Pick<Queue, 'ready' | 'skipped'>) {
+  // Nothing starts from this read, so its failure keeps the last rows and never holds up the automatic queue.
+  const manual = await inventory(c, tracker, threads, store.jobs(), store, undefined, { off: true }).catch(error => { log('manual-queue-read-failed', { message: safeError(error) }); return null; });
+  store.set('upNext', JSON.stringify(upNext(c, store, queue, manual)));
   await refreshEpics(c, store, tracker);
 }
 
@@ -1461,7 +1465,7 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
     await backgroundCheckpoint();
     // The service inventory lane owns this catalogue. Other lanes may read a scoped
     // or empty queue; publishing those would hide ready tickets from manual starts.
-    if (!preview && !clients.backgroundInventory && !options.ticket && !options.upstream && queueRead) await publishQueue(c, store, tracker, queue);
+    if (!preview && !clients.backgroundInventory && !options.ticket && !options.upstream && queueRead) await publishQueue(c, store, tracker, shell.runs, queue);
     // Fully paused: provider status, quota, and the queue stay fresh, nothing is dispatched. With only reviews on, only reviews dispatch.
     if (!ticketsOn && !reviewsOn && !repairsOn) { saveStreams(); return decision('disabled', { streams, eligible: queue.ready.length }); }
     // Repairs and upstream reviews are bounded and time-sensitive, so they go ahead of ticket work; a red base branch goes first.
@@ -2351,12 +2355,12 @@ export function dismissPlanTicket(store: Store, id: string, taskId: string) {
   return { ok: true, planId: id, taskId, dismissed, state: plan.state };
 }
 
-// What Forge would start next, in order, and which automatic model would take each ticket.
+// One list of the Queue page: its tickets in order, which automatic model would take each, and the held ones.
 // A blocked ticket whose blockers are all queued ahead of it or already running joins the queue behind them.
-export function upNext(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'skipped'>) {
+function queueRows(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'skipped'>, projects: Project[]) {
   const activeJobs = store.activeJobs();
   const owned = new Set(activeJobs.map(job => job.taskId));
-  const order: (Candidate & { after?: string[] })[] = queueOrder(queue.ready.filter(ticket => !owned.has(ticket.id)), store.get('lastProject'), c.projects.filter(p => p.enabled).map(p => p.trackerProjectId));
+  const order: (Candidate & { after?: string[] })[] = queueOrder(queue.ready.filter(ticket => !owned.has(ticket.id)), store.get('lastProject'), projects.map(p => p.trackerProjectId));
   const placed = new Map(order.map(t => [t.id, t.key]));
   for (const j of activeJobs) if (j.taskId) placed.set(j.taskId, j.ticketKey ?? j.taskId);
   const blocked = queue.skipped.filter((s): s is Skipped & { ticket: Candidate; blockedBy: string[] } => !!s.ticket && !!s.blockedBy?.length);
@@ -2367,16 +2371,25 @@ export function upNext(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'sk
       placed.set(s.ticket.id, s.ticket.key); projected.add(s.ticket.id);
     }
   }
-  const result = {
-    at: new Date().toISOString(),
+  return {
     tickets: order.map(t => {
       const preset = c.models.find(m => m.automatic && acceptsDifficulty(m, t));
       return { id: t.id, key: t.key, title: t.title ?? '', projectId: t.projectId, createdAt: t.createdAt, difficulty: t.difficulty, automationReady: t.automationReady, priority: t.priority, labels: (t.labels ?? []).map(l => l.name), labelRank: t.labelRank, after: t.after ?? [], epicId: t.epicId ?? null, model: preset?.name ?? null, modelId: preset?.id ?? null };
     }),
     held: queue.skipped.filter(s => !s.id || !projected.has(s.id) && !owned.has(s.id)).map(s => ({ key: s.key, reason: s.reason, ...(s.conflict ? { conflict: s.conflict, evidence: s.evidence } : {}), ...(s.ticket ? { projectId: s.ticket.projectId, title: s.ticket.title, priority: s.ticket.priority, difficulty: s.ticket.difficulty, automationReady: s.ticket.automationReady, labels: (s.ticket.labels ?? []).map(l => l.name), epicId: s.ticket.epicId ?? null } : {}) })),
   };
+}
+// What Forge would start next. `manual` holds the projects left out of automatic work apart, because admission starts
+// from `tickets`; null keeps the rows of the last read that worked.
+export function upNext(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'skipped'>, manual: Pick<Queue, 'ready' | 'skipped'> | null = { ready: [], skipped: [] }) {
   const previous = JSON.parse(store.get('upNext') ?? 'null');
-  return previous && JSON.stringify(previous.tickets) === JSON.stringify(result.tickets) && JSON.stringify(previous.held) === JSON.stringify(result.held) ? { ...result, at: previous.at } : result;
+  const off = c.projects.filter(p => !p.enabled), kept = (rows: { projectId?: string }[] = []) => rows.filter(row => off.some(p => p.trackerProjectId === row.projectId));
+  const result = {
+    ...queueRows(c, store, queue, c.projects.filter(p => p.enabled)),
+    manual: manual ? queueRows(c, store, manual, off) : { tickets: kept(previous?.manual?.tickets), held: kept(previous?.manual?.held) },
+  };
+  const { at, ...before } = previous ?? {};
+  return { at: isDeepStrictEqual(before, JSON.parse(JSON.stringify(result))) ? at as string : new Date().toISOString(), ...result };
 }
 
 // Re-read each provider's allowance without a full pass; a reading older than quota.maxAgeSeconds is refreshed.

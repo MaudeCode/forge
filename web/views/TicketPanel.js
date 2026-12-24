@@ -5,7 +5,7 @@ import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/h.js"
 import { config, needSection, sessionTicketList, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
 import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
-import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, PENDING_KINDS, ticketRefusal, evidenceLines, planLaunchBlock, holdNote, modelName } from "../lib/format.js";
+import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, PENDING_KINDS, ticketRefusal, evidenceLines, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
 import { Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
 import { startHold, runNow, forceStart, startOptions, Investigate, DismissPlanTicket, PanelBar } from "./Deck.js";
 import { RunDetail } from "./Runs.js";
@@ -34,8 +34,8 @@ function Detail({ ticket: t, tab }) {
   const row = { id: t.id, key: t.key, title: t.title, projectId: t.projectId };
   const start = startOptions();
   // Where the scheduler has this ticket right now, in its own words.
-  const up = needSection("upNext").value, position = up?.tickets.findIndex((x) => x.id === t.id) ?? -1, held = up?.held.find((h) => ticketKey(h.key) === t.key);
-  const line = position >= 0 ? `Up next: ${position + 1} of ${up.tickets.length} in the queue.` : held ? `Held back: ${held.reason}` : null;
+  const up = needSection("upNext").value, position = up?.tickets.findIndex((x) => x.id === t.id) ?? -1, held = queueHeld(up).find((h) => ticketKey(h.key) === t.key);
+  const line = position >= 0 ? `Up next: ${position + 1} of ${up.tickets.length} in the queue.` : held ? `Held back: ${held.reason}` : up?.manual?.tickets.some((x) => x.id === t.id) ? `${project?.name ?? "Its project"} is left out of automatic work, so this starts only when you run it.` : null;
   const seen = new Set(), runs = [...jobs.value, ...(all ?? (past?.id === t.id ? past.rows : []))].filter((j) => j.taskId === t.id && !seen.has(j.id) && seen.add(j.id)).toSorted(byNewest);
   const tracker = safeLink(t.url);
   // A ticket with a run under way leads with that run: its state, why it waits, and the way into its session.
