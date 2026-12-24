@@ -1,6 +1,6 @@
 # Running the factory
 
-The CLI works from source as `node src/main.ts COMMAND`, or as `t3-factory COMMAND` after installation. The web page calls the same backend.
+The CLI works from source as `node src/main.ts COMMAND`, or as `forge COMMAND` after installation. The web page calls the same backend.
 
 ## Common commands
 
@@ -33,10 +33,10 @@ To use up an allowance before it resets, queue what you want run or turn Automat
 ## Manual runs
 
 ```sh
-t3-factory dispatch --ticket APP-123 --model default-model --dry-run
-t3-factory dispatch --ticket APP-123 --model default-model
-t3-factory dispatch --override-limits
-t3-factory dispatch --override labels
+forge dispatch --ticket APP-123 --model default-model --dry-run
+forge dispatch --ticket APP-123 --model default-model
+forge dispatch --override-limits
+forge dispatch --override labels
 ```
 
 Use your own ticket key and configured model ID. With `--model auto`, choosing a provider such as `--provider codex` restricts selection to that provider’s automatic presets, even with limit overrides. Add `--override-limits` to intentionally exceed scheduler thresholds. A provider choice cannot be combined with an explicit model ID. Omitting the ticket selects the next eligible one. To run a manual-only preset, specify its model ID. Manual dispatch starts ticket work, never discovery.
@@ -50,7 +50,7 @@ Manual jobs can overlap other runs and can start while automatic dispatch is pau
 The scheduler holds a ready ticket back when earlier work still references it: a T3 thread or branch, a Git branch, an open pull request whose title or branch names it, or a finished run whose work it cannot verify. A mention in a pull request's description does not hold a ticket back. The Queue's Held back list offers **Investigate and fix in T3** for those tickets. A named start refused for the ticket's status, readiness or another ticket-level gate also offers Investigate on Now and in the ticket panel. When an active Epic or chain has a blocked member, Now lists the member under Needs you, with the reason and the action. After confirmation, Investigate starts a reconcile run, the same request as:
 
 ```sh
-t3-factory dispatch --reconcile APP-123 --model auto
+forge dispatch --reconcile APP-123 --model auto
 ```
 
 The web app sends it to `POST /api/tickets/<key>/reconcile`, and its progress shows in Operations like any start. The scheduler checks the current refusal and requires a known ticket with no open Factory run. The owner starts every reconcile by hand, so it overrides every limit (idle time, quota reserve, label slots and provider limits) whatever the request names, and starts at once. It uses the same model selection as a manual start; only a provider with no allowance left refuses it, and that refusal ends the request.
@@ -67,10 +67,10 @@ It deletes a local branch or worktree only when it is clean and its head is merg
 ### Epics
 
 ```sh
-t3-factory dispatch --epic EPIC_ID --model auto --override labels
-t3-factory plan-cancel PLAN_ID
-t3-factory plan-override PLAN_ID --override reserve,labels
-t3-factory plan-order PLAN_ID PLAN_ID
+forge dispatch --epic EPIC_ID --model auto --override labels
+forge plan-cancel PLAN_ID
+forge plan-override PLAN_ID --override reserve,labels
+forge plan-order PLAN_ID PLAN_ID
 ```
 
 `plan-override`, or `/api/plans/<id>/overrides` with `{ "overrideLimits": [...] }`, replaces the limits a running Epic or chain overrides. Its next launches use them; `--override-limits` is every limit and no flag respects them all. Tickets already running are not touched.
@@ -91,7 +91,7 @@ The **Epics** view of the web app's Queue page does the same from the browser. E
 
 The **Sessions** view of the web app's Queue page lists tickets that your T3 sessions reported creating, whichever project they belong to. The scheduler reads every top-level session's conversation in the background, including older history and sessions that are settled, confirms each reported ticket with the tracker, and keeps the list in its state database, so it survives restarts and needs no skill run or reporting thread. A ticket appears only if the tracker shows it was created during the session that reported it; mentions, quoted text, tables and examples do not count. The list is not the automatic queue: it is every open session-created ticket in a ready column, including ones that have automation disabled or belong to a project the factory does not run. Tickets in progress, in review or done are hidden, and return if they move back to a ready column.
 
-Run starts the ticket through the shared **Run now** path, with the model chosen at dispatch. The header's Auto / Codex / Claude icon selector chooses the provider. Auto applies the four override toggles; choosing Codex or Claude forces that provider, selects its highest-priority configured model accepting the ticket, and overrides all scheduler thresholds. The limit toggles are disabled until you return to Auto, which restores your previous selections. The four icon toggles select which limits to override for individual and bulk starts: idle time, quota reserve, label limits and provider limits. Highlighted icons mean override; their names and pressed states are available to assistive technology. Provider limits are respected by default, so a provider set to Off cannot receive these starts. The other three overrides default on. Choices are saved in this browser and captured when each request is queued, including chain choices and retries. Readiness, dependencies, hard quota, duplicate ownership and merge gates still apply. The entry leaves the list once Factory confirms the run started, whether from this page, the deck, the CLI, a chain or automatic scheduling; a refused or failed start keeps the entry and its outcome. A start that has to wait, shown under Queue as a queued run, also takes the entry off the list; cancelling the queued run lists it again. Remove takes the entry off the list for good without touching the ticket, its runs or scheduling; `t3-factory session-dismiss TASK_ID` does the same. A collection failure adds a count to the connection indicator in the top bar; click it, or See issues on the page, for one line per problem with the affected ticket IDs under Details. The last known list stays visible and collection retries automatically.
+Run starts the ticket through the shared **Run now** path, with the model chosen at dispatch. The header's Auto / Codex / Claude icon selector chooses the provider. Auto applies the four override toggles; choosing Codex or Claude forces that provider, selects its highest-priority configured model accepting the ticket, and overrides all scheduler thresholds. The limit toggles are disabled until you return to Auto, which restores your previous selections. The four icon toggles select which limits to override for individual and bulk starts: idle time, quota reserve, label limits and provider limits. Highlighted icons mean override; their names and pressed states are available to assistive technology. Provider limits are respected by default, so a provider set to Off cannot receive these starts. The other three overrides default on. Choices are saved in this browser and captured when each request is queued, including chain choices and retries. Readiness, dependencies, hard quota, duplicate ownership and merge gates still apply. The entry leaves the list once Factory confirms the run started, whether from this page, the deck, the CLI, a chain or automatic scheduling; a refused or failed start keeps the entry and its outcome. A start that has to wait, shown under Queue as a queued run, also takes the entry off the list; cancelling the queued run lists it again. Remove takes the entry off the list for good without touching the ticket, its runs or scheduling; `forge session-dismiss TASK_ID` does the same. A collection failure adds a count to the connection indicator in the top bar; click it, or See issues on the page, for one line per problem with the affected ticket IDs under Details. The last known list stays visible and collection retries automatically.
 
 ## Automatic scheduling
 
@@ -113,7 +113,7 @@ CI repairs follow the same path ahead of ticket work and upstream reviews, throu
 
 Discovery runs only when there are no eligible tickets and no otherwise-ready tickets waiting for difficulty classification. It uses an available automatic model and a separate task and worktree. A no-work result starts the project's configured discovery cooldown.
 
-To send a review yourself, use **Review now** beside a repository marked **review due**, or `t3-factory dispatch --upstream owner/repo --model auto --override-limits`. This explicit action works with automatic reviews paused. It uses the cached due release for that enabled watch, keeps hard allowance and duplicate checks, and never starts unrelated work. Omit `--override-limits` to retain ordinary manual threshold checks. A review target cannot be combined with ticket, readiness-waiver or chain options.
+To send a review yourself, use **Review now** beside a repository marked **review due**, or `forge dispatch --upstream owner/repo --model auto --override-limits`. This explicit action works with automatic reviews paused. It uses the cached due release for that enabled watch, keeps hard allowance and duplicate checks, and never starts unrelated work. Omit `--override-limits` to retain ordinary manual threshold checks. A review target cannot be combined with ticket, readiness-waiver or chain options.
 
 ## Completion and recovery
 
@@ -148,15 +148,15 @@ Explicitly settling an inactive factory task in T3 dismisses it from the factory
 
 A verified finished run leaves the T3 list on its own, whatever its kind and whether or not it merged a pull request: once its workspace is cleaned up, the scheduler asks T3 to settle the thread automatically. T3 refuses if the thread changed since the scheduler looked or you set its state yourself, and the scheduler leaves pinned threads and threads with automatic settlement turned off alone. A run whose workspace cleanup is refused, for example because it holds local changes, stays in the list. Ticket runs that merge a pull request are usually settled earlier by T3's own settle-on-merge setting.
 
-Use Stop run in the run detail view or `t3-factory job-stop <jobId>` to request interruption. Factory resolves the current owning run from T3 and holds that T3 thread's queue while interrupting it, including remaining background work. If only PR watches remain, it ends those watches. A thread with no work is an accepted no-op. Success means the request was accepted; the scheduler keeps the job until a later T3 snapshot confirms its state. A rejection or lost response leaves ownership intact and reports an error. Inspect T3 before requesting Stop again after an uncertain outcome. Stop does not resume a queue, change a workspace, or grant merge authorization.
+Use Stop run in the run detail view or `forge job-stop <jobId>` to request interruption. Factory resolves the current owning run from T3 and holds that T3 thread's queue while interrupting it, including remaining background work. If only PR watches remain, it ends those watches. A thread with no work is an accepted no-op. Success means the request was accepted; the scheduler keeps the job until a later T3 snapshot confirms its state. A rejection or lost response leaves ownership intact and reports an error. Inspect T3 before requesting Stop again after an uncertain outcome. Stop does not resume a queue, change a workspace, or grant merge authorization.
 
 Factory automatically dismisses an unaccepted launch it has never seen after `launchWindowMinutes` (default 30). T3 must answer `thread_not_found`. If the run owns a ticket, Factory first returns it to the project's ready status using the same checks as `--reset-ticket`. Failed verification or ticket reset leaves the run in place for another pass. The dismissal is recorded in the journal. If the original thread appears later with active or pending work, Factory requests Stop for it.
 
-When a run's T3 thread was deleted, `t3-factory job-dismiss <jobId> [--reset-ticket]` clears the run. Factory first asks T3 for the thread and continues only when T3 answers `thread_not_found`. A readable thread, even an inactive one, is refused; use Stop or settle it in T3 instead. A network or authentication failure or an unexpected answer is refused without changes. On success the run is dismissed with a reason and time, releases its ticket claim, leaves active Runs and capacity, and the journal and status record it. Its workspace, branch and report are kept, and nothing new is started. A kept branch still at its creation commit, already released on the base branch, does not hold the ticket back from its next run, even when T3 removed the worktree before Factory could read its head; a branch with commits of its own still does.
+When a run's T3 thread was deleted, `forge job-dismiss <jobId> [--reset-ticket]` clears the run. Factory first asks T3 for the thread and continues only when T3 answers `thread_not_found`. A readable thread, even an inactive one, is refused; use Stop or settle it in T3 instead. A network or authentication failure or an unexpected answer is refused without changes. On success the run is dismissed with a reason and time, releases its ticket claim, leaves active Runs and capacity, and the journal and status record it. Its workspace, branch and report are kept, and nothing new is started. A kept branch still at its creation commit, already released on the base branch, does not hold the ticket back from its next run, even when T3 removed the worktree before Factory could read its head; a branch with commits of its own still does.
 
 Without `--reset-ticket` the tracker is untouched. With it, Factory returns an in-progress ticket to the project's first ready status before dismissing, checking that status against the project's live columns, and reads the ticket back. An expired worker claim left by the deleted run is recovered and the ticket rescheduled to To do, which needs To do as the first ready status. A claim that has not expired may belong to a newer worker, so it is refused: retry after it expires, or dismiss without `--reset-ticket`. A ticket already in the ready status counts as done. Another status, or a claim older than the run, is refused. Any failure leaves the run and its claim in place for a retry. Repeating a finished dismissal succeeds without changes, and a retry after the ticket reset but the dismissal failed only dismisses.
 
-The command runs in the scheduler when it is running. Otherwise the CLI claims the state directory and does the same work, so no restart or database edit is needed. If the scheduler took the request and stopped answering, the CLI reports the outcome as uncertain and does not repeat it; check `t3-factory status` first.
+The command runs in the scheduler when it is running. Otherwise the CLI claims the state directory and does the same work, so no restart or database edit is needed. If the scheduler took the request and stopped answering, the CLI reports the outcome as uncertain and does not repeat it; check `forge status` first.
 
 Stopping the service does not stop T3 work. Preserve the ledger, reports, tasks, and worktrees when investigating an uncertain run. T3 remains the place for human questions and manual resumption; Cowtail, when configured, only notifies.
 
@@ -188,8 +188,8 @@ Automatic ticket runs replace the routine physical-phone checkpoint with agent-o
 When the supplied skill calls for Codex clean-review evidence, these helpers record the review baseline and check for a fresh reaction:
 
 ```sh
-t3-factory approval-record OWNER/REPOSITORY PR_NUMBER /absolute/path/to/review-proof.json
-t3-factory approval-check OWNER/REPOSITORY PR_NUMBER /absolute/path/to/review-proof.json
+forge approval-record OWNER/REPOSITORY PR_NUMBER /absolute/path/to/review-proof.json
+forge approval-check OWNER/REPOSITORY PR_NUMBER /absolute/path/to/review-proof.json
 ```
 
 Use the same `OWNER/REPOSITORY` spelling for both commands. Factory accepts leading dots in repository names such as `example/.github`. It rejects empty names, `.`, `..` and extra path segments.
@@ -202,7 +202,7 @@ The helper supplies review evidence, not the whole merge gate. Follow the suppli
 
 Deployer starts Factory web as part of the normal release installation. On startup the web service uses its configured T3 session to request a read-only app grant. T3 requires that session to have `access:write` and `orchestration:read`. Factory keeps the grant and signing key in the private state directory across upgrades and renews expiring grants automatically. To disable this integration set `t3.milestones` to `false` in Factory configuration.
 
-T3 attempts signed delivery to `/api/t3/milestones` at `FACTORY_PUBLIC_ORIGIN`. When T3 refuses the callback, including a private address, Factory opens an authenticated MCP event stream for each feed. Streaming needs no inbound callback. When streaming is unavailable or stops, Factory polls from the last validated cursor and periodically retries push delivery.
+T3 attempts signed delivery to `/api/t3/milestones` at `FORGE_PUBLIC_ORIGIN`. When T3 refuses the callback, including a private address, Factory opens an authenticated MCP event stream for each feed. Streaming needs no inbound callback. When streaming is unavailable or stops, Factory polls from the last validated cursor and periodically retries push delivery.
 
 Open **Settings → Sources → T3 session milestones** to check delivery. Each of the four feeds shows its transport and latest successful check or retry reason. **Last event received** links to the Factory run that received the most recent matching milestone. It stays empty until an owned run produces an event. Feed failures also appear in Factory’s top-bar issues.
 
@@ -225,7 +225,7 @@ Factory can post to a Cowtail instance so the owner's phone hears about the runs
 | Intake problems (`intakeProblems`) | A report failed triage (`triage-failed` or `error`) or could not be promoted (`promotion-blocked` or `promotion-failed`); the body is the reason. The same failure of the same report posts once. An inbox held because the tracker refuses the factory's writes (`triage.hold` with `cause: tracker`) posts once per hold. | `failure` | `today` |
 | Intake promoted (`intakePromoted`) | A report became a ticket (`promoted`) | `done` | `whenever` |
 | Intake held (`intakeHeld`) | A report's promotion waits for the inbox's daily limit (`promotion-queued`), or inbox triage first pauses because every triage provider's quota is spent (`quota-budget` or `quota-exhausted`; `triage.hold` in the journal). A pause posts again only after triage runs or the queue empties. | `fyi` | `today` |
-| Intake needs you (`intakeNeedsYou`) | A report is waiting for the owner to decide whether it becomes a ticket (`needs-owner`), or, on an inbox with confirmed feedback, triage called it spam and it waits for Confirm spam or Not spam; the body is the reason, and with `FACTORY_PUBLIC_ORIGIN` set the item links to the report on the intake page, where the owner promotes, retries or closes it | `question` | `today` |
+| Intake needs you (`intakeNeedsYou`) | A report is waiting for the owner to decide whether it becomes a ticket (`needs-owner`), or, on an inbox with confirmed feedback, triage called it spam and it waits for Confirm spam or Not spam; the body is the reason, and with `FORGE_PUBLIC_ORIGIN` set the item links to the report on the intake page, where the owner promotes, retries or closes it | `question` | `today` |
 
 Each setting is one of:
 
@@ -236,7 +236,7 @@ Each setting is one of:
 
 A report closed during triage, an owner's dismissal, a cancelled plan, a queued run that was only dispatched, run starts, PRs opened mid-run, workspace cleanup and tracker sync errors post nothing. Each item links the run's PRs, carries the ticket key and project ID as context when known, and uses the dedupe key `t3-factory:<event>:<job, plan, request or report ID, or provider and hold start>:<state or triage outcome>`, for these events. An identified T3 input request uses its job and request IDs instead, and links to the T3 thread.
 
-The bell button on the Notifications tab sends one `fyi` item at `now`, whatever the settings say, to check the setup end to end (`t3-factory cowtail-test`, served as `POST /api/cowtail/test`). It reports "Test notification sent", "Phone notifications are off", or Cowtail's error.
+The bell button on the Notifications tab sends one `fyi` item at `now`, whatever the settings say, to check the setup end to end (`forge cowtail-test`, served as `POST /api/cowtail/test`). It reports "Test notification sent", "Phone notifications are off", or Cowtail's error.
 
 To turn them on, register Factory as a Cowtail source and keep the token it prints, which Cowtail shows only once:
 
@@ -253,28 +253,43 @@ With neither setting, notifications are off. Setting only one fails config valid
 
 ## macOS services and files
 
-The default service label is `local.t3-factory`; `.web` identifies the web service and `.deploy` the optional release deployer. Substitute your `T3_FACTORY_SERVICE_LABEL` if overridden.
+The default service label is `local.forge`; `.web` identifies the web service and `.deploy` the optional release deployer. Substitute your `FORGE_SERVICE_LABEL` if overridden.
 
 ```sh
-launchctl print "gui/$(id -u)/local.t3-factory"
-launchctl bootout "gui/$(id -u)/local.t3-factory"
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.t3-factory.plist"
+launchctl print "gui/$(id -u)/local.forge"
+launchctl bootout "gui/$(id -u)/local.forge"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.forge.plist"
 ```
 
 The standard installer uses these paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.local/share/t3-factory/app` | Installed runtime and private `.env` copy |
-| `~/.local/bin/t3-factory` | CLI launcher |
+| `~/.local/share/forge/app` | Installed runtime and private `.env` copy |
+| `~/.local/bin/forge` | CLI launcher; `t3-factory` beside it is an alias |
 | `~/Library/LaunchAgents/<label>.plist` | User service definition |
-| `~/Library/Logs/t3-factory*.log` | Scheduler, web and deployer logs |
-| `~/.local/share/t3-factory/deploy` | Deployer checkout and last tried tag |
+| `~/Library/Logs/forge*.log` | Scheduler, web and deployer logs |
+| `~/.local/share/forge/deploy` | Deployer checkout and last tried tag |
 | `<stateDir>/state.sqlite` | Job ledger |
 | `<stateDir>/reports` | Agent reports |
 | `<stateDir>/web-requests` | Web dispatch request records |
 
 Re-run the relevant installer after source or environment changes. Existing configuration, credentials, and state are preserved. OIDC login sessions are stored privately under `stateDir` and survive web-service restarts. Caddy is operated separately; see [web access](web-access.md).
+
+### Names from T3 Factory
+
+Forge was called T3 Factory. An existing installation keeps running under its old names, and the Forge name wins wherever both are present:
+
+| Forge name | Old name that still works |
+| --- | --- |
+| `forge` command | `t3-factory` |
+| `~/.local/share/forge`, `~/.config/forge` | `~/.local/share/t3-factory`, `~/.config/t3-factory`, each used while its Forge folder does not exist |
+| `local.forge` service label, `~/Library/Logs/forge*.log` | `local.t3-factory`, `~/Library/Logs/t3-factory*.log`, used with the old data folder |
+| `FORGE_CONFIG`, `FORGE_ENV`, `FORGE_SERVICE_LABEL`, `FORGE_LOG_VERBOSE` | `T3_FACTORY_` with the same endings |
+| `FORGE_WEB_HOST`, `FORGE_WEB_PORT`, `FORGE_PUBLIC_ORIGIN`, `FORGE_AUTH_MODE`, `FORGE_WEB_SESSION_SECRET`, `FORGE_HOSTNAME`, `FORGE_WEB_UPSTREAM` | `FACTORY_` with the same endings |
+| `forge_` API tokens | `t3f_` tokens, until they are regenerated |
+
+An explicit service label is used as given. Installing or upgrading never moves a folder. Start the Caddy template with `node scripts/run-caddy.ts` when `.env` still has the old settings: Caddy itself reads only the Forge ones.
 
 ## Cleanup management
 
@@ -290,10 +305,10 @@ Before a run starts, Factory reads the free space on the target repository's fil
 
 Actions run independently of dispatch and reconciliation, ordered only against operations on the same job or worktree. The exclusive offline store claim still applies when no service is listening. Requests and outcomes persist across restarts and are visible in Cleanup and Activity. Cleanup operations do not appear in the Deck or other launch-request lists. An uncertain response holds automatic maintenance and further destructive requests for that path; it is never replayed. Inspect the directory, registration, bindings and recorded action to establish what actually happened. If verification shows a partial detach, a new review can proceed after a confirmed failure. Refreshing inspection can finalize an uncertain request only when fresh checks confirm both directory and registration absent and no remaining bindings. It records already-absent finalization with unknown removal attribution and no recovered-byte claim. Otherwise the hold remains for operator investigation.
 
-The CLI accepts the same validated request on stdin through `t3-factory cleanup`. For example, the following only reads the inventory:
+The CLI accepts the same validated request on stdin through `forge cleanup`. For example, the following only reads the inventory:
 
 ```sh
-printf '%s\n' '{"type":"inventory","offset":0,"limit":50}' | t3-factory cleanup
+printf '%s\n' '{"type":"inventory","offset":0,"limit":50}' | forge cleanup
 ```
 
 Manual bulk deletion uses the shared inspection and removal executor, including final rechecks after idle bindings are detached. It reads the remote release tip without rewriting repository refs; stale local tracking refs cannot establish merge safety. Automatic maintenance and Retry now retain their Factory completion/report/tracker gates.

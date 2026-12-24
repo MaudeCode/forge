@@ -5,16 +5,17 @@ import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { webSettings } from "../src/web.ts";
 import { loadEnvironment, envPath } from "../src/env.ts";
+import { dataDir, logPaths, serviceLabel } from "../src/names.ts";
 
 loadEnvironment();
 webSettings();
 
 const root = resolve(import.meta.dirname, ".."),
   userDir = homedir();
-const app = join(userDir, ".local/share/t3-factory/app"),
-  label = `${process.env.T3_FACTORY_SERVICE_LABEL ?? "local.t3-factory"}.web`,
+const app = join(dataDir(), "app"),
+  label = serviceLabel("web"),
+  [log, errorLog] = logPaths("web"),
   domain = `gui/${process.getuid!()}`;
-if (!/^[A-Za-z0-9.-]+$/.test(label)) throw new Error("Invalid service label");
 const plist = join(userDir, "Library/LaunchAgents", `${label}.plist`);
 mkdirSync(join(userDir, "Library/LaunchAgents"), { recursive: true });
 mkdirSync(join(userDir, "Library/Logs"), { recursive: true });
@@ -28,8 +29,8 @@ writeControlAgent(
 <key>WorkingDirectory</key>${string(app)}
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer>
 <key>EnvironmentVariables</key><dict><key>PATH</key>${string(process.env.PATH ?? "/usr/bin:/bin")}<key>NODE_NO_WARNINGS</key><string>1</string></dict>
-<key>StandardOutPath</key>${string(join(userDir, "Library/Logs/t3-factory-web.log"))}
-<key>StandardErrorPath</key>${string(join(userDir, "Library/Logs/t3-factory-web-error.log"))}
+<key>StandardOutPath</key>${string(log)}
+<key>StandardErrorPath</key>${string(errorLog)}
 `,
 );
 execFileSync("plutil", ["-lint", plist], { stdio: "inherit" });

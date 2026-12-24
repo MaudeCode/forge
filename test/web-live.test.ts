@@ -103,7 +103,7 @@ test("the web CLI exposes filterable snapshot metadata through state, history an
   const archivedLate = { ...archived, id: 'archived-late', state: 'complete', createdAt: '2025-01-02T00:00:00Z', completedAt: '2025-02-10T00:00:00Z' };
   f.store.db.prepare('INSERT INTO job_history VALUES(?,?)').run(archivedLate.id, JSON.stringify(archivedLate));
   const envFile = join(f.dir, ".env"); writeFileSync(envFile, "");
-  const child = spawn(process.execPath, [new URL("../src/main.ts", import.meta.url).pathname, "web"], { env: { ...process.env, T3_FACTORY_ENV: envFile, FACTORY_AUTH_MODE: "pairing", FACTORY_WEB_HOST: "127.0.0.1", FACTORY_WEB_PORT: String(port), FACTORY_PUBLIC_ORIGIN: url, FACTORY_WEB_SESSION_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [new URL("../src/main.ts", import.meta.url).pathname, "web"], { env: { ...process.env, FORGE_ENV: envFile, FORGE_AUTH_MODE: "pairing", FORGE_WEB_HOST: "127.0.0.1", FORGE_WEB_PORT: String(port), FORGE_PUBLIC_ORIGIN: url, FORGE_WEB_SESSION_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
   let errors = "";
   child.stderr.on("data", chunk => { errors += chunk; });
   try {
@@ -264,7 +264,7 @@ test("Epic CLI reads directly even while an older scheduler socket is running", 
   f.c.tracker.url = `http://127.0.0.1:${address.port}`;
   const configFile = join(f.dir, "epic-config.jsonc"), envFile = join(f.dir, "epic.env");
   writeFileSync(configFile, JSON.stringify(f.c)); writeFileSync(envFile, "");
-  const child = spawn(process.execPath, [new URL("../src/main.ts", import.meta.url).pathname, "epic", "e1"], { env: { ...process.env, T3_FACTORY_CONFIG: configFile, T3_FACTORY_ENV: envFile, KANVIL_API_KEY: "fixture-secret" }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [new URL("../src/main.ts", import.meta.url).pathname, "epic", "e1"], { env: { ...process.env, FORGE_CONFIG: configFile, FORGE_ENV: envFile, KANVIL_API_KEY: "fixture-secret" }, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => { child.kill(); });
   let output = "", errors = "";
   child.stdout.on("data", chunk => { output += chunk; }); child.stderr.on("data", chunk => { errors += chunk; });

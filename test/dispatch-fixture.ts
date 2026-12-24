@@ -27,8 +27,8 @@ export function dispatchFixture(t: TestContext, options: { liveT3?: boolean } = 
   execFileSync('/usr/bin/git', ['init', '-q', repo]);
   writeFileSync(join(dir, 'prs'), '[]');
   writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncat '${join(dir, 'prs')}'\n`, { mode: 0o755 });
-  const oldPath = process.env.PATH, oldConfig = process.env.T3_FACTORY_CONFIG;
-  process.env.PATH = `${dir}:${oldPath}`; process.env.T3_FACTORY_CONFIG = join(dir, 'config.jsonc');
+  const oldPath = process.env.PATH, oldConfig = process.env.FORGE_CONFIG;
+  process.env.PATH = `${dir}:${oldPath}`; process.env.FORGE_CONFIG = join(dir, 'config.jsonc');
   writeFileSync(join(dir, 'skill'), '# Software factory');
   const budget = { reservePercent: 0, minRemainingPercent: 0 };
   const c = configSchema.parse({ enabled: true, pollSeconds: 60, idleMinutes: 1, maxWaitingPRs: null, runtimeMode: 'full-access',
@@ -39,7 +39,7 @@ export function dispatchFixture(t: TestContext, options: { liveT3?: boolean } = 
     tracker: { kind: 'kanvil', url: 'https://kanvil.example.test', workspaceId: 'workspace' }, factorySkill: join(dir, 'skill'),
     projects: [{ name: 'FIX', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: repo, githubRepo: 'fixture/FIX', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'] }],
   });
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
   const task = (id: string, number: number, status = 'done'): Ticket => ({ id, number, projectId: 'FIX', title: 'Fixture', priority: 'high', status, createdAt: '2026-01-01', labels: [{ name: 'sf' }, { name: 'med' }] });
   const tasks = [task('root', 1, 'todo'), task('blocker', 2)];
   const relations = [{ sourceTaskId: 'blocker', targetTaskId: 'root', relationType: 'blocks' }];
@@ -85,14 +85,14 @@ export function dispatchFixture(t: TestContext, options: { liveT3?: boolean } = 
       return { tickets: await Promise.all(epic.members.map(member => kanvil.task(member))), restrictedCount: epic.restrictedCount };
     });
   }
-  t.after(async () => { for (const close of beforeClose) await close(); store.close(); process.env.PATH = oldPath; if (oldConfig === undefined) delete process.env.T3_FACTORY_CONFIG; else process.env.T3_FACTORY_CONFIG = oldConfig; rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { for (const close of beforeClose) await close(); store.close(); process.env.PATH = oldPath; if (oldConfig === undefined) delete process.env.FORGE_CONFIG; else process.env.FORGE_CONFIG = oldConfig; rmSync(dir, { recursive: true, force: true }); });
   return { c, dir, store, t3, kanvil, calls, hooks, tasks, task, relations, threads, launches, provider, beforeClose, epics,
     run: (model = 'sol', manual = true) => cycle(c, store, manual ? { manual: true, model, ticket: 'FIX-1' } : {}, { runtime: t3, tracker: kanvil }),
   };
 }
 
 export function serviceFixture(t: TestContext, options: { liveT3?: boolean; openTracker?: () => Tracker } = {}) {
-  const f = dispatchFixture(t, options), service = new FactoryService(process.env.T3_FACTORY_CONFIG!, { openTracker: options.openTracker }), internal = service as any;
+  const f = dispatchFixture(t, options), service = new FactoryService(process.env.FORGE_CONFIG!, { openTracker: options.openTracker }), internal = service as any;
   // A supplied tracker is opened by the service itself; otherwise the fixture's connected client stands in.
   Object.assign(internal, { store: f.store, stateDir: f.c.stateDir, runtime: f.t3, ...options.openTracker ? {} : { tracker: Promise.resolve(f.kanvil) }, runtimeSettings: JSON.stringify(f.c.runtime), trackerSettings: JSON.stringify(f.c.tracker) });
   for (const method of ['scheduleCleanup', 'scheduleCollection', 'scheduleInventory']) t.mock.method(internal, method, () => {});

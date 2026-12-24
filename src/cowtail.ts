@@ -58,7 +58,7 @@ const TRIAGE: Record<string, keyof CowtailEvents> = {
 const failureReason = (event: FactoryEvent) => event.kind === 'triage' && ['triage-failed', 'error'].includes(String(event.data.outcome)) && typeof event.data.reason === 'string'
   ? `:${createHash('sha256').update(event.data.reason).digest('hex').slice(0, 16)}` : event.kind === 'triage' && event.data.verdict === 'spam' ? ':spam' : '';
 
-export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => string[], events: CowtailEvents, origin = process.env.FACTORY_PUBLIC_ORIGIN): CowtailItem | undefined {
+export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => string[], events: CowtailEvents, origin = process.env.FORGE_PUBLIC_ORIGIN): CowtailItem | undefined {
   const { reason, projectId } = event.data, ticketKey = event.data.ticketKey ?? event.data.ticket, state = event.data.state ?? event.data.outcome;
   const id = event.jobId ?? event.data.planId ?? event.data.requestId ?? event.data.holdId ?? event.data.ticketId;
   const urls = event.jobId ? prUrls(event.jobId) : [], setting = eventSetting(event, urls), urgency = setting && events[setting.key];

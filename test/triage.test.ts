@@ -197,7 +197,7 @@ test('only open, untriaged reports carrying the inbox label are triaged', () => 
 
 test('a pass reads projections first; the run itself makes no Kanvil reads and applies the allowlist', async t => {
   const f = fixture(t);
-  const planted = { KANVIL_API_KEY: 'k', GH_TOKEN: 'g', GITHUB_TOKEN: 'g', T3_FACTORY_CONFIG: '/x' } as Record<string, string>;
+  const planted = { KANVIL_API_KEY: 'k', GH_TOKEN: 'g', GITHUB_TOKEN: 'g', FORGE_CONFIG: '/x' } as Record<string, string>;
   const saved = Object.fromEntries(Object.keys(planted).map(key => [key, process.env[key]]));
   Object.assign(process.env, planted);
   t.after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
@@ -843,7 +843,7 @@ test('doctor output keeps the triage sandbox result', t => {
 test('triage switch: the CLI flips only triage.enabled and refuses configs without triage', t => {
   const f = fixture(t);
   const main = new URL('../src/main.ts', import.meta.url).pathname, run = (file: string, command: string) => {
-    try { return { code: 0, out: execFileSync(process.execPath, [main, command], { env: { ...process.env, NODE_NO_WARNINGS: '1', T3_FACTORY_CONFIG: file }, encoding: 'utf8', stdio: 'pipe' }) }; }
+    try { return { code: 0, out: execFileSync(process.execPath, [main, command], { env: { ...process.env, NODE_NO_WARNINGS: '1', FORGE_CONFIG: file }, encoding: 'utf8', stdio: 'pipe' }) }; }
     catch (error: any) { return { code: error.status, out: String(error.stderr) }; }
   };
   const file = join(f.dir, 'config.jsonc');
@@ -1937,7 +1937,7 @@ test('the settings save path writes an inbox limit and rejects an invalid one wi
   const save = (limit: unknown) => {
     const base = JSON.parse(readFileSync(file, 'utf8')), config = structuredClone(base);
     config.projects[0].inbox.maxPromotionsPerDay = limit;
-    try { execFileSync(process.execPath, [main, 'config-save'], { input: JSON.stringify({ base, config }), env: { ...process.env, NODE_NO_WARNINGS: '1', T3_FACTORY_CONFIG: file }, encoding: 'utf8', stdio: 'pipe' }); return ''; }
+    try { execFileSync(process.execPath, [main, 'config-save'], { input: JSON.stringify({ base, config }), env: { ...process.env, NODE_NO_WARNINGS: '1', FORGE_CONFIG: file }, encoding: 'utf8', stdio: 'pipe' }); return ''; }
     catch (error: any) { return String(error.stderr); }
   };
   assert.equal(save(3), '');

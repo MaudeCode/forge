@@ -190,7 +190,7 @@ test('repair dispatch: a failed run takes the free slot ahead of a ready ticket,
   const f = dispatchFixture(t), { c, store } = f, gh = fakeGitHub(f.dir);
   c.repair = { enabled: true, promptFile: new URL('../prompts/repair.md', import.meta.url).pathname, cooldownMinutes: 60, checkMinutes: 30 };
   c.projects[0].repairWorkflows = ['ci.yml'];
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
   gh.runs('ci.yml', [run(5, 'failure', -1)]); gh.jobs(5, ['test', 'deploy'], ['lint']);
   // The owner's own running Codex session closes the idle gate for tickets.
   f.threads.push(v2Thread({ id: 'personal', projectId: 'FIX', status: 'running', activeRunId: 'run', updatedAt: new Date().toISOString(), latestUserMessageAt: new Date().toISOString(), providerInstanceId: 'codex', modelSelection: { instanceId: 'codex', model: 'fixture-sol' } }));

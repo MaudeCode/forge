@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { runtimeMilestones } from "./runtime.ts";
 import { oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp } from "./mcp.ts";
-import { TokenError, type Tokens } from "./tokens.ts";
+import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
 import { overrideLimitsSchema, dispatchProviderSchema, type Config } from "./config.ts";
 import { spawn } from "node:child_process";
 import { z } from "zod";
@@ -383,7 +383,7 @@ export function createFactoryWeb(options: {
         return json(res, reply.status, reply.body);
       }
       // An API token works only at /mcp: it opens no session, page or owner API, so it cannot manage tokens.
-      if (bearer?.startsWith("t3f_"))
+      if (bearer && isTokenBearer(bearer))
         return json(res, 403, { message: "Factory API tokens work only at /mcp" });
       if (path === runtimeMilestones.path && req.method === "POST" && options.milestone) {
         const reply = options.milestone(req.headers, await rawBody(req));
@@ -816,11 +816,11 @@ const staticTypes: Record<string, string> = {
 
 export function webSettings(env = process.env) {
   const config = webConfigSchema.parse({
-    host: env.FACTORY_WEB_HOST,
-    port: env.FACTORY_WEB_PORT ? Number(env.FACTORY_WEB_PORT) : undefined,
-    publicOrigin: env.FACTORY_PUBLIC_ORIGIN,
+    host: env.FORGE_WEB_HOST,
+    port: env.FORGE_WEB_PORT ? Number(env.FORGE_WEB_PORT) : undefined,
+    publicOrigin: env.FORGE_PUBLIC_ORIGIN,
   });
-  const mode = z.enum(["oidc", "pairing"]).parse(env.FACTORY_AUTH_MODE);
+  const mode = z.enum(["oidc", "pairing"]).parse(env.FORGE_AUTH_MODE);
   const oidc =
     mode === "oidc"
       ? oidcSchema.parse({
@@ -834,10 +834,10 @@ export function webSettings(env = process.env) {
       : undefined;
   if (oidc && !config.publicOrigin.startsWith("https:"))
     throw new Error("SSO requires HTTPS");
-  const secret = env.FACTORY_WEB_SESSION_SECRET ?? "";
+  const secret = env.FORGE_WEB_SESSION_SECRET ?? "";
   if (!oidc && secret.length < 32)
     throw new Error(
-      "Set FACTORY_WEB_SESSION_SECRET to at least 32 random characters",
+      "Set FORGE_WEB_SESSION_SECRET to at least 32 random characters",
     );
   // Remote MCP clients send a bearer token, so /mcp is served only over HTTPS or on loopback.
   const origin = new URL(config.publicOrigin);

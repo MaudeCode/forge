@@ -4,8 +4,8 @@ import { loadEnvironment } from "../src/env.ts";
 
 loadEnvironment();
 for (const name of [
-  "FACTORY_HOSTNAME",
-  "FACTORY_WEB_UPSTREAM",
+  "FORGE_HOSTNAME",
+  "FORGE_WEB_UPSTREAM",
   "CLOUDFLARE_API_TOKEN",
 ]) {
   if (!process.env[name]) throw new Error(`Missing ${name}`);

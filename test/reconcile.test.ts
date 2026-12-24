@@ -47,7 +47,7 @@ test('a named start refused for its ticket status can launch a diagnostic reconc
   const f = dispatchFixture(t);
   f.tasks[0].status = 'in_progress';
   f.c.concurrency.codex = 0;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const refusal = 'Ticket is in_progress; it must be in todo';
   const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', model: 'sol' }, { runtime: f.t3, tracker: f.kanvil });
   assert.deepEqual(result.skipped, [{ key: 'FIX-1', id: 'root', reason: refusal }]);
@@ -86,7 +86,7 @@ for (const archived of [true, false]) test(`${archived ? 'an archived' : 'a sett
 test('a reconcile starts at once past a full label slot and a provider set to Off', async t => {
   const f = dispatchFixture(t);
   leftovers.thread(f);
-  f.c.projects[0].labelLimits = { med: 0 }; f.c.concurrency.codex = 0; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.projects[0].labelLimits = { med: 0 }; f.c.concurrency.codex = 0; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   assert.equal((await reconcileRun(f)).reason, 'dispatched');
 });
 

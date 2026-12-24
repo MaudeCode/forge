@@ -4,7 +4,7 @@ import { readFileSync, existsSync, watch } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { parse } from 'jsonc-parser';
 import { setTimeout as delay } from 'node:timers/promises';
-import { loadConfig, defaultConfigPath } from './config.ts';
+import { loadConfig } from './config.ts';
 import { Store, jobLabel } from './store.ts';
 import { cycle, log, safeError, stopJob, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, readStatus, readCachedStatus } from './scheduler.ts';
 import { FactoryService } from './service.ts';
@@ -26,12 +26,13 @@ import { CowtailNotifier, cowtailSettings } from './cowtail.ts';
 import { runtimeVersion } from './version.ts';
 
 import { loadEnvironment } from './env.ts';
+import * as names from './names.ts';
 import { createOidc } from './oidc.ts';
 
 loadEnvironment();
 process.umask(0o077);
 const command = process.argv[2] ?? 'status';
-const configPath = process.env.T3_FACTORY_CONFIG ?? defaultConfigPath;
+const configPath = names.configPath();
 // Config switches the CLI and web toggles flip.
 const switches: Record<string, { path: string[]; value: boolean; message: string }> = {
   pause: { path: ['enabled'], value: false, message: 'New dispatches paused. Existing T3 jobs continue.' },
@@ -171,7 +172,7 @@ if (command === 'web') {
   // Only the running scheduler stamps a phase, with its own clock; there is no local fallback.
   try {
     const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'job-phase') throw new Error('Usage: t3-factory phase JOB_ID PHASE_KEY PHASE');
+    if (owner?.type !== 'job-phase') throw new Error('Usage: forge phase JOB_ID PHASE_KEY PHASE');
     const forwarded = await callControl(c.stateDir, owner);
     if (!forwarded) throw new Error('The factory scheduler is not running');
     console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code;
@@ -182,7 +183,7 @@ if (command === 'web') {
   let store: Store | undefined, tracker: Tracker | undefined;
   try {
     const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'job-dismiss') throw new Error('Usage: t3-factory job-dismiss JOB_ID [--reset-ticket]');
+    if (owner?.type !== 'job-dismiss') throw new Error('Usage: forge job-dismiss JOB_ID [--reset-ticket]');
     const forwarded = await callControl(c.stateDir, owner);
     if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
     else {
@@ -203,7 +204,7 @@ if (command === 'web') {
 } else if (command === 'plan-dismiss') {
   try {
     const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'plan-dismiss') throw new Error('Usage: t3-factory plan-dismiss PLAN_ID TASK_ID');
+    if (owner?.type !== 'plan-dismiss') throw new Error('Usage: forge plan-dismiss PLAN_ID TASK_ID');
     const forwarded = await callControl(c.stateDir, owner);
     if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
     else { const store = new Store(c.stateDir); console.log(JSON.stringify(dismissPlanTicket(store, owner.planId, owner.taskId))); store.close(); }
@@ -212,7 +213,7 @@ if (command === 'web') {
   // Set which active queued runs, chains and Epics get free slots first.
   try {
     const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'plan-order') throw new Error('Usage: t3-factory plan-order PLAN_ID...');
+    if (owner?.type !== 'plan-order') throw new Error('Usage: forge plan-order PLAN_ID...');
     const forwarded = await callControl(c.stateDir, owner);
     if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
     else { const store = new Store(c.stateDir); console.log(JSON.stringify(orderPlans(store, owner.planIds))); store.close(); }
@@ -221,7 +222,7 @@ if (command === 'web') {
   // Change the limits an active chain or Epic overrides; no flag means it respects them all from here on.
   try {
     const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'plan-override') throw new Error('Usage: t3-factory plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers]');
+    if (owner?.type !== 'plan-override') throw new Error('Usage: forge plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers]');
     const forwarded = await callControl(c.stateDir, owner);
     if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
     else { const store = new Store(c.stateDir); console.log(JSON.stringify(setPlanOverrides(store, owner.planId, owner.overrideLimits))); store.close(); }
@@ -230,7 +231,7 @@ if (command === 'web') {
   // Change the provider or model an active queued run, chain or Epic runs on; no flag sets Auto.
   try {
     const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'plan-provider') throw new Error('Usage: t3-factory plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity]');
+    if (owner?.type !== 'plan-provider') throw new Error('Usage: forge plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity]');
     const forwarded = await callControl(c.stateDir, owner);
     if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
     else { const store = new Store(c.stateDir); console.log(JSON.stringify(setPlanProvider(c, store, owner.planId, { provider: owner.provider, model: owner.model }))); store.close(); }
@@ -250,7 +251,7 @@ if (command === 'web') {
 } else if (command === 'triage-retry' || command === 'triage-close' || command === 'triage-promote') {
   // The owner's decision on one open inbox report, by its tracker ticket ID.
   const owner = commandFor(process.argv.slice(2)), forwarded = owner ? await callControl(loadConfig(configPath).stateDir, owner) : null;
-  console.log(JSON.stringify(forwarded?.data ?? { message: owner ? 'The scheduler is not running. Start it to change reports.' : command === 'triage-close' ? 'Usage: t3-factory triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action]' : `Usage: t3-factory ${command} TICKET_ID [--override-limits]` }));
+  console.log(JSON.stringify(forwarded?.data ?? { message: owner ? 'The scheduler is not running. Start it to change reports.' : command === 'triage-close' ? 'Usage: forge triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action]' : `Usage: forge ${command} TICKET_ID [--override-limits]` }));
   process.exitCode = forwarded?.code ?? 1;
 } else if (command === 'ticket' || command === 'epic') {
   // Ticket reads may reuse the scheduler; Epic reads stay compatible with older control sockets.
@@ -301,7 +302,7 @@ if (command === 'web') {
 } else if (command === 'approval-record' || command === 'approval-check') {
   try {
     const [, , , repository, number, file] = process.argv;
-    if (!repository || !number || !file) throw new Error('Usage: t3-factory approval-record|approval-check owner/repo PR_NUMBER PROOF_FILE');
+    if (!repository || !number || !file) throw new Error('Usage: forge approval-record|approval-check owner/repo PR_NUMBER PROOF_FILE');
     const result = await codexApprovalCommand(command, repository, number, file);
     console.log(JSON.stringify(result));
     if ('approved' in result && !result.approved) process.exitCode = 1;
@@ -362,6 +363,6 @@ if (command === 'web') {
   } finally { store?.close(); }
   }
 } else {
-  console.error('Usage: t3-factory status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run [TICKET_ID] | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action] | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] | session-dismiss TASK_ID | dispatch [--ticket KEY | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
+  console.error('Usage: forge status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run [TICKET_ID] | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action] | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] | session-dismiss TASK_ID | dispatch [--ticket KEY | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
   process.exitCode = 2;
 }

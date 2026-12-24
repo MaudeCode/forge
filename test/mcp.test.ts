@@ -134,7 +134,7 @@ type Fixture = Awaited<ReturnType<typeof httpEndpoint>>;
 // `control` serves the tools from that state directory's scheduler socket instead of the recording one.
 async function httpEndpoint(t: import('node:test').TestContext, origin = 'https://factory.example.test', control?: string) {
   const { dir, seen } = control ? { dir: control, seen: [] as ControlCommand[] } : await scheduler(t);
-  const settings = webSettings({ FACTORY_AUTH_MODE: 'pairing', FACTORY_PUBLIC_ORIGIN: origin, FACTORY_WEB_SESSION_SECRET: 'a'.repeat(64) });
+  const settings = webSettings({ FORGE_AUTH_MODE: 'pairing', FORGE_PUBLIC_ORIGIN: origin, FORGE_WEB_SESSION_SECRET: 'a'.repeat(64) });
   const db = new DatabaseSync(':memory:'), clock = { now: Date.parse('2026-12-04T12:00:00Z') };
   const tokens = new Tokens(db, () => clock.now);
   const server = createFactoryWeb({
@@ -184,10 +184,10 @@ const callAs = async (f: Fixture, secret: string, name: string) => {
 const rpc = (id: number, method: string, params?: object) => ({ jsonrpc: '2.0', id, method, params });
 
 test('/mcp is served over HTTPS or loopback, and FACTORY_MCP_TOKEN is no longer read', () => {
-  const env = { FACTORY_AUTH_MODE: 'pairing', FACTORY_WEB_SESSION_SECRET: 'a'.repeat(64), FACTORY_MCP_TOKEN: 'not-a-token' };
+  const env = { FORGE_AUTH_MODE: 'pairing', FORGE_WEB_SESSION_SECRET: 'a'.repeat(64), FACTORY_MCP_TOKEN: 'not-a-token' };
   assert.equal(webSettings(env).mcp, true, 'loopback HTTP still works');
-  assert.equal(webSettings({ ...env, FACTORY_PUBLIC_ORIGIN: 'https://factory.example.test' }).mcp, true);
-  assert.equal(webSettings({ ...env, FACTORY_PUBLIC_ORIGIN: 'http://192.168.1.20:3848' }).mcp, false);
+  assert.equal(webSettings({ ...env, FORGE_PUBLIC_ORIGIN: 'https://factory.example.test' }).mcp, true);
+  assert.equal(webSettings({ ...env, FORGE_PUBLIC_ORIGIN: 'http://192.168.1.20:3848' }).mcp, false);
   assert.ok(!('mcpToken' in webSettings(env)));
 });
 
@@ -279,10 +279,10 @@ test('the token API is the owner\'s: it returns a secret once and never a hash, 
   const f = await httpEndpoint(t);
   const call = await f.owner();
   const created = await (await call('/api/tokens', 'POST', { name: 'ci', permissions: ['read', 'dispatch'] })).json();
-  assert.match(created.secret, /^t3f_[A-Za-z0-9_-]{43}$/);
+  assert.match(created.secret, /^forge_[A-Za-z0-9_-]{43}$/);
   const rows = f.db.prepare('SELECT * FROM api_tokens WHERE id = ?').all(created.token.id);
   assert.equal(rows.length, 1);
-  assert.ok(Object.values(rows[0]).every(value => value !== created.secret && !String(value).includes(created.secret.slice(4))), 'the row holds no secret');
+  assert.ok(Object.values(rows[0]).every(value => value !== created.secret && !String(value).includes(created.secret.slice('forge_'.length))), 'the row holds no secret');
   assert.equal(rows[0].hash, createHash('sha256').update(created.secret).digest('hex'));
   const listed = await (await call('/api/tokens')).json();
   assert.deepEqual(listed.map((token: object) => Object.keys(token).sort()), [['createdAt', 'id', 'lastUsedAt', 'name', 'permissions'], ['createdAt', 'id', 'lastUsedAt', 'name', 'permissions']]);
@@ -343,13 +343,23 @@ test('a token records its last use at most once a minute', () => {
   assert.equal(writes, 2);
 });
 
-test('logs redact an API token secret', t => {
-  const secret = `t3f_${'Ab-_'.repeat(10)}xyz`, lines: string[] = [];
+for (const prefix of ['forge_', 't3f_']) test(`logs redact a ${prefix} API token secret`, t => {
+  const secret = `${prefix}${'Ab-_'.repeat(10)}xyz`, lines: string[] = [];
   t.mock.method(console, 'log', (line: string) => lines.push(line));
   log('mcp', { message: `client sent ${secret}` });
   assert.equal(lines.length, 1);
   assert.ok(!lines[0].includes(secret) && lines[0].includes('[redacted token]'), lines[0]);
   assert.ok(!safeError(new Error(`rejected ${secret}`)).includes(secret));
+});
+
+test('a token issued before the rename still works at /mcp and nowhere else, until it is regenerated', async t => {
+  const f = await httpEndpoint(t), secret = `t3f_${'B'.repeat(43)}`;
+  f.db.prepare('UPDATE api_tokens SET hash = ? WHERE id = ?').run(createHash('sha256').update(secret).digest('hex'), f.full.token.id);
+  assert.equal((await f.post(rpc(1, 'tools/list'), f.as(secret))).status, 200);
+  assert.equal((await f.send('/api/state', 'GET', undefined, f.as(secret))).status, 403);
+  const fresh = f.tokens.regenerate(f.full.token.id)!;
+  assert.match(fresh.secret, /^forge_[A-Za-z0-9_-]{43}$/);
+  assert.equal((await f.post(rpc(1, 'tools/list'), f.as(secret))).status, 401);
 });
 
 test('Streamable HTTP legacy clients initialize and dispatch with agent limits', async t => {
