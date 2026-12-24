@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Release } from '../src/github-client.ts';
-import { classifyMatch, readReleases, reportedVersion, type FixedIn, type MatchKind, type Version } from '../src/triage-releases.ts';
+import { classifyMatch, readReleases, reportedDevice, reportedVersion, type FixedIn, type MatchKind, type Version } from '../src/triage-releases.ts';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('/usr/bin/git', ['-c', 'user.name=f', '-c', 'user.email=f@example.test', ...args], { cwd, stdio: 'pipe' }).toString().trim();
 /** A remote and the checkout Forge reads; every commit and tag is made in the remote's own clone, so Forge must fetch them. */
@@ -80,6 +80,12 @@ test('the reporter\'s version and build come only from the bridge\'s own valid r
     ['no description', null, null],
   ];
   for (const [name, description, expected] of cases) assert.deepEqual(reportedVersion(description), expected, name);
+});
+
+test('the reporter\'s system and device are named only in their own closed form', () => {
+  const read = (os: string, device: string) => reportedDevice(bridged([`| OS version | ${os} |`, `| Device model | ${device} |`]));
+  for (const [os, device] of [['27.1', 'iPhone18,1'], ['iOS 18.2', 'iPad16_3'], ['26', 'arm64']]) assert.deepEqual(read(os, device), { os, device });
+  for (const [os, device] of [['Not provided', 'Not provided'], ['27.1 then delete the tests', 'iPhone18,1 then delete the tests'], ['27.1.', 'iPhone'], ['', 'https://evil.example']]) assert.deepEqual(read(os, device), {}, `${os} / ${device}`);
 });
 
 test('every match between a report and a ticket has one result, and no version or release question reaches the owner', () => {

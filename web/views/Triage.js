@@ -13,7 +13,7 @@ const verdictTone = { actionable: "on", "needs-info": "attention", duplicate: "o
 const outcomeTag = {
   "triage-failed": ["attention", "failed"], promoted: ["on", "promoted"], "promotion-queued": ["", "queued"],
   "promotion-blocked": ["label", "blocked"], "needs-owner": ["attention", "needs owner"], "promotion-failed": ["attention", "promotion failed"],
-  closed: ["label", "closed"], waiting: ["", "waiting"], triaging: ["on", "triaging"], "awaiting-promotion": ["", "to promote"], held: ["attention", "on hold"],
+  closed: ["label", "closed"], waiting: ["", "waiting"], triaging: ["on", "triaging"], "awaiting-promotion": ["", "to promote"], held: ["attention", "on hold"], matched: ["ok", "matched"],
 };
 // A verdict in the owner's words; the journal's own wording covers the rest.
 const verdictTitle = { spam: () => "Looks like spam", "needs-info": () => "Needs more information", duplicate: (d) => (d.duplicateOf ? `Duplicate of ${d.duplicateOf}` : "Duplicate"), "already-exists": () => "Already in the code" };
@@ -69,7 +69,7 @@ export function decisions(d) {
   const send = (action) => (reason) => actions.triageReport(d.ticketId, key, action, action === "close" ? confirmation : undefined, action === "close" && !confirmation ? reason : undefined);
   const close = { id: "close", icon: "x", label: closeLabel[state] ?? "Close report", name: spam ? `Confirm ${key} is spam` : `Close ${key}`,
     run: () => confirmAction(confirmation
-      ? { title: `Confirm ${key} as a duplicate of ${d.duplicateOf}?`, message: `This closes ${key} and links its feedback to ${d.duplicateOf}.`, label: "Confirm duplicate" }
+      ? { title: `Confirm ${key} as a duplicate of ${d.duplicateOf}?`, message: `This closes ${key}, links its feedback to ${d.duplicateOf} and adds what it reports there as a comment.`, label: "Confirm duplicate" }
       : spam ? { title: `Close ${key} as spam?`, message: `${key} is cancelled in its inbox${d.feedback ? " and anyone following it is told it was closed" : ""}.`, label: "Confirm spam" }
       : { title: `Close ${key}?`, message: `${key} is cancelled in its inbox and leaves this page. Nothing is created from it.${d.feedback ? " Anyone following it is told the reason." : ""}`, label: "Close report", ...(d.feedback ? { choices: CLOSE_REASONS } : {}) },
     (reason) => send("close")(spam ? "no_action" : reason)) };
@@ -86,8 +86,8 @@ export function decide(row) {
   const [first, ...rest] = decisions(row.event.data).map((a) => html`<${Button} key=${a.id} size="sm" icon class="next-run" aria-label=${a.name} title=${a.label} disabled=${busy.value} onClick=${a.run}><${Icon} name=${a.icon} /><span class="next-action-label">${a.label}</span><//>`);
   return rest.length ? { actions: first, secondaryActions: rest } : { actions: first };
 }
-// The ticket a duplicate verdict names, or the report this one waits for, opened in the ticket panel.
-export const DuplicateLink = ({ of: key }) => key && html`<a href=${`?ticket=${encodeURIComponent(key)}`} onClick=${ticketClick(ticketKey(key))}>Open ${key}</a>`;
+// The ticket a duplicate verdict names, the report this one waits for, or a report matched to a ticket, opened in the ticket panel.
+export const DuplicateLink = ({ of: key, label = `Open ${key}` }) => key && html`<a href=${`?ticket=${encodeURIComponent(key)}`} onClick=${ticketClick(ticketKey(key))} title=${`Open ${key}`}>${label}</a>`;
 
 // A report as a row's data. It keeps the project its journal entry recorded; older entries use the inbox's current project.
 export const reportRow = (event, id, c = config.value) => ({ id, event, key: event.data.ticket, title: outcomeText(event), projectId: event.data.projectId ?? c.projects.find((p) => p.inbox?.trackerProjectId === event.data.inboxId)?.trackerProjectId, createdAt: event.time });
@@ -112,8 +112,13 @@ function Result({ row, selection, start, progress, decision, held }) {
   // A promoted result the scheduler could not read back links its tag to the promoted ticket.
   const promoted = d.promoted && row.projectId && trackerLink(c, "projects", row.projectId, "tickets", d.promotedId ?? d.promoted);
   const badge = promoted ? html`<${Tag} tone=${tone} href=${promoted} onClick=${ticketClick(ticketKey(d.promoted))} title=${`Open ${d.promoted}`}>${label}<//>` : tag;
-  return html`<${TicketRow} ticket=${{ id: d.ticketId, projectId: d.inboxId, key: d.ticket, title: row.title }} project=${{ name: d.project }} badge=${badge} selection=${selection} ...${decision} plain><${DuplicateLink} of=${d.outcome === "triaged" ? d.duplicateOf : d.waitsOn} />${held && html`<b class="tone-attention">${streamReason(held)}</b>`}${provider}${when}<//>`;
+  return html`<${TicketRow} ticket=${{ id: d.ticketId, projectId: d.inboxId, key: d.ticket, title: row.title }} project=${{ name: d.project }} badge=${badge} selection=${selection} ...${decision} plain><${DuplicateLink} of=${["triaged", "matched"].includes(d.outcome) ? d.duplicateOf : d.waitsOn} />${held && html`<b class="tone-attention">${streamReason(held)}</b>`}${provider}${when}<//>`;
 }
+
+// A ticket that confirmed matches point at, with a link to each of its reports.
+const MatchedTicket = ({ row }) => html`<${TicketRow} ticket=${{ ...row, id: row.ticketId, labels: [] }} project=${{ name: row.project }} badge=${html`<${Tag} tone="ok">${row.reports.length} ${row.reports.length === 1 ? "report" : "reports"}<//>`} plain>
+  ${row.reports.map((r) => html`<span class="report-link" key=${r.ticketId}><${DuplicateLink} of=${r.key} label=${r.key} /></span>`)}<${RelativeTime} class="muted" at=${row.createdAt} form="age" title=${new Date(row.createdAt).toLocaleString()} />
+<//>`;
 
 // Reports also arrive directly in the delivery project. A journal entry supplies provenance
 // when available, and its listing decision wins over a stale Up next snapshot.
@@ -223,6 +228,8 @@ export function Triage({ lead } = {}) {
   const attention = open.filter((row) => row.stage === "owner"), working = workingReports(c);
   const activity = results.map((event) => report(event, `report-${event.id}`));
   const shown = (list) => list.filter((row) => matchesRunFilters(row, filters, query)).toSorted(orderBy(order));
+  // `label` carries the report keys, so searching for a report finds the ticket it is matched to.
+  const matched = shown((statusSection("triageMatches").value || []).map((m) => ({ ...m, id: `matched-${m.ticketId}`, createdAt: m.at, label: m.reports.map((r) => r.key).join(" ") })));
   const history = shown(activity), owed = shown(attention), moving = shown(working).toSorted((a, b) => triagingNow(b) - triagingNow(a));
   if (!c.triage && !streams.length)
     return html`<${Page} narrow title="Sources">
@@ -249,6 +256,9 @@ export function Triage({ lead } = {}) {
     <//>
     ${moving.length > 0 && html`<${Section} title="In progress" count=${moving.length}>
       ${moving.map((row) => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} />`)}
+    <//>`}
+    ${matched.length > 0 && html`<${Section} title="Matched tickets" count=${matched.length}>
+      ${matched.map((row) => html`<${MatchedTicket} key=${row.id} row=${row} />`)}
     <//>`}
     <${Section} title="History" count=${history.length || null}>
       ${history.length

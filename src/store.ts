@@ -150,7 +150,7 @@ const STATUS_METADATA = {
   ticketKeyRevision: ['ticketKeyRevision'], work: ['serviceWork'], streams: ['streams'],
   decision: decisionKeys, upNext: ['upNext'], plans: ['planOrder'],
   epics: ['epics', 'planOrder'], epicDetailsRevision: ['epicDetailsRevision'], epicsError: ['epicsError'],
-  triageStreams: ['triageStreams'], triageDecision: ['triageDecision'], triageReports: ['triageReports'],
+  triageStreams: ['triageStreams'], triageDecision: ['triageDecision'], triageReports: ['triageReports'], triageMatches: ['triageMatches'],
   triageResults: ['triagePromoted'], sessionTickets: ['sessionCatalog', 'sessionTickets:'],
   upstreams: ['upstreamReviewed:', 'upstreamLatest:', 'upstreamCandidate:', 'upstreamCheckedAt:', 'upstreamCheckError:'],
   repairs: ['repairWatch:'], discovery: ['discoveryLast:', 'discoveryAfter:'],

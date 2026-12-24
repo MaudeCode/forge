@@ -20,7 +20,7 @@ import { GitHub } from './github-client.ts';
 import { sweepTimeReports } from './time-report.ts';
 import { CowtailNotifier, cowtailSettings, type CowtailSettings } from './cowtail.ts';
 import { modelCatalog, sourceCatalog, applySchedule } from './settings.ts';
-import { admitTriage, inboxes, openReports, resolveReport, promotedTickets, triagePass, triageQueue, type Admission } from './triage.ts';
+import { admitTriage, inboxes, matchedReports, openReports, resolveReport, promotedTickets, triagePass, triageQueue, type Admission } from './triage.ts';
 import { triageVerifier } from './triage-sandbox.ts';
 
 const EVENT_SETTLE_MS = 25;
@@ -215,13 +215,14 @@ export class FactoryService {
       const forced = this.forceTriage, force = !!forced, only = forced instanceof Set ? forced : undefined;
       this.forceTriage = false;
       const c = this.configure();
-      if (!inboxes(c).length) { this.store.set('triageStreams', '[]'); this.store.set('triageReports', '[]'); return; }
+      if (!inboxes(c).length) { this.store.set('triageStreams', '[]'); this.store.set('triageReports', '[]'); this.store.set('triageMatches', '[]'); return; }
       const tracker = await this.ensureTracker(c);
       const publish = (running?: Parameters<typeof triageQueue>[2]) => {
         this.store.set('triageStreams', JSON.stringify(triageQueue(c, tracker, running)));
         this.store.set('triagePromoted', JSON.stringify(promotedTickets(c, tracker, this.store.events(TRIAGE_RESULTS, undefined, 'triage'))));
         // ponytail: a result older than the newest 500 triage entries loses its reason and shows its label alone.
         this.store.set('triageReports', JSON.stringify(openReports(c, tracker, this.store.events(500, undefined, 'triage'), running, this.store)));
+        this.store.set('triageMatches', JSON.stringify(matchedReports(c, tracker, this.store, JSON.parse(this.store.get('triageMatches') || '[]'))));
       };
       const active = new Map<string, number>();
       let providers: Admission['providers'];

@@ -68,10 +68,10 @@ export async function readReleases(repoPath: string, commit: string, published: 
 }
 
 /**
- * The version and build a report's app named, from the intake bridge's metadata table only. The bridge fences the
- * reporter's title, text and diagnostics with more backticks than they contain, so a row written there is never read.
+ * The intake bridge's metadata table. The bridge fences the reporter's title, text and diagnostics with more backticks
+ * than they contain, so a row written there is never read. The app claims the values, so each is still untrusted text.
  */
-export function reportedVersion(description: string | null | undefined): Version | null {
+function reportedRows(description: string | null | undefined) {
   const rows = new Map<string, string>();
   let fence = '', table = false;
   for (const line of (description ?? '').split('\n')) {
@@ -82,10 +82,23 @@ export function reportedVersion(description: string | null | undefined): Version
     if (!row) break;
     if (!rows.has(row[1])) rows.set(row[1], row[2]);
   }
+  return rows;
+}
+/** The version and build a report's app named. */
+export function reportedVersion(description: string | null | undefined): Version | null {
+  const rows = reportedRows(description);
   const app = REPORTED_VERSION.exec(rows.get('App version') ?? ''), row = rows.get('Build') ?? '';
   if (!app) return null;
   const build = REPORTED_BUILD.test(row) ? row : app[2];
   return { version: app[1], ...build && { build } };
+}
+
+// A closed form for each, so no other text fits: a system version with its optional name, and a hardware identifier.
+const REPORTED_OS = /^(?:(?:iOS|iPadOS|macOS|Android|Windows|Linux) )?\d{1,3}(?:\.\d{1,3}){0,3}$/, REPORTED_DEVICE = /^(?:(?:iPhone|iPad|iPod|Mac|MacBook|MacBookAir|MacBookPro|Macmini|MacPro|iMac)\d{1,2}[,_]\d{1,2}|arm64|x86_64)$/;
+/** The system version and device model a report's app named, each only when it has that value's own form. */
+export function reportedDevice(description: string | null | undefined): { os?: string; device?: string } {
+  const rows = reportedRows(description), os = rows.get('OS version') ?? '', device = rows.get('Device model') ?? '';
+  return { ...REPORTED_OS.test(os) && { os }, ...REPORTED_DEVICE.test(device) && { device } };
 }
 
 /** `match`: the same problem. `regression`: the reporter already had the fix. `check`: only the code can tell. `owner`: cancelled work. */

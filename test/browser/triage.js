@@ -388,9 +388,16 @@ async function showMatches(view = Triage) {
     { id: 0, time: ago(20), kind: 'triage', text: 'PIN-17 needs the owner: the code shows no defect, but EX-11 was first released in 1.9.0, reported from 1.9.1', data: { ticket: 'PIN-17', ticketId: 't17', inboxId: 'pin', projectId: 'p', project: 'Example', stage: 'owner', outcome: 'needs-owner', feedback: true } },
     openReports[1], wait, openReports[3],
   ];
+  // EX-12 has enough reports to wrap on a phone; EX-41 has the one it was made from and one match.
+  state.status.triageMatches = [
+    { ticketId: 't12x', projectId: 'p', inboxId: 'pin', project: 'Example', key: 'EX-12', title: 'Pages go blank after the phone switches from Wi-Fi to mobile data while a video plays', status: 'in_progress', priority: 'high', at: ago(30), reports: [3, 18, 19, 20, 21, 22, 23, 24, 25].map((n) => ({ ticketId: `t${n}`, key: `PIN-${n}` })) },
+    { ticketId: 't41', projectId: 'p', inboxId: 'pin', project: 'Example', key: 'EX-41', title: 'Settings sheet forgets the chosen theme after relaunch', status: 'done', priority: 'medium', at: ago(300), reports: [{ ticketId: 't8', key: 'PIN-8' }, { ticketId: 't26', key: 'PIN-26' }] },
+  ];
+  const results = state.status.triageResults;
+  state.status.triageResults = [{ id: 26, time: ago(1), kind: 'triage', text: 'PIN-25 added to EX-12; left out reproUrl: shop.example.com domain-too-new', data: { ticket: 'PIN-25', ticketId: 't25', inboxId: 'pin', projectId: 'p', project: 'Example', outcome: 'matched', duplicateOf: 'EX-12', reason: 'reproUrl: shop.example.com domain-too-new' } }, ...results];
   const decision = state.status.triageDecision;
   state.status.triageDecision = { at: ago(1), results: [{ ticket: 'PIN-16', outcome: 'waiting', reason: 'waiting for PIN-12' }, { ticket: 'PIN-13', outcome: 'waiting', reason: 'quota-budget', admission: true }] };
-  try { await show(); } finally { state.status.triageDecision = decision; }
+  try { await show(); } finally { state.status.triageDecision = decision; delete state.status.triageMatches; state.status.triageResults = results; }
   render(null, root); render(html`<${view} />`, root); await pause();
 }
 async function matches() {
@@ -400,6 +407,17 @@ async function matches() {
     const waiting = row('PIN-16', 'In progress'), said = waiting.textContent.match(/waiting for PIN-12/gi);
     assert(said?.length === 1 && [...waiting.querySelectorAll('a')].some((a) => a.textContent === 'Open PIN-12'), `a waiting report says once what it waits for and links it: ${waiting.textContent}`);
     assert(row('PIN-13', 'In progress').querySelector('.tone-attention'), 'a report held for allowance still says so');
+    const links = (key) => [...row(key, 'Matched tickets').querySelectorAll('.meta a')];
+    assert(keys('Matched tickets') === 'EX-12,EX-41' && links('EX-12').map((a) => a.textContent).join() === 'PIN-3,PIN-18,PIN-19,PIN-20,PIN-21,PIN-22,PIN-23,PIN-24,PIN-25' && links('EX-41').map((a) => a.textContent).join() === 'PIN-8,PIN-26', `each matched ticket lists its reports: ${section('Matched tickets')?.textContent}`);
+    for (const link of links('EX-12')) { const box = link.getBoundingClientRect(); assert(box.width && box.right <= innerWidth && box.bottom <= row('EX-12', 'Matched tickets').getBoundingClientRect().bottom, `${link.textContent} is shown inside its row`); }
+    links('EX-12')[4].click(); await pause(); await pause();
+    assert(new URLSearchParams(location.search).get('ticket') === 'PIN-21', `a report link opens that report: ${location.search}`);
+    history.back(); await pause(); await pause();
+    assert(row('PIN-25').textContent.includes('Added to EX-12; left out reproUrl: shop.example.com domain-too-new') && [...row('PIN-25').querySelectorAll('a')].some((a) => a.textContent === 'Open EX-12'), 'History says what a comment left out and links its ticket');
+    const search = await openSearch();
+    search.value = 'pin-26'; search.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+    assert(keys('Matched tickets') === 'EX-41', 'searching for a report finds the ticket it is matched to');
+    search.value = ''; search.dispatchEvent(new Event('input', { bubbles: true })); await pause();
     assert(document.documentElement.scrollWidth <= innerWidth, 'the matches stay within the viewport');
     await showMatches(InboxReports);
     assert(button('Run PIN-16 now').disabled && !button('Run PIN-13 now').disabled, 'a report that waits for another one cannot be run');

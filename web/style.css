@@ -3289,6 +3289,14 @@ h1 .crumb::after {
   .next-ticket .meta > * {
     flex: none;
   }
+  /* Every report link of a matched ticket stays reachable, so this line wraps with room to tap each one. */
+  .next-ticket .meta:has(> .report-link) {
+    flex-wrap: wrap;
+    mask-image: none;
+  }
+  .report-link > a {
+    padding-block: 6px;
+  }
   .queued-item {
     gap: var(--space-2);
   }

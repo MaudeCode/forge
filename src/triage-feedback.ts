@@ -8,13 +8,22 @@ export type Decision = { outcome?: FeedbackOutcome; candidate?: { targetId: stri
 type Handoff = Decision & { destination: string; version: number; patch?: Patch; previous?: Handoff; delivered?: boolean; remove?: string; failed?: boolean; retryAfter?: number };
 export type Confirmation = { version: number; targetId: string };
 const key = (t: Ticket) => `feedback:${t.projectId}:${t.id}`;
+const noteKey = (t: Ticket) => `matchNote:${t.projectId}:${t.id}`;
 const matchKey = (t: Ticket) => `feedbackMatch:${t.projectId}:${t.id}`;
 // A ticket a promotion or a confirmed duplicate links a report to: the people following that report hear when it ships.
 // Pending handoffs count too, since they publish on recovery.
 export const feedbackTarget = (store: { values(prefix: string): string[] }, ticketId: string) =>
   store.values('feedback:').some(value => { const outcome = (JSON.parse(value || 'null') as Handoff | null)?.outcome; return !!outcome && 'targetId' in outcome && outcome.targetId === ticketId; });
-/** The ticket a report's own promotion or confirmed duplicate links it to. */
-export const linkedTicket = (store: TriageStore, report: Ticket) => { const outcome = load(store, report)?.outcome; return outcome && 'targetId' in outcome ? outcome.targetId : null; };
+/** A report's own promotion or confirmed duplicate, with the ticket it links to. */
+export const reportLink = (store: TriageStore, report: Ticket) => { const outcome = load(store, report)?.outcome; return outcome && 'targetId' in outcome ? outcome : null; };
+export const linkedTicket = (store: TriageStore, report: Ticket) => reportLink(store, report)?.targetId ?? null;
+/**
+ * A confirmed match whose comment is not on its ticket yet. `version` is the report revision that confirmed it, so each
+ * confirmation has one comment. Triage keeps its reviews' results here too.
+ */
+export type MatchNote = { targetId: string; version: number };
+export const matchNote = <T extends MatchNote>(store: TriageStore, ticket: Ticket) => JSON.parse(store.get(noteKey(ticket)) || 'null') as T | null;
+export const saveMatchNote = (store: TriageStore, ticket: Ticket, note: MatchNote | null) => store.set(noteKey(ticket), note ? JSON.stringify(note) : '');
 export const match = (store: TriageStore, ticket: Ticket) =>
   JSON.parse(store.get(matchKey(ticket)) || 'null') as (Confirmation & { relationId: string }) | null;
 const receiptVersion = (receipt: unknown) => receipt && typeof receipt === 'object' && 'version' in receipt && typeof receipt.version === 'number' ? receipt.version : undefined;
@@ -72,6 +81,8 @@ async function commit(store: TriageStore, tracker: TriageTracker, ticket: Ticket
     save(store, ticket, null);
     return receipt;
   }
+  // Every confirmation commits here, whoever made it, so its comment is owed from this point. Any other decision owes none.
+  saveMatchNote(store, ticket, pending.outcome?.disposition === 'confirmed_duplicate' ? { targetId: pending.outcome.targetId, version } : null);
   pending.version = version;
   delete pending.patch;
   delete pending.previous;
