@@ -5,10 +5,10 @@ import { z } from 'zod';
 import { readContext, waitFor } from './read-context.ts';
 
 const exec = promisify(execFile);
-export const pullRequestsSchema = z.array(z.object({ title: z.string(), headRefName: z.string(), body: z.string() }));
+export const pullRequestsSchema = z.array(z.object({ title: z.string(), headRefName: z.string() }));
 const pageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
 const pageSchema = z.object({ repository: z.object({ pullRequests: z.object({ nodes: pullRequestsSchema, pageInfo }) }) });
-const query = 'query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){pullRequests(states:OPEN,first:100,after:$cursor){nodes{title headRefName body}pageInfo{hasNextPage endCursor}}}}';
+const query = 'query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){pullRequests(states:OPEN,first:100,after:$cursor){nodes{title headRefName}pageInfo{hasNextPage endCursor}}}}';
 
 const author = z.object({ login: z.string() }).nullable().transform(actor => actor?.login ?? null);
 const truncated = z.object({ hasNextPage: z.boolean() });

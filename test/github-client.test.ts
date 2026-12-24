@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { GitHub } from '../src/github-client.ts';
 
-const page = (title = 'Fixture', more = false, cursor: string | null = null) => ({ data: { repository: { pullRequests: { nodes: [{ title, headRefName: 'fix/APP-1', body: 'Full PR body' }], pageInfo: { hasNextPage: more, endCursor: cursor } } } } });
+const page = (title = 'Fixture', more = false, cursor: string | null = null) => ({ data: { repository: { pullRequests: { nodes: [{ title, headRefName: 'fix/APP-1' }], pageInfo: { hasNextPage: more, endCursor: cursor } } } } });
 async function fixture(t: TestContext, reply: (body: any, authorization?: string) => { status?: number; body: unknown } | Promise<{ status?: number; body: unknown }>) {
   let requests = 0, connections = 0;
   const server = createServer((req, res) => {
@@ -33,13 +33,13 @@ test('GitHub reuses authentication and HTTP connections while every query reads 
   assert.equal(auth, 1); assert.equal(f.requests(), 3); assert.ok(f.connections() < 3, 'serial reads must reuse an HTTP connection');
 });
 
-test('GitHub reads every page with full body and branch duplicate evidence', async t => {
+test('GitHub reads every page with its title and branch', async t => {
   const cursors: unknown[] = [];
   const f = await fixture(t, body => { cursors.push(body.variables.cursor); return { body: body.variables.cursor ? page('Last page') : page('First page', true, 'next') }; });
   const client = new GitHub(async () => 'fixture', undefined, f.endpoint); t.after(() => client.close());
   const rows = await client.pullRequests('fixture/repo');
   assert.deepEqual(rows.map(row => row.title), ['First page', 'Last page']); assert.deepEqual(cursors, [null, 'next']);
-  assert.equal(rows[1].body, 'Full PR body'); assert.equal(rows[1].headRefName, 'fix/APP-1');
+  assert.equal(rows[1].headRefName, 'fix/APP-1');
 });
 
 test('an unauthorized read refreshes its credential once and never loops', async t => {
@@ -68,7 +68,7 @@ for (const fault of ['forbidden', 'unauthorized', 'graphql', 'partial', 'cursor'
     if (fault === 'graphql') return { body: { errors: [{ message: 'Fixture' }], data: { repository: null } } };
     if (fault === 'partial') return { body: { ...page(), errors: [{ message: 'Partial read' }] } };
     if (fault === 'cursor') return { body: page('Repeated cursor', true, 'same') };
-    const result = page(); result.data.repository.pullRequests.nodes = Array.from({ length: 1001 }, () => ({ title: 'Fixture', headRefName: 'branch', body: '' })); return { body: result };
+    const result = page(); result.data.repository.pullRequests.nodes = Array.from({ length: 1001 }, () => ({ title: 'Fixture', headRefName: 'branch' })); return { body: result };
   });
   const client = new GitHub(async () => 'fixture', undefined, f.endpoint); t.after(() => client.close());
   await assert.rejects(client.pullRequests('fixture/repo')); assert.ok(f.requests() <= 2);

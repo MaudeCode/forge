@@ -19,7 +19,7 @@ const leftovers: Record<string, (f: Fixture) => void> = {
     const git = (...args: string[]) => execFileSync('git', ['-C', f.c.projects[0].repoPath, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args]);
     git('commit', '-q', '--allow-empty', '-m', 'base'); git('branch', 'feat/FIX-1-earlier');
   },
-  pr: f => { writeFileSync(join(f.dir, 'prs'), JSON.stringify([{ title: 'FIX-1: earlier work', headRefName: 'feat/elsewhere', body: '' }])); },
+  pr: f => { writeFileSync(join(f.dir, 'prs'), JSON.stringify([{ title: 'FIX-1: earlier work', headRefName: 'feat/elsewhere' }])); },
   // A finished run's PR that GitHub cannot confirm merged.
   unverified: f => { f.store.save({ id: 'finished', kind: 'ticket', projectId: 'FIX', taskId: 'root', ticketKey: 'FIX-1', threadId: 'finished-thread', messageId: 'm', createdAt: '2026-01-01T00:00:00Z', completedAt: '2026-01-02T00:00:00Z', state: 'complete', reason: 'Merged', lastPersonalActivity: null, reportPath: join(f.dir, 'finished.json'), prUrls: ['https://github.com/fixture/FIX/pull/7'], command: { workspaceStrategy: { type: 'worktree', branch: 'feat/FIX-1-factory-finished' } } }); },
   difficulty: f => { f.tasks[0].labels = [{ name: 'sf' }]; },

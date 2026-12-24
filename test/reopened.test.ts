@@ -39,7 +39,7 @@ for (const scenario of ['other-project', 'settled-discussion'] as const) test(`t
   }
   const threads = [thread];
   const inspect = () => {
-    writeFileSync(join(dir, 'prs'), JSON.stringify(openPR ? [{ title: key, headRefName: branch, body: '' }] : []));
+    writeFileSync(join(dir, 'prs'), JSON.stringify(openPR ? [{ title: key, headRefName: branch }] : []));
     return inventory(c, kanvil, projectRuns(threads), store.jobs(), store, key);
   };
   const blocked = async (message: string) => assert.equal((await inspect()).selected, undefined, message);
@@ -76,7 +76,7 @@ for (const [settled, launched, pushedElsewhere] of [[false, false, false], [true
   const metadata = join(dir, 'metadata.json'), prBranch = pushedElsewhere ? 'fix/FIX-1-delivery' : branch;
   if (pushedElsewhere) git('update-ref', `refs/remotes/origin/${prBranch}`, head);
   const setPR = (open = false) => writeFileSync(metadata, JSON.stringify({ state: 'MERGED', baseRefName: 'main', mergeCommit: { oid: head }, headRefName: prBranch, headRefOid: head, open })); setPR();
-  writeFileSync(join(dir, 'gh'), `#!${process.execPath}\nconst fs=require('node:fs');const p=JSON.parse(fs.readFileSync(${JSON.stringify(metadata)},'utf8'));console.log(JSON.stringify(process.argv.includes('view')?p:p.open?[{title:'FIX-1 follow-up',headRefName:'fix/FIX-1-new',body:''}]:[]));\n`, { mode: 0o755 });
+  writeFileSync(join(dir, 'gh'), `#!${process.execPath}\nconst fs=require('node:fs');const p=JSON.parse(fs.readFileSync(${JSON.stringify(metadata)},'utf8'));console.log(JSON.stringify(process.argv.includes('view')?p:p.open?[{title:'FIX-1 follow-up',headRefName:'fix/FIX-1-new'}]:[]));\n`, { mode: 0o755 });
   const oldPath = process.env.PATH; process.env.PATH = `${dir}:${oldPath}`;
   const c = configSchema.parse({ enabled: false, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
     model: { instanceId: 'claudeAgent', model: 'claude-opus-5' }, runtimeMode: 'full-access', stateDir: join(dir, 'state'),

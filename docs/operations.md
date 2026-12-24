@@ -47,7 +47,7 @@ Manual jobs can overlap other runs and can start while automatic dispatch is pau
 
 ### Tickets held back by earlier work
 
-The scheduler holds a ready ticket back when earlier work still references it: a T3 thread or branch, a Git branch, an open pull request, or a finished run whose work it cannot verify. The Queue's Held back list offers **Investigate and fix in T3** for those tickets. A named start refused for the ticket's status, readiness or another ticket-level gate also offers Investigate on Now and in the ticket panel. When an active Epic or chain has a blocked member, Now lists the member under Needs you, with the reason and the action. After confirmation, Investigate starts a reconcile run, the same request as:
+The scheduler holds a ready ticket back when earlier work still references it: a T3 thread or branch, a Git branch, an open pull request whose title or branch names it, or a finished run whose work it cannot verify. A mention in a pull request's description does not hold a ticket back. The Queue's Held back list offers **Investigate and fix in T3** for those tickets. A named start refused for the ticket's status, readiness or another ticket-level gate also offers Investigate on Now and in the ticket panel. When an active Epic or chain has a blocked member, Now lists the member under Needs you, with the reason and the action. After confirmation, Investigate starts a reconcile run, the same request as:
 
 ```sh
 t3-factory dispatch --reconcile APP-123 --model auto

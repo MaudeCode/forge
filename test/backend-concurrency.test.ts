@@ -682,7 +682,7 @@ test('queued fresh repo reads coalesce but a later request cannot reuse a read a
     third = run(new ReadContext(undefined, stage => { if (stage.includes('github.read')) later.resolve(); }));
     await later.promise; await new Promise(resolve => setImmediate(resolve));
     assert.equal(reads, 2, 'a request arriving after capture must start a new read');
-    late.resolve([{ title: 'FIX-4 already owned', headRefName: 'fix/FIX-4', body: '' }]);
+    late.resolve([{ title: 'FIX-4 already owned', headRefName: 'fix/FIX-4' }]);
     assert.equal((await third).reason, 'ticket-order-or-eligibility-changed', 'the late request must observe the newly conflicting PR');
     initial.resolve([]);
     assert.equal((await first).reason, 'would-dispatch'); assert.equal((await second!).reason, 'would-dispatch');

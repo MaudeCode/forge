@@ -4,7 +4,7 @@ The scheduler will not start {{ticketKey}} because earlier work still references
 
 {{evidence}}
 
-Your job is to settle that earlier work so the ticket is either finished or free to start again. Inspect every item above first: the T3 threads (status, pending requests, branch and worktree), the Git branches and their worktrees (`git status`, whether the head is merged into `{{baseBranch}}`), and the open pull requests that mention {{ticketKey}}. Search for further threads, branches and pull requests that name the ticket. Then take exactly one of these outcomes:
+Your job is to settle that earlier work so the ticket is either finished or free to start again. Inspect every item above first: the T3 threads (status, pending requests, branch and worktree), the Git branches and their worktrees (`git status`, whether the head is merged into `{{baseBranch}}`), and the open pull requests whose title or branch names {{ticketKey}}. Search for further threads, branches and pull requests that name the ticket. Then take exactly one of these outcomes:
 
 1. **Work already merged on the release branch.** Record the evidence on the ticket (the merged pull request or commit on `{{baseBranch}}`), close it in a configured done status and verify the closure. Delete merged local branches and their clean worktrees, and archive the stale T3 threads. Report `no-work` with `"prUrls":[]`.
 2. **An unmerged branch or open pull request with real work.** Deliver it through the supplied delivery workflow, with every gate unchanged, and merge it. Work on that existing branch or pull request; do not start a second implementation. Report `complete` with the merged pull request URLs once the ticket is verified done.
