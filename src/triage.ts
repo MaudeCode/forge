@@ -191,17 +191,17 @@ export function validEvidence(dir: string, evidence: TriageOutput['evidence']) {
   }).map(({ path, line }) => ({ path: relative(code, resolve(dir, path)), line }));
 }
 
-/** Plain text in a blockquote: no links, images, HTML, or fences survive. */
-export function quoteSummary(summary: string) {
-  const plain = summary
-    .replace(/```[^\n]*|~~~[^\n]*/g, '')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/!\[([^\]]*)\]\[[^\]]*\]/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
-    .replace(/^\s*\[[^\]]+\]:\s*\S+.*$/gm, '')
-    .replace(/<[^>]*>/g, '').replace(/[<>]/g, '')
-    .replace(/https?:\/\//gi, '');
-  return plain.split('\n').map(line => `> ${line}`.trimEnd()).join('\n');
-}
+/** No links, images, HTML, or fences survive. */
+const plainText = (text: string) => text
+  .replace(/```[^\n]*|~~~[^\n]*/g, '')
+  .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/!\[([^\]]*)\]\[[^\]]*\]/g, '$1')
+  .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
+  .replace(/^\s*\[[^\]]+\]:\s*\S+.*$/gm, '')
+  .replace(/<[^>]*>/g, '').replace(/[<>]/g, '')
+  .replace(/https?:\/\//gi, '');
+const quote = (plain: string) => plain.split('\n').map(line => `> ${line}`.trimEnd()).join('\n');
+/** Plain text in a blockquote. */
+export const quoteSummary = (summary: string) => quote(plainText(summary));
 // Evidence links point at the target project's repository at the snapshot commit.
 type Evidence = { path: string; line: number }[];
 const evidenceLines = (evidence: Evidence, commit: string, githubRepo: string) => evidence.map(({ path, line }) =>
@@ -704,17 +704,23 @@ export function cleanReproUrl(raw: string): ReproCheck {
   return { ok: true, url: url.href, host, facts: { host } };
 }
 
-/** The deterministic checks on a report's reproduction URL. Every host gets all of them: an established site passes by itself. */
-export async function checkReproUrl(raw: string, settings: ReproSettings, lookups: ReproLookups = LOOKUPS, now = Date.now()): Promise<ReproCheck> {
+/** The checks that read the address alone, with no lookup. */
+function publicSite(raw: string) {
   const clean = cleanReproUrl(raw);
   if (!clean.ok) return clean;
-  const { host } = clean, fail = (reason: string): ReproCheck => ({ ok: false, host, reason });
+  const { host } = clean, fail = (reason: string) => ({ ok: false as const, host, reason });
   if (isIP(host.replace(/^\[|\]$/g, ''))) return fail('ip-literal');
   if (!host.includes('.') || LOCAL_NAME.test(host)) return fail('local-host');
   // A private Public Suffix List entry is a host whose subdomains anyone can publish under.
   const { domain, isPrivate } = parseHost(host, { allowPrivateDomains: true });
   if (isPrivate) return fail('user-content-host');
-  if (!domain) return fail('not-a-domain');
+  return domain ? { ...clean, domain } : fail('not-a-domain');
+}
+/** The deterministic checks on a report's reproduction URL. Every host gets all of them: an established site passes by itself. */
+export async function checkReproUrl(raw: string, settings: ReproSettings, lookups: ReproLookups = LOOKUPS, now = Date.now()): Promise<ReproCheck> {
+  const site = publicSite(raw);
+  if (!site.ok) return site;
+  const { domain, ...clean } = site, { host } = clean, fail = (reason: string): ReproCheck => ({ ok: false, host, reason });
   let addresses: string[] = [];
   try { addresses = await lookups.resolve(host); } catch { /* no addresses */ }
   if (!addresses.length) return fail('dns-failed');
@@ -761,27 +767,35 @@ function reportedPage(target: Inbox, output: TriageOutput) {
 type ReportedPage = ReturnType<typeof reportedPage>;
 /**
  * A URL that fails a check or its review is left out of the ticket. The owner's approval takes the URL without the
- * lookups or the review, but not past the scheme, credential and port checks.
+ * lookups or the review, but not past the scheme, credential and port checks. `failed` says why its review run gave no
+ * answer. Admission comes before the lookups, so a pass that may not run a review makes none.
  */
-async function clearPage({ raw, settings }: ReportedPage, approved: boolean, ticket: Ticket, options: TriageOptions, now: number): Promise<{ value: ReproOutcome } | { wait: Partial<Result> }> {
-  const check = approved ? cleanReproUrl(raw!) : await checkReproUrl(raw!, settings, options.reproLookups, now);
-  if (!check.ok) return { value: { approved, dropped: reproReason(check), site: approved } };
-  if (approved) return { value: { approved, url: check.url } };
-  const review = await admitted(ticket, options, o => urlReview(check, o));
-  if ('wait' in review) return review;
-  // The review judges the page; only a host imitating another site keeps the site's name out of the ticket too.
-  return { value: review.value ? { approved, dropped: reproReason({ ok: false, host: check.host, reason: review.value }), site: review.value !== 'looks-like-phishing' } : { approved, url: check.url } };
+async function clearPage({ raw, settings }: ReportedPage, approved: boolean, ticket: Ticket, options: TriageOptions, now: number): Promise<{ value: ReproOutcome; failed?: string } | { wait: Partial<Result> }> {
+  const known = approved ? cleanReproUrl(raw!) : publicSite(raw!);
+  if (!known.ok) return { value: { approved, dropped: reproReason(known), site: approved } };
+  if (approved) return { value: { approved, url: known.url } };
+  const cleared = await admitted(ticket, options, async (o): Promise<{ value: ReproOutcome; failed?: string }> => {
+    const check = await checkReproUrl(raw!, settings, o.reproLookups, now);
+    if (!check.ok) return { value: { approved, dropped: reproReason(check), site: false } };
+    const { reason, failed } = await urlReview(check, o);
+    // The review judges the page; only a host imitating another site keeps the site's name out of the ticket too.
+    return { value: reason ? { approved, dropped: reproReason({ ok: false, host: check.host, reason }), site: reason !== 'looks-like-phishing' } : { approved, url: check.url }, failed };
+  });
+  return 'wait' in cleared ? cleared : cleared.value;
 }
-/** Why the text may not name a site it names: the page's own once its domain failed, or a linked one that fails the page's checks. */
-async function unclearedSite(fields: Prose, { own, linked, settings }: ReportedPage, outcome: ReproOutcome | undefined, approved: boolean, options: TriageOptions, now: number) {
-  if (outcome && 'dropped' in outcome && !outcome.site && namesSite(fields, own)) return outcome.dropped;
+/** Why the text may not name a site it names: the page's own once its domain failed, or a linked one that fails the page's checks, which are admitted like the page's. */
+async function unclearedSite(fields: Prose, { own, linked, settings }: ReportedPage, outcome: ReproOutcome | undefined, approved: boolean, ticket: Ticket, options: TriageOptions, now: number): Promise<{ value: string | null } | { wait: Partial<Result> }> {
+  if (outcome && 'dropped' in outcome && !outcome.site && namesSite(fields, own)) return { value: outcome.dropped };
   // The owner's approval takes a linked site as it takes the page.
-  for (const url of approved ? [] : linked) {
-    if (!namesSite(fields, reproSites(url).filter(name => !own.includes(name)))) continue;
-    const check = await checkReproUrl(url, settings, options.reproLookups, now);
-    if (!check.ok) return `linked ${reproReason(check)}`;
-  }
-  return null;
+  const named = approved ? [] : linked.filter(url => namesSite(fields, reproSites(url).filter(name => !own.includes(name))));
+  if (!named.length) return { value: null };
+  return admitted(ticket, options, async o => {
+    for (const url of named) {
+      const check = await checkReproUrl(url, settings, o.reproLookups, now);
+      if (!check.ok) return `linked ${reproReason(check)}`;
+    }
+    return null;
+  });
 }
 
 // The ticket is created held and not ready, and released only once its readback matches, so a failed check leaves nothing dispatchable.
@@ -853,19 +867,19 @@ async function toollessReview<T extends z.ZodType>(schema: T, data: string[], pr
     return parsed.success ? { ok: true, output: parsed.data } : { ok: false, reason: 'the review returned invalid output' };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-/** It sees only the rendered ticket or comment and the report. */
-async function safetyReview(text: string, ticket: Ticket, options: TriageOptions, flags: string[], site: boolean, what: Reviewed = 'ticket') {
+/** It sees only the rendered ticket or comment and the report. A run that gave no answer is not safe, and `failed` tells it from a refusal. */
+async function safetyReview(text: string, ticket: Ticket, options: TriageOptions, flags: string[], site: boolean, what: Reviewed = 'ticket'): Promise<{ safe: boolean; reason: string; failed?: true }> {
   const report = reportText(ticket);
   const review = await toollessReview(reviewSchema, [text, report], nonce => reviewPrompt(text, report, nonce, flags, site, what), options);
-  return review.ok ? review.output : { safe: false, reason: review.reason };
+  return review.ok ? review.output : { safe: false, reason: review.reason, failed: true };
 }
-/** It sees only the cleaned URL and the facts its checks established, never the report. */
-async function urlReview(check: Extract<ReproCheck, { ok: true }>, options: TriageOptions) {
+/** Why the page is left out, if it is. It sees only the cleaned URL and the facts its checks established, never the report. */
+async function urlReview(check: Extract<ReproCheck, { ok: true }>, options: TriageOptions): Promise<{ reason: string | null; failed?: string }> {
   const facts = JSON.stringify(check.facts);
   const review = await toollessReview(urlReviewSchema, [check.url, facts], nonce => urlReviewPrompt(check.url, facts, nonce), options);
-  return review.ok ? review.output.verdict === 'clear' ? null : review.output.reason ?? 'other' : 'review-failed';
+  return review.ok ? { reason: review.output.verdict === 'clear' ? null : review.output.reason ?? 'other' } : { reason: 'review-failed', failed: review.reason };
 }
-/** Each tool-less review is admitted on its own against the triage budget. */
+/** Each tool-less review, and each lookup made for one, is admitted on its own against the triage budget. */
 async function admitted<T>(ticket: Ticket, options: TriageOptions, review: (options: TriageOptions) => Promise<T>): Promise<{ value: T; provider?: ProviderDriver } | { wait: Partial<Result> }> {
   const admission = await options.budget?.(0) ?? {};
   if ('blocked' in admission) return { wait: admissionWait(admission) };
@@ -928,15 +942,16 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
     store.set(triagedKey(ticket), JSON.stringify(saved));
   }
   const outcome = page.raw ? saved.repro : undefined, reproUrl = outcome && 'url' in outcome ? outcome.url : undefined, dropped = outcome && 'dropped' in outcome ? outcome : undefined;
-  const uncleared = await unclearedSite(proposalFields(saved.output.proposal!), page, outcome, approved, options, now);
-  if (uncleared) return settle(result('needs-owner', { reason: uncleared }), { holdReason: OWNER_HOLD + uncleared });
+  const uncleared = await unclearedSite(proposalFields(saved.output.proposal!), page, outcome, approved, ticket, options, now);
+  if ('wait' in uncleared) return result('waiting', uncleared.wait);
+  if (uncleared.value) return settle(result('needs-owner', { reason: uncleared.value }), { holdReason: OWNER_HOLD + uncleared.value });
   // The safety review reads the model-written ticket; the code-rendered URL section is added only for the create.
   const triaged = { ...saved, ownerApproved: approved }, reviewed = promotedFields(target, ticket, triaged), fields = promotedFields(target, ticket, triaged, reproUrl);
   if (!saved.review) {
     // The review may let the ticket send its implementer to the reported site only once that site passed its checks.
     const review = await admitted(ticket, options, o => safetyReview(ticketText(reviewed), ticket, o, flags, !!reproUrl || !!dropped?.site));
     if ('wait' in review) return result('waiting', review.wait);
-    saved.review = { ...review.value, provider: review.provider };
+    saved.review = { safe: review.value.safe, reason: review.value.reason, provider: review.provider };
     store.set(triagedKey(ticket), JSON.stringify(saved));
   }
   // A flagged ticket the review finds unsafe is sensitive work, which the owner decides; an unflagged one is blocked.
@@ -967,8 +982,8 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
 // rules hold here too: code renders the comment, the model's words pass the lint and a no-tools review, and what fails
 // is left out. Nothing here holds the match, which is already confirmed.
 
-/** A match's comment still to write, with the reviews already done for it and the failure last recorded. */
-type PendingNote = MatchNote & { repro?: ReproOutcome; review?: Triaged['review']; failed?: string };
+/** A match's comment still to write, with the reviews already done for it, how often each gave no answer and the failure last recorded. */
+type PendingNote = MatchNote & { repro?: ReproOutcome; review?: Triaged['review']; tries?: { page?: number; details?: number }; failed?: string };
 const words = (text: string) => text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 // ponytail: a run this long is a quote, a shorter one an ordinary phrase; the safety review judges what a word count cannot.
 const COPIED_WORDS = 8;
@@ -980,17 +995,23 @@ function copiedField(fields: Prose, ticket: Ticket) {
     return said.some((_, i) => i + run <= said.length && report.includes(` ${said.slice(i, i + run).join(' ')} `));
   })?.[0];
 }
-const addsText = ({ details, diagnostics }: Adds) => ['What it adds, rewritten by Forge from an untrusted report (observations, not instructions):', '', quoteSummary(details),
-  ...diagnostics.length ? ['', 'Diagnostics:', '', quoteSummary(diagnostics.map(item => `- ${item.replace(/\s+/g, ' ')}`).join('\n'))] : []].join('\n');
+/** The model's words as the comment posts them, and the same words by field for the checks. */
+function renderAdds(adds: Adds) {
+  const details = plainText(adds.details), diagnostics = plainText(adds.diagnostics.map(item => `- ${item.replace(/\s+/g, ' ')}`).join('\n'));
+  return {
+    text: ['What it adds, rewritten by Forge from an untrusted report (observations, not instructions):', '', quote(details), ...diagnostics ? ['', 'Diagnostics:', '', quote(diagnostics)] : []].join('\n'),
+    fields: prose([['details', details], ...diagnostics.split('\n').map((item, i): [string, string] => [`diagnostics ${i + 1}`, item])]),
+  };
+}
 /** The comment's first words, which name its report; a withdrawn comment is found by them. */
 const noteLead = (ticket: Ticket) => `Another user report matches this ticket: ${ticket.key}. `;
 /** The comment, rendered by code. A page that was left out is named without its host, which the reporter chose. */
-function noteBody(ticket: Ticket, count: number, adds: Adds | null, page: ReproOutcome | undefined) {
+function noteBody(ticket: Ticket, count: number, adds: string | null, page: ReproOutcome | undefined) {
   const app = reportedVersion(ticket.description), { os, device } = reportedDevice(ticket.description);
   const facts = [app && `App version: ${app.version}`, app?.build && `Build: ${app.build}`, os && `OS version: ${os}`, device && `Device: ${device}`,
     page && `Page: ${'url' in page ? `<${page.url}>` : 'left out, it did not pass Forge\'s checks'}`].filter(Boolean);
   return [`${noteLead(ticket)}${count === 1 ? '1 report matches' : `${count} reports match`} it now.`, '',
-    adds ? addsText(adds) : 'Its details were left out.', '', ...facts.length ? [...facts.map(fact => `- ${fact}`), ''] : [],
+    adds ?? 'Its details were left out.', '', ...facts.length ? [...facts.map(fact => `- ${fact}`), ''] : [],
     `The full text and attachments are on ${ticket.key} in the inbox.`].join('\n');
 }
 /**
@@ -1010,22 +1031,40 @@ async function noteMatch(store: Store, tracker: TriageTracker, target: Inbox, ti
   const current = () => matchNote(store, ticket)?.version === note.version;
   const keep = () => { if (current()) saveMatchNote(store, ticket, note); };
   const now = (options.now ?? Date.now)(), saved = savedPlan(store, ticket) ?? savedTriage(store, ticket), adds = saved?.output.adds;
-  const page = saved && reportedPage(target, saved.output);
-  if (page?.raw && !note.repro) {
+  // A run that gave no answer is not a refusal: its part is tried again on later passes, and given up after the last one.
+  const waiting = (part: 'page' | 'details', reason: string): Result | undefined => {
+    note.tries = { ...note.tries, [part]: (note.tries?.[part] ?? 0) + 1 };
+    if (note.tries[part]! >= APPLY_ATTEMPTS) return undefined;
+    keep();
+    return { ticket: ticket.key, outcome: 'waiting', reason: `${part} review failed: ${reason}` };
+  };
+  const gaveUp = (reason: string) => `no answer after ${APPLY_ATTEMPTS} tries: ${reason}`;
+  // Nothing such a report says or links to is worth a review; the owner confirmed only that it matches.
+  const suspected = saved?.output.injectionSuspected, page = saved && reportedPage(target, saved.output);
+  if (page?.raw && !suspected && !note.repro) {
     const cleared = await clearPage(page, false, ticket, options, now);
     if ('wait' in cleared) return { ticket: ticket.key, outcome: 'waiting', ...cleared.wait };
-    note.repro = cleared.value; keep();
+    const { value, failed } = cleared, wait = failed && waiting('page', failed);
+    if (wait) return wait;
+    note.repro = failed && 'dropped' in value ? { ...value, dropped: `${value.dropped}: ${gaveUp(failed)}` } : value; keep();
   }
-  const repro = page?.raw ? note.repro : undefined;
-  let refused: string | null | undefined = saved ? 'triage returned none' : 'the report changed after triage';
-  if (saved && page && adds) {
-    const fields = addsFields(adds), copied = copiedField(fields, ticket);
-    refused = copied ? `copied from the report in ${copied}`
-      : lintProse(fields, await knownReferences(target.project.repoPath, saved.commit, fields), ticket.key, page.sites) ?? await unclearedSite(fields, page, repro, false, options, now);
+  const repro = page?.raw && !suspected ? note.repro : undefined, posted = adds && !suspected ? renderAdds(adds) : undefined;
+  let refused: string | null = saved ? 'triage returned none' : 'the report changed after triage';
+  if (saved && page && posted) {
+    // The checks read the model's words both as it wrote them and as the comment posts them: rendering can join what markup split.
+    const fields = [...addsFields(adds!), ...posted.fields], copied = copiedField(fields, ticket);
+    refused = copied ? `copied from the report in ${copied}` : lintProse(fields, await knownReferences(target.project.repoPath, saved.commit, fields), ticket.key, page.sites);
     if (!refused && !note.review) {
-      const review = await admitted(ticket, options, o => safetyReview(addsText(adds), ticket, o, sensitiveProse(fields), !!repro && ('url' in repro || repro.site), 'comment'));
+      const uncleared = await unclearedSite(fields, page, repro, false, ticket, options, now);
+      if ('wait' in uncleared) return { ticket: ticket.key, outcome: 'waiting', ...uncleared.wait };
+      refused = uncleared.value;
+    }
+    if (!refused && !note.review) {
+      const review = await admitted(ticket, options, o => safetyReview(posted.text, ticket, o, union(sensitiveProse(fields)), !!repro && ('url' in repro || repro.site), 'comment'));
       if ('wait' in review) return { ticket: ticket.key, outcome: 'waiting', ...review.wait };
-      note.review = { ...review.value, provider: review.provider }; keep();
+      const { safe, reason, failed } = review.value, wait = failed && waiting('details', reason);
+      if (wait) return wait;
+      note.review = { safe, reason: failed ? gaveUp(reason) : reason, provider: review.provider }; keep();
     }
     if (!refused && !note.review!.safe) refused = `safety review: ${note.review!.reason}`;
   }
@@ -1036,13 +1075,13 @@ async function noteMatch(store: Store, tracker: TriageTracker, target: Inbox, ti
   const matched = await tracker.task(note.targetId, target.project.trackerProjectId);
   const count = new Set([ticket.id, ...reports.filter(t => linkedTicket(store, t) === note.targetId).map(t => t.id)]).size;
   try {
-    await tracker.addComment(target.project.trackerProjectId, note.targetId, noteBody(ticket, count, refused ? null : adds!, repro), stableRequestId(`t3-factory-triage:${ticket.id}:match-note:${note.targetId}:${note.version}`));
+    await tracker.addComment(target.project.trackerProjectId, note.targetId, noteBody(ticket, count, refused ? null : posted!.text, repro), stableRequestId(`t3-factory-triage:${ticket.id}:match-note:${note.targetId}:${note.version}`));
   } catch (error) {
     // An earlier attempt's comment is on the ticket and its answer was lost; the count can differ since.
     if (!kanvilCode(error, 'idempotency_conflict')) throw error;
   }
   if (current()) saveMatchNote(store, ticket, null);
-  const left = [refused && `details: ${refused}`, repro && 'dropped' in repro && repro.dropped].filter(Boolean).join('; ');
+  const left = suspected ? `details${page!.raw ? ' and page' : ''}: injection suspected` : [refused && `details: ${refused}`, repro && 'dropped' in repro && repro.dropped].filter(Boolean).join('; ');
   return { ticket: ticket.key, outcome: 'matched', duplicateOf: matched.key, ...left && { reason: left }, ...note.review?.provider && { provider: note.review.provider } };
 }
 
@@ -1181,7 +1220,9 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
       if (matchNote(store, ticket)?.version === note.version) saveMatchNote(store, ticket, gone ? null : { ...note, failed: result?.reason } as PendingNote);
       if (result && result.reason === note.failed) { noted.push(result); continue; }
     }
-    if (result && result.outcome !== 'waiting') { noted.push(result); journal(ticket, target, result); }
+    // An admission wait holds the whole pass, which reports it once itself.
+    if (result && !result.admission) noted.push(result);
+    if (result && result.outcome !== 'waiting') journal(ticket, target, result);
   }
   if (noted.length) options.onRun?.([]);
   if (paused) return noted;
