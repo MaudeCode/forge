@@ -1,12 +1,12 @@
 import { bootout, bootstrap, installRuntime, plistString as string, schedulerArguments, writeControlAgent } from './launchd.ts';
-import { mkdirSync, writeFileSync, chmodSync, existsSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 import { loadEnvironment, envPath } from '../src/env.ts';
-import { commandPaths, configPath, dataDir, logPaths, serviceLabel } from '../src/names.ts';
+import { commandPath, configPath, dataDir, logPaths, removeOldCommand, serviceLabel } from '../src/names.ts';
 loadEnvironment();
 
 // Deploy only application files. User configuration, credentials, and job state are preserved.
@@ -30,14 +30,14 @@ writeControlAgent(plist, `<key>Label</key>${string(label)}
 <key>StandardOutPath</key>${string(log)}
 <key>StandardErrorPath</key>${string(errorLog)}
 `);
-const [bin, alias] = commandPaths();
+const bin = commandPath();
 mkdirSync(dirname(bin), { recursive: true });
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 // Removed first: writing through a link would overwrite the program it points to.
-for (const file of [bin, alias]) rmSync(file, { force: true });
+rmSync(bin, { force: true });
 writeFileSync(bin, `#!/bin/sh\nPATH=${quote(path)}\nexport PATH\nexec ${quote(process.execPath)} ${quote(join(app, 'src/main.ts'))} "$@"\n`);
 chmodSync(bin, 0o755);
-symlinkSync(basename(bin), alias);
+removeOldCommand();
 execFileSync('plutil', ['-lint', plist], { stdio: 'inherit' });
 await bootstrap(domain, plist);
 console.log(`Installed ${label} at ${app}`);

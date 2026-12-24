@@ -60,16 +60,16 @@ test('bootstrap gives up after about 15 seconds and reports the launchctl messag
 test('bootout waits until launchctl print no longer finds the service', async t => {
   let loaded = 3;
   const calls = stubLaunchctl(t, args => (args[0] === 'print' && loaded-- <= 0 ? 'Could not find service' : undefined));
-  const { result } = await withClock(t, () => launchd.bootout('gui/501', 'local.t3-factory'));
+  const { result } = await withClock(t, () => launchd.bootout('gui/501', 'local.forge'));
   await result;
-  assert.deepEqual(calls[0], ['bootout', 'gui/501/local.t3-factory']);
+  assert.deepEqual(calls[0], ['bootout', 'gui/501/local.forge']);
   assert.equal(calls.filter(args => args[0] === 'print').length, 4);
-  assert.deepEqual(calls.at(-1), ['print', 'gui/501/local.t3-factory']);
+  assert.deepEqual(calls.at(-1), ['print', 'gui/501/local.forge']);
 });
 
 test('bootout returns at once for a service that was never installed', async t => {
   const calls = stubLaunchctl(t, () => 'Could not find service');
-  const { result, elapsed } = await withClock(t, () => launchd.bootout('gui/501', 'local.t3-factory'));
+  const { result, elapsed } = await withClock(t, () => launchd.bootout('gui/501', 'local.forge'));
   await result;
   assert.equal(calls.length, 2);
   assert.ok(elapsed < 1_000);
@@ -77,8 +77,8 @@ test('bootout returns at once for a service that was never installed', async t =
 
 test('bootout fails rather than returning while the old service is still loaded', async t => {
   stubLaunchctl(t, () => undefined);
-  const { result, elapsed } = await withClock(t, () => launchd.bootout('gui/501', 'local.t3-factory'));
-  await assert.rejects(result, { message: 'launchd did not unload gui/501/local.t3-factory within 15 seconds' });
+  const { result, elapsed } = await withClock(t, () => launchd.bootout('gui/501', 'local.forge'));
+  await assert.rejects(result, { message: 'launchd did not unload gui/501/local.forge within 15 seconds' });
   assert.ok(elapsed >= 15_000 && elapsed <= 16_000, `gave up after ${elapsed} ms`);
 });
 

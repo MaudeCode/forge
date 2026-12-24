@@ -61,7 +61,7 @@ In a client that supports Streamable HTTP and bearer tokens, set the server URL 
 
 When moving Codex from stdio to a shared HTTP registration, replace the local stdio entry before enabling HTTP under the same name. Codex can merge the two configurations and reject startup. Verify the new registration in a fresh session by listing the Forge tools and running `forge_status`.
 
-A token is `forge_` followed by 43 base64url characters; tokens issued [under the old name](operations.md#names-from-t3-factory) keep working. Forge stores only its SHA-256 hash and shows the secret once, when the token is created or regenerated. Logs show any such value as `[redacted token]`. A token's row on the page shows its name, permissions, when it was created and when it was last used; use is recorded at most once a minute.
+A token is `forge_` followed by 43 base64url characters. Forge stores only its SHA-256 hash and shows the secret once, when the token is created or regenerated. Logs show any such value as `[redacted token]`, and any token in the retired `t3f_` form, which no longer works. A token's row on the page shows its name, permissions, when it was created and when it was last used; use is recorded at most once a minute.
 
 ### Permissions
 

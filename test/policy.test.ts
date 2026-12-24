@@ -224,7 +224,7 @@ test('a subagent title does not claim the ticket it was asked to read or redraft
   assert.equal(threadReferencesTicket(projectRuns([v2Thread({ id: 'root', title: 'Other work', branch: 'fix/APP-13-bug' })])[0], 'project-1', 'APP-13'), true);
 });
 test('job ownership survives reopen and prohibits duplicate ticket jobs', () => {
-  const dir = mkdtempSync(join(tmpdir(), 't3-factory-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'forge-test-'));
   try {
     const a = new Store(dir); const job = { id: 'job1', taskId: 'ticket1', state: 'dispatching' } as Job;
     a.save(job); a.close(); const b = new Store(dir);

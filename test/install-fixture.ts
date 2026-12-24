@@ -40,9 +40,8 @@ export const dns = (m: Machine, folder: string) => m.file(join(m.home, folder, '
   hostname: 'factory.example.com', apiKeyFile: m.file(join(m.home, 'dns-key'), 'key'),
 }));
 
-export const settings = (prefix: { app: string; web: string }, values: { config?: string; label?: string }) => [
-  ...values.config ? [`${prefix.app}CONFIG=${values.config}`] : [], ...values.label ? [`${prefix.app}SERVICE_LABEL=${values.label}`] : [],
-  `${prefix.web}AUTH_MODE=pairing`, `${prefix.web}WEB_SESSION_SECRET=${'s'.repeat(32)}`,
+export const settings = (values: { config?: string; label?: string }) => [
+  ...values.config ? [`FORGE_CONFIG=${values.config}`] : [], ...values.label ? [`FORGE_SERVICE_LABEL=${values.label}`] : [],
+  'FORGE_AUTH_MODE=pairing', `FORGE_WEB_SESSION_SECRET=${'s'.repeat(32)}`,
 ].join('\n') + '\n';
-export const oldKeys = { app: 'T3_FACTORY_', web: 'FACTORY_' }, newKeys = { app: 'FORGE_', web: 'FORGE_' };
 export const oldFolders = ['.config/t3-factory', '.local/share/t3-factory'], newFolders = ['.config/forge', '.local/share/forge'];

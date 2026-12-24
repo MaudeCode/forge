@@ -9,7 +9,7 @@ import { Store, type Job } from '../src/store.ts';
 import type { T3 } from '../src/t3/clients.ts';
 
 test('factory initial prompt is excluded, manual validation replies count, Codex is ignored', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 't3-factory-activity-'));
+  const dir = mkdtempSync(join(tmpdir(), 'forge-activity-'));
   const store = new Store(dir);
   const start = new Date(Date.now() - 3_600_000).toISOString();
   const reply = new Date(Date.now() - 60_000).toISOString();
@@ -33,7 +33,7 @@ test('factory initial prompt is excluded, manual validation replies count, Codex
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 test('passive personal monitoring uses actual completion time, not polling time or the old inflated cache', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 't3-factory-idle-')), store = new Store(dir);
+  const dir = mkdtempSync(join(tmpdir(), 'forge-idle-')), store = new Store(dir);
   const completed = new Date(Date.now() - 16 * 60_000).toISOString();
   const thread = v2Thread({ id: 'personal', updatedAt: completed, latestUserMessageAt: new Date(Date.now() - 70 * 60_000).toISOString(), status: 'completed', latestRunCompletedAt: completed, pendingBackgroundTasks: [{ taskId: 'pull-request-watch:1', kind: 'monitor' }] });
   const t3 = { detail: async () => ({ messages: [], responses: [] }) } as unknown as T3;
@@ -54,7 +54,7 @@ test('passive personal monitoring uses actual completion time, not polling time 
 });
 
 test('finished child agents and local wait commands cannot keep renewing personal provider activity', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 't3-factory-stale-children-')), store = new Store(dir);
+  const dir = mkdtempSync(join(tmpdir(), 'forge-stale-children-')), store = new Store(dir);
   const completed = new Date(Date.now() - 3_600_000).toISOString();
   const parent = v2Thread({ id: 'parent', status: 'completed', activeRunId: null, updatedAt: completed, latestUserMessageAt: completed, latestRunCompletedAt: completed, pendingBackgroundTasks: [{ taskId: 'task-child', kind: 'subagent', childThreadId: 'child' }] });
   const child = v2Thread({ id: 'child', status: 'idle', activeRunId: null, updatedAt: completed, latestUserMessageAt: completed });
@@ -89,7 +89,7 @@ test('finished child agents and local wait commands cannot keep renewing persona
 });
 
 test('designated autonomous workflows and their child runs do not block personal idle', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 't3-factory-autonomous-')), store = new Store(dir);
+  const dir = mkdtempSync(join(tmpdir(), 'forge-autonomous-')), store = new Store(dir);
   const old = new Date(Date.now() - 3_600_000).toISOString(), now = new Date().toISOString();
   const workflow = v2Thread({ id: 'workflow', status: 'running', activeRunId: 'auto-run', updatedAt: now, latestUserMessageAt: now, pendingBackgroundTasks: [{ taskId: 'child-task', kind: 'subagent', childThreadId: 'child' }] });
   const child = v2Thread({ id: 'child', status: 'running', activeRunId: 'child-run', updatedAt: now, latestUserMessageAt: now });
@@ -119,7 +119,7 @@ test('designated autonomous workflows and their child runs do not block personal
 
 // Markers of every listed thread, a thread T3 dropped, and keys the prune must never touch.
 function markerFixture(t: import('node:test').TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 't3-factory-markers-')), store = new Store(dir);
+  const dir = mkdtempSync(join(tmpdir(), 'forge-markers-')), store = new Store(dir);
   t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
   for (const id of ['active', 'archived', 'gone']) { store.set(`seenOwned:${id}`, 'at'); store.set(`seenPersonal.v3:${id}`, 'at'); }
   store.set('prMerged:https://github.com/owner/repo/pull/1', '{}'); store.set('lastPersonalActivity', 'clock');

@@ -153,8 +153,7 @@ export async function handleMcp(stateDir: string, message: McpMessage, config: (
     return reply({ tools: catalog, ...cacheHints });
   }
   if (message.method === 'tools/call') {
-    // A client that remembers the status tool's old name may still call it; tools/list has only the new one.
-    const name = message.params?.name === 'factory_status' ? 'forge_status' : message.params?.name;
+    const name = message.params?.name;
     if (typeof name === 'string' && Object.hasOwn(available, name)) {
       const { permission } = available[name];
       if (granted && !granted.includes(permission)) return reply(text({ message: `This token lacks the ${permission} permission needed for ${name}` }, true));
