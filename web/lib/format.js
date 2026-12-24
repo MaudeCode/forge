@@ -31,7 +31,7 @@ export function ticketKey(value) {
   return /^[A-Z0-9]+-\d+$/.test(key) ? key : "";
 }
 
-// Text typed or pasted into a ticket-number field: a key such as T3F-48 gives its own number and, when it names one of `keys`, that project; anything else keeps its digits.
+// Text typed or pasted into a ticket-number field: a key such as FORGE-48 gives its own number and, when it names one of `keys`, that project; anything else keeps its digits.
 export function parseTicketInput(text, keys = []) {
   const match = text.match(/([A-Za-z][A-Za-z0-9]*)-(\d+)/);
   if (!match) return { number: text.replace(/\D/g, "") };
