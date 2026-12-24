@@ -412,7 +412,7 @@ Documentation changes need link and example validation, not live ticket dispatch
 
 ## Releases
 
-Releases follow the tag-last contract in `RELEASES.md` of `MaudeCode/.github`. Start one by dispatching `.github/workflows/release.yml` on `main` with a `tag` such as `v1.2.3` and, optionally, the `sha` of a later `main` commit; GitHub Scheduler's `cut_release` does this. The workflow reuses the commit's passed `ci.yml` Checks or runs them, then creates the tag and a GitHub release with generated notes. Nothing else is published: a Mac with the deploy LaunchAgent ([setup](setup.md#deploy-releases-automatically)) installs the new tag within five minutes. `test/deploy.test.ts` runs `scripts/deploy.ts` against a local remote to prove it installs the newest stable tag once.
+Releases follow the tag-last contract in `RELEASES.md` of `MaudeCode/.github`. Start one by dispatching `.github/workflows/release.yml` on `main` with a `tag` such as `v1.2.3` and, optionally, the `sha` of a later `main` commit; Pipeline's `cut_release` does this. The workflow reuses the commit's passed `ci.yml` Checks or runs them, then creates the tag and a GitHub release with generated notes. Nothing else is published: a Mac with the deploy LaunchAgent ([setup](setup.md#deploy-releases-automatically)) installs the new tag within five minutes. `test/deploy.test.ts` runs `scripts/deploy.ts` against a local remote to prove it installs the newest stable tag once.
 
 ### Cleanup management
 
