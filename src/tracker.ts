@@ -81,7 +81,7 @@ export type FeedbackOutcome = { disposition: 'promoted' | 'confirmed_duplicate';
   | { disposition: 'closed'; reason: CloseReason } | null;
 
 /**
- * The tracker surface Factory uses. A capability a tracker lacks is absent (`ChangeFeed`, `Claims`, `Epics`); optimistic
+ * The tracker surface Forge uses. A capability a tracker lacks is absent (`ChangeFeed`, `Claims`, `Epics`); optimistic
  * versions are optional per ticket: a ticket without `version` is written with no expected version.
  */
 export interface Tracker extends Partial<ChangeFeed>, Partial<Claims>, Partial<Epics> {
@@ -117,7 +117,7 @@ export interface TrackerRules {
   header(project: Pick<Project, 'trackerProjectId' | 'trackerWorkspaceId'>): string;
   ticketUrl(projectId: string, ticketId: string): string;
   epicUrl(workspaceId: string, epicId: string): string;
-  /** How Factory reads readiness. */
+  /** How Forge reads readiness. */
   readiness: string;
   /** Field, write and claim rules for delivering a ticket. */
   delivery: string;

@@ -95,11 +95,11 @@ if (import.meta.main) {
   try {
     const config = readDnsConfig(process.argv[2] ?? join(configDir(), "dns.json"));
     const result = await updateDns(config, readDnsApiKey(config.apiKeyFile));
-    if (result !== "unchanged") console.log(`Factory DNS: ${result}`);
+    if (result !== "unchanged") console.log(`Forge DNS: ${result}`);
   } catch (error) {
     // Do not log response bodies, configuration, or transport errors that may contain credentials.
     console.error(error instanceof Error && /^(UniFi |Invalid UniFi)/.test(error.message)
-      ? error.message : "Factory DNS update failed; check the private configuration and connectivity");
+      ? error.message : "Forge DNS update failed; check the private configuration and connectivity");
     process.exitCode = 1;
   }
 }

@@ -24,8 +24,8 @@ export const api = Object.assign(
         data?.message ||
           data?.reason ||
           (response.ok
-            ? "Factory returned an empty or invalid response. Check request status before retrying."
-            : `Factory request failed (HTTP ${response.status}).`),
+            ? "Forge returned an empty or invalid response. Check request status before retrying."
+            : `Forge request failed (HTTP ${response.status}).`),
       );
       error.status = response.status;
       error.fields = data?.fields;

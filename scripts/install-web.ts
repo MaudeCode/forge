@@ -35,4 +35,4 @@ writeControlAgent(
 );
 execFileSync("plutil", ["-lint", plist], { stdio: "inherit" });
 await bootstrap(domain, plist);
-console.log("Factory web service installed.");
+console.log("Forge web service installed.");

@@ -744,7 +744,7 @@ export function subscribe() {
     try {
       if (authenticated.peek() === null) {
         await initialize(controller.signal);
-        if (unavailable.peek()) throw new Error("Factory is unreachable");
+        if (unavailable.peek()) throw new Error("Forge is unreachable");
       } else await load(false, { quiet: true, signal: controller.signal });
       readDelay = 1000;
       nextRead = Date.now() + 15000;

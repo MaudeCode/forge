@@ -169,7 +169,7 @@ for (const mode of ['direct', 'deferred'] as const) for (const scenario of ['cle
         const stops = () => commands.filter(c => c.type === 'run.interrupt');
         assert.equal(stops().length, eligible ? 1 : 0, 'stop only verified, freshly owned command-only work');
         assert.equal(existsSync(tree), true, 'accepted Stop is not process exit confirmation');
-        if (scenario === 'command-race-owner') assert.equal(store.job(job.id)!.workspaceCleanupError, 'Factory ownership changed before command stop');
+        if (scenario === 'command-race-owner') assert.equal(store.job(job.id)!.workspaceCleanupError, 'Forge ownership changed before command stop');
         store.close(); store = new Store(join(dir, 'state'));
         const saved = store.job(job.id)!; saved.workspaceCleanupBlockedAt = undefined; store.save(saved);
         await runReconcile();
@@ -185,7 +185,7 @@ for (const mode of ['direct', 'deferred'] as const) for (const scenario of ['cle
             assert.equal(existsSync(tree), scenario === 'command-process', 'process CWD still holds cleanup after T3 settlement');
           }
         } else assert.ok(store.job(job.id)!.workspaceCleanupError, 'retain a cleanup hold diagnostic');
-        if (scenario.startsWith('command-race-command')) assert.equal(store.job(job.id)!.workspaceCleanupError, 'Factory ownership changed before command stop');
+        if (scenario.startsWith('command-race-command')) assert.equal(store.job(job.id)!.workspaceCleanupError, 'Forge ownership changed before command stop');
         if (scenario === 'command-cancelled') assert.equal(store.job(job.id)!.workspaceCleanupError, 'Ticket not yet verified Done in Kanvil', 'a delivered ticket still needs a done status');
         return;
       }

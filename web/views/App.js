@@ -223,7 +223,7 @@ function Shell() {
   const signOut = auth.value.mode === "oidc" ? "Sign out" : "Disconnect";
   const leave = () => dirty.value ? confirmAction({ title: "Discard unsaved changes?", message: "Your unsaved settings will be lost.", label: auth.value.mode === "oidc" ? "Discard and sign out" : "Discard and disconnect" }, () => actions.logout()) : actions.logout();
   const versionTag = version.value && html`<${Tag} tone="label" class="version" title="Version">${version.value}<//>`;
-  const wordmark = html`<a class="wordmark" href="/" onClick=${follow} aria-label="Factory: Now"><svg viewBox="0 0 28 26" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M1 24V9h3v2h3v2h2V9h3v2h3v2h3V3h7v21zm3-4h4v-3H4zm7 0h4v-3h-4zm7 0h4v-3h-4zM17 0h9v2h-9z"/></svg><span>T3 Factory</span></a>`;
+  const wordmark = html`<a class="wordmark" href="/" onClick=${follow} aria-label="Forge: Now"><svg viewBox="0 0 28 26" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M1 24V9h3v2h3v2h2V9h3v2h3v2h3V3h7v21zm3-4h4v-3H4zm7 0h4v-3h-4zm7 0h4v-3h-4zM17 0h9v2h-9z"/></svg><span>Forge</span></a>`;
   const link = ([path, name, icon], groupCurrent = false) => html`<a key=${path} href=${path} title=${name} onClick=${(e) => { if (TABS.some(([key]) => key === path) && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button)) { e.preventDefault(); visitTab(path); } else follow(e); }} aria-current=${current(path) ? "page" : groupCurrent === true ? "location" : undefined}>
     <${Icon} name=${icon} /><span>${name}</span>${badge(path)}
   </a>`;
@@ -244,7 +244,7 @@ function Shell() {
       <div ref=${ptr} class="ptr" aria-live="polite"></div>
       <main hidden=${!!composerParent} key=${underlying.startsWith("/runs") ? "/runs" : underlying === "/settings" ? underlying : underlying + (param ?? "")}>${controls ? html`<${PageFrame} title="Controls" tools=${account}>
         <div class="factory-control-row"><${Automation} named /><${Updates} /><${Start} /></div>
-        <nav class="more-list" aria-label="Factory controls">${inMore.map(item => link(item))}</nav>
+        <nav class="more-list" aria-label="Forge controls">${inMore.map(item => link(item))}</nav>
         ${version.value && html`<p class="more-version">Version ${version.value}</p>`}
       <//>` : html`<${Contain} at=${route.value.path + search.value} fallback=${html`<${LoadFailed} title=${PAGES.findLast(([path]) => underlying.startsWith(path))[1]} />`}>
         <${Page} id=${param} initialTicket=${page === "/start" ? param : undefined} />
@@ -334,9 +334,9 @@ function useEditGuards() {
 export function App() {
   useEditGuards();
   useTooltips();
-  const offline = unavailable.value && html`<${Dialog} open dismissible=${false} title="Factory is unreachable"
+  const offline = unavailable.value && html`<${Dialog} open dismissible=${false} title="Forge is unreachable"
     actions=${html`<${Button} icon="sync" class=${reconnecting.value && "btn-busy"} label=${reconnecting.value ? "Reconnecting" : "Retry connection"} disabled=${reconnecting.value} onClick=${retryConnection} />`}>
-    <p>Connect to your home network or VPN, such as Tailscale. Factory will reconnect automatically.</p>
+    <p>Connect to your home network or VPN, such as Tailscale. Forge will reconnect automatically.</p>
   <//>`;
   if (authenticated.value === null) return offline || null;
   if (!authenticated.value) return offline || html`<${Login} />`;

@@ -7,7 +7,7 @@ type Reader = Pick<Tracker, 'task' | 'relations' | 'epics'>;
 const closed = (status: string) => status === 'done' || status === 'cancelled';
 const brief = (task: Ticket) => ({ key: task.key ?? task.id, title: task.title, done: closed(task.status) });
 
-// Null when the key is malformed, names a project Factory is not configured for, or the tracker has no such ticket.
+// Null when the key is malformed, names a project Forge is not configured for, or the tracker has no such ticket.
 // An inbox has no key in the config, so a key outside the delivery projects is resolved by the tracker and kept
 // only when it lands in a configured inbox.
 // Only the fields below leave the scheduler; tracker rows carry more than a browser needs.
@@ -22,7 +22,7 @@ export async function ticketDetail(c: Pick<Config, 'projects' | 'tracker'>, trac
   catch (error) { if (error instanceof TicketNotFound) return null; throw error; }
   const inbox = !project && inboxes.includes(task.projectId);
   if (!project && !inbox) return null;
-  // A related ticket Factory cannot read, or one in a project it is not configured for, is left out rather than
+  // A related ticket Forge cannot read, or one in a project it is not configured for, is left out rather than
   // failing the whole read or naming work outside its projects.
   const configured = (t: Ticket) => c.projects.some(p => p.trackerProjectId === t.projectId);
   const related = async (id: string) => { try { const t = await tracker.task(id, undefined, true); return configured(t) ? brief(t) : null; } catch { return null; } };

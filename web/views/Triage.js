@@ -7,7 +7,7 @@ import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, StartOpt
 import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
 import { useViewState, follow, ticketClick } from "../lib/router.js";
 
-const HINT = "Untrusted inbox reports are checked against each project's tickets and code in a read-only sandbox. Actionable reports that pass the promotion checks become ready tickets in the project, written by factory code without the report's text. Every open report is listed once by what it waits on: under Needs you until you make a ticket of it, send it through triage again or close it, and under In progress while triage or promotion will act on it.";
+const HINT = "Untrusted inbox reports are checked against each project's tickets and code in a read-only sandbox. Actionable reports that pass the promotion checks become ready tickets in the project, written by Forge code without the report's text. Every open report is listed once by what it waits on: under Needs you until you make a ticket of it, send it through triage again or close it, and under In progress while triage or promotion will act on it.";
 const verdictTone = { actionable: "on", "needs-info": "attention", duplicate: "ok", "already-exists": "ok", spam: "label" };
 // Tags for the outcomes other than a triage verdict.
 const outcomeTag = {

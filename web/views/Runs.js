@@ -1,4 +1,4 @@
-// Every run the factory has made, and one run in full.
+// Every run Forge has made, and one run in full.
 import { html, useEffect, useMemo, useRef, useState } from "../lib/h.js";
 import { config, projectUse, noteProjectUse, status, jobs, journal, history, busy, loadHistory, loadRun, actions, message, runtimeName, runtimeShortName } from "../lib/store.js";
 import { useViewState, search, route, nativeFiltersEnabled, useRailCommand, backFromRun, follow, openTicket, runParentHref } from "../lib/router.js";
@@ -291,7 +291,7 @@ export function RunDetail({ id, embedded }) {
     ticket = ticketLink(c, job),
     report = detail.report,
     stop = stopOf(job.state),
-    // A ticket in one of Factory's projects opens in the ticket panel; anything else keeps its tracker link.
+    // A ticket in one of Forge's projects opens in the ticket panel; anything else keeps its tracker link.
     inFactory = factoryTicket(c, job),
     kind = `${job.historyOnly ? "Archived run" : RUN_KINDS[job.kind]?.[1] ?? "Ticket run"}${project ? ` in ${project.name}` : ""}`,
     // A waiting run's callout already carries the scheduler's note, and a report often repeats it.

@@ -17,11 +17,12 @@ import { dispatchFixture, serviceFixture } from './dispatch-fixture.ts';
 
 const call = (stateDir: string, name: string, args: unknown, config?: Config) => handleMcp(stateDir, { id: 1, method: 'tools/call', params: { name, arguments: args } }, () => config!) as Promise<{ result: { isError?: true; content: { text: string }[] } }>;
 
-test('factory_status reads its fields from the Store, with each run labelled and without its prompt', async t => {
+test('forge_status reads its fields from the Store, with each run labelled and without its prompt', async t => {
   const f = dispatchFixture(t);
   await f.run();
-  const result = await call(f.c.stateDir, 'factory_status', {}, f.c);
+  const result = await call(f.c.stateDir, 'forge_status', {}, f.c);
   assert.equal(result.result.isError, undefined, result.result.content[0].text);
+  assert.deepEqual(await call(f.c.stateDir, 'factory_status', {}, f.c), result, 'a client that remembers the old name keeps working');
   const status = JSON.parse(result.result.content[0].text);
   assert.deepEqual(Object.keys(status), ['enabled', 'concurrency', 'work', 'decision', 'upNext', 'plans', 'jobs', 'recent']);
   assert.deepEqual(status.concurrency, f.c.concurrency);
@@ -103,7 +104,7 @@ test('an upstream review cannot queue an Epic from its worktree; dry runs, other
   // An empty model adds no --model, but the request is still the owner's and keeps the override rule.
   const emptyModel = await dispatchFrom(fix, { ticket: 'fix-7', model: '' });
   assert.equal(emptyModel.result.isError, true);
-  assert.match(emptyModel.result.content[0].text, /Factory runs cannot override limits or choose a model or provider: the caller is inside run fix's worktree/);
+  assert.match(emptyModel.result.content[0].text, /Forge runs cannot override limits or choose a model or provider: the caller is inside run fix's worktree/);
   assert.equal(seen.length, 0, 'a refused Epic or owner request queues nothing');
   for (const [cwd, args] of [[review, { epic: 'epic-1', dryRun: true }], [fix, { epic: 'epic-1' }], [owner, { epic: 'epic-1' }], [review, { ticket: 'fix-7' }]] as const) {
     const ok = await dispatchFrom(cwd, args);
@@ -173,7 +174,7 @@ async function httpEndpoint(t: import('node:test').TestContext, origin = 'https:
   };
   return { post, send, seen, webSecret: settings.secret, tokens, db, clock, full, as, owner };
 }
-const toolNames = ['factory_status', 'get_ticket', 'dispatch', 'mark_phase', 'stop_run', 'dismiss_run', 'cancel_plan', 'dismiss_plan_ticket', 'order_plans'];
+const toolNames = ['forge_status', 'get_ticket', 'dispatch', 'mark_phase', 'stop_run', 'dismiss_run', 'cancel_plan', 'dismiss_plan_ticket', 'order_plans'];
 const callAs = async (f: Fixture, secret: string, name: string) => {
   const args = { get_ticket: { key: 'FIX-7' }, mark_phase: { jobId: 'job-1', phaseKey: 'key', phase: 'implement' }, stop_run: { jobId: 'job-1' }, dismiss_run: { jobId: 'job-1' }, cancel_plan: { planId: 'plan-1' }, dismiss_plan_ticket: { planId: 'plan-1', taskId: 'task-1' }, order_plans: { planIds: ['plan-1'] } }[name] ?? {};
   const response = await f.post(rpc(1, 'tools/call', { name, arguments: args }), f.as(secret));
@@ -232,9 +233,11 @@ test('a token lists every tool and calls only the tools its permissions grant', 
   const none = f.tokens.create({ name: 'none', permissions: [] });
   const listed = await (await f.post(rpc(1, 'tools/list'), f.as(none.secret))).json();
   assert.deepEqual(listed.result.tools.map((tool: { name: string }) => tool.name), toolNames);
-  const grants: Record<string, string[]> = { read: ['factory_status', 'get_ticket'], dispatch: ['dispatch', 'mark_phase'], stop: ['stop_run'], dismiss: ['dismiss_run'], plans: ['cancel_plan', 'dismiss_plan_ticket', 'order_plans'] };
+  const grants: Record<string, string[]> = { read: ['forge_status', 'factory_status', 'get_ticket'], dispatch: ['dispatch', 'mark_phase'], stop: ['stop_run'], dismiss: ['dismiss_run'], plans: ['cancel_plan', 'dismiss_plan_ticket', 'order_plans'] };
   assert.deepEqual(Object.keys(grants), [...PERMISSIONS]);
-  for (const name of toolNames) {
+  // The old status name is callable but not listed.
+  const callable = [...toolNames, 'factory_status'];
+  for (const name of callable) {
     const refused = await callAs(f, none.secret, name);
     const needed = Object.keys(grants).find(p => grants[p].includes(name));
     assert.equal(refused.isError, true);
@@ -242,7 +245,7 @@ test('a token lists every tool and calls only the tools its permissions grant', 
   }
   for (const [permission, unlocked] of Object.entries(grants)) {
     const { secret } = f.tokens.create({ name: permission, permissions: [permission] });
-    for (const name of toolNames) {
+    for (const name of callable) {
       const result = await callAs(f, secret, name);
       assert.equal(/lacks the \w+ permission/.test(result.content[0].text), !unlocked.includes(name), `${permission} on ${name}: ${result.content[0].text}`);
     }
@@ -367,7 +370,8 @@ test('Streamable HTTP legacy clients initialize and dispatch with agent limits',
   const initialized = await post(rpc(1, 'initialize', { protocolVersion: '2025-11-25' }));
   assert.equal(initialized.status, 200);
   assert.equal(initialized.headers.get('mcp-session-id'), null);
-  assert.equal((await initialized.json()).result.protocolVersion, '2025-11-25');
+  const { protocolVersion, serverInfo } = (await initialized.json()).result;
+  assert.deepEqual([protocolVersion, serverInfo.name], ['2025-11-25', 'forge']);
   // The March revision required receiving batches. Negotiate a single-message revision instead.
   const fallback = await post(rpc(5, 'initialize', { protocolVersion: '2025-03-26' }));
   assert.equal((await fallback.json()).result.protocolVersion, '2025-11-25');
@@ -484,8 +488,8 @@ test('a mark with a wrong or missing key, an unknown phase or job, a keyless job
 test('the phase key leaves the scheduler only in the run prompt', async t => {
   const { f, job, key, viaStdio, mark } = await phaseFixture(t);
   await viaStdio(mark('implement'));
-  const status = await call(f.c.stateDir, 'factory_status', {}, f.c);
+  const status = await call(f.c.stateDir, 'forge_status', {}, f.c);
   const { command: _, ...run } = f.store.job(job.id)!;
-  for (const [where, output] of Object.entries({ factory_status: status.result.content[0].text, status: readStatus(f.c, f.store), run, jobs: f.store.jobs(), history: f.store.history(), journal: f.store.events(1000) }))
+  for (const [where, output] of Object.entries({ forge_status: status.result.content[0].text, status: readStatus(f.c, f.store), run, jobs: f.store.jobs(), history: f.store.history(), journal: f.store.events(1000) }))
     assert.ok(!JSON.stringify(output).includes(key), where);
 });

@@ -1,4 +1,4 @@
-# Working on T3 Factory
+# Working on Forge
 
 Read [docs/development.md](docs/development.md) for validation commands and integration boundaries. Keep examples generic and update the relevant guide when changing behavior.
 

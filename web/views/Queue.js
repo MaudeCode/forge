@@ -81,7 +81,7 @@ const epicId = (epic) => epic.epic?.id ?? epic.id;
 // What keeps an Epic from starting or finishing.
 const epicNote = (epic) => {
   const hidden = epic.restrictedCount ?? 0;
-  return epic.state ? epic.state === "active" && hidden > 0 && `${hidden} ticket${hidden === 1 ? "" : "s"} in projects Factory cannot read keep this Epic open.` : epic.startBlock?.message;
+  return epic.state ? epic.state === "active" && hidden > 0 && `${hidden} ticket${hidden === 1 ? "" : "s"} in projects Forge cannot read keep this Epic open.` : epic.startBlock?.message;
 };
 // `extra` adds actions beside a running Epic's Cancel, such as its place in the Queued list.
 function EpicRow({ epic, show, narrowed, extra, menu = false }) {
@@ -122,14 +122,14 @@ export function EpicDetail({ epic, detail }) {
     <h3 class="ticket-title">${detail?.title ?? epic.title}</h3>
     ${detail && html`<${Meta} all class="ticket-meta" priority=${detail.priority}><${Tag} title="Epic status">${ticketStatusLabel(detail.status)}<//><${Tag} wrap title=${`Assignee: ${detail.assignee ?? "Unassigned"}`}>${detail.assignee ?? "Unassigned"}<//>${detail.archived && html`<${Tag}>Archived<//>`}<//>`}
     ${epic && html`<${Facts} items=${[
-      ["Factory", html`<p class="ticket-meta epic-state"><${Tag} tone=${tone}>${label}<//>${progress && html`<span class="muted">${progress}</span>`}</p>
+      ["Forge", html`<p class="ticket-meta epic-state"><${Tag} tone=${tone}>${label}<//>${progress && html`<span class="muted">${progress}</span>`}</p>
         ${note && html`<p class="ticket-line tone-attention">${note}</p>`}`],
       ["Runs on", running ? planModel(epic) : null],
       ["Overrides", running ? html`<${OverrideChips} value=${epic.overrideLimits} disabled=${busy.value} onChange=${(limits) => actions.planOverrides(epic.id, limits)} />
         <p class="hint">A change applies to the tickets this Epic starts next.</p>` : null],
     ]} />`}
     <h4>Tickets</h4>
-    ${epic?.tickets.length ? html`<div class="epic-tickets"><${PlanRows} plan=${epic} /></div>` : html`<${Empty}>No tickets Factory can read.<//>`}
+    ${epic?.tickets.length ? html`<div class="epic-tickets"><${PlanRows} plan=${epic} /></div>` : html`<${Empty}>No tickets Forge can read.<//>`}
     ${detail && html`<h4>Description</h4><${Text}>${detail.description}<//><h4>Acceptance</h4><${Text}>${detail.acceptanceCriteria}<//>`}
     ${detail && html`<h4>Discussion</h4>${detail.comments.length ? detail.comments.map((comment) => html`<article key=${comment.id}>
       <p class="ticket-line"><strong>${comment.author}</strong> · <${RelativeTime} at=${comment.createdAt} /></p><${Text}>${comment.body}<//>

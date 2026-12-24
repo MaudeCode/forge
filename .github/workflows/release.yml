@@ -47,7 +47,7 @@ jobs:
           ref: ${{ steps.check.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Compare the packaged Factory client with the last release
+      - name: Compare the packaged Forge client with the last release
         id: client
         run: |
           set -euo pipefail
@@ -57,10 +57,10 @@ jobs:
           candidate=$(ios/release-inputs HEAD)
           if [[ "$candidate" == "$released" ]]; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
-            echo "Factory client matches $previous." >> "$GITHUB_STEP_SUMMARY"
+            echo "Forge client matches $previous." >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
-            echo "Factory client changed since $previous." >> "$GITHUB_STEP_SUMMARY"
+            echo "Forge client changed since $previous." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   freeze:
@@ -163,7 +163,7 @@ jobs:
         with:
           tag: ${{ inputs.tag }}
           sha: ${{ needs.preflight.outputs.sha }}
-          message: T3 Factory ${{ needs.preflight.outputs.version }}
+          message: Forge ${{ needs.preflight.outputs.version }}
       - name: Create release with generated notes
         env:
           GH_TOKEN: ${{ github.token }}

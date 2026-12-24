@@ -23,14 +23,14 @@ export async function provisionGrant(config: Config, signal: AbortSignal, previo
   // T3 returns this redirect in the decision response. The service never opens a browser or a listener.
   const redirect = 'http://127.0.0.1/factory-milestones';
   const client = await oauth.dynamicClientRegistration(issuer, {
-    client_name: 'T3 Factory milestones', redirect_uris: [redirect], grant_types: ['authorization_code'], token_endpoint_auth_method: 'none',
+    client_name: 'Forge milestones', redirect_uris: [redirect], grant_types: ['authorization_code'], token_endpoint_auth_method: 'none',
   }, oauth.None(), { algorithm: 'oauth2', timeout: 15, execute: issuer.protocol === 'http:' ? [oauth.allowInsecureRequests] : [] });
   signal.throwIfAborted();
   const t3 = new T3(config.runtime);
   let pairing;
   try {
     pairing = z.object({ credential: z.string().min(1), access: z.literal('read-only') }).parse(
-      await t3.request('/api/auth/pairing-token', { label: 'T3 Factory milestones', access: 'read-only' }));
+      await t3.request('/api/auth/pairing-token', { label: 'Forge milestones', access: 'read-only' }));
   } finally { await t3.close(); }
   const verifier = oauth.randomPKCECodeVerifier(), state = oauth.randomState();
   const authorize = oauth.buildAuthorizationUrl(client, { redirect_uri: redirect, response_type: 'code', state, resource,

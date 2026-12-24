@@ -14,7 +14,7 @@
   "launchWindowMinutes": 30,
   "monitoringTimeoutMinutes": 30,
   "runtimeMode": "auto",
-  "stateDir": "/absolute/path/to/factory-state",
+  "stateDir": "/absolute/path/to/forge-state",
   "t3": {
     "url": "http://127.0.0.1:3773",
     "credentialFile": "/absolute/path/to/t3-session.json",

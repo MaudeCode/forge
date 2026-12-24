@@ -83,7 +83,7 @@ export class GitHub {
     let response: Response | undefined;
     for (let attempt = 0; ; attempt++) {
       const credential = this.connect(), token = await waitFor(credential, stop);
-      response = await this.request(this.endpoint, { method: 'POST', redirect: 'error', signal: stop, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 't3-factory' }, body: JSON.stringify({ query: text, variables }) });
+      response = await this.request(this.endpoint, { method: 'POST', redirect: 'error', signal: stop, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 'forge' }, body: JSON.stringify({ query: text, variables }) });
       if (response.status !== 401 || attempt) break;
       await response.body?.cancel();
       if (this.credential === credential) this.credential = undefined; // A sibling may already be refreshing it.

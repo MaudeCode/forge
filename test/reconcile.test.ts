@@ -54,7 +54,7 @@ test('a named start refused for its ticket status can launch a diagnostic reconc
   assert.equal((await reconcileRun(f)).reason, 'dispatched');
   const [launch] = f.launches as { initialMessage: { text: string } }[];
   assert.ok(launch.initialMessage.text.includes(refusal));
-  assert.match(launch.initialMessage.text, /Investigate why Factory refused to start FIX-1/);
+  assert.match(launch.initialMessage.text, /Investigate why Forge refused to start FIX-1/);
 });
 
 test('a reconcile run starts for a ticket held back by earlier work, in its own thread and chore branch', async t => {
@@ -62,7 +62,7 @@ test('a reconcile run starts for a ticket held back by earlier work, in its own 
   leftovers.thread(f);
   assert.equal((await reconcileRun(f)).reason, 'dispatched');
   const [launch] = f.launches as { title: string; workspaceStrategy: { branch: string } }[], [job] = f.store.jobs();
-  assert.equal(launch.title, 'Factory reconcile: FIX-1');
+  assert.equal(launch.title, 'Forge reconcile: FIX-1');
   assert.match(launch.workspaceStrategy.branch, /^chore\/factory-reconcile-[0-9a-f]{8}$/);
   assert.deepEqual([job.kind, job.taskId, job.ticketKey, job.reconcile?.threads], ['reconcile', 'root', 'FIX-1', ['earlier']]);
   assert.deepEqual(job.labels, ['sf', 'med'], 'the run keeps the ticket labels that decide its prompt guards and label slots');

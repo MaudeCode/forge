@@ -293,7 +293,7 @@ test('session sources are unique by thread and retain the latest creation report
   assert.equal(f.store.sessionTicket('task-7')!.sources.length, 3, 'all message provenance remains stored');
 });
 
-test('Factory discovery threads are excluded from old rows, fresh scans, retries and refreshes', async t => {
+test('discovery threads are excluded from old rows, fresh scans, retries and refreshes', async t => {
   const f = collectorFixture(t);
   f.tasks.push(task('task-7', 7), task('task-8', 8), task('task-9', 9));
   f.sessions.push(f.session('ordinary'), f.session('legacy'), f.session('owned'));
@@ -308,10 +308,10 @@ test('Factory discovery threads are excluded from old rows, fresh scans, retries
   assert.deepEqual(f.keys(), ['FIX-8'], 'legacy discovery titles and retained job ownership exclude discovery-only tickets');
   assert.deepEqual(f.status().rows[0].sources.map(s => s.threadId), ['ordinary'], 'mixed tickets keep their ordinary source');
   assert.equal(f.store.sessionTicket('task-8')!.sources.length, 2, 'exclusion preserves stored provenance');
-  f.sessions.push(f.session('fresh', { title: 'factory discovery: New project' }), f.session('discussion', { title: 'Discuss Factory Discovery: settings' }));
+  f.sessions.push(f.session('fresh', { title: 'factory discovery: New project' }), f.session('renamed', { title: 'Forge discovery: New project' }), f.session('discussion', { title: 'Discuss Factory Discovery: settings' }));
   f.calls.length = 0;
   await f.drain();
-  assert.equal(f.calls.some(c => /\/threads\/(legacy|owned|fresh)\//.test(c)), false, 'discovery history is not scanned');
+  assert.equal(f.calls.some(c => /\/threads\/(legacy|owned|fresh|renamed)\//.test(c)), false, 'discovery history is not scanned');
   assert.equal(f.calls.filter(c => c === 'ticketByKey').length, 0, 'discovery references are not confirmed');
   assert.equal(f.calls.filter(c => c === 'ticket').length, 1, 'only the mixed ticket with an ordinary source is refreshed');
   assert.equal(f.calls.some(c => c.includes('/threads/discussion/')), true, 'only the requested title prefix matches');
@@ -847,7 +847,7 @@ test('reports across projects become one row per confirmed task, in priority ord
   f.bounded.set('child', { items: [message('c1', 'assistant_message', 'Created FIX-9.', 1, AT.reported, 'child')], cursor: null, more: false });
   await f.drain();
   const s = f.status();
-  assert.deepEqual(s.rows.map(r => [r.key, r.priority, r.project, r.unavailable]), [['OTH-3', 'urgent', 'Other', 'Project not configured in Factory'], ['FIX-7', 'high', 'Fixture', null], ['FIX-9', 'low', 'Fixture', null]]);
+  assert.deepEqual(s.rows.map(r => [r.key, r.priority, r.project, r.unavailable]), [['OTH-3', 'urgent', 'Other', 'Project not configured in Forge'], ['FIX-7', 'high', 'Fixture', null], ['FIX-9', 'low', 'Fixture', null]]);
   assert.deepEqual(s.rows[1].labels, ['feat', 'web']);
   assert.deepEqual(s.rows.map(r => r.epicId), [null, 'epic-1', null], 'rows name their Epic so the Queue can hide Epic members');
   assert.deepEqual(s.rows[1].sources.map(x => `${x.threadId}/${x.messageId}`), ['s1/message-a1', 's2/message-b1'], 'a duplicate report adds provenance, not a row');
@@ -1099,7 +1099,7 @@ test('session tickets in an unconfigured Kanvil project use the native To do cat
   f.bounded.set('s1', { items: [message('a1', 'assistant_message', 'Created OTH-3.', 1, AT.reported, 's1')], cursor: null, more: false });
   await f.collect();
   assert.deepEqual(f.keys(), ['OTH-3'], 'the native Backlog category must not hide To do tickets');
-  assert.equal(f.status().rows[0].unavailable, 'Project not configured in Factory');
+  assert.equal(f.status().rows[0].unavailable, 'Project not configured in Forge');
 });
 
 test('an event during initial confirmation cannot strand stale session-ticket metadata', async t => {

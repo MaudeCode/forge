@@ -102,7 +102,7 @@ const RATE_LIMITED = /usage limits|rate limit(ed| exceeded)|review limit/i;
 // Bots also comment while a review runs (Codex's summary, setup notice and security receipt, CodeRabbit's walkthrough). Only a
 // rate-limit reply or Codex's code review receipt answers a request; reviews, reactions and checks answer it too.
 const answers = (body: string) => RATE_LIMITED.test(body) || /codex-review-receipt:v1/.test(body) && !/Security Review/i.test(body);
-// The factory stops waiting on a reviewer ten minutes after its request.
+// Forge stops waiting on a reviewer ten minutes after its request.
 const REVIEW_DEADLINE_MS = 10 * 60_000;
 const login = (author: string | null) => author?.replace(/\[bot\]$/i, '').toLowerCase() ?? '';
 const reviewCheck = (name: string, app?: string | null) => /coderabbit/i.test(name) || /coderabbit/i.test(app ?? '') || name === 'Review Gate';
@@ -140,7 +140,7 @@ export async function collectHosted(github: Pick<GitHub, 'prTimeline'>, job: Job
     }).sort((a, b) => a.at - b.at);
     for (const [index, request] of requests.entries()) {
       const head = heads.findLast(commit => commit.at <= request.at), bot = REVIEWER_LOGINS[request.reviewer];
-      // Evidence answers this request only before the factory's deadline and until the reviewer is asked again; a comment or
+      // Evidence answers this request only before Forge's deadline and until the reviewer is asked again; a comment or
       // reaction carries no SHA, so it must also precede the next push.
       const deadline = request.at + REVIEW_DEADLINE_MS;
       const answerBy = Math.min(deadline, requests.slice(index + 1).find(next => next.reviewer === request.reviewer)?.at ?? Infinity);

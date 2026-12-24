@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
 import { promptFor } from '../src/prompts.ts';
 import type { Job } from '../src/store.ts';
+
+// A prompt calls the delivery skill by the name of its folder.
+const skillFile = (dir: string, name = 'software-factory') => {
+  mkdirSync(join(dir, name));
+  return join(dir, name, 'SKILL.md');
+};
 
 test('an unchanged legacy config resolves the configured runtime and its project', () => {
   const config = loadConfig(fileURLToPath(new URL('./fixtures/legacy-config.jsonc', import.meta.url)));
@@ -18,18 +24,20 @@ test('an unchanged legacy config resolves the configured runtime and its project
 test('ticket dispatch supplies the current skill and leaves merge policy to that skill', () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-prompt-'));
   const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
-  c.factorySkill = join(dir, 'SKILL.md');
   c.discovery.promptFile = join(dir, 'discovery.md');
   const project = c.projects[0];
   const job: Job = { id: 'job', kind: 'ticket', projectId: project.trackerProjectId, taskId: 'task', ticketKey: 'APP-1', threadId: 'thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', state: 'dispatching', reason: '', lastPersonalActivity: null, reportPath: join(dir, 'report.json'), command: null, prUrls: [], completedAt: null };
   const skill = '# Software factory\n\nMerge without asking after local review, Codex review, and green CI.\nInvoke $ios-phone-validation and wait for the user device verdict.\nPreserve human validation and Hold.\nMonitor CI with gh pr checks --watch.\n';
   try {
-    writeFileSync(c.factorySkill, skill);
-    for (const instanceId of ['claudeAgent', 'codex']) {
+    for (const [instanceId, name] of [['claudeAgent', 'software-factory'], ['codex', 'forge']]) {
+      c.factorySkill = skillFile(dir, name);
+      writeFileSync(c.factorySkill, skill);
       job.modelSelection = { instanceId, model: 'selected-model', options: [] };
       const prompt = promptFor(job, project, c);
       assert.ok(prompt.includes(skill.trim()), 'the dispatched prompt must contain the actual skill, not just its path');
-      assert.match(prompt, /\$software-factory/);
+      assert.ok(prompt.includes(`Use $${name} for this ticket`), `the prompt calls $${name}`);
+      assert.ok(prompt.includes(`when the supplied ${name} skill's gates pass`), name);
+      assert.match(prompt, /authorized by the user's Forge scheduler/);
       assert.doesNotMatch(prompt, /Only approved=true|normal structured user merge prompt|safe merged-work cleanup/);
       assert.match(prompt, /human-only gates still require user input/);
       assert.match(prompt, /reuse them; do not create another worktree/);
@@ -41,7 +49,7 @@ test('ticket dispatch supplies the current skill and leaves merge policy to that
       assert.match(prompt, /capture and inspect screenshots of the actual changed build/i);
       assert.match(prompt, /record and inspect a video/i);
       assert.match(prompt, /declined the physical-phone checkpoint/i);
-      assert.ok(prompt.indexOf('Automatic run visual validation') > prompt.indexOf('</software-factory-skill>'), 'the automatic-run exception follows the supplied skill so its phone gate cannot override it');
+      assert.ok(prompt.indexOf('Automatic run visual validation') > prompt.indexOf(`</${name}-skill>`), 'the automatic-run exception follows the supplied skill so its phone gate cannot override it');
       const manualPrompt = promptFor(job, project, c, true);
       assert.match(manualPrompt, /Phone validation:/);
       assert.doesNotMatch(manualPrompt, /declined the physical-phone checkpoint/);
@@ -49,11 +57,11 @@ test('ticket dispatch supplies the current skill and leaves merge policy to that
       assert.match(phonePrompt, /Phone validation:/, 'an opted-in project keeps the skill phone workflow on automatic runs');
       assert.doesNotMatch(phonePrompt, /declined the physical-phone checkpoint/);
       for (const dispatched of [prompt, manualPrompt]) {
-        assert.ok(dispatched.indexOf('PR monitoring:') > dispatched.indexOf('</software-factory-skill>'), 'native PR monitoring must follow the supplied skill and its polling advice');
+        assert.ok(dispatched.indexOf('PR monitoring:') > dispatched.indexOf(`</${name}-skill>`), 'native PR monitoring must follow the supplied skill and its polling advice');
         assert.match(dispatched, /call watch_pull_request and end your turn/);
         assert.match(dispatched, /call list_thread_pull_requests and call watch_pull_request with until "merged" again for each PR you still wait on that shows watching: false/);
         assert.match(dispatched, /before the repository's gate check \(such as CI Gate\) exists/);
-        assert.ok(dispatched.indexOf('Job ownership:') > dispatched.indexOf('</software-factory-skill>'), 'job boundaries follow the supplied workflow');
+        assert.ok(dispatched.indexOf('Job ownership:') > dispatched.indexOf(`</${name}-skill>`), 'job boundaries follow the supplied workflow');
         assert.match(dispatched, /Do not message, steer, interrupt, launch, settle or manage unrelated sessions/);
         assert.match(dispatched, /Only an explicit user instruction authorizes cross-session coordination/);
         assert.match(dispatched, /Never settle, dismiss, report complete or no-work, or end the job while operator input or assigned work remains/);
@@ -61,7 +69,7 @@ test('ticket dispatch supplies the current skill and leaves merge policy to that
     }
     const updated = skill.replace('green CI', 'green CI on the exact current head');
     writeFileSync(c.factorySkill, updated);
-    assert.ok(promptFor(job, project, c).includes(updated.trim()), 'skill edits apply on the next dispatch without restarting Factory');
+    assert.ok(promptFor(job, project, c).includes(updated.trim()), 'skill edits apply on the next dispatch without restarting Forge');
     project.trackerWorkspaceId = 'other-workspace';
     assert.match(promptFor(job, project, c), /Kanvil workspace: other-workspace\n/, 'the worker receives its project workspace');
     writeFileSync(c.factorySkill, ' \n');
@@ -76,7 +84,7 @@ test('ticket dispatch supplies the current skill and leaves merge policy to that
 test('a reconcile run names its ticket and the earlier work, and holds the four outcomes and the delivery workflow', () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-prompt-'));
   const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
-  c.factorySkill = join(dir, 'SKILL.md');
+  c.factorySkill = skillFile(dir);
   const project = c.projects[0];
   const job: Job = { id: 'job', kind: 'reconcile', projectId: project.trackerProjectId, taskId: 'task-7', ticketKey: 'APP-7', threadId: 'thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', state: 'dispatching', reason: '', lastPersonalActivity: null, reportPath: join(dir, 'report.json'), command: null, prUrls: [], completedAt: null,
     reconcile: { title: 'Export the ledger', reason: 'Existing Git branch references this ticket', threads: ['thread-old'], refs: ['refs/heads/feat/APP-7-factory-1a2b3c4d'], openPR: true } };
@@ -97,27 +105,27 @@ test('a reconcile run names its ticket and the earlier work, and holds the four 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Digests of the prompts a Kanvil project received before the tracker interface; the tracker's rules must not change a byte.
+// Digests of the prompts a Kanvil project receives; the tracker's rules must not change a byte.
 test('a Kanvil project receives byte-identical delivery, investigate and discovery prompts', () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-prompt-'));
   const c = loadConfig(fileURLToPath(new URL('./fixtures/legacy-config.jsonc', import.meta.url)));
-  c.factorySkill = join(dir, 'SKILL.md'); c.discovery.promptFile = join(dir, 'discovery.md');
+  c.factorySkill = skillFile(dir); c.discovery.promptFile = join(dir, 'discovery.md');
   const project = c.projects[0];
   const job: Job = { id: 'job', kind: 'ticket', projectId: 'P', taskId: 'task', ticketKey: 'APP-1', threadId: 'thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', state: 'dispatching', reason: '', lastPersonalActivity: null, reportPath: join(dir, 'report.json'), command: null, prUrls: [], completedAt: null, modelSelection: { instanceId: 'codex', model: 'm', options: [] } };
   const digest = (prompt: string) => createHash('sha256').update(prompt.replaceAll(dir, '<dir>')).digest('hex');
   try {
     writeFileSync(c.factorySkill, '# Skill\n'); writeFileSync(c.discovery.promptFile, 'Discovery instructions');
-    assert.equal(digest(promptFor(job, project, c)), 'd07c178bb9421181d2b55568f67b9530a9c1db47a41c948a2e6d40280f988760', 'delivery');
+    assert.equal(digest(promptFor(job, project, c)), '19696166f546738e5e3a0683e38877636d9c50e969708d179780cc8c308841e2', 'delivery');
     const reconcile = { title: 'T', reason: 'R', threads: [], refs: [], openPR: false, investigateState: true as const };
-    assert.equal(digest(promptFor({ ...job, kind: 'reconcile', reconcile }, project, c)), '48e45f1514e6b56ddb0da7bb828eaaf3ec2644af3271c667543ad0acf6d48b8e', 'investigate');
-    assert.equal(digest(promptFor({ ...job, kind: 'discovery' }, project, c)), '2231b5626076eb9caea1a4a8edaabf44a9f5d346a4ad76e30a824d1104a03634', 'discovery');
+    assert.equal(digest(promptFor({ ...job, kind: 'reconcile', reconcile }, project, c)), '6626c31aab0224e3bf2b44fa4998074ddda48605edacc4d03b8106ebf62b5fa3', 'investigate');
+    assert.equal(digest(promptFor({ ...job, kind: 'discovery' }, project, c)), '7f9822a566dfd0262fdc103732c49bfa042473515e593854708ddea207bb5472', 'discovery');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a run prompt carries its job ID and phase key with the mark_phase instruction', () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-prompt-'));
   const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
-  c.factorySkill = join(dir, 'SKILL.md');
+  c.factorySkill = skillFile(dir);
   c.discovery.promptFile = join(dir, 'discovery.md');
   const project = c.projects[0];
   const job: Job = { id: 'job-7', kind: 'ticket', projectId: project.trackerProjectId, taskId: 'task', ticketKey: 'APP-1', threadId: 'thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', state: 'dispatching', reason: '', lastPersonalActivity: null, reportPath: join(dir, 'report.json'), command: null, prUrls: [], completedAt: null, phaseKey: 'Kx_7-key' };
@@ -125,8 +133,8 @@ test('a run prompt carries its job ID and phase key with the mark_phase instruct
     writeFileSync(c.factorySkill, '# Software factory\n'); writeFileSync(c.discovery.promptFile, 'Discover.\n');
     for (const kind of ['ticket', 'discovery'] as const) {
       const prompt = promptFor({ ...job, kind }, project, c);
-      assert.ok(prompt.includes('call the t3-factory MCP tool mark_phase with {"jobId":"job-7","phaseKey":"Kx_7-key","phase":"PHASE"}'), kind);
-      assert.ok(prompt.includes('run t3-factory phase job-7 Kx_7-key PHASE when the tool is missing'), kind);
+      assert.ok(prompt.includes('call the Forge MCP tool mark_phase with {"jobId":"job-7","phaseKey":"Kx_7-key","phase":"PHASE"}'), kind);
+      assert.ok(prompt.includes('run forge phase job-7 Kx_7-key PHASE when the tool is missing'), kind);
       assert.match(prompt, /\(implement, local-review, address-review, fix-ci, merge\).*Marks only label time; they never replace evidence, validation or gates\./);
     }
     assert.doesNotMatch(promptFor({ ...job, phaseKey: undefined }, project, c), /mark_phase/, 'a job without a key is not told to mark phases');
@@ -136,7 +144,7 @@ test('a run prompt carries its job ID and phase key with the mark_phase instruct
 test('a delivery that people following a report will hear about refuses a skip release note', () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-prompt-'));
   const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
-  c.factorySkill = join(dir, 'SKILL.md');
+  c.factorySkill = skillFile(dir);
   const project = c.projects[0];
   const job: Job = { id: 'job', kind: 'ticket', projectId: project.trackerProjectId, taskId: 'task', ticketKey: 'APP-1', threadId: 'thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', state: 'dispatching', reason: '', lastPersonalActivity: null, reportPath: join(dir, 'report.json'), command: null, prUrls: [], completedAt: null };
   const rule = /Feedback followers: .*refuse a skip release note.*user-facing entry/;

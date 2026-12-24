@@ -7,7 +7,7 @@ import { Button, Check, Icon, Empty, Section, RelativeTime } from "../ui/index.j
 import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, Operations, startOptions } from "./Deck.js";
 import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
 
-const sessionHint = () => `Tickets that ${runtimeShortName()} sessions reported creating, confirmed against the tracker. Factory discovery and upstream release-review sessions are excluded. A ticket here still needs its readiness checks to start, and nothing starts on its own.`;
+const sessionHint = () => `Tickets that ${runtimeShortName()} sessions reported creating, confirmed against the tracker. Forge discovery and upstream release-review sessions are excluded. A ticket here still needs its readiness checks to start, and nothing starts on its own.`;
 
 // A ticket's Open session link, for its latest report. Its tooltip says how long ago that was, so it reads the clock for itself.
 function SessionLink({ ticket: t, latest }) {

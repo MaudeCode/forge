@@ -212,7 +212,7 @@ for (const scenario of ['priority', 'ambiguous-launch', 'dry-run', 'tickets-paus
     return;
   }
   if (scenario === 'behind') {
-    assert.deepEqual([result.reason, launched.map(l => l.title), store.get('upstreamReviewed:up/stable')], ['dispatched', ['Factory: FIX-1'], null], 'no backward review starts, and the slot goes to the ticket');
+    assert.deepEqual([result.reason, launched.map(l => l.title), store.get('upstreamReviewed:up/stable')], ['dispatched', ['Forge: FIX-1'], null], 'no backward review starts, and the slot goes to the ticket');
     return;
   }
   if (scenario === 'activity-unreadable') {
@@ -220,11 +220,11 @@ for (const scenario of ['priority', 'ambiguous-launch', 'dry-run', 'tickets-paus
     return;
   }
   if (scenario === 'reviews-paused') {
-    assert.deepEqual([launched.map(l => l.title), upstreamReads()], [['Factory: FIX-1'], 0], 'paused reviews neither read releases nor dispatch');
+    assert.deepEqual([launched.map(l => l.title), upstreamReads()], [['Forge: FIX-1'], 0], 'paused reviews neither read releases nor dispatch');
     return;
   }
   if (scenario === 'ambiguous-launch') {
-    assert.deepEqual(launched.map(l => l.title), ['Upstream review: Stable v1..v2', 'Factory: FIX-1'], 'the other provider takes the ticket, not the same review');
+    assert.deepEqual(launched.map(l => l.title), ['Upstream review: Stable v1..v2', 'Forge: FIX-1'], 'the other provider takes the ticket, not the same review');
     return;
   }
   assert.equal(result.reason, 'dispatched');

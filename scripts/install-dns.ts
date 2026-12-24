@@ -32,4 +32,4 @@ writeAgent(plist, `<key>Label</key>${string(label)}
 <key>StandardErrorPath</key>${string(errorLog)}`);
 execFileSync("plutil", ["-lint", plist], { stdio: "inherit" });
 await bootstrap(domain, plist);
-console.log("Factory DNS updater installed.");
+console.log("Forge DNS updater installed.");

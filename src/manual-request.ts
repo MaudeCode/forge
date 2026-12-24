@@ -58,7 +58,7 @@ export function runManualRequest(c: Config, store: Store, options: CycleOptions,
     log('manual-phase', { requestId: id, stage: context.stage, ms: Date.now() - Date.parse(operation.progress!.updatedAt), outcome: (result.data as any)?.reason });
     operation.state = (result.data as any)?.uncertain ? 'uncertain' : 'done'; operation.result = result;
     try { publish(); if (!options.dryRun) finished(operation); }
-    catch (error) { result = { code: 1, data: { uncertain: true, message: `Could not persist the request outcome: ${safeError(error)}. Check factory status before retrying.` } }; }
+    catch (error) { result = { code: 1, data: { uncertain: true, message: `Could not persist the request outcome: ${safeError(error)}. Check Forge status before retrying.` } }; }
     context.finish(); context.onStage?.(); finish(result); requests.delete(requestKey);
   };
   const failure = (error: unknown) => {

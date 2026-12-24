@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the native navigation test against Factory's existing ticket fixture."""
+"""Run the native navigation test against Forge's existing ticket fixture."""
 import base64
 import functools
 import hashlib
@@ -20,7 +20,7 @@ root = ios.parent
 fixture = root / "test/browser"
 
 class SignInFixture(SimpleHTTPRequestHandler):
-    """A test identity that returns through the same browser callback and cookie boundary as Factory."""
+    """A test identity that returns through the same browser callback and cookie boundary as Forge."""
     cookie = "fixture=" + secrets.token_urlsafe()
     grants = {}
     first_page = True

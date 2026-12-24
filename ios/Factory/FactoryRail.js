@@ -1,4 +1,4 @@
-// Installed at document end on the configured Factory origin. Reuse the live
+// Installed at document end on the configured Forge origin. Reuse the live
 // router and store so switching native tabs keeps one page and one event stream.
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);

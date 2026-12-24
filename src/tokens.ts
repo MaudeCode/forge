@@ -1,4 +1,4 @@
-// Factory API tokens: one per MCP client, each granted only the permissions the owner picks.
+// Forge API tokens: one per MCP client, each granted only the permissions the owner picks.
 // Only a token's SHA-256 hash is stored; the secret is shown once, when it is created or regenerated.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';

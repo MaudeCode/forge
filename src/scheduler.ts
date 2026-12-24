@@ -541,7 +541,7 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
 
 // A verified finished run leaves the owner's T3 list on its own once its workspace is cleaned up, whatever its kind and
 // whether or not it merged a pull request; a workspace cleanup refused keeps it in view. T3's automatic settlement refuses
-// if the thread changed since this snapshot or the owner set its state himself; the factory also leaves pinned threads and
+// if the thread changed since this snapshot or the owner set its state himself; Forge also leaves pinned threads and
 // threads with automatic settlement turned off alone, as T3 does.
 async function settleFinished(runtime: Runtime, job: Job, t: RuntimeRun) {
   if (!t.autoSettleAllowed || t.archivedAt || t.hasActiveRun || t.pendingInput || t.backgroundWork.length || t.phase() === 'executing' || t.phase() === 'waiting-on-human') return;
@@ -550,7 +550,7 @@ async function settleFinished(runtime: Runtime, job: Job, t: RuntimeRun) {
 }
 
 // One existing cleanup step per job per sweep. Re-read durable state after every queued command;
-// intermediate steps resume on the next pass, even after a service restart. Factory jobs go first;
+// intermediate steps resume on the next pass, even after a service restart. Forge jobs go first;
 // then the catalog's merged unused worktrees, one removal per step.
 export async function cleanupNextWorkspace(c: Config, store: Store, runtime: Runtime, tracker: Tracker, visited: Set<string>, boundary: Parameters<typeof reclaimUnusedWorkspace>[5] = {}): Promise<boolean> {
   const job = store.jobSummaries('unsettled').find(job => !visited.has(job.id) && cleanupPending(job));
@@ -596,7 +596,7 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
   maintenance({ state: 'inspecting' });
   const checkOwner = () => {
     const current = store.job(job.id);
-    if (!current || identity(current) !== ownership) throw new Error('Factory ownership changed before command stop');
+    if (!current || identity(current) !== ownership) throw new Error('Forge ownership changed before command stop');
   };
   try {
     if (store.cleanupActions().some(a => a.id !== boundary.actionId && [job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].some(p => p && cleanupActionPending(a, p)))) throw new Error('Operator cleanup outcome is uncertain; preserve workspace pending inspection');
@@ -614,7 +614,7 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     if (!configured) { job.workspaceCleanupError = 'Project is no longer configured; worktree kept'; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job); return; }
     const project = projectFor(c, job), fresh = await runtime.snapshot(true), thread = fresh.runs.find(t => t.id === job.threadId);
     if (!thread) throw new Error('Completion thread is unavailable; use explicit deletion review');
-    if (thread.projectId !== project.runtimeProjectId) throw new Error('Thread no longer belongs to its Factory project');
+    if (thread.projectId !== project.runtimeProjectId) throw new Error('Thread no longer belongs to its Forge project');
     const commands = thread.backgroundWork.some(t => t.kind === 'command');
     let reportText: string | undefined, reportWrittenAt = Infinity;
     if (commands || job.commandStop || !job.completedAt) {
@@ -650,7 +650,7 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     if ((physical.present || physical.registered) && !physical.removable) throw new Error('Preserve unregistered, locked or primary workspace');
     if (physical.tracked || physical.untracked) throw new Error(`Preserve workspace changes: ${physical.tracked} tracked, ${physical.untracked} untracked`);
     const assigned = assignedBranch(job);
-    if (!assigned) throw new Error('Workspace was not assigned by a Factory launch');
+    if (!assigned) throw new Error('Workspace was not assigned by a Forge launch');
     const checkout = physical.present && !physical.leftover;
     const checkoutBranch = checkout ? await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) : null;
     const branch = pending?.branch ?? (checkoutBranch && checkoutBranch !== 'HEAD' ? checkoutBranch : thread.branch ?? assigned);
@@ -793,7 +793,7 @@ export async function personalActivity(runtime: Runtime, threads: readonly Runti
       active = true; last = new Date().toISOString();
     }
     if (job) {
-      // T3 responses resume directly. Count replies even in already-completed factory threads.
+      // T3 responses resume directly. Count replies even in already-completed Forge threads.
       if (store.get(`seenOwned:${t.id}`) !== t.updatedAt) {
         const detail = await backgroundRead(() => runtime.detail(t.id));
         const personal = detail.messages.filter(m => m.role === 'user' && m.id !== job.messageId && !job.automationMessageIds?.includes(m.id));
@@ -888,7 +888,7 @@ async function historicalArtifacts(project: Project, history: Job[], threads: re
       if (pullRequestRef(url)?.repo !== project.githubRepo.toLowerCase()) continue;
       const pr = await mergedPullRequest(project, url, store, persist);
       if (pr.state !== 'MERGED') continue;
-      // Agents may push the Factory branch under another name; the local branch tip then identifies the delivered PR.
+      // Agents may push the Forge branch under another name; the local branch tip then identifies the delivered PR.
       if (pr.headRefName !== branch && await branchTip(project, branch) !== pr.headRefOid) continue;
       branches.set(branch, pr.headRefOid); branches.set(pr.headRefName, pr.headRefOid);
       await release(pr.headRefOid);
@@ -905,7 +905,7 @@ async function openPullRequests(project: Project, store?: Store, fresh = false) 
   };
   return store ? repositoryRead(store, `prs:${project.githubRepo}`, read, fresh) : read();
 }
-// Extend historical release checks to explicit settlements outside Factory, without releasing any Factory-owned work by this path.
+// Extend historical release checks to explicit settlements outside Forge, without releasing any Forge-owned work by this path.
 async function ticketArtifacts(project: Project, key: string, taskId: string, threads: readonly RuntimeRun[], jobs: Job[], store: Store, prs: Promise<Awaited<ReturnType<typeof openPullRequests>>>, persist: boolean) {
   // As with threads, the title and branch say which ticket a PR delivers. Its description also names related tickets.
   const openPR = (await prs).some(pr => mentionsTicket(`${pr.title}\n${pr.headRefName}`, key));
@@ -932,7 +932,7 @@ function repositoryRead<T>(store: Store, key: string, read: () => Promise<T>, fr
   if (!cache) {
     cache = { context: new ReadContext(), entries: new Map() }; repositoryReads.set(store, cache);
     const owned = cache;
-    store.onClose = () => { owned.context.controller.abort(new Error('Factory ledger closed')); owned.entries.clear(); };
+    store.onClose = () => { owned.context.controller.abort(new Error('Forge ledger closed')); owned.entries.clear(); };
   }
   let entry = cache.entries.get(key);
   if (!entry || (!readContext() && entry.settled) || (fresh ? entry.settled || entry.at !== undefined && entry.at < (readContext()?.startedAtMonotonic ?? performance.now()) : entry.settled && entry.at !== undefined && performance.now() - entry.at > 1000)) {
@@ -974,7 +974,7 @@ const ticketPreparations = new WeakMap<Store, Map<string, Candidate>>();
 function preparingLabels(store: Store) {
   return [...(ticketPreparations.get(store)?.values() ?? [])].filter(ticket => store.isLocked(`ticket:${ticket.id}`)).map(ticket => ({ state: 'dispatching' as const, threadId: '', projectId: ticket.projectId, labels: ticket.labels?.map(label => label.name) }));
 }
-// Refs that name the ticket, apart from released Factory branches at their verified heads.
+// Refs that name the ticket, apart from released Forge branches at their verified heads.
 function conflictingRefs(key: string, refs: string, released: Map<string, string>) {
   return refs.split('\n').map(line => line.split('\t')).filter(([ref, head]) => mentionsTicket(ref, key) &&
     ![...released].some(([branch, mergedHead]) => head === mergedHead && (ref === `refs/heads/${branch}` || ref.startsWith('refs/remotes/') && ref.endsWith(`/${branch}`)))).map(([ref]) => ref);
@@ -1000,11 +1000,11 @@ function epicHold(c: Config, store: Store, epics?: Epic[]) {
 
 function ticketStateBlock(project: Project, task: Ticket, owned?: Pick<Job, 'state'>) {
   return !project.readyStatuses.includes(task.status) ? `Ticket is ${task.status}; it must be in ${project.readyStatuses.join(' or ')}`
-    : owned ? `Ticket already has a ${owned.state} factory run` : taskHold(task);
+    : owned ? `Ticket already has a ${owned.state} Forge run` : taskHold(task);
 }
 
 export async function inventory(c: Config, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], store: Store, ticketKey?: string, { persist = true, ignoredDone }: { persist?: boolean; ignoredDone?: ReadonlySet<string> } = {}) {
-  // A project's switch stops only work the factory picks itself; a named ticket comes from any configured project.
+  // A project's switch stops only work Forge picks itself; a named ticket comes from any configured project.
   const projects = ticketKey ? c.projects : c.projects.filter(p => p.enabled);
   const heldForEpic = ticketKey ? () => '' : epicHold(c, store, c.holdEpicTicketsUntilStarted ? await epicCatalog(tracker).catch(() => undefined) : undefined);
   const all = new Map<string, Ticket>();
@@ -1568,7 +1568,7 @@ function discoveryAvailable(project: Project, jobs: Job[], store: Store, skipPro
 // A reconcile starts only for an identified ticket the queue refuses, and never beside another open run for it.
 async function pendingReconcile(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Pick<Job, 'state' | 'ticketKey'>[], key: string, persist: boolean): Promise<PendingReview | { reason: string; message: string }> {
   const ticketKey = key.trim().toUpperCase(), project = c.projects.find(p => ticketKey.startsWith(`${p.key}-`));
-  if (!/^[A-Z0-9]+-\d+$/.test(ticketKey) || !project) throw new Error('Ticket project is not configured in the factory settings');
+  if (!/^[A-Z0-9]+-\d+$/.test(ticketKey) || !project) throw new Error('Ticket project is not configured in the Forge settings');
   if (jobs.some(job => job.ticketKey === ticketKey && !['complete', 'dismissed'].includes(job.state))) return { reason: 'reconcile-running', message: `${ticketKey} already has an open run.` };
   const held = (await inventory(c, tracker, threads, store.jobs(), store, ticketKey, { persist })).skipped.find(s => s.key === ticketKey);
   if (!held?.id) return { reason: 'reconcile-not-needed', message: held?.reason ?? `${ticketKey} can start normally.` };
@@ -1615,7 +1615,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
   const skip = skips(options);
   const ticketKey = options.ticket?.trim().toUpperCase();
   if (ticketKey && ((!options.manual && !plan) || !/^[A-Z0-9]+-\d+$/.test(ticketKey))) throw new Error('Enter a ticket key such as APP-123');
-  if (ticketKey && !c.projects.some(p => ticketKey.startsWith(`${p.key}-`))) throw new Error('Ticket project is not configured in the factory settings');
+  if (ticketKey && !c.projects.some(p => ticketKey.startsWith(`${p.key}-`))) throw new Error('Ticket project is not configured in the Forge settings');
   const decision = (reason: string, extra: Record<string, unknown> = {}) => {
     const result = { reason, at: new Date().toISOString(), ...extra };
     recordDecision(result);
@@ -1851,7 +1851,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
       }
       if (job.taskId && (job.kind === 'ticket' || job.kind === 'reconcile') && feedbackTarget(store, job.taskId)) job.feedbackTarget = true;
       const u = job.upstream, r = job.repair;
-      const title = job.kind === 'ticket' ? `Factory: ${job.ticketKey}` : job.kind === 'reconcile' ? `Factory reconcile: ${job.ticketKey}` : u ? `Upstream review: ${u.name} ${u.base}..${u.candidate}` : r ? `CI repair: ${project.name} ${r.workflow} run ${r.runId}` : `Factory discovery: ${project.name}`;
+      const title = job.kind === 'ticket' ? `Forge: ${job.ticketKey}` : job.kind === 'reconcile' ? `Forge reconcile: ${job.ticketKey}` : u ? `Upstream review: ${u.name} ${u.base}..${u.candidate}` : r ? `CI repair: ${project.name} ${r.workflow} run ${r.runId}` : `Forge discovery: ${project.name}`;
       // Ticket branches carry the ticket's kind (fix, feat, perf, ...) so release tooling can bump versions from them.
       // Keep the final native ticket metadata with the job for status and filtering.
       const branch = job.kind === 'ticket' ? `${branchKind(checked?.labels ?? queue.selected?.labels ?? [])}/${job.ticketKey}-factory-${id.slice(0, 8)}` : `${job.kind === 'repair' ? 'fix' : 'chore'}/factory-${job.kind}-${id.slice(0, 8)}`;
@@ -1907,7 +1907,7 @@ export async function stopJob(c: Config, store: Store, runtime: Runtime, jobId: 
 // optionally returning its ticket to the project's first ready status first. This applies to both seen and unseen jobs.
 export async function dismissDeletedJob(c: Config, store: Store, runtime: Runtime, tracker: () => Promise<Tracker>, jobId: string, resetTicket = false) {
   const found = store.job(jobId);
-  if (!found) throw new Error(`No run ${jobId}; check the run ID in factory status`);
+  if (!found) throw new Error(`No run ${jobId}; check the run ID in Forge status`);
   return store.exclusive([`job:${jobId}`, ...found.taskId ? [`ticket:${found.taskId}`] : []], async () => {
     const job = store.job(jobId)!;
     if (job.state === 'dismissed') return { ok: true, jobId, alreadyDismissed: true };
@@ -1939,7 +1939,7 @@ async function returnTicketToReady(c: Config, tracker: Tracker, job: Job, reason
     if (tracker.recoverClaim && (task.claim || task.claimRequired)) {
       // Recovery reschedules to To do and lifts the expired claim; a worker cannot move a claimed ticket any other way.
       if (ready !== 'todo') throw new Error(`${key} has a worker claim, which only returns to todo, not ${ready}`);
-      await tracker.recoverClaim(project.trackerProjectId, task.id, { ...task.claim ? { claimId: task.claim.id } : {}, reason: `Factory run ${job.id}: ${reason}`, reschedule: true, expectedVersion: task.version! }, requestId);
+      await tracker.recoverClaim(project.trackerProjectId, task.id, { ...task.claim ? { claimId: task.claim.id } : {}, reason: `Forge run ${job.id}: ${reason}`, reschedule: true, expectedVersion: task.version! }, requestId);
     } else await tracker.updateTicket(project.trackerProjectId, task.id, task.version!, { status: ready }, requestId);
   } catch (error) { throw new Error(`${key} was not reset; the run keeps its claim: ${safeError(error)}`); }
   const readback = await tracker.task(job.taskId!, project.trackerProjectId);
@@ -1967,7 +1967,7 @@ function taskReader(c: Config, tracker: Tracker, { cached = false, ignoredDone }
     const p = c.projects.find(p => p.trackerProjectId === t.projectId), labels = t.labels ?? [];
     let difficulty: PlanTicket['difficulty'];
     try { difficulty = taskDifficulty(t); } catch { /* reported when it is its turn */ }
-    const refusal = p ? ticketStateBlock(p, t) : 'Its project is not included in the factory';
+    const refusal = p ? ticketStateBlock(p, t) : 'Its project is not included in Forge';
     return { id: t.id, key: p ? `${p.key}-${t.number}` : t.key ?? `#${t.number}`, title: t.title, projectId: t.projectId, status: t.status, priority: t.priority, createdAt: t.createdAt, difficulty, automationReady: t.automationReady, hold: automationHold(t) || undefined, launchBlock: refusal ? { reason: refusal } : undefined, labels: labels.map(label => label.name), labelRank: p ? ticketLabelRank(labels, p.priorityLabels) : undefined, runnable: !!p, blockedBy: [], done: await done(t), ...t.readiness ? { readiness: t.readiness } : {} };
   };
   return { task, relations, done, node, projects, get ids() { return tasks.keys(); } };
@@ -2084,9 +2084,9 @@ function epicStartBlock(c: Config, epic: Pick<Epic, 'title' | 'archived'>, ticke
   if (excluded.length || restrictedCount || held.length) return {
     reason: excluded.length ? 'epic-project-not-included' : restrictedCount ? 'epic-restricted-tickets' : 'epic-tickets-not-ready', tickets: excluded, restrictedCount,
     message: [
-      excluded.length ? `Epic ${epic.title} has unfinished tickets in projects the factory does not run: ${excluded.map(ticket => `${ticket.key} (${ticket.project})`).join(', ')}.` : '',
-      restrictedCount ? `Epic ${epic.title} has ${plural(restrictedCount, 'ticket')} in projects the factory cannot read.` : '',
-      held.length ? `Epic ${epic.title} has tickets the factory will not start: ${held.map(ticket => `${ticket.key} (${ticket.hold})`).join(', ')}.` : '',
+      excluded.length ? `Epic ${epic.title} has unfinished tickets in projects Forge does not run: ${excluded.map(ticket => `${ticket.key} (${ticket.project})`).join(', ')}.` : '',
+      restrictedCount ? `Epic ${epic.title} has ${plural(restrictedCount, 'ticket')} in projects Forge cannot read.` : '',
+      held.length ? `Epic ${epic.title} has tickets Forge will not start: ${held.map(ticket => `${ticket.key} (${ticket.hold})`).join(', ')}.` : '',
     ].filter(Boolean).join(' '),
   };
   if (!open.length) return { reason: 'epic-no-unfinished', message: `Epic ${epic.title} has no unfinished tickets.` };
@@ -2221,7 +2221,7 @@ export async function runPlans(c: Config, store: Store, runtime: Runtime, tracke
       t.launchBlock ??= earlierWork.get(t.id);
       if (t.done || dismissed.has(t.id)) t.note = undefined;
     }
-    // An Epic also waits for a good read of its members and for any tickets hidden from the factory.
+    // An Epic also waits for a good read of its members and for any tickets hidden from Forge.
     if (all.every(t => t.done || dismissed.has(t.id)) && !plan.epic?.error && !plan.epic?.restrictedCount) { plan.state = 'done'; plan.finishedAt = new Date().toISOString(); store.savePlan(plan); continue; }
     results.push(...await dispatchPlan(c, store, runtime, tracker, instances, threads, plan, { stored, continuation: !only, providerDriver, currentConfig, decide }));
     if (stored()?.state !== 'active') continue;
@@ -2250,7 +2250,7 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
     if (t.launchBlock && !t.launchBlock.conflict) { t.note = t.launchBlock.reason; continue; }
     if (!c.queue.enabled) { t.note = 'Queued runs are held'; continue; }
     if (providerDriver && plan.provider && providerDriver !== plan.provider) continue;
-    if (!t.runnable) { t.note = 'Its project is not included in the factory'; continue; }
+    if (!t.runnable) { t.note = 'Its project is not included in Forge'; continue; }
     const candidates = dispatchModels(c, instances, plan);
     const compatible = plan.model === 'auto' ? candidates.filter(model => acceptsDifficulty(model, t as Candidate)) : candidates;
     const models = providerDriver ? compatible.filter(model => instances.get(model.model.instanceId) === providerDriver) : compatible;
@@ -2338,7 +2338,7 @@ export function dismissPlanTicket(store: Store, id: string, taskId: string) {
   const all = planTickets(plan), ticket = all.find(t => t.id === taskId);
   if (!ticket) throw new Error('That ticket is not in this plan');
   if (ticket.done) return { ok: true, planId: id, taskId, dismissed: plan.dismissed ?? [], state: plan.state };
-  if (store.activeJobs().some(job => job.taskId === taskId)) throw new Error(`${ticket.key} has an open factory run; stop or settle it first`);
+  if (store.activeJobs().some(job => job.taskId === taskId)) throw new Error(`${ticket.key} has an open Forge run; stop or settle it first`);
   const dismissed = [...new Set([...(plan.dismissed ?? []), taskId])];
   plan.dismissed = dismissed;
   ticket.note = undefined;
@@ -2351,7 +2351,7 @@ export function dismissPlanTicket(store: Store, id: string, taskId: string) {
   return { ok: true, planId: id, taskId, dismissed, state: plan.state };
 }
 
-// What the factory would start next, in order, and which automatic model would take each ticket.
+// What Forge would start next, in order, and which automatic model would take each ticket.
 // A blocked ticket whose blockers are all queued ahead of it or already running joins the queue behind them.
 export function upNext(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'skipped'>) {
   const activeJobs = store.activeJobs();
@@ -2512,7 +2512,7 @@ export function triageResults(c: Config, store: Store) {
   });
 }
 const iso = (ms: string | null) => (ms && Number(ms) ? new Date(Number(ms)).toISOString() : null);
-// Factory status, read from the Store on demand by the web page, factory_status and `forge status`.
+// Forge status, read from the Store on demand by the web page, forge_status and `forge status`.
 // Only requested fields are built. Session tickets and triage share the Store's launch projection.
 export function readStatus<K extends keyof ReturnType<typeof statusFields>>(c: Config, store: Store, fields?: readonly K[]) {
   const builders = statusFields(c, store);

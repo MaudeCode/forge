@@ -14,12 +14,12 @@
   "launchWindowMinutes": 30,
   "monitoringTimeoutMinutes": 30,
   "runtimeMode": "auto",
-  "stateDir": "/absolute/path/to/factory-state",
+  "stateDir": "/absolute/path/to/forge-state",
   "runtime": {
     "kind": "t3",
     "url": "http://127.0.0.1:3773",
     "credentialFile": "/absolute/path/to/t3-session.json",
-    // Non-Factory autonomous workflows that should not block personal idle.
+    // Non-Forge autonomous workflows that should not block personal idle.
     "autonomousThreadIds": []
   },
   // The ticket tracker. "kind" picks the implementation; "kanvil" is the only one.

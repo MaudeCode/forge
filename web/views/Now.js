@@ -1,4 +1,4 @@
-// Home: what the factory and each provider are doing right now, what waits on the owner, and what the owner queued.
+// Home: what Forge and each provider are doing right now, what waits on the owner, and what the owner queued.
 import { Skyline } from "../ui/skyline.js";
 import { html } from "../lib/h.js";
 import { config, statusSection, dashboard, connection, busy, runtimeName } from "../lib/store.js";

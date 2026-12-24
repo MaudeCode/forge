@@ -108,7 +108,7 @@ test("the web CLI exposes filterable snapshot metadata through state, history an
   child.stderr.on("data", chunk => { errors += chunk; });
   try {
     await new Promise<void>((resolve, reject) => {
-      child.stdout.on("data", chunk => { if (String(chunk).includes("Factory web controls listening")) resolve(); });
+      child.stdout.on("data", chunk => { if (String(chunk).includes("Forge web controls listening")) resolve(); });
       child.once("error", reject);
       child.once("exit", code => reject(new Error(`Web CLI exited ${code}: ${errors}`)));
     });

@@ -6,8 +6,8 @@ import type { Config, Project } from './config.ts';
 import { ReadContext, waitFor, readAll, readPhase } from './read-context.ts';
 import { ticketSchema, TicketNotFound, type FeedbackOutcome, type Ticket, type TicketRelation, type Tracker, type TrackerChange, type TrackerProject, type TrackerRules } from './tracker.ts';
 
-// The Kanvil tracker: Factory's Tracker over Kanvil's HTTP API and durable SSE feed. Nothing outside this module
-// sees Kanvil's wire schemas; tickets leave it as Factory's `Ticket`.
+// The Kanvil tracker: Forge's Tracker over Kanvil's HTTP API and durable SSE feed. Nothing outside this module
+// sees Kanvil's wire schemas; tickets leave it as Forge's `Ticket`.
 class KanvilError extends Error {
   readonly status: number; readonly code: string;
   constructor(status: number, code: string) { super(`Kanvil request failed (HTTP ${status}, ${code})`); this.status = status; this.code = code; }
@@ -155,7 +155,7 @@ export class Kanvil implements Tracker {
   }
   async columns(projectId: string) {
     const states = z.array(z.object({ category: z.enum(ticketStatuses), name: z.string(), position: z.number() })).parse(await this.request(`/projects/${encodeURIComponent(projectId)}/workflow`));
-    // Factory selects native categories, including every custom state in the category.
+    // Forge selects native categories, including every custom state in the category.
     return [...new Map(states.map(s => [s.category, { slug: s.category, name: s.category.replaceAll('_', ' '), isFinal: ['done', 'cancelled'].includes(s.category), position: s.position }])).values()];
   }
   async labels(projects?: { id: string }[]) {
@@ -574,7 +574,7 @@ export function kanvilRules(config: KanvilConfig): TrackerRules {
     header: project => `Kanvil workspace: ${project.trackerWorkspaceId ?? config.workspaceId}\nKanvil project: ${project.trackerProjectId}\n`,
     ticketUrl: (projectId, ticketId) => `${base}/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}`,
     epicUrl: (workspaceId, epicId) => `${base}/workspaces/${encodeURIComponent(workspaceId)}/epics/${encodeURIComponent(epicId)}`,
-    readiness: 'Factory uses native automationReady and holdReason for readiness; no sf label is required, even if an older workflow mentions it.',
+    readiness: 'Forge uses native automationReady and holdReason for readiness; no sf label is required, even if an older workflow mentions it.',
     delivery: 'Use Kanvil native ticket fields and tools. Verify the live ticket, dependency relations, parentId/children, branches, PRs, acceptance criteria and server readiness before editing. Preserve native automationReady, holdReason, difficulty and scopes alongside labels. Use expectedVersion and a stable requestId for every write. If Kanvil reports an existing claim or recovery requirement, stop and report it; never take over another worker. Claim each eligible implementation ticket before editing. Hold and renew that claim through validation and completion, then release it using the same worker credential.',
     investigate: 'Correct verified stale tracker metadata only if the normal Kanvil ownership and workflow rules allow it.',
   };

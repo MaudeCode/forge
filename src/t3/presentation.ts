@@ -1,7 +1,7 @@
 export const t3Runtime = {
   displayName: 'T3 Code',
   shortName: 'T3',
-  schedulerName: 'T3 Factory',
+  schedulerName: 'Forge',
   runLabel: 'T3 thread',
   runLocation: 'this new T3 thread',
   structuredInput: "T3's native structured input tool",

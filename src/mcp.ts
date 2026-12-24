@@ -1,4 +1,4 @@
-// MCP lets agents read and steer the running factory. Every write goes through the scheduler's
+// MCP lets agents read and steer the running Forge. Every write goes through the scheduler's
 // control socket, so agents get the same limits and locks as the CLI and web app. Triage decisions (they are recorded as the owner's) and settings are not exposed.
 // `dispatch` takes limit overrides, a model and a provider only from the owner's sessions: it sends this server's working directory,
 // and the scheduler refuses them when that is inside an unfinished run's worktree (`refuseRunCaller`), so runs cannot lift limits for work they queue.
@@ -18,7 +18,7 @@ const id = z.string().regex(/^[\w-]{1,64}$/);
 type Tool = { permission: Permission; description: string; input: z.ZodObject; command?: (input: any) => ControlCommand; read?: (c: Config) => unknown };
 // Status fields an agent needs to pick a run, plan or report; the rest of the status feeds the web page.
 const statusFields = ['enabled', 'concurrency', 'work', 'decision', 'upNext', 'plans', 'jobs', 'recent'] as const;
-const dispatchDescription = 'Queue factory work now: one ticket (optionally with its dependency chain), an Epic plan, or an upstream review. Omit all targets to let the factory pick the next ticket.';
+const dispatchDescription = 'Queue Forge work now: one ticket (optionally with its dependency chain), an Epic plan, or an upstream review. Omit all targets to let Forge pick the next ticket.';
 const agentDispatchInput = z.object({
   ticket: z.string().regex(/^[A-Za-z0-9]{1,32}-\d{1,9}$/).optional(),
   epic: id.optional(),
@@ -28,9 +28,9 @@ const agentDispatchInput = z.object({
 }).strict();
 
 export const tools: Record<string, Tool> = {
-  factory_status: {
+  forge_status: {
     permission: 'read',
-    description: 'Factory state: whether dispatch is enabled, concurrency, the current decision, up next, Epic plans, and runs (jobs) and recent runs.',
+    description: 'Forge state: whether dispatch is enabled, concurrency, the current decision, up next, Epic plans, and runs (jobs) and recent runs.',
     input: z.object({}).strict(),
     read: c => {
       const store = new Store(c.stateDir);
@@ -39,17 +39,17 @@ export const tools: Record<string, Tool> = {
   },
   get_ticket: {
     permission: 'read',
-    description: 'Read a ticket in a configured project as the factory sees it, including readiness and its runs. Inbox reports are not readable here.',
+    description: 'Read a ticket in a configured project as Forge sees it, including readiness and its runs. Inbox reports are not readable here.',
     input: z.object({ key: z.string().regex(/^[A-Za-z0-9]{1,32}-\d{1,9}$/) }).strict(),
     command: ({ key }) => ({ type: 'ticket', key: key.toUpperCase(), agent: true }),
   },
   dispatch: {
     permission: 'dispatch',
-    description: dispatchDescription + ' Without overrideLimits, model or provider, normal limits apply, including the quota reserve and idle time, and the model is chosen automatically from presets marked automatic. overrideLimits, model and provider start it as the owner would from the CLI. They are refused inside a factory run worktree. An upstream review cannot queue an Epic (dryRun is allowed); it reports the Epic for the owner to start.',
+    description: dispatchDescription + ' Without overrideLimits, model or provider, normal limits apply, including the quota reserve and idle time, and the model is chosen automatically from presets marked automatic. overrideLimits, model and provider start it as the owner would from the CLI. They are refused inside a Forge run worktree. An upstream review cannot queue an Epic (dryRun is allowed); it reports the Epic for the owner to start.',
     input: agentDispatchInput.extend({
-      overrideLimits: z.union([z.literal(true), z.array(z.enum(overridableLimits)).min(1)]).optional().describe('true for every limit, or the limits to lift for this dispatch and its chain or plan. Not available to factory runs'),
-      model: z.string().max(64).optional().describe('auto or a model preset ID. Not available to factory runs'),
-      provider: dispatchProviderSchema.optional().describe('With automatic model selection: the provider to use. Not available to factory runs'),
+      overrideLimits: z.union([z.literal(true), z.array(z.enum(overridableLimits)).min(1)]).optional().describe('true for every limit, or the limits to lift for this dispatch and its chain or plan. Not available to Forge runs'),
+      model: z.string().max(64).optional().describe('auto or a model preset ID. Not available to Forge runs'),
+      provider: dispatchProviderSchema.optional().describe('With automatic model selection: the provider to use. Not available to Forge runs'),
     }),
     command: input => {
       const owner = input.overrideLimits !== undefined || input.model !== undefined || input.provider !== undefined;
@@ -64,13 +64,13 @@ export const tools: Record<string, Tool> = {
   },
   mark_phase: {
     permission: 'dispatch',
-    description: 'Factory runs only: label the delivery phase this run is starting, with the job ID and phase key from its scheduler bookkeeping. The factory stamps the time. implement: building and validating the change. local-review: the implementer\'s review of its own diff before publishing. address-review: fixing findings from automated PR reviews. fix-ci: repairing failed CI checks. merge: the merge gate, merge and ticket completion. Marks only label time; they never replace evidence or gates.',
+    description: 'Forge runs only: label the delivery phase this run is starting, with the job ID and phase key from its scheduler bookkeeping. Forge stamps the time. implement: building and validating the change. local-review: the implementer\'s review of its own diff before publishing. address-review: fixing findings from automated PR reviews. fix-ci: repairing failed CI checks. merge: the merge gate, merge and ticket completion. Marks only label time; they never replace evidence or gates.',
     input: z.object({ jobId: id, phaseKey: z.string().min(1).max(64), phase: z.enum(jobPhases) }).strict(),
     command: ({ jobId, phaseKey, phase }) => ({ type: 'job-phase', jobId, phaseKey, phase }),
   },
   stop_run: {
     permission: 'stop',
-    description: 'Stop a running factory run by its job ID.',
+    description: 'Stop a running Forge run by its job ID.',
     input: z.object({ jobId: id }).strict(),
     command: ({ jobId }) => ({ type: 'job-stop', jobId }),
   },
@@ -105,12 +105,12 @@ const httpDispatch = (input: z.infer<typeof agentDispatchInput>): ControlCommand
   const { callerCwd: _, ...command } = tools.dispatch.command!(input) as Extract<ControlCommand, { type: 'dispatch' }>;
   return command;
 };
-const httpTools = { ...tools, dispatch: { ...tools.dispatch, input: agentDispatchInput, command: httpDispatch, description: dispatchDescription + ' Normal scheduler limits apply. Factory selects an automatic model and reports why work did not start.' } };
+const httpTools = { ...tools, dispatch: { ...tools.dispatch, input: agentDispatchInput, command: httpDispatch, description: dispatchDescription + ' Normal scheduler limits apply. Forge selects an automatic model and reports why work did not start.' } };
 const legacyVersions = ['2025-11-25', '2025-06-18'];
 const modernVersion = '2026-07-28';
 const supportedVersions = [modernVersion, ...legacyVersions];
 const capabilities = { tools: {} };
-const serverInfo = { name: 't3-factory', version: '0.1.0' };
+const serverInfo = { name: 'forge', version: '0.1.0' };
 type RpcId = string | number;
 type McpMessage = { id?: RpcId; method?: string; params?: Record<string, unknown> };
 const rpcError = (id: RpcId | null | undefined, code: number, message: string, data?: object) => ({
@@ -123,7 +123,7 @@ async function callTool(stateDir: string, tool: Tool, args: unknown, config: () 
     const input = tool.input.parse(args ?? {});
     if (tool.read) return text(tool.read(config()));
     const result = await callControl(stateDir, tool.command!(input));
-    if (!result) return text({ message: 'The factory scheduler is not running' }, true);
+    if (!result) return text({ message: 'The Forge scheduler is not running' }, true);
     return text(result.data, result.code !== 0);
   } catch (error) {
     return text({ message: error instanceof z.ZodError ? z.prettifyError(error) : String(error instanceof Error ? error.message : error) }, true);
@@ -153,7 +153,8 @@ export async function handleMcp(stateDir: string, message: McpMessage, config: (
     return reply({ tools: catalog, ...cacheHints });
   }
   if (message.method === 'tools/call') {
-    const name = message.params?.name;
+    // A client that remembers the status tool's old name may still call it; tools/list has only the new one.
+    const name = message.params?.name === 'factory_status' ? 'forge_status' : message.params?.name;
     if (typeof name === 'string' && Object.hasOwn(available, name)) {
       const { permission } = available[name];
       if (granted && !granted.includes(permission)) return reply(text({ message: `This token lacks the ${permission} permission needed for ${name}` }, true));
@@ -172,7 +173,7 @@ const httpMessage = z.object({
   params: z.record(z.string(), z.unknown()).optional(),
 });
 
-// Streamable HTTP allows one JSON response per POST. Factory tools have no server-initiated messages or sessions.
+// Streamable HTTP allows one JSON response per POST. Forge tools have no server-initiated messages or sessions.
 export async function handleHttpMcp(stateDir: string, headers: IncomingHttpHeaders, body: string, config: () => Config, granted: readonly Permission[]) {
   let payload: unknown;
   try { payload = JSON.parse(body); }

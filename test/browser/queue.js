@@ -657,8 +657,8 @@ async function keptViews() {
 async function phoneHeader() { await showProjects(); return checkPageHead(); }
 // The real Runs page on its Epics tab: start, block, run, cancel, search and filter, with synthetic status.
 const epicTicket = (n, extra = {}) => ({ id: `e${n}`, key: `APP-${n}`, title: `Epic ticket ${n}`, projectId: "p", priority: "medium", difficulty: "med", labels: [], blockedBy: [], done: false, runnable: true, automationReady: true, ...extra });
-const notIncluded = "Epic Paused has unfinished tickets in projects the factory does not run: OTHER-5 (Other).";
-const cannotRead = "Epic Hidden has 2 tickets in projects the factory cannot read.";
+const notIncluded = "Epic Paused has unfinished tickets in projects Forge does not run: OTHER-5 (Other).";
+const cannotRead = "Epic Hidden has 2 tickets in projects Forge cannot read.";
 const epicRows = () => [
   { id: "launch", title: "Launch", restrictedCount: 0, planId: null, startBlock: null, tickets: [
     epicTicket(1, { labels: ["bug"], priority: "high" }),
@@ -881,7 +881,7 @@ async function epics() {
       const input = JSON.parse(init.body), id = init.headers["Idempotency-Key"];
       dispatches.push(input);
       await hold;
-      return Response.json({ id, input, state: "done", result: { data: { reason: "epic-project-not-included", message: "Epic Launch changed: OTHER-9 is in a project the factory does not run." } } });
+      return Response.json({ id, input, state: "done", result: { data: { reason: "epic-project-not-included", message: "Epic Launch changed: OTHER-9 is in a project Forge does not run." } } });
     }
     if (url.startsWith?.("/api/plans/")) { cancels.push(url); return Response.json({ ok: true }); }
     if (url.startsWith?.("/api/tickets/")) return Response.json({ message: "Ticket not found" }, { status: 404 });
@@ -966,7 +966,7 @@ async function epics() {
     const paused = () => epicSection("Paused");
     assert(runEpic("Paused").disabled && runEpic("Paused").getAttribute("aria-label").includes(notIncluded) && runEpic("Paused").dataset.tip.includes(notIncluded), "a blocked Run states the reason");
     assert(paused().querySelector(".epic-note")?.textContent === notIncluded, "the line names the missing project");
-    assert(paused().querySelectorAll(".chain-row")[0].textContent.includes("project not included") && paused().querySelector(".chain-row .meta-detail").dataset.tip.includes("Its project is not included in the factory"), "the affected row says so in a few words, with the scheduler's sentence as its tooltip");
+    assert(paused().querySelectorAll(".chain-row")[0].textContent.includes("project not included") && paused().querySelector(".chain-row .meta-detail").dataset.tip.includes("Its project is not included in Forge"), "the affected row says so in a few words, with the scheduler's sentence as its tooltip");
     assert(!paused().querySelectorAll(".chain-row")[1].textContent.includes("not included"), "other rows do not");
     assert(epicSection("Hidden").querySelector(".epic-note")?.textContent === cannotRead && runEpic("Hidden").disabled, "unreadable tickets block too, with their number");
     setSessionOverrides(["idle", "reserve", "labels", "providers"]); await pause();
