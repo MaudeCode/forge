@@ -161,7 +161,7 @@ test('manual override runs the specified ticket/model while paused, but retains 
       assert.deepEqual(sent.modelSelection, c.models.find(p => p.id === model)!.model);
       assert.match(sent.initialMessage.text, new RegExp(c.models.find(p => p.id === model)!.model.model));
       assert.doesNotMatch(sent.initialMessage.text, /Fable-first|this Claude runtime/);
-      assert.match(sent.initialMessage.text, /\$software-factory/);
+      assert.match(sent.initialMessage.text, /# Software factory/);
       assert.match(sent.initialMessage.text, /Phone validation:/);
     }
     assert.equal(new Set(dispatches.map(d => d.threadId)).size, 4);

@@ -73,7 +73,7 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
     catch (e) { checks.push({ name, state: e instanceof z.ZodError ? 'unknown' : 'blocked', override, detail: safeError(e), checkedAt: new Date().toISOString() }); }
   };
   let workspace: Awaited<ReturnType<typeof inspectWorkspace>> | null = null;
-  // A recorded Factory assignment is the evidence that lets a leftover directory (no .git link) count as removable.
+  // A recorded Forge assignment is the evidence that lets a leftover directory (no .git link) count as removable.
   const allJobs = store.jobs(), recorded = allJobs.some(j => jobPaths(j).some(p => canonicalPath(p) === canonicalPath(input.path)));
   await check('Repository and worktree identity', false, async () => {
     workspace = await inspectWorkspace(project.repoPath, input.path, !!input.size, signal, recorded);
@@ -100,9 +100,9 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
     return owners.length ? `${owners.length} idle bindings and subagents verified` : 'No live T3 binding';
   });
   const jobs = allJobs.filter(j => owners.some(t => t.id === j.threadId) || jobPaths(j).some(p => canonicalPath(p) === path));
-  await check('Factory activity', false, () => {
+  await check('Forge activity', false, () => {
     if (!shellKnown) throw new Error('T3 ownership is unknown');
-    if (c.stateDir && usesWorkspace(c.stateDir, path)) throw new Error('Preserve Factory state and completion reports');
+    if (c.stateDir && usesWorkspace(c.stateDir, path)) throw new Error('Preserve Forge state and completion reports');
     if (c.projects.some(p => usesWorkspace(p.repoPath, path))) throw new Error('Preserve configured repository checkouts');
     for (const job of jobs) {
       if ([job.reportPath, timingPath(job)].some(report => usesWorkspace(report, path))) throw new Error('A completion report is stored inside this worktree; preserve it before removal');
@@ -497,7 +497,7 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
           if (identityOf(afterDetach.workspace) !== identityOf(fresh.workspace) || afterDetach.bindings.length || blocked(afterDetach)) throw new Error('Worktree or live state changed while detaching; removal refused');
           // Detached owners still need fresh bounded reads; their shell status alone cannot prove an empty queue.
           await verifyDetachedOwners(runtime, fresh.bindings);
-          if (owned() !== ownedIdentity) throw new Error('Factory ownership changed');
+          if (owned() !== ownedIdentity) throw new Error('Forge ownership changed');
           const assigned = fresh.jobs.length > 0;
           const final = await inspectWorkspace(project.repoPath, target.path, false, boundary.signal, assigned);
           if (identityOf(final) !== identityOf(fresh.workspace)) throw new Error('Worktree changed before removal');
@@ -506,7 +506,7 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
             if (identityOf(evidence.workspace) !== identityOf(fresh.workspace) || evidence.bindings.length || blocked(evidence)) throw new Error('Final live or filesystem evidence changed; removal refused');
             await verifyDetachedOwners(runtime, fresh.bindings);
             await recent([]);
-            if (owned() !== ownedIdentity) throw new Error('Factory ownership changed before removal');
+            if (owned() !== ownedIdentity) throw new Error('Forge ownership changed before removal');
           }, () => { mutated = true; }, assigned);
           action.outcomes.push({ path: target.path, state: 'confirmed', message: result.outcome, physicalRemoval: result.physicalRemoval,
             freeSpaceChange: beforeFree === null ? null : await freeBytes(project.repoPath).then(n => n === null ? null : n - beforeFree) });
@@ -516,7 +516,7 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
           if (path !== resolve(target.path)) throw new Error('Worktree path contains a symlink or alias; inspect its canonical registered path');
           const shell = await runtime.snapshot(true);
           const jobs = store.jobs().filter(j => j.projectId === target.projectId && (jobPaths(j).some(p => canonicalPath(p) === path) || shell.runs.some(t => t.id === j.threadId && t.worktreePath && canonicalPath(t.worktreePath) === path)));
-          if (jobs.length !== 1) throw new Error('Normal maintenance requires one Factory-owned job; use a force review for uncertain historical ownership');
+          if (jobs.length !== 1) throw new Error('Normal maintenance requires one Forge-owned job; use a force review for uncertain historical ownership');
           const job = jobs[0];
           if (!['complete', 'dismissed'].includes(job.state) && !job.workspaceCleanup) throw new Error('Job is active; cleanup cannot dispatch or finish work');
           const wasPresent = existsSync(target.path);
@@ -539,7 +539,7 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
 
 // Recent activity keeps a just-created or just-used worktree out of automatic removal.
 const RECLAIM_IDLE_MS = 24 * 3_600_000;
-// Matches the Factory job retry cooldown: a refused candidate waits for something outside maintenance to change.
+// Matches the Forge job retry cooldown: a refused candidate waits for something outside maintenance to change.
 const RECLAIM_RETRY_MS = 15 * 60_000;
 async function recentlyActive(path: string, bindings: { updatedAt: string; latestUserMessageAt?: string | null; latestRunCompletedAt?: string | null }[], idleMs = RECLAIM_IDLE_MS) {
   const directory = await lstat(path).catch(() => null);
@@ -547,7 +547,7 @@ async function recentlyActive(path: string, bindings: { updatedAt: string; lates
   return Date.now() - last < idleMs;
 }
 
-// Background maintenance over the persisted catalog: worktrees with no unfinished Factory cleanup, removed by the
+// Background maintenance over the persisted catalog: worktrees with no unfinished Forge cleanup, removed by the
 // same serialized unused-removal executor as Delete unused. Returns true while a step ran, false when the sweep is done.
 export async function reclaimUnusedWorkspace(c: Config, store: Store, runtime: Runtime, tracker: Tracker, visited: Set<string>, boundary: Boundary = {}): Promise<boolean> {
   // manageCleanup rechecks pending outcomes under the path lock; this read only skips known holds cheaply.
@@ -565,7 +565,7 @@ export async function reclaimUnusedWorkspace(c: Config, store: Store, runtime: R
     const target = { projectId: item.projectId, path: item.path };
     const detail = await inspectCleanup(c, store, runtime, tracker, { ...target, policy: 'unused' }, boundary);
     store.set(checked, new Date().toISOString());
-    // Factory completion verification keeps owning its workspace until it records the cleanup.
+    // Forge completion verification keeps owning its workspace until it records the cleanup.
     if (detail.ownership === 'shared' || await recentlyActive(detail.path, detail.bindings)) return true;
     if (detail.state !== 'eligible' && !(detail.workspace?.present && onlyLeftovers(detail))) return true;
     // A process that is not an orphaned daemon keeps the worktree; recording a refusal every sweep would only add noise.

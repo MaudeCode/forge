@@ -35,7 +35,7 @@ export function milestoneHooks(store: Store, config: () => Config, publicOrigin:
   }
   let saved: ReturnType<typeof milestoneGrant>;
   try { saved = milestoneGrant(config()); }
-  catch { console.warn('Stored milestone grant is unreadable; Factory will request a replacement'); }
+  catch { console.warn('Stored milestone grant is unreadable; Forge will request a replacement'); }
   let provisioning: ReturnType<typeof provisionGrant> | undefined;
   async function credential(c: Config, signal: AbortSignal) {
     const origin = new URL(c.runtime.url).origin;
@@ -164,7 +164,7 @@ export function milestoneHooks(store: Store, config: () => Config, publicOrigin:
             _meta: {
               'io.modelcontextprotocol/protocolVersion': '2026-07-28',
               'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/events': {} } },
-              'io.modelcontextprotocol/clientInfo': { name: 't3-factory', version: '1' },
+              'io.modelcontextprotocol/clientInfo': { name: 'forge', version: '1' },
             },
           };
           arm(15_000);

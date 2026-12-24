@@ -316,7 +316,7 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
           store.subscribe();
           window.dispatchEvent(new Event("offline"));
         });
-        const outage = page.getByRole("dialog", { name: "Factory is unreachable" });
+        const outage = page.getByRole("dialog", { name: "Forge is unreachable" });
         await outage.waitFor();
         await page.keyboard.press("Escape");
         assert(await outage.isVisible());
@@ -333,7 +333,7 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
       }],
       ["touch navigation through Controls", "start", "startTests", 382, async page => {
         await page.locator(".tabbar").getByRole("link", { name: "Controls" }).tap();
-        await page.getByRole("navigation", { name: "Factory controls" }).getByRole("link", { name: "Log" }).tap();
+        await page.getByRole("navigation", { name: "Forge controls" }).getByRole("link", { name: "Log" }).tap();
         await page.waitForURL("**/activity");
         assert.match(await page.locator("main h1").innerText(), /^Log/);
         assert.equal(await page.locator('.tabbar a[aria-current="location"]').textContent(), "Controls");

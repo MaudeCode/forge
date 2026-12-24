@@ -94,7 +94,7 @@ for (const [settled, launched, pushedElsewhere] of [[false, false, false], [true
     throw new Error(name);
   });
   const job: Job = { id: 'old-job', kind: 'ticket', projectId: 'p', taskId: 'task', ticketKey: 'FIX-1', threadId: 'old-thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', completedAt: '2026-01-02T00:00:00Z', state: 'complete', reason: 'Merged', lastPersonalActivity: null, reportPath: join(dir, 'report'), prUrls: ['https://github.com/fixture/repo/pull/1'], command: launched ? { workspaceStrategy: { type: 'worktree', baseRef: 'main', branch, startFromOrigin: true } } : { bootstrap: { prepareWorktree: { branch } } } };
-  const thread = v2Thread({ id: job.threadId, title: 'Factory: FIX-1', projectId: 'tp', branch, worktreePath: tree, modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5' }, updatedAt: job.createdAt, latestUserMessageAt: job.createdAt, status: 'completed', latestRunCompletedAt: job.createdAt });
+  const thread = v2Thread({ id: job.threadId, title: 'Forge: FIX-1', projectId: 'tp', branch, worktreePath: tree, modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5' }, updatedAt: job.createdAt, latestUserMessageAt: job.createdAt, status: 'completed', latestRunCompletedAt: job.createdAt });
   if (settled) { job.state = 'waiting'; job.completedAt = null; job.prUrls = []; thread.settledOverride = 'settled'; thread.status = 'failed'; }
   let store = new Store(c.stateDir); store.save(job);
   store.db.prepare('UPDATE jobs SET task_id=? WHERE id=?').run(job.taskId, job.id); store.close(); // Old schema claimed completed tickets forever.
@@ -140,7 +140,7 @@ for (const [settled, launched, pushedElsewhere] of [[false, false, false], [true
     const reopened = { ...job, id: 'new-job', threadId: 'new-thread', state: 'dispatching' as const, completedAt: null };
     store.save(reopened);
     assert.equal(store.jobs().length, 2); assert.equal(store.jobs()[0].taskId, 'task', 'history keeps its original ticket identity');
-    assert.match((await inspect()).skipped[0].reason, /dispatching factory run/);
+    assert.match((await inspect()).skipped[0].reason, /dispatching Forge run/);
     assert.throws(() => store.save({ ...reopened, id: 'duplicate' }));
     store.save({ ...reopened, state: 'complete' });
     store.save({ ...reopened, id: 'third-run', threadId: 'third-thread' });
@@ -170,7 +170,7 @@ for (const scenario of ['settled mid-cleanup', 'thread and worktree deleted'] as
     throw new Error(name);
   });
   const job: Job = { id: 'old-job', kind: 'ticket', projectId: 'p', taskId: 'task', ticketKey: 'FIX-1', threadId: 'old-thread', messageId: 'message', createdAt: '2026-01-01T00:00:00Z', completedAt: '2026-01-02T00:00:00Z', state: 'complete', reason: 'Superseded', lastPersonalActivity: null, reportPath: join(dir, 'report'), prUrls: [], command: { workspaceStrategy: { type: 'worktree', baseRef: 'main', branch, startFromOrigin: true } } };
-  const thread = v2Thread({ id: job.threadId, title: 'Factory: FIX-1', projectId: 'tp', branch, worktreePath: tree, updatedAt: job.createdAt, latestUserMessageAt: job.createdAt, status: 'completed', latestRunCompletedAt: job.createdAt });
+  const thread = v2Thread({ id: job.threadId, title: 'Forge: FIX-1', projectId: 'tp', branch, worktreePath: tree, updatedAt: job.createdAt, latestUserMessageAt: job.createdAt, status: 'completed', latestRunCompletedAt: job.createdAt });
   const store = new Store(c.stateDir); store.save(job);
   const inspect = () => inventory(c, new Kanvil(c.tracker), projectRuns([thread]), store.jobs(), store, 'FIX-1');
   try {

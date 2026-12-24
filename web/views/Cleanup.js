@@ -170,7 +170,7 @@ export function Cleanup() {
   const counts = data ? { present: (data.views?.retained ?? 0) + (data.views?.protected ?? 0), ready: data.groups?.ready ?? 0, blocked: (data.groups?.attention ?? 0) + (data.groups?.retrying ?? 0), inuse: data.groups?.protected ?? 0 } : {};
   const facets = [
     { key: "repository", label: "Repository", options: [["", "All repositories"], ...(data?.repositories ?? []).map(r => [r.path, r.path.split("/").at(-1)])] },
-    { key: "ownership", label: "Owner", options: [["", "Any"], ["factory", "Factory run"], ["t3-only", `${runtimeShortName()} thread`], ["shared", "Shared"], ["orphan", "No owner"], ["unknown", "Unknown"]] },
+    { key: "ownership", label: "Owner", options: [["", "Any"], ["factory", "Forge run"], ["t3-only", `${runtimeShortName()} thread`], ["shared", "Shared"], ["orphan", "No owner"], ["unknown", "Unknown"]] },
     { key: "sort", label: "Order worktrees", options: [["action", "Next action, oldest first"], ["repository", "Repository"], ["branch", "Branch"], ["path", "Path"], ["attempt", "Last attempt"], ["size", "Known size"]] },
   ];
   const activeFilters = [filters.repository, filters.ownership, filters.sort !== "action"].filter(Boolean).length;

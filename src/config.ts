@@ -103,8 +103,8 @@ export const configSchema = z.preprocess(input => {
   // The ticket tracker; `kind` picks the implementation (src/trackers.ts). Kanvil is the only one.
   // Accept and discard the retired readiness-label setting in existing installations.
   tracker: z.object({ kind: z.literal('kanvil'), url: origin('Kanvil'), workspaceId: z.string().min(1), readyLabel: z.string().optional() }).strict().transform(({ readyLabel, ...config }) => config),
-  // Phone notifications; COWTAIL_TOKEN in the factory .env holds the source's token.
-  // Each Factory event type's Cowtail urgency, or off.
+  // Phone notifications; COWTAIL_TOKEN in the Forge .env holds the source's token.
+  // Each Forge event type's Cowtail urgency, or off.
   cowtail: z.object({
     url: origin('Cowtail'),
     events: z.object({ needsYou: delivery('today'), failed: delivery('today'), quotaHold: delivery('today'), noPr: delivery('today'), finished: delivery('whenever'), intake: delivery('whenever'), intakeProblems: delivery('today'), intakePromoted: delivery('whenever'), intakeHeld: delivery('today'), intakeNeedsYou: delivery('today') }).strict().prefault({}),
@@ -118,7 +118,7 @@ export const configSchema = z.preprocess(input => {
   discovery: z.object({ promptFile: absolute, emptyCooldownHours: positive }).strict(),
   // Reviews have their own switch so pausing ticket automation does not stop release reviews.
   upstream: z.object({ enabled: z.boolean().default(false), promptFile: absolute, checkMinutes: positive.default(360) }).strict().optional(),
-  // Untrusted intake: a read-only, network-less model run whose JSON output factory code applies.
+  // Untrusted intake: a read-only, network-less model run whose JSON output Forge code applies.
   // Its own switch, like upstream reviews; each project names its inbox.
   // Repairs of a watched workflow's failed run on a project's base branch; their own switch, like upstream reviews.
   // `checkMinutes` is the slow read for runs the scheduler has no reason to expect; an unfinished run is read on every pass.
@@ -176,7 +176,7 @@ export const configSchema = z.preprocess(input => {
   }).strict()).min(1),
 }).strict().superRefine((c, ctx) => {
   // Both settings turn notifications on, neither leaves them off; one alone is a mistake.
-  if (!!c.cowtail !== !!process.env.COWTAIL_TOKEN?.trim()) ctx.addIssue({ code: 'custom', path: ['cowtail'], message: c.cowtail ? 'cowtail.url needs COWTAIL_TOKEN in the factory .env' : 'COWTAIL_TOKEN needs cowtail.url in config.jsonc' });
+  if (!!c.cowtail !== !!process.env.COWTAIL_TOKEN?.trim()) ctx.addIssue({ code: 'custom', path: ['cowtail'], message: c.cowtail ? 'cowtail.url needs COWTAIL_TOKEN in the Forge .env' : 'COWTAIL_TOKEN needs cowtail.url in config.jsonc' });
   if (c.schedule.offAtReset && !c.schedule.offAt) ctx.addIssue({ code: 'custom', path: ['schedule', 'offAt'], message: 'A weekly reset needs its time in offAt' });
   const ids = c.models.map(p => p.id);
   if (new Set(ids).size !== ids.length || ids.includes('auto')) {
@@ -222,6 +222,6 @@ export const overridableLimits = ['idle', 'reserve', 'labels', 'providers'] as c
 export type OverridableLimit = typeof overridableLimits[number];
 export const overrideLimitsSchema = z.union([z.boolean(), z.array(z.enum(overridableLimits))]);
 export type OverrideLimits = z.infer<typeof overrideLimitsSchema>;
-// Manual provider routing is limited to the supported Factory drivers.
+// Manual provider routing is limited to the supported Forge drivers.
 export const dispatchProviderSchema = z.enum(SUPPORTED_DRIVERS);
 export type DispatchProvider = z.infer<typeof dispatchProviderSchema>;

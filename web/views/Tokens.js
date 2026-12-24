@@ -7,7 +7,7 @@ import { confirmAction } from "../lib/confirmation.js";
 import { Button, Field, Input, Chips, Dialog, Empty, Section, Page, RowBody, RelativeTime } from "../ui/index.js";
 
 // [permission, name, its chip's name and tooltip: the MCP tools it grants]
-const PERMISSIONS = [["read", "Read", "Read: factory_status, get_ticket"], ["dispatch", "Dispatch", "Dispatch: dispatch"], ["stop", "Stop runs", "Stop runs: stop_run"], ["dismiss", "Dismiss runs", "Dismiss runs: dismiss_run"], ["plans", "Epic plans", "Epic plans: cancel_plan, order_plans"]];
+const PERMISSIONS = [["read", "Read", "Read: forge_status, get_ticket"], ["dispatch", "Dispatch", "Dispatch: dispatch"], ["stop", "Stop runs", "Stop runs: stop_run"], ["dismiss", "Dismiss runs", "Dismiss runs: dismiss_run"], ["plans", "Epic plans", "Epic plans: cancel_plan, order_plans"]];
 const names = Object.fromEntries(PERMISSIONS.map(([value, name]) => [value, name]));
 
 // A new token, or the name and permissions of an existing one.
@@ -34,7 +34,7 @@ function TokenDialog({ edit, onClose, onSaved }) {
   <//>`;
 }
 
-// A secret just made. Closing the dialog removes it from the page; Factory keeps only its hash.
+// A secret just made. Closing the dialog removes it from the page; Forge keeps only its hash.
 function SecretDialog({ made, onClose }) {
   const copy = async () => {
     try {

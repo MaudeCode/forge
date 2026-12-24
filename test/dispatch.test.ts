@@ -240,7 +240,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
         const options = { manual: true, ticket: 'FIX-1', model: 'auto', overrideLimits: true };
         assert.equal((await cycle(c, store, options)).reason, 'dispatched');
         assert.equal(attempts.length, 1);
-        assert.match(attempts[0].initialMessage.text, /\$software-factory/);
+        assert.match(attempts[0].initialMessage.text, /# Software factory/);
         assert.match(attempts[0].initialMessage.text, /Phone validation:/);
         assert.equal((await cycle(c, store, options)).reason, 'no-eligible-ticket', 'native readiness cannot bypass ownership');
         const blocked = await cycle(c, store, { ...options, ticket: 'FIX-2' });

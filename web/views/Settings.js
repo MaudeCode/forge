@@ -29,7 +29,7 @@ function SourceSettings({ lead }) {
     <${Section} title=${`${runtimeShortName()} session milestones`} aside=${html`<${Tag} tone=${feeds.length && connected === feeds.length ? "ok" : feeds.some(([, f]) => f.error) ? "attention" : ""}>${milestones?.disabled ? "Off" : feeds.length ? connected + " of " + feeds.length + " healthy" : "Status unavailable"}<//>`}>
       ${feeds.length > 0 && html`<${Facts} items=${[
         ...feeds.map(([name, f]) => [milestoneFeeds[name], [modes[f.mode], f.error ?? (f.checkedAt && moment(f.checkedAt))].filter(Boolean).join(" · ")]),
-        ["Last event received", last ? html`<span><a href=${"/runs/" + encodeURIComponent(last.jobId)} onClick=${follow}>${last.label}</a> · ${milestoneFeeds[last.name]} · ${modes[last.transport]} · ${moment(last.receivedAt)}</span>` : "Waiting for the first Factory run event"],
+        ["Last event received", last ? html`<span><a href=${"/runs/" + encodeURIComponent(last.jobId)} onClick=${follow}>${last.label}</a> · ${milestoneFeeds[last.name]} · ${modes[last.transport]} · ${moment(last.receivedAt)}</span>` : "Waiting for the first Forge run event"],
       ]} />`}
     <//>
     <${Section} title="Inbox triage">

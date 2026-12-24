@@ -136,7 +136,7 @@ test('a blocked manual ticket offers its chain, runs the first blocker, or runs 
     assert.deepEqual(setPlanOverrides(store, planId).overrideLimits, [], 'no limit named respects them all');
     assert.deepEqual(store.plan(planId)!.overrideLimits, []);
     setPlanOverrides(store, planId, ['idle', 'reserve', 'labels']);
-    assert.deepEqual(launches.slice(1).map(l => l.title), ['Factory: FIX-48', 'Factory: FIX-47'], 'two Claude slots: the two highest-priority unblocked blockers; FIX-47 runs despite lacking the ready label');
+    assert.deepEqual(launches.slice(1).map(l => l.title), ['Forge: FIX-48', 'Forge: FIX-47'], 'two Claude slots: the two highest-priority unblocked blockers; FIX-47 runs despite lacking the ready label');
     assert.doesNotMatch(launches[2].initialMessage.text, /readiness label/);
     assert.match(launches[2].workspaceStrategy.branch, /^fix\/FIX-47-factory-[0-9a-f]{8}$/, 'a bug ticket gets a fix branch');
     assert.match(launches[1].workspaceStrategy.branch, /^chore\/FIX-48-factory-/, 'no kind label falls back to chore');
@@ -155,13 +155,13 @@ test('a blocked manual ticket offers its chain, runs the first blocker, or runs 
     assert.equal((await runPlans(c, store, new T3(c.runtime), new Kanvil(c.tracker), instances, projectRuns(threads))).length, 0, 'nothing more fits while both slots are busy');
     finish('FIX-48');
     await runPlans(c, store, new T3(c.runtime), new Kanvil(c.tracker), instances, projectRuns(threads));
-    assert.deepEqual(launches.slice(3).map(l => l.title), ['Factory: FIX-49']);
+    assert.deepEqual(launches.slice(3).map(l => l.title), ['Forge: FIX-49']);
     assert.match(launches[1].initialMessage.text, /Manual dispatch/, 'the launches made as the user chose the chain are manual');
     assert.doesNotMatch(launches[3].initialMessage.text, /Manual dispatch/, 'a continuation keeps the automatic policy');
     assert.match(launches[3].initialMessage.text, /Started by a chain the user requested/);
     finish('FIX-47'); finish('FIX-49');
     await runPlans(c, store, new T3(c.runtime), new Kanvil(c.tracker), instances, projectRuns(threads));
-    assert.deepEqual(launches.slice(4).map(l => l.title), ['Factory: FIX-50'], 'the target starts once every ticket ahead of it is done');
+    assert.deepEqual(launches.slice(4).map(l => l.title), ['Forge: FIX-50'], 'the target starts once every ticket ahead of it is done');
     finish('FIX-50');
     await runPlans(c, store, new T3(c.runtime), new Kanvil(c.tracker), instances, projectRuns(threads));
     assert.equal(store.plan(planId)!.state, 'done');
@@ -367,7 +367,7 @@ const epicFixture = (t: test.TestContext, ...members: string[]) => {
 };
 const limits: OverrideLimits = ['idle', 'reserve', 'labels'];
 const startEpic = (f: ReturnType<typeof dispatchFixture>, options: Record<string, unknown> = {}) => cycle(f.c, f.store, { manual: true, epic: 'epic', model: 'auto', overrideLimits: limits, ...options } as any, { runtime: f.t3, tracker: f.kanvil }) as Promise<Record<string, any>>;
-const titles = (f: ReturnType<typeof dispatchFixture>) => f.launches.map(l => (l as any).title.replace('Factory: ', '')).toSorted();
+const titles = (f: ReturnType<typeof dispatchFixture>) => f.launches.map(l => (l as any).title.replace('Forge: ', '')).toSorted();
 const finishTicket = (f: ReturnType<typeof dispatchFixture>, id: string, status = 'done') => {
   f.tasks.find(task => task.id === id)!.status = status;
   const job = f.store.jobs().find(job => job.taskId === id);
@@ -603,7 +603,7 @@ for (const [name, leave] of [
   await advance(f);
   const ticket = plan(f).tickets.find(ticket => ticket.id === 'late')!;
   assert.equal(ticket.runnable, false);
-  assert.equal(ticket.note, 'Its project is not included in the factory');
+  assert.equal(ticket.note, 'Its project is not included in Forge');
   finishTicket(f, 'a'); finishTicket(f, 'dependent'); await advance(f);
   assert.deepEqual(titles(f), ['FIX-1', 'FIX-2', 'FIX-3'], 'other tickets continue');
   finishTicket(f, 'free'); await advance(f);
@@ -859,7 +859,7 @@ test('the owner\'s order decides which queued run gets the free slot', async t =
   assert.deepEqual(f.store.plans().map(plan => plan.id), [second, first]);
   setConfig(f, () => { f.c.concurrency.codex = 1; });
   await runPlans(f.c, f.store, f.t3, f.kanvil, new Map([['codex', 'codex']]), projectRuns(f.threads));
-  assert.deepEqual(f.launches.map((l: any) => l.title), ['Factory: FIX-3'], 'the run moved to the top takes the one free slot');
+  assert.deepEqual(f.launches.map((l: any) => l.title), ['Forge: FIX-3'], 'the run moved to the top takes the one free slot');
 });
 
 test('queued ownership deduplicates concurrent requests, holds unnamed scheduling, and releases on cancellation', async t => {
@@ -976,7 +976,7 @@ test('dismissing a ticket from an active plan skips it, unblocks dependents, sur
   f.tasks.find(task => task.id === 'c')!.status = 'todo';
   assert.equal((await startEpic(f)).reason, 'plan-started');
   // FIX-1 (a) and FIX-3 (c) launched; FIX-2 (b) waits on a.
-  assert.throws(() => dismissPlanTicket(f.store, plan(f).id, 'a'), /open factory run/, 'cannot dismiss a ticket with an active run');
+  assert.throws(() => dismissPlanTicket(f.store, plan(f).id, 'a'), /open Forge run/, 'cannot dismiss a ticket with an active run');
   // Park FIX-2 in_progress after FIX-1 finishes, so FIX-2 becomes blocked in the Epic.
   finishTicket(f, 'a'); finishTicket(f, 'c');
   f.tasks.find(task => task.id === 'b')!.status = 'in_progress';

@@ -1,5 +1,5 @@
 // One ticket, or one Epic, opened in place. A ticket, from any ticket row: what it asks for, what it waits on, its runs, and Run now.
-// Read-only apart from starting a run; the tracker stays one link away. Its Factory tab holds what the scheduler
+// Read-only apart from starting a run; the tracker stays one link away. Its Forge tab holds what the scheduler
 // knows about the ticket: where it stands and its latest run.
 import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/h.js";
 import { config, needSection, sessionTicketList, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
@@ -88,7 +88,7 @@ function Detail({ ticket: t, tab }) {
         ${runs.length > 1 && html`<h4>Earlier runs</h4>
           <ul class="ticket-runs">${runs.slice(1).map((j) => html`<li key=${j.id}><a href=${`/runs/${j.id}`} onClick=${follow}><${Mark} tone=${toneOf(j.state)} label=${stateLabel(j.state)} /><b>${stateLabel(j.state)}</b><span class="muted">${modelName(c, j)} · <${RelativeTime} at=${j.createdAt} /></span></a></li>`)}</ul>`}`
       : html`<${Empty}>${t.inbox ? "Inbox reports are triaged, not run." : "No runs yet."}<//>`}`;
-  // Factory's side of the ticket in full: the run under way, or why it is not starting and what was found in the way.
+  // Forge's side of the ticket in full: the run under way, or why it is not starting and what was found in the way.
   const factory = t.inbox ? report && html`<p class="ticket-line">${outcomeText(report)}. ${advice} <${DuplicateLink} of=${verdict === "duplicate" && report.data.duplicateOf} /></p>`
     : current ? html`<p class="ticket-state"><${Tag} state=${current.state} />${current.state === "waiting" ? html`<span>${current.thread?.pending ? PENDING_KINDS[current.thread.pending] ?? current.reason : current.reason}</span>` : html`<span>for <${RelativeTime} at=${current.createdAt} form="for" /></span>`}</p>`
     : pendingRun(t.key) ? html`<p class="ticket-line">${hold}</p>`
@@ -103,7 +103,7 @@ function Detail({ ticket: t, tab }) {
   return html`${bar}<h3 class="ticket-title">${t.title}</h3>
     <${Meta} all class="ticket-meta" project=${project?.name} automationReady=${t.automationReady} priority=${t.priority} difficulty=${t.difficulty || false} labels=${t.labels}><${Tag}>${ticketStatusLabel(t.status)}<//><//>
     <${Facts} items=${[
-      [t.inbox ? "Triage" : "Factory", factory || null],
+      [t.inbox ? "Triage" : "Forge", factory || null],
       // Inbox reports go through triage. Their direct dispatch readiness never determines who acts next.
       ["Not ready", t.inbox || t.automationReady ? null : html`<span class="tone-attention">${t.holdReason || t.readiness.join("; ") || "Automation readiness is off"}</span>`],
       ["Waits on", t.blockedBy.length ? html`<${Related} list=${t.blockedBy} />` : null],
@@ -221,7 +221,7 @@ export function TicketPanel() {
   const mine = read.path === path ? read : { loading: true };
   const noun = key ? key : "Epic";
   const state = mine.error ? html`<div class="ticket-state" role="alert">
-    <p><${Icon} name="alert" /> ${mine.error.status === 404 ? `${noun} was not found in Factory's configured ${key ? "projects" : "workspaces"}.` : key ? `Could not read ${key}. ${mine.error.message}` : mine.error.message}</p>
+    <p><${Icon} name="alert" /> ${mine.error.status === 404 ? `${noun} was not found in Forge's configured ${key ? "projects" : "workspaces"}.` : key ? `Could not read ${key}. ${mine.error.message}` : mine.error.message}</p>
     ${(mine.error.status !== 404 || !key) && html`<${Button} size="sm" icon="sync" label="Retry" onClick=${() => setRetry((value) => value + 1)} />`}
   </div>` : !mine.data && html`<p class="ticket-state" role="status"><i class="spinner"></i> Reading ${noun}</p>`;
   const failed = html`<p class="ticket-state" role="alert"><${Icon} name="alert" /> Could not show ${noun}.</p>`;

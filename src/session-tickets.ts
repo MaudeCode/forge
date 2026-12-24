@@ -129,7 +129,7 @@ async function toolTicketId(runtime: Runtime, threadId: string, itemId: string) 
   return call?.state === 'completed' ? ticketCreationResult.safeParse(call.output).data?.result.id ?? null : null;
 }
 
-// A Factory start counts once T3 has the thread; a dispatch that was only prepared, or whose outcome is unknown, does not.
+// A Forge start counts once T3 has the thread; a dispatch that was only prepared, or whose outcome is unknown, does not.
 export const launched = (job: Pick<Job, 'state' | 'reason'>) => job.state !== 'dispatching' || job.reason === 'T3 accepted dispatch';
 // The Store replaces the launch projection when ticket ownership changes.
 type Launch = Pick<Job, 'id' | 'taskId' | 'state' | 'reason'>;
@@ -152,9 +152,9 @@ export function startedTickets(store: Pick<Store, 'ticketLaunches' | 'plans'>) {
   return (taskId: string) => targets.has(taskId) || starts.has(taskId);
 }
 
-// Job ownership and stored origin/title evidence cover current and legacy Factory sessions.
+// Job ownership and stored origin/title evidence cover sessions from before and after the rename to Forge.
 function sessionSourceFilter(jobs: Pick<Job, 'kind' | 'threadId'>[], sessions: SessionThread[]) {
-  const discovery = (title: string) => /^Factory discovery:/i.test(title);
+  const discovery = (title: string) => /^(?:Factory|Forge) discovery:/i.test(title);
   const excluded = new Set([...jobs.filter(job => job.kind === 'upstream' || job.kind === 'discovery').map(job => job.threadId), ...sessions.filter(session => session.upstreamReview || discovery(session.title)).map(session => session.id)]);
   return (threadId: string, title = '') => !excluded.has(threadId) && !discovery(title);
 }
@@ -491,10 +491,10 @@ export function dismissSessionTicket(store: Store, taskId: string) {
   return { ok: true, taskId };
 }
 
-/** Why Factory cannot start a ticket in this project, or null. */
-export const projectUnavailable = (project: Project | undefined) => !project ? 'Project not configured in Factory' : null;
+/** Why Forge cannot start a ticket in this project, or null. */
+export const projectUnavailable = (project: Project | undefined) => !project ? 'Project not configured in Forge' : null;
 
-// The list as the page shows it: actionable, not dismissed, not consumed by a confirmed Factory start, in priority order.
+// The list as the page shows it: actionable, not dismissed, not consumed by a confirmed Forge start, in priority order.
 export function sessionTicketStatus(c: Config, store: Store) {
   const started = startedTickets(store), cat = JSON.parse(store.get('sessionCatalog') ?? 'null') as Catalog | null;
   const includeSource = sessionSourceFilter(store.jobSources(true), store.sessionThreads(true));

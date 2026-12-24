@@ -160,7 +160,7 @@ test('the test button posts one fyi item now and reports each outcome without th
   using f = fixture(async () => replies.shift()!());
   assert.deepEqual(await f.notifier.test(), { ok: true });
   const { dedupeKey, ...item } = f.sent[0]!.body;
-  assert.deepEqual(item, { kind: 'fyi', urgency: 'now', title: 'Test notification from t3 Factory' });
+  assert.deepEqual(item, { kind: 'fyi', urgency: 'now', title: 'Test notification from Forge' });
   assert.ok(Number.isFinite(Date.parse(dedupeKey.replace(/^t3-factory:test:/, ''))), dedupeKey);
   assert.deepEqual(await f.notifier.test(), { ok: false, status: 503, message: 'Cowtail item post returned HTTP 503' });
   const failed = await f.notifier.test();

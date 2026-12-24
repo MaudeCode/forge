@@ -201,7 +201,7 @@ test('repair dispatch: a failed run takes the free slot ahead of a ready ticket,
   assert.deepEqual({ ...launch.workspaceStrategy, branch: String(launch.workspaceStrategy.branch).replace(/[0-9a-f]{8}$/, 'ID') }, { type: 'worktree', baseRef: 'main', branch: 'fix/factory-repair-ID', startFromOrigin: true });
   assert.match(launch.initialMessage.text, /The `ci\.yml` workflow of `fixture\/FIX` failed on its release branch: run 5 \(https:\/\/github\.com\/fixture\/app\/actions\/runs\/5\) at commit `sha-5`\. These jobs failed:\n\n- test\n- deploy\n/);
   assert.match(launch.initialMessage.text, /"createdTaskIds":\["TICKET_ID"\],"repairedJobs":\["test"\],"unrepairedJobs":\["deploy"\]/, 'the report names the jobs it repaired, those it left, and the ticket that records them');
-  assert.match(launch.initialMessage.text, /<software-factory-skill>\nSource: [^\n]+\n[^\n]+\n\n# Software factory\n<\/software-factory-skill>/, 'a repair publishes and merges under the configured delivery workflow');
+  assert.match(launch.initialMessage.text, /<(\S+-skill)>\nSource: [^\n]+\n[^\n]+\n\n# Software factory\n<\/\1>/, 'a repair publishes and merges under the configured delivery workflow');
   assert.deepEqual(store.jobs().map(j => [j.kind, j.repair?.runId]), [['repair', 5]]);
   await cycle(configSchema.parse(c), store, {}, { runtime: f.t3, tracker: f.kanvil });
   assert.equal(f.launches.length, 1, 'the same run never gets a second repair');

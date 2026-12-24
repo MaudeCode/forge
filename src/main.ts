@@ -132,7 +132,7 @@ if (command === 'web') {
     },
   });
   server.listen(config.port, config.host, () => {
-    console.log(`Factory web controls listening on ${config.host}:${config.port}`);
+    console.log(`Forge web controls listening on ${config.host}:${config.port}`);
     void hooks.follow(leases.signal);
   });
   const shutdown = () => { leases.abort(); server.closeAllConnections(); server.close(); store.close(); };
@@ -174,7 +174,7 @@ if (command === 'web') {
     const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
     if (owner?.type !== 'job-phase') throw new Error('Usage: forge phase JOB_ID PHASE_KEY PHASE');
     const forwarded = await callControl(c.stateDir, owner);
-    if (!forwarded) throw new Error('The factory scheduler is not running');
+    if (!forwarded) throw new Error('The Forge scheduler is not running');
     console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code;
   } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
 } else if (command === 'job-dismiss') {

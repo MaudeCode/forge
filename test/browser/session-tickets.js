@@ -14,7 +14,7 @@ const row = (taskId, key, priority, extra = {}) => ({ taskId, projectId: "p", pr
   sources: [{ threadId: `thread-${taskId}`, messageId: `m-${taskId}`, title: `Plan ${key}`, at }], unavailable: null, ...extra });
 // Rows arrive in the scheduler's order: priority, then project key and number.
 const rows = [
-  row("t9", "WEB-9", "urgent", { projectId: "q", project: "Other project", labels: ["bug"], difficulty: "low", unavailable: "Project not configured in Factory" }),
+  row("t9", "WEB-9", "urgent", { projectId: "q", project: "Other project", labels: ["bug"], difficulty: "low", unavailable: "Project not configured in Forge" }),
   row("t2", "APP-2", "high"),
   row("t5", "APP-5", "medium", { labels: ["chore"], difficulty: null, refreshError: "Kanvil get_task failed; check its authenticated connection" }),
   row("t1", "APP-1", "low", { title: "Dismissed later in the test", sources: [{ threadId: "thread-t1", messageId: "m-t1", title: "Plan APP-1", at }, { threadId: "thread-t1b", messageId: "m-t1b", title: "Second look", at }, { threadId: "thread-t1c", messageId: "m-t1c", title: "Third look", at }] }),
@@ -74,7 +74,7 @@ async function run() {
   assert(root.querySelector('nav a[aria-current="page"]')?.textContent.trim() === "Queue", "navigation marks the page");
   assert(keys().join() === "WEB-9,APP-2,APP-5,APP-1", "rows keep the scheduler's priority order");
   const first = root.querySelector(".next");
-  assert(first.querySelector(".meta-project").textContent === "Other project" && first.querySelector(".icon-circleSlash")?.getAttribute("aria-label")?.includes("not configured in Factory"), "an unmapped project says why it cannot start");
+  assert(first.querySelector(".meta-project").textContent === "Other project" && first.querySelector(".icon-circleSlash")?.getAttribute("aria-label")?.includes("not configured in Forge"), "an unmapped project says why it cannot start");
   assert(button("Run WEB-9 now").disabled && button("Run WEB-9 now").dataset.tip.includes("not configured"), "Run is disabled with the reason as its tooltip");
   assert(root.querySelectorAll(".next .tag-label").length === 6, "rows show their attached labels");
   assert(first.querySelector('a[href="/api/threads/thread-t9/open"]')?.getAttribute("aria-label").includes("T3 Code"), "the source session opens through the desktop-link resolver");
@@ -505,8 +505,8 @@ window.sessionTests = { phoneHeader, overrides, providerChoice, unavailableProje
 await show();
 
 async function unavailableProjects() {
-  const reason = 'Project not configured in Factory';
-  const tickets = [row('unconfigured', 'APP-1', 'high', { unavailable: reason }), row('missing', 'WEB-9', 'medium', { projectId: 'q', unavailable: 'Project not configured in Factory' }), row('enabled', 'APP-2', 'low')];
+  const reason = 'Project not configured in Forge';
+  const tickets = [row('unconfigured', 'APP-1', 'high', { unavailable: reason }), row('missing', 'WEB-9', 'medium', { projectId: 'q', unavailable: 'Project not configured in Forge' }), row('enabled', 'APP-2', 'low')];
   await show({ sessionTickets: { at, error: null, rows: tickets } });
   for (const ticket of tickets.filter(t => t.unavailable)) {
     const entry = [...root.querySelectorAll('.next')].find(el => el.querySelector('.key').textContent === ticket.key);

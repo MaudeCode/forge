@@ -198,7 +198,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         network.start(queue: .main)
     }
 
-    // A new route (Wi-Fi, cellular, a VPN coming up) can reach Factory now, so recover at once instead of waiting
+    // A new route (Wi-Fi, cellular, a VPN coming up) can reach Forge now, so recover at once instead of waiting
     // for a missed heartbeat or the next backoff step. The page owns its recovery once its scripts run.
     private func routeChanged(_ path: NWPath) {
         defer { route = path }
@@ -430,7 +430,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                       fields.queryItems?.first(where: { $0.name == "state" })?.value == challenge,
                       let code = fields.queryItems?.first(where: { $0.name == "code" })?.value,
                       isFactory(web.url) else { throw SignInError.denied }
-                // The POST runs in WebKit's cookie store. Only Factory sets the HttpOnly session cookie.
+                // The POST runs in WebKit's cookie store. Only Forge sets the HttpOnly session cookie.
                 _ = try await web.callAsyncJavaScript("""
                     const res = await fetch("/api/auth/native/exchange", {
                       method: "POST", credentials: "same-origin", redirect: "error",
@@ -443,7 +443,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                     """, arguments: ["code": code, "verifier": verifier], in: nil, contentWorld: .defaultClient)
             } catch {
                 if Task.isCancelled || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return }
-                let message = (error as? SignInError)?.errorDescription ?? "Return to Factory and try signing in again."
+                let message = (error as? SignInError)?.errorDescription ?? "Return to Forge and try signing in again."
                 let alert = UIAlertController(title: "Couldn’t sign in", message: message, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "OK", style: .default))
                 present(alert, animated: true)
@@ -475,7 +475,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         case serverUpdate, denied, presentation
         var errorDescription: String? {
             switch self {
-            case .serverUpdate: "This Factory server needs an update to support iPhone sign-in."
+            case .serverUpdate: "This Forge server needs an update to support iPhone sign-in."
             case .denied: "Pocket ID sign-in was denied or expired."
             case .presentation: "iOS couldn’t open the sign-in sheet. Try again."
             }
@@ -498,7 +498,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private func unavailableScreen(retrying: Bool = false, message: String? = nil) -> UIContentUnavailableConfiguration {
         var config = retrying ? UIContentUnavailableConfiguration.loading() : .empty()
         if !retrying { config.image = UIImage(systemName: "network.slash") }
-        config.text = retrying ? "Reconnecting" : "Factory is unreachable"
+        config.text = retrying ? "Reconnecting" : "Forge is unreachable"
         config.secondaryText = message ?? "Connect to your home network or Tailscale, then retry."
         config.button.title = "Retry connection"
         config.button.image = UIImage(systemName: "arrow.clockwise")

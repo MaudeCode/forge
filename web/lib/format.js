@@ -119,7 +119,7 @@ const SHORT_HOLDS = [
   [/^Existing T3 thread or branch references this ticket$/, "existing T3 thread"],
   [/^Ticket or ancestor has an unfinished blocker or relation cycle$/, "waits on a blocker"],
   [/^Umbrella has unfinished children/, "has unfinished children"],
-  [/^Its project is not included in the factory$/, "project not included"],
+  [/^Its project is not included in Forge$/, "project not included"],
   [/^Ticket needs a native difficulty before dispatch$/, "needs a difficulty"],
   [/^No automatic model accepts this difficulty$/, "no model for this difficulty"],
   [/^The chosen model is no longer configured$/, "model no longer configured"],
@@ -134,8 +134,9 @@ export const holdNote = (note) => {
   for (const [pattern, short] of SHORT_HOLDS) { const m = pattern.exec(note); if (m) return typeof short === "string" ? short : short(m); }
   return note.split(/(?<=[.;])\s/)[0].replace(/[.;]$/, "");
 };
-// What a run is for: its ticket's title. T3 names a Factory thread after the key, which every row already shows.
-export const runTitle = (job) => job.title || (job.thread?.title && job.thread.title !== `Factory: ${job.label}` ? job.thread.title : "");
+// What a run is for: its ticket's title. T3 names a Forge thread after the key, which every row already shows.
+// Threads started before the rename are named `Factory: <key>`.
+export const runTitle = (job) => job.title || (job.thread?.title && ![`Forge: ${job.label}`, `Factory: ${job.label}`].includes(job.thread.title) ? job.thread.title : "");
 
 // What a dispatch decision started; the scheduler's journal and the web app say it the same way.
 export const startedWork = (d) => d.ticket ?? (d.upstream ? `a review of ${d.upstream.name} ${d.upstream.candidate}` : d.repair ? `a repair of ${d.repair.workflow} run ${d.repair.runId}` : `discovery for ${d.project}`);
@@ -175,7 +176,7 @@ export function operationText(op) {
   if (op.choiceHandled) return "Choice submitted; a new check is queued below.";
   if (op.state === "queued") return "Queued";
   if (op.state === "running") return p?.phase === "queued" ? "Queued at scheduler" : p?.phase === "checking" ? `Checking · ${p.stage}` : p?.phase === "launching" ? "Starting T3 run" : "Waiting for scheduler progress";
-  return d?.reason === "dispatched" ? `Started ${d.ticket || "ticket"} with ${d.model}.` : d?.skipped?.[0]?.reason || d?.message || d?.reason || "Check factory status before retrying.";
+  return d?.reason === "dispatched" ? `Started ${d.ticket || "ticket"} with ${d.model}.` : d?.skipped?.[0]?.reason || d?.message || d?.reason || "Check Forge status before retrying.";
 }
 // A completed named start with an identified ticket-level refusal. Missing tickets and failed investigations offer no action.
 export function ticketRefusal(op) {
@@ -281,10 +282,10 @@ export function modelStatus(preset, quota, reason) {
 }
 export const modelName = (config, job) => {
   const slug = job.modelSelection?.model;
-  return slug ? (config.models.find((m) => m.model.model === slug)?.name ?? slug) : "Factory";
+  return slug ? (config.models.find((m) => m.model.model === slug)?.name ?? slug) : "Forge";
 };
 
-// A run's ticket key when the ticket is in one of Factory's projects, so the ticket panel can read it.
+// A run's ticket key when the ticket is in one of Forge's projects, so the ticket panel can read it.
 export const factoryTicket = (config, job) => {
   const key = ticketKey(job.label), project = projectOf(config, job);
   return !RUN_KINDS[job.kind] && project?.key && key.startsWith(`${project.key}-`) ? key : "";
@@ -402,7 +403,7 @@ export function cleanupOutcomePresentation(outcome) {
   if (outcome.state === "failed") {
     const m = outcome.message;
     // Refusals under rules that no longer apply are retried by the next delete.
-    if (/dirty or ignored|maxBuffer|requires one Factory-owned job/i.test(m)) return { group: "ready", reason: "Rechecked with the current cleanup rules", action: "remove" };
+    if (/dirty or ignored|maxBuffer|requires one (?:Factory|Forge)-owned job/i.test(m)) return { group: "ready", reason: "Rechecked with the current cleanup rules", action: "remove" };
     if (/resumed/i.test(m)) return { group: "attention", reason: "Work resumed after completion", action: "force" };
     if (/tracked|untracked|dirty|workspace changes/i.test(m)) return { group: "attention", reason: "Local changes would be lost", action: "force" };
     if (/not verified merged|not part of the release|Unmerged work/i.test(m)) return { group: "attention", reason: "Not merged into the release branch", action: "force" };

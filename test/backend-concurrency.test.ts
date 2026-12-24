@@ -115,7 +115,7 @@ for (const held of ['read', 'launch']) test(`independent manual dispatch complet
   if (held === 'read') f.hooks.quota = async refresh => { if (refresh && first) { first = false; entered.resolve(); await release.promise; } };
   else t.mock.method(f.t3, 'launch', async (command: any) => {
     f.launches.push(command);
-    if (command.title === 'Factory: FIX-1') { entered.resolve(); await release.promise; }
+    if (command.title === 'Forge: FIX-1') { entered.resolve(); await release.promise; }
     return {};
   });
   const a = internal.handle({ type: 'dispatch', options: { ticket: 'FIX-1', model: 'sol' } });
@@ -125,7 +125,7 @@ for (const held of ['read', 'launch']) test(`independent manual dispatch complet
     b = internal.handle({ type: 'dispatch', options: { ticket: 'FIX-3', model: 'sol' } });
     const result = await Promise.race([b, delay(1500, undefined, { ref: false })]);
     assert.equal(result?.data.reason, 'dispatched', 'ticket B must finish while ticket A remains held');
-    assert.ok(f.launches.some((command: any) => command.title === 'Factory: FIX-3'));
+    assert.ok(f.launches.some((command: any) => command.title === 'Forge: FIX-3'));
     const work = (await internal.handle({ type: 'health' })).data;
     assert.ok(work.active || work.operations?.length, 'health retains visibility of the held operation');
   } finally {
@@ -282,7 +282,7 @@ test('automatic assignments prepare and launch independently within configured c
   f.tasks.push(f.task('second', 3, 'todo'));
   let first = true;
   f.hooks.quota = async refresh => { if (refresh && first) { first = false; entered.resolve(); await release.promise; } };
-  t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Factory: FIX-3') other.resolve(); });
+  t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Forge: FIX-3') other.resolve(); });
   const run = f.run('auto', false);
   try {
     await entered.promise;
@@ -359,7 +359,7 @@ test('an owned automatic launch cannot make another checking assignment survive 
   writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   let refreshes = 0;
   f.hooks.quota = async refresh => { if (refresh && ++refreshes === 2) { reading.resolve(); await releaseRead.promise; } };
-  t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Factory: FIX-1') { owned.resolve(); await releaseOwned.promise; } });
+  t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Forge: FIX-1') { owned.resolve(); await releaseOwned.promise; } });
   const run = f.internal.enqueue(() => f.internal.pass({}, 'automatic-fixture', 0), false);
   await Promise.all([owned.promise, reading.promise]);
   const stopping = f.service.stop();
@@ -766,7 +766,7 @@ test('parallel warm requests prepare distinct hints without repeating the select
   const queue = await inventory(f.c, f.kanvil, [], [], f.store); f.store.set('upNext', JSON.stringify(upNext(f.c, f.store, queue))); f.calls.length = 0;
   const quote = f.provider(); quote.usageLimits.checkedAt = new Date(Date.now() - 5000).toISOString();
   t.mock.method(f.t3, 'peekProvider', () => structuredClone(quote));
-  t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Factory: FIX-1') { first.resolve(); await release.promise; } else second.resolve(); });
+  t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Forge: FIX-1') { first.resolve(); await release.promise; } else second.resolve(); });
   const runs = [1, 2].map(() => f.internal.handle({ type: 'dispatch', options: { ticket: '', model: 'sol' } }));
   try {
     await first.promise;

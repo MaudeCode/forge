@@ -184,7 +184,7 @@ export function PlanRows({ plan, show = () => true }) {
   // page's provider and model choice. The plan stays as it is and goes on when the run finishes.
   const startNow = (t) => forceStart(t.key);
   const reasons = (t) => [
-    t.runnable === false && "Its project is not included in the factory",
+    t.runnable === false && "Its project is not included in Forge",
     t.automationReady === false ? t.readiness?.reasons?.map((r) => r.message).join("; ") || "Automation readiness is off" : t.hold,
   ];
   return all.filter(show).map((t) => {
@@ -193,7 +193,7 @@ export function PlanRows({ plan, show = () => true }) {
     const [label, tone, note] = state(t, job, blocked, dismissed);
     // The scheduler writes the same not-included note, so a repeated reason shows once.
     const detail = [...new Set([note || (job ? modelName(config.value, job) : ""), t.outside && "outside this Epic", ...(t.done || dismissed || job ? [] : reasons(t).map(holdNote))])].filter(Boolean).join(" · ");
-    // The row opens the ticket in Factory's panel, which lists its runs; a modified or middle click keeps the tracker tab.
+    // The row opens the ticket in Forge's panel, which lists its runs; a modified or middle click keeps the tracker tab.
     const waiting = label === "Next" && !t.done && !dismissed && !job && plan.state === "active" && !blocked;
     // The short reason is the row's; hovering or opening the ticket gives the scheduler's own words.
     const full = [blocked?.reason ?? t.note, ...(t.done || dismissed || job ? [] : reasons(t))].filter(Boolean).join(" · ");
@@ -224,7 +224,7 @@ export const DismissPlanTicket = ({ planIds, ticket, class: extra }) => {
     }, () => actions.dismissPlanTicket(ids, ticket.id, key))} />`;
 };
 
-// The bar that opens a ticket's or an Epic's panel, under its head: where it stands in Factory, in a mark and a few
+// The bar that opens a ticket's or an Epic's panel, under its head: where it stands in Forge, in a mark and a few
 // words, and what can be done about it. It stays at the panel's top while the text under it scrolls.
 export const PanelBar = ({ tone, progress, label, detail, children }) => html`<div class="panel-bar">
   <span class="panel-standing">${label && html`<${Mark} tone=${tone} progress=${progress} label=${label} /><b>${label}</b>${detail && html`<span>${detail}</span>`}`}</span>
@@ -306,7 +306,7 @@ export function startHold(t) {
 export function TicketRow({ ticket: t, project, children, actions, secondaryActions, menu = false, selection, badge, plain, link, meta, toggle, mark }) {
   const c = config.value;
   const label = `More actions for ${t.key ?? (typeof t.title === "string" ? t.title : t.name ?? "")}`.trim();
-  // A ticket or an inbox report opens in Factory's own panel; a modified or middle click keeps the link's tracker tab.
+  // A ticket or an inbox report opens in Forge's own panel; a modified or middle click keeps the link's tracker tab.
   const key = ticketKey(t.key ?? ""), panel = ticketClick(key);
   const body = html`<${RowBody} tip=${typeof t.title === "string" ? t.title : undefined} title=${t.key ? html`<b class="key">${t.key}</b> ${t.title}` : t.title}>
     <${Meta} project=${project?.name ?? t.project ?? t.projectId} automationReady=${t.automationReady} priority=${t.priority} difficulty=${plain ? undefined : t.difficulty || false} labels=${t.labels ?? []} highlight=${(project?.priorityLabels ?? []).flat()} ...${meta}>${t.key && html`<span class="row-key">${t.key}</span>`}${badge}${children}<//>
@@ -457,11 +457,11 @@ export const RunNow = ({ ticket: t, hold, origin, overrideLimits = true, provide
 // accent button per row would shout. `onStart` runs once the request is on its way.
 export const Investigate = ({ held: h, quiet, onStart }) => html`<${Button} size="sm" variant=${quiet ? undefined : "primary"} icon="search" class="investigate next-run" label=${`Investigate and fix in ${runtimeShortName()}`} disabled=${!!pendingRun(h.key) || openJob(h)}
   onClick=${() => confirmAction({ title: `Investigate ${h.key} in ${runtimeShortName()}?`, message: h.conflict === "artifacts"
-    ? `A Factory run in a new ${runtimeShortName()} thread closes the ticket if its work already merged, delivers unmerged work, or removes clean abandoned branches, worktrees and threads so the ticket can start again. Active sessions are left alone.`
-    : `A Factory run in a new ${runtimeShortName()} thread checks why the ticket cannot start and asks you if it needs a decision.`, label: "Start run" },
+    ? `A Forge run in a new ${runtimeShortName()} thread closes the ticket if its work already merged, delivers unmerged work, or removes clean abandoned branches, worktrees and threads so the ticket can start again. Active sessions are left alone.`
+    : `A Forge run in a new ${runtimeShortName()} thread checks why the ticket cannot start and asks you if it needs a decision.`, label: "Start run" },
     () => { if (startRun({ ticket: h.key, reconcile: true, ...startOptions(), overrideLimits: true })) onStart?.(); })} />`;
 
-// What the factory would start next, in order. The same list feeds the deck and the runs page.
+// What Forge would start next, in order. The same list feeds the deck and the runs page.
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.
 const UP_NEXT_PAGE = 60;
 // `order` sorts the ready and held tickets; the scheduler's order is the default.

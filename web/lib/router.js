@@ -257,7 +257,7 @@ globalThis.addEventListener?.("popstate", () => {
 });
 
 // Both native Back and the web breadcrumb return through the entry that opened the run.
-// A bookmark has no Factory parent, so it opens the Runs list in place.
+// A bookmark has no Forge parent, so it opens the Runs list in place.
 export function runParentHref() {
   const parent = globalThis.history?.state?.runParent;
   if (typeof parent !== "string" || !parent.startsWith("/")) return null;

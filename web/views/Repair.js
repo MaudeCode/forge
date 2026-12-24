@@ -39,7 +39,7 @@ export function Repair({ lead } = {}) {
     <${Section} title="Repair runs">
       <${Field} label="Prompt file on your Mac" hint="A project can set its own."><${Input} mono path=${["repair", "promptFile"]} /><//>
       <${Field} label="After a repair, wait" hint="A failure inside this wait starts nothing; the newest result decides when it ends."><${Range} label="Cooldown" path=${["repair", "cooldownMinutes"]} min="15" max="1440" step="15" format=${minutes} /><//>
-      <${Field} label="Look for runs every" hint="A running run is followed on every pass, and a merge by the factory is checked on the next."><${Range} label="Check interval" path=${["repair", "checkMinutes"]} min="5" max="240" step="5" format=${minutes} /><//>
+      <${Field} label="Look for runs every" hint="A running run is followed on every pass, and a merge by Forge is checked on the next."><${Range} label="Check interval" path=${["repair", "checkMinutes"]} min="5" max="240" step="5" format=${minutes} /><//>
     <//>
     <${Section} title="Watched workflows">
       ${c.projects.map((p, i) => html`<${Field} group key=${p.trackerProjectId || i} label=${p.name}><${Chips} label=${`${p.name} workflows`} path=${["projects", String(i), "repairWorkflows"]} custom="Add a workflow" /><//>`)}

@@ -124,7 +124,7 @@ export function runFactory(args: string[], input?: unknown): Promise<Result> {
       if (exceeded)
         return reject(
           new Error(
-            "Factory response exceeded the size limit; check its status before retrying",
+            "Forge response exceeded the size limit; check its status before retrying",
           ),
         );
       let data: any;
@@ -143,7 +143,7 @@ export function runFactory(args: string[], input?: unknown): Promise<Result> {
         data: data ?? {
           message:
             output.trim().slice(-1200) ||
-            "Factory command ended without a response. Check status before retrying.",
+            "Forge command ended without a response. Check status before retrying.",
         },
       });
     });
@@ -366,12 +366,12 @@ export function createFactoryWeb(options: {
           return json(res, 403, { message: "Origin is not allowed" });
         const token = bearer && options.tokens.authenticate(bearer);
         if (!token) {
-          res.setHeader("WWW-Authenticate", 'Bearer realm="t3-factory-mcp"');
-          return json(res, 401, { message: "A Factory API token is required" });
+          res.setHeader("WWW-Authenticate", 'Bearer realm="forge-mcp"');
+          return json(res, 401, { message: "A Forge API token is required" });
         }
         if (req.method !== "POST") {
           res.setHeader("Allow", "POST");
-          return json(res, 405, { message: "Use POST for Factory MCP" });
+          return json(res, 405, { message: "Use POST for Forge MCP" });
         }
         if (!hasJsonBody(req))
           return json(res, 415, { message: "Expected application/json" });
@@ -384,7 +384,7 @@ export function createFactoryWeb(options: {
       }
       // An API token works only at /mcp: it opens no session, page or owner API, so it cannot manage tokens.
       if (bearer && isTokenBearer(bearer))
-        return json(res, 403, { message: "Factory API tokens work only at /mcp" });
+        return json(res, 403, { message: "Forge API tokens work only at /mcp" });
       if (path === runtimeMilestones.path && req.method === "POST" && options.milestone) {
         const reply = options.milestone(req.headers, await rawBody(req));
         return json(res, reply.status, reply.body);
@@ -486,8 +486,8 @@ export function createFactoryWeb(options: {
         )
           return json(res, 401, {
             message: options.oidc
-              ? "Sign in to control the factory"
-              : "Pair this device to control the factory",
+              ? "Sign in to control Forge"
+              : "Pair this device to control Forge",
           });
         if (path === "/api/session" && req.method === "DELETE") {
           if (!allowedOrigins.includes(req.headers.origin ?? ""))
@@ -717,7 +717,7 @@ export function createFactoryWeb(options: {
           const revision = (options.readState() as { status?: { ticketKeyRevision?: string } }).status?.ticketKeyRevision;
           if (!cleanup && dispatch.ticket && revision && dispatch.ticketKeyRevision !== revision) {
             operation.state = "done";
-            operation.result = { code: 1, data: { reason: "ticket-keys-changed", notLaunched: true, message: "Ticket numbers changed. Reload Factory and select the ticket again." } };
+            operation.result = { code: 1, data: { reason: "ticket-keys-changed", notLaunched: true, message: "Ticket numbers changed. Reload Forge and select the ticket again." } };
             saveOperation(dataDir, operation);
             return json(res, 202, operation);
           }
@@ -792,7 +792,7 @@ export function createFactoryWeb(options: {
                   .join("; ")
               : error instanceof SyntaxError
                 ? "Invalid JSON"
-                : "Request could not be completed. Check the factory log.",
+                : "Request could not be completed. Check the Forge log.",
         },
       );
     }

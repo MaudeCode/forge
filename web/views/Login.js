@@ -14,8 +14,8 @@ export function Login() {
   return html`<main class="login">
     <div>
       <${Skyline} />
-      <h1>T3 Factory</h1>
-      <p>${sso ? "Sign in with an authorized account to control the factory." : "Pair this device with your Mac to control the factory."}</p>
+      <h1>Forge</h1>
+      <p>${sso ? "Sign in with an authorized account to control Forge." : "Pair this device with your Mac to control Forge."}</p>
       ${sso
         ? html`<${Button} variant="primary" onClick=${signIn}>Sign in with SSO<//>`
         : html`<form onSubmit=${submit}>
@@ -23,7 +23,7 @@ export function Login() {
               <input value=${code} onInput=${(e) => setCode(e.target.value)} autocomplete="off" autocapitalize="off" spellcheck="false" required />
             <//>
             <${Button} variant="primary" type="submit">Connect<//>
-            <p class="hint" style="margin-top:16px">Run <code>t3-factory web-pair</code> on your Mac. Links expire after 10 minutes.</p>
+            <p class="hint" style="margin-top:16px">Run <code>forge web-pair</code> on your Mac. Links expire after 10 minutes.</p>
           </form>`}
       ${loginError.value && html`<p class="alert" role="alert">${loginError.value}</p>`}
     </div>

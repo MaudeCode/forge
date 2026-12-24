@@ -1,6 +1,6 @@
-# T3 Factory
+# Forge
 
-T3 Factory turns a ready Kanvil ticket into a coding run in T3 Code. Kanvil changes arrive through its durable event stream; ticket inventories are cached between changes. It selects work by priority, matches it to an available model, and creates a separate task and Git worktree for each ticket.
+Forge turns a ready Kanvil ticket into a coding run in T3 Code. Kanvil changes arrive through its durable event stream; ticket inventories are cached between changes. It selects work by priority, matches it to an available model, and creates a separate task and Git worktree for each ticket.
 
 Control the queue from the command line or a web page. Automatic runs wait for provider activity and quota checks; manual runs let you choose a ticket and model directly.
 
@@ -14,7 +14,7 @@ Control the queue from the command line or a web page. Automatic runs wait for p
 - Starts discovery work when the ready queue is empty.
 - Protects web controls with group-restricted OIDC sign-in or device pairing.
 
-Ticket delivery follows a configured software-factory skill. Merging requires verified current-head Codex approval or explicit user approval, plus the workflow's review, CI, and human-validation gates.
+Ticket delivery follows a configured delivery skill. Merging requires verified current-head Codex approval or explicit user approval, plus the workflow's review, CI, and human-validation gates.
 
 ## Requirements
 
@@ -41,7 +41,7 @@ Fill in your own project mappings, local paths, credentials, and models using th
 | --- | --- |
 | [Setup](docs/setup.md) | Credentials, project mappings, validation, and macOS installation |
 | [Configuration](docs/configuration.md) | Models, budgets, projects, and workflow skills |
-| [Running the factory](docs/operations.md) | CLI commands, queue behavior, pauses, and recovery |
+| [Running Forge](docs/operations.md) | CLI commands, queue behavior, pauses, and recovery |
 | [Web access](docs/web-access.md) | OIDC, pairing, HTTPS, and reverse proxies |
 | [Development](docs/development.md) | Tests, source layout, and T3 compatibility |
 | [Security](SECURITY.md) | Trust boundaries, private files, and disclosure |

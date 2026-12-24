@@ -38,7 +38,7 @@ function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof Cowtail
   if (event.kind === 'plan.state' && state === 'done' && event.text.endsWith('finished')) return { key: 'finished' };
   // Intake: a closed report settles without the owner. With confirmed feedback a spam verdict waits for the owner to confirm
   // it or send it back; anywhere else triage cancels spam and nothing is posted.
-  // A hold because the tracker refuses the factory's writes needs the owner to fix the key; a quota pause ends by itself.
+  // A hold because the tracker refuses Forge's writes needs the owner to fix the key; a quota pause ends by itself.
   if (event.kind === 'triage.hold') return { key: event.data.cause === 'tracker' ? 'intakeProblems' : 'intakeHeld' };
   if (event.kind === 'triage') {
     if (event.data.outcome === 'triaged' && event.data.verdict === 'spam')
@@ -100,13 +100,13 @@ export class CowtailNotifier {
     const settings = this.settings();
     if (!settings) return { ok: false, reason: 'not-configured' };
     const at = new Date().toISOString();
-    return this.post(settings, { kind: 'fyi', urgency: 'now', title: 'Test notification from t3 Factory', dedupeKey: `t3-factory:test:${at}` });
+    return this.post(settings, { kind: 'fyi', urgency: 'now', title: 'Test notification from Forge', dedupeKey: `t3-factory:test:${at}` });
   };
   private async post({ url, token }: CowtailSettings, item: CowtailItem): Promise<{ ok: true } | { ok: false; status?: number; message: string }> {
     try {
       const response = await this.request(new URL('/actions/api/items', url), {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 't3-factory' }, body: JSON.stringify(item),
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 'forge' }, body: JSON.stringify(item),
       });
       await response.body?.cancel();
       return response.ok ? { ok: true } : { ok: false, status: response.status, message: `Cowtail item post returned HTTP ${response.status}` };

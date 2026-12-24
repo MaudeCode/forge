@@ -72,7 +72,7 @@ export async function dirtyEntries(path: string, signal?: AbortSignal) {
   return status.split('\0').filter(entry => entry && classify(entry) !== 'deleted');
 }
 
-// `assigned` is the caller's durable evidence (a Factory job or T3 binding recorded this path as its worktree); without it an
+// `assigned` is the caller's durable evidence (a Forge job or T3 binding recorded this path as its worktree); without it an
 // unregistered directory is never removable, however empty it looks.
 export async function inspectWorkspace(repo: string, input: string, contents = false, signal?: AbortSignal, assigned = false) {
   signal = AbortSignal.any([AbortSignal.timeout(30_000), ...signal ? [signal] : []]);

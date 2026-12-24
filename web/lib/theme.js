@@ -1,4 +1,4 @@
-// Theme selection. The factory's own palette plus T3 Code's, applied as CSS variables on the root
+// Theme selection. Forge's own palette plus T3 Code's, applied as CSS variables on the root
 // element so the stylesheet never names a colour twice. The choice persists in this browser.
 import { signal, effect } from "./h.js";
 import { T3_THEMES } from "./themes.js";
@@ -7,7 +7,7 @@ import { T3_THEMES } from "./themes.js";
 // Orange, green and red are kept for state.
 const FACTORY = {
   id: "factory",
-  label: "Factory",
+  label: "Forge",
   dark: { bg: "#08090a", surface: "#101113", "surface-2": "#1c1d21", ink: "#f7f8f8", muted: "#8a8f98", line: "#23252a", accent: "#5e6ad2", "accent-ink": "#ffffff", "accent-text": "#8b93ff", attention: "#f2994a", danger: "#eb5757", ok: "#4cb782" },
   light: { bg: "#fbfbfb", surface: "#ffffff", "surface-2": "#f0f0f2", ink: "#1b1c1f", muted: "#6b6f76", line: "#e6e6e9", accent: "#5e6ad2", "accent-ink": "#ffffff", "accent-text": "#4f58c4", attention: "#c2600c", danger: "#c9372c", ok: "#1f9d55" },
 };

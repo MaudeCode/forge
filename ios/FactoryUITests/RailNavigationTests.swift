@@ -88,7 +88,7 @@ final class RailNavigationTests: XCTestCase {
             XCTAssertTrue(element.waitForExistence(timeout: timeout), "Missing \(element)")
             element.tap()
         }
-        XCTAssertTrue(app.staticTexts["Factory is unreachable"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts["Forge is unreachable"].waitForExistence(timeout: timeout))
         tap(app.buttons["Retry connection"].firstMatch)
         tap(app.buttons["Sign in with SSO"])
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")

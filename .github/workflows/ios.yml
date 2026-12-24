@@ -1,4 +1,4 @@
-name: Factory iOS
+name: Forge iOS
 on:
   workflow_dispatch:
   pull_request:

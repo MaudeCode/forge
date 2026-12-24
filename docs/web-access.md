@@ -1,6 +1,6 @@
 # Web access
 
-The web page controls the same factory as the CLI. It can show provider status, pause or resume automation, dispatch a ticket, and edit models, budgets, projects, and discovery settings.
+The web page controls the same Forge as the CLI. It can show provider status, pause or resume automation, dispatch a ticket, and edit models, budgets, projects, and discovery settings.
 
 The backend binds to loopback by default. Choose how clients reach it and set `FORGE_PUBLIC_ORIGIN` to that exact browser origin. Host and origin checks reject unconfigured origins. Authentication settings are read at startup.
 
@@ -16,7 +16,7 @@ Set `FORGE_AUTH_MODE=oidc` in `.env`. Register a confidential authorization-code
 | `OIDC_ISSUER` | Provider's HTTPS issuer URL |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | Client credentials |
 | `OIDC_REQUIRED_GROUP` | Exact group name required in UserInfo's `groups` array |
-| `OIDC_SESSION_HOURS` | Absolute factory session lifetime, default 720 hours / 30 days |
+| `OIDC_SESSION_HOURS` | Absolute Forge session lifetime, default 720 hours / 30 days |
 | `OIDC_RECHECK_SECONDS` | Membership recheck interval while in use, default 60, maximum 300 seconds |
 
 Pocket ID is a supported deployment option. Other OIDC providers must supply the same group claim and required protocol features; compatibility with every provider is not established.
@@ -25,19 +25,19 @@ A signed-out visitor goes straight to the provider: once the page's first sessio
 
 Sign-in uses state, nonce, PKCE, token validation, and a browser-bound transaction cookie. The app checks group membership itself, in addition to the provider's client restrictions. Missing membership or revoked credentials invalidate the session. A temporary identity-provider failure blocks the request with a retryable error but keeps the session for recovery. Tokens stay on the server; the browser receives a Secure, HttpOnly session cookie. Access tokens can be refreshed within the absolute session lifetime.
 
-OIDC mode disables pairing endpoints and rejects old pairing cookies. An incomplete configuration stops startup. Signing out removes the factory session without signing the user out of other applications. Sessions survive web-service restarts in `<stateDir>/web-sessions.json`, a private mode-0600 file containing session credentials. Restored sessions recheck membership before granting access. Changing the OIDC settings or public origin invalidates stored sessions. Set the provider client's refresh-token lifetime to at least the desired factory session lifetime; a short provider lifetime can require earlier sign-in.
+OIDC mode disables pairing endpoints and rejects old pairing cookies. An incomplete configuration stops startup. Signing out removes the Forge session without signing the user out of other applications. Sessions survive web-service restarts in `<stateDir>/web-sessions.json`, a private mode-0600 file containing session credentials. Restored sessions recheck membership before granting access. Changing the OIDC settings or public origin invalidates stored sessions. Set the provider client's refresh-token lifetime to at least the desired Forge session lifetime; a short provider lifetime can require earlier sign-in.
 
 ### Returning from a system browser
 
 In OIDC mode, `GET /api/auth` advertises `nativeHandoff: true`. A client can start the usual `/auth/login` flow in the system browser with a `native_challenge`. The challenge is the unpadded base64url SHA-256 digest of a fresh 43-character base64url verifier generated from 32 random bytes. The client keeps the verifier private.
 
-After the provider and group checks pass, Factory redirects to its fixed `house.thezoo.t3factory://sign-in` callback with the challenge as `state` and a one-use `code`. The client checks the callback and state, then posts `{"code":"…","verifier":"…"}` as JSON to `/api/auth/native/exchange` from the configured Factory origin. Success sets the usual HttpOnly session cookie and returns the original `returnTo` path. The code expires after 60 seconds. Restarting Factory clears pending handoffs.
+After the provider and group checks pass, Forge redirects to its fixed `house.thezoo.t3factory://sign-in` callback with the challenge as `state` and a one-use `code`. The client checks the callback and state, then posts `{"code":"…","verifier":"…"}` as JSON to `/api/auth/native/exchange` from the configured Forge origin. Success sets the usual HttpOnly session cookie and returns the original `returnTo` path. The code expires after 60 seconds. Restarting Forge clears pending handoffs.
 
 ## Away from the private network
 
-A site on the home LAN or tailnet requires a route to that network. Factory keeps the current open page in memory, including unsaved settings. Browser assets can be cached, but the private state API uses `no-store` and Factory does not save an offline dashboard. Stored preferences and pending request IDs serve separate purposes.
+A site on the home LAN or tailnet requires a route to that network. Forge keeps the current open page in memory, including unsaved settings. Browser assets can be cached, but the private state API uses `no-store` and Forge does not save an offline dashboard. Stored preferences and pending request IDs serve separate purposes.
 
-If the browser goes offline or a state read fails, Factory shows a reconnect dialog. It keeps the current page behind the dialog and resumes after a successful state read or live snapshot. Even with Wi-Fi up, a silent live stream is checked after two missed heartbeat intervals plus a grace period. Reconnect to the home network or Tailscale; Retry connection asks for an immediate check, even when the browser still reports itself offline. The iPhone app also reconnects as soon as its network route changes. An expired session opens the normal sign-in page once the server answers.
+If the browser goes offline or a state read fails, Forge shows a reconnect dialog. It keeps the current page behind the dialog and resumes after a successful state read or live snapshot. Even with Wi-Fi up, a silent live stream is checked after two missed heartbeat intervals plus a grace period. Reconnect to the home network or Tailscale; Retry connection asks for an immediate check, even when the browser still reports itself offline. The iPhone app also reconnects as soon as its network route changes. An expired session opens the normal sign-in page once the server answers.
 
 ## Device pairing
 
@@ -49,19 +49,19 @@ After starting the service:
 forge web-pair
 ```
 
-Open the resulting one-use link within ten minutes. The device receives a 30-day HttpOnly session cookie. A pairing link grants control of the factory; treat it as a credential. Rotating the session secret invalidates paired sessions after restart.
+Open the resulting one-use link within ten minutes. The device receives a 30-day HttpOnly session cookie. A pairing link grants control of Forge; treat it as a credential. Rotating the session secret invalidates paired sessions after restart.
 
 Private HTTP origins are accepted in pairing mode, but HTTPS protects the session on the network. OIDC mode requires an HTTPS public origin.
 
 ## Connect a remote MCP client
 
-Each MCP client signs in at `/mcp` with its own Factory API token. Create tokens in Settings → Tokens. Factory serves `/mcp` when the public origin is HTTPS, or HTTP on a loopback address for local development, and refuses every request with 401 until a token exists. A wrong, revoked or missing token gets 401; a request from a foreign `Origin` gets 403.
+Each MCP client signs in at `/mcp` with its own Forge API token. Create tokens in Settings → Tokens. Forge serves `/mcp` when the public origin is HTTPS, or HTTP on a loopback address for local development, and refuses every request with 401 until a token exists. A wrong, revoked or missing token gets 401; a request from a foreign `Origin` gets 403.
 
-In a client that supports Streamable HTTP and bearer tokens, set the server URL to `https://factory.example.com/mcp`, using your actual Factory origin. Configure the client to send `Authorization: Bearer <token>` with every MCP request. The same URL works in OIDC and pairing deployments.
+In a client that supports Streamable HTTP and bearer tokens, set the server URL to `https://forge.example.com/mcp`, using your actual Forge origin. Configure the client to send `Authorization: Bearer <token>` with every MCP request. The same URL works in OIDC and pairing deployments.
 
-When moving Codex from stdio to a shared HTTP registration, replace the local stdio entry before enabling HTTP under the same name. Codex can merge the two configurations and reject startup. Verify the new registration in a fresh session by listing the Factory tools and running `factory_status`.
+When moving Codex from stdio to a shared HTTP registration, replace the local stdio entry before enabling HTTP under the same name. Codex can merge the two configurations and reject startup. Verify the new registration in a fresh session by listing the Forge tools and running `forge_status`.
 
-A token is `forge_` followed by 43 base64url characters; tokens issued [under the old name](operations.md#names-from-t3-factory) keep working. Factory stores only its SHA-256 hash and shows the secret once, when the token is created or regenerated. Logs show any such value as `[redacted token]`. A token's row on the page shows its name, permissions, when it was created and when it was last used; use is recorded at most once a minute.
+A token is `forge_` followed by 43 base64url characters; tokens issued [under the old name](operations.md#names-from-t3-factory) keep working. Forge stores only its SHA-256 hash and shows the secret once, when the token is created or regenerated. Logs show any such value as `[redacted token]`. A token's row on the page shows its name, permissions, when it was created and when it was last used; use is recorded at most once a minute.
 
 ### Permissions
 
@@ -69,7 +69,7 @@ A new token can do nothing until it is granted permissions. Every token can list
 
 | Permission | Tools |
 |---|---|
-| `read` | `factory_status`, `get_ticket` |
+| `read` | `forge_status`, `get_ticket` |
 | `dispatch` | `dispatch`, `mark_phase` |
 | `stop` | `stop_run` |
 | `dismiss` | `dismiss_run` |
@@ -77,7 +77,7 @@ A new token can do nothing until it is granted permissions. Every token can list
 
 Edit, Regenerate and Revoke are on each token's row. An edit applies on the token's next request. Regenerate keeps the token's ID, name and permissions and stops the old secret at once. Revoke stops the token at once; its name can be used again.
 
-Remote dispatch uses automatic model selection and honors the scheduler's limits. Owner-only model, provider and limit overrides are available through the local stdio server with its worktree checks. If the connection drops after sending a dispatch, check Factory status before submitting it again.
+Remote dispatch uses automatic model selection and honors the scheduler's limits. Owner-only model, provider and limit overrides are available through the local stdio server with its worktree checks. If the connection drops after sending a dispatch, check Forge status before submitting it again.
 
 ### Token API
 
@@ -93,7 +93,7 @@ A name has 1 to 100 characters and is unique among active tokens; permissions ar
 
 ## HTTPS and DNS
 
-You can use an existing reverse proxy. Route the configured hostname to the machine running the factory and proxy to `FORGE_WEB_HOST:FORGE_WEB_PORT`, preserving the original Host header. Keep the backend on loopback when the proxy runs on that machine. A private DNS record is enough for local access; external access is a separate networking decision.
+You can use an existing reverse proxy. Route the configured hostname to the machine running Forge and proxy to `FORGE_WEB_HOST:FORGE_WEB_PORT`, preserving the original Host header. Keep the backend on loopback when the proxy runs on that machine. A private DNS record is enough for local access; external access is a separate networking decision.
 
 The optional [Caddy template](../deploy/Caddyfile) uses a Cloudflare DNS challenge. It requires a Caddy binary with `dns.providers.cloudflare` and these environment values:
 
@@ -106,27 +106,27 @@ The optional [Caddy template](../deploy/Caddyfile) uses a Cloudflare DNS challen
 node scripts/run-caddy.ts
 ```
 
-The launcher reads `.env` without evaluating it as shell code. DNS challenges do not require a public inbound HTTP listener. Certificate issuance still needs DNS-provider and certificate-authority access. Manage Caddy with your own service manager if it should stay running; the factory installers do not install Caddy or create DNS records. Other DNS providers need a different Caddy configuration.
+The launcher reads `.env` without evaluating it as shell code. DNS challenges do not require a public inbound HTTP listener. Certificate issuance still needs DNS-provider and certificate-authority access. Manage Caddy with your own service manager if it should stay running; the Forge installers do not install Caddy or create DNS records. Other DNS providers need a different Caddy configuration.
 
-The Factory server sends responses uncompressed; the proxy compresses them. The template's `encode zstd gzip` shrinks the stylesheet, the app modules and the large state, history and event-stream bodies, and Caddy flushes each event of the live stream as it is written. A deployment that uses its own Caddy site needs the same `encode zstd gzip` line ahead of `reverse_proxy`; another proxy needs its own compression setting.
+The Forge server sends responses uncompressed; the proxy compresses them. The template's `encode zstd gzip` shrinks the stylesheet, the app modules and the large state, history and event-stream bodies, and Caddy flushes each event of the live stream as it is written. A deployment that uses its own Caddy site needs the same `encode zstd gzip` line ahead of `reverse_proxy`; another proxy needs its own compression setting.
 
 ### Follow a Mac's LAN address
 
 For a Mac that changes networks, the optional DNS updater changes an existing UniFi A record to the active LAN IPv4 address. It does not require client devices to run VPN software. DNS does not create network routes: a client must still be able to reach the Mac's current network.
 
-This requires the UniFi Network [DNS Policies API](https://developer.ui.com/network/v10.6.106/getdnspolicypage), an existing enabled A record, and an API key authorized to update it. Store the key in its own mode-0600 file owned by the user running Factory. Both the installer and updater reject files owned by another user or accessible to other users. Use an HTTPS API endpoint reachable from the networks the Mac uses. The UniFi cloud connector is an option when the local gateway API is not reachable from another network. TLS verification stays enabled; for a private certificate authority, set `NODE_EXTRA_CA_CERTS` before running the updater or its installer.
+This requires the UniFi Network [DNS Policies API](https://developer.ui.com/network/v10.6.106/getdnspolicypage), an existing enabled A record, and an API key authorized to update it. Store the key in its own mode-0600 file owned by the user running Forge. Both the installer and updater reject files owned by another user or accessible to other users. Use an HTTPS API endpoint reachable from the networks the Mac uses. The UniFi cloud connector is an option when the local gateway API is not reachable from another network. TLS verification stays enabled; for a private certificate authority, set `NODE_EXTRA_CA_CERTS` before running the updater or its installer.
 
 Create `~/.config/forge/dns.json` with mode `0600`, using the record's actual site and policy IDs:
 
 ```json
 {
   "recordUrl": "https://gateway.example.com/proxy/network/integration/v1/sites/SITE_ID/dns/policies/POLICY_ID",
-  "hostname": "factory.example.com",
+  "hostname": "forge.example.com",
   "apiKeyFile": "/absolute/path/to/unifi-api-key"
 }
 ```
 
-After installing the base Factory runtime, run and install the updater:
+After installing the base Forge runtime, run and install the updater:
 
 ```sh
 node scripts/update-dns.ts
@@ -151,7 +151,7 @@ The page saves settings through the CLI's validation and stale-edit checks. Manu
 
 ### Ticket-launch links
 
-Agents can link to `/start?ticket=APP-123` on `FORGE_PUBLIC_ORIGIN`, for example `https://factory.example/start?ticket=APP-123`. The link opens the existing manual-run form with the ticket selected and a **Start APP-123** button. Sign in or pair first when required; the ticket stays selected after authentication.
+Agents can link to `/start?ticket=APP-123` on `FORGE_PUBLIC_ORIGIN`, for example `https://forge.example/start?ticket=APP-123`. The link opens the existing manual-run form with the ticket selected and a **Start APP-123** button. Sign in or pair first when required; the ticket stays selected after authentication.
 
 Opening the link, previewing it, reloading or using browser history never starts a run. Click Start to submit through the normal authenticated request queue. When all limits are overridden, review the target and confirm before the request is submitted. The form defaults to automatic model selection and the visible Override limits choices, all on. Only the ticket comes from the URL; readiness waivers, chain choices and merge permission cannot be supplied by a link. Missing, invalid or repeated ticket parameters require a valid ticket before submission. Pending or uncertain requests for the same ticket prevent another submission until their outcome is known or the request is explicitly dismissed.
 
