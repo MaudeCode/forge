@@ -1224,6 +1224,40 @@ async function showManual() {
     manual: { tickets: upNext.tickets.filter(t => t.projectId === "q"), held: upNext.held.filter(t => t.projectId === "q") } } };
   await pause();
 }
+// Tickets Kanvil holds sit under Held back in both lists: every hold in one group with its own words, cut to two lines.
+async function showHolds() {
+  await showManual();
+  const { upNext } = status.value, hold = (n, extra) => ({ key: `APP-${n}`, projectId: "p", title: `Held ticket ${n}`, labels: ["bug"], difficulty: "med", priority: "high", automationReady: false, reason: "On hold", ...extra });
+  status.value = { ...status.value, upNext: { ...upNext,
+    onHold: [hold(6, { holdReason: "Waits for the owner's decision on the new layout." }), hold(7, { holdReason: `${"Needs a signed build before anyone can check this on a phone. ".repeat(30)}${"x".repeat(170)}` }), hold(8, { reason: "Agent work is not enabled" }), hold(9, { holdReason: "Its Epic is paused.", epicId: "launch" })],
+    manual: { tickets: [], held: [], onHold: [hold(10, { key: "WEB-10", projectId: "q", labels: [], holdReason: "Waits for a credential." })] } } };
+  await pause();
+}
+async function holds() {
+  const oldFetch = window.fetch, oldUrl = location.href;
+  const groups = () => [...root.querySelectorAll(".queue-list .fold")].map(list => [list.querySelector("summary").firstChild.textContent, ...[...list.querySelectorAll(".held-group")].map(g => `${g.querySelector(".held-reason").firstChild.textContent}=${[...g.querySelectorAll(".key")].map(k => k.textContent)}`)].join("|"));
+  try {
+    await showHolds();
+    assert(groups().join(" / ") === "Up next|Already owned=APP-4|On hold=APP-6,APP-7|Agent work is not enabled=APP-8 / Manual only|On hold=WEB-10", `holds share one group in each list: ${groups().join(" / ")}`);
+    const row = key => [...root.querySelectorAll(".held")].find(r => r.querySelector(".key").textContent === key), note = key => row(key).querySelector(".held-note");
+    assert(note("APP-6").textContent === "Waits for the owner's decision on the new layout." && !note("APP-8"), "a ticket on hold says why under its title");
+    const line = parseFloat(getComputedStyle(note("APP-7")).lineHeight), height = note("APP-7").getBoundingClientRect().height;
+    assert(height > line * 1.5 && height <= line * 2 + 1, `a long reason takes two lines: ${height} of ${line}`);
+    assert(note("APP-6").getBoundingClientRect().top >= row("APP-6").querySelector(".row-body > span").getBoundingClientRect().bottom - 1, "the reason sits under the title");
+    assert(row("APP-6").querySelector(".meta").getBoundingClientRect().left === row("APP-8").querySelector(".meta").getBoundingClientRect().left, "the facets under a reason line up with the other rows");
+    assert(!row("APP-6").querySelector("button"), "a row on hold offers no start");
+    assert(document.documentElement.scrollWidth <= innerWidth && [...root.querySelectorAll(".held-ticket")].every(a => a.getBoundingClientRect().right <= innerWidth), "long reasons fit the viewport");
+    assert(root.querySelector(".queue-summary").textContent.includes("6 held"), `the held count covers these rows: ${root.querySelector(".queue-summary").textContent}`);
+    await openFilters(); await pickFilter("Project", "Beta"); await closeFilters();
+    assert(heldKeys() === "WEB-10", `the project filter covers rows on hold: ${heldKeys()}`);
+    window.fetch = async url => url === "/api/tickets/WEB-10" ? Response.json({ id: "t10", key: "WEB-10", projectId: "q", title: "Held ticket 10", description: "Body", acceptanceCriteria: "", status: "todo", priority: "high", difficulty: "med", labels: [], automationReady: false, holdReason: "Waits for a credential.", readiness: ["Ticket is on hold"], blockedBy: [], blocks: [], epicId: null, epic: null, url: null, createdAt: new Date().toISOString(), inbox: false }) : Response.json([]);
+    render(html`<${Views} /><${TicketPanel} />`, root); await pause();
+    row("WEB-10").querySelector(".held-ticket").click(); await until(() => document.querySelector(".ticket-panel .facts"));
+    const facts = document.querySelector(".ticket-panel .facts").textContent;
+    assert(facts.includes("Held back: On hold") && facts.split("Waits for a credential.").length === 2, `the panel gives the whole reason once: ${facts}`);
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { closeTicket(); window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); }
+}
 // Your queue, Up next and Manual only each close from their title bar and stay closed when the page is drawn again.
 async function showLists() {
   await showManual();
@@ -1275,7 +1309,7 @@ async function manualOnly() {
   } finally { window.fetch = oldFetch; operations.value = []; window.history.replaceState(null, "", oldUrl); }
 }
 
-window.queueTests = { showManual, manualOnly, showLists, foldLists, queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { showManual, manualOnly, showHolds, holds, showLists, foldLists, queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

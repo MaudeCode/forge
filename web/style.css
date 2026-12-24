@@ -2222,6 +2222,18 @@ dialog .chain {
   background: var(--surface);
   text-decoration: none;
 }
+/* Why Kanvil holds the ticket: up to 2,000 characters of the owner's words, so the row shows two lines of them. */
+.held-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.held-ticket small > .held-note + .meta {
+  margin-inline: 0;
+}
 .held .investigate,
 .chain-fix .investigate {
   flex: none;

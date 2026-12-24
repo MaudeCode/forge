@@ -1019,12 +1019,22 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
   }));
   const owned = taskOwners(jobs);
   const ready: Candidate[] = [], skipped: Skipped[] = [];
+  // Tickets Kanvil itself holds, listed for the owner. They stay out of `skipped`, whose reasons steer discovery and are logged.
+  const onHold: Skipped[] = [];
+  const queueTicket = (task: Ticket, key: string): Candidate => {
+    let difficulty: Candidate['difficulty'];
+    try { difficulty = taskDifficulty(task); } catch { /* Keep the classification refusal. */ }
+    return { id: task.id, key, projectId: task.projectId, title: task.title, createdAt: task.createdAt, priority: task.priority, difficulty, automationReady: task.automationReady, epicId: task.epicId ?? null, labels: task.labels ?? [] };
+  };
   const potential = [...all.values()].filter(t => {
     const p = projects.find(p => p.trackerProjectId === t.projectId)!;
     const key = `${p.key}-${t.number}`;
     if (ticketKey && key !== ticketKey) return false;
     const reason = ticketStateBlock(p, t, owned.get(t.id));
     if (reason && ticketKey) skipped.push({ key, reason, id: t.id });
+    else if (reason && p.readyStatuses.includes(t.status) && !owned.has(t.id) && !t.archived) onHold.push({ key, id: t.id, ticket: queueTicket(t, key),
+      // The Queue page groups rows by `reason`, so a hold's own words, different for each ticket, travel beside it.
+      ...t.holdReason ? { reason: 'On hold', holdReason: t.holdReason } : { reason: t.automationReady ? reason : 'Agent work is not enabled' } });
     return !reason;
   });
   if (ticketKey && ![...all.values()].some(t => `${projects.find(p => p.trackerProjectId === t.projectId)!.key}-${t.number}` === ticketKey)) skipped.push({ key: ticketKey, reason: 'Ticket was not found in its project' });
@@ -1122,12 +1132,10 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
     if ('candidate' in v) ready.push(v.candidate);
     else {
       const task = all.get(v.id!)!;
-      let difficulty: Candidate['difficulty'];
-      try { difficulty = taskDifficulty(task); } catch { /* Keep the classification refusal. */ }
-      skipped.push({ ...v, ticket: { id: task.id, key: v.key, projectId: task.projectId, title: task.title, createdAt: task.createdAt, priority: task.priority, difficulty, automationReady: task.automationReady, epicId: task.epicId ?? null, ...v.ticket, labels: task.labels ?? [] } });
+      skipped.push({ ...v, ticket: { ...queueTicket(task, v.key), ...v.ticket, labels: task.labels ?? [] } });
     }
   }
-  return { ready, skipped, selected: selectTicket(ready, store.get('lastProject'), projects.map(p => p.trackerProjectId)) };
+  return { ready, skipped, onHold, selected: selectTicket(ready, store.get('lastProject'), projects.map(p => p.trackerProjectId)) };
 }
 
 // Queue display is independent of provider admission and completion verification.
@@ -1135,14 +1143,14 @@ export async function refreshInventory(c: Config, store: Store, runtime: Runtime
   const { runs } = await runtime.snapshot();
   await publishQueue(c, store, tracker, runs, await inventory(c, tracker, runs, store.jobs(), store));
 }
-async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], queue: Pick<Queue, 'ready' | 'skipped'>) {
+async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], queue: QueueRead) {
   // Nothing starts from this read, so its failure keeps the last rows and never holds up the automatic queue.
   const manual = await inventory(c, tracker, threads, store.jobs(), store, undefined, { off: true }).catch(error => { log('manual-queue-read-failed', { message: safeError(error) }); return null; });
   store.set('upNext', JSON.stringify(upNext(c, store, queue, manual)));
   await refreshEpics(c, store, tracker);
 }
 
-export interface Skipped extends TicketLaunchBlock { key: string; id?: string; blockedBy?: string[]; ticket?: Candidate }
+export interface Skipped extends TicketLaunchBlock { key: string; id?: string; blockedBy?: string[]; ticket?: Candidate; holdReason?: string }
 // `auto`: the scheduler resolved Auto to this model; the owner did not name it.
 export interface CycleOptions { auto?: boolean; requestId?: string; dryRun?: boolean; doctor?: boolean; manual?: boolean; overrideLimits?: OverrideLimits; ticket?: string; upstream?: string; epic?: string; reconcile?: string; model?: string; provider?: DispatchProvider; chain?: 'first' | 'all'; continuation?: boolean; agent?: boolean }
 // The thresholds this start skips; automatic work skips none.
@@ -1173,7 +1181,8 @@ function dependencyRules(rels: (id: string) => Promise<z.infer<typeof relationsS
 // a one-shot caller leaves these out and the pass opens and closes its own.
 export interface Clients { runtime?: Runtime; tracker?: Tracker; github?: Pick<GitHub, 'pullRequests'>; deferCleanup?: boolean; deferReconcile?: boolean; backgroundInventory?: boolean; workKind?: 'tickets' | 'upstream' | 'chains'; providerDriver?: string; currentConfig?: () => Config; decide?: ReturnType<Store['decisionRecorder']> }
 export type { Decision } from './store.ts';
-type Queue = Awaited<ReturnType<typeof inventory>>;
+type Queue = Omit<Awaited<ReturnType<typeof inventory>>, 'onHold'> & { onHold?: Skipped[] };
+type QueueRead = Pick<Queue, 'ready' | 'skipped' | 'onHold'>;
 
 const finished = (job: Pick<Job, 'state'>) => ['complete', 'dismissed'].includes(job.state);
 // A settled provider can leave validation running. Keep ownership and watches
@@ -2357,7 +2366,7 @@ export function dismissPlanTicket(store: Store, id: string, taskId: string) {
 
 // One list of the Queue page: its tickets in order, which automatic model would take each, and the held ones.
 // A blocked ticket whose blockers are all queued ahead of it or already running joins the queue behind them.
-function queueRows(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'skipped'>, projects: Project[]) {
+function queueRows(c: Config, store: Store, queue: QueueRead, projects: Project[]) {
   const activeJobs = store.activeJobs();
   const owned = new Set(activeJobs.map(job => job.taskId));
   const order: (Candidate & { after?: string[] })[] = queueOrder(queue.ready.filter(ticket => !owned.has(ticket.id)), store.get('lastProject'), projects.map(p => p.trackerProjectId));
@@ -2371,22 +2380,24 @@ function queueRows(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'skippe
       placed.set(s.ticket.id, s.ticket.key); projected.add(s.ticket.id);
     }
   }
+  const heldRow = (s: Skipped) => ({ key: s.key, reason: s.reason, ...(s.holdReason ? { holdReason: s.holdReason } : {}), ...(s.conflict ? { conflict: s.conflict, evidence: s.evidence } : {}), ...(s.ticket ? { projectId: s.ticket.projectId, title: s.ticket.title, priority: s.ticket.priority, difficulty: s.ticket.difficulty, automationReady: s.ticket.automationReady, labels: (s.ticket.labels ?? []).map(l => l.name), epicId: s.ticket.epicId ?? null } : {}) });
   return {
     tickets: order.map(t => {
       const preset = c.models.find(m => m.automatic && acceptsDifficulty(m, t));
       return { id: t.id, key: t.key, title: t.title ?? '', projectId: t.projectId, createdAt: t.createdAt, difficulty: t.difficulty, automationReady: t.automationReady, priority: t.priority, labels: (t.labels ?? []).map(l => l.name), labelRank: t.labelRank, after: t.after ?? [], epicId: t.epicId ?? null, model: preset?.name ?? null, modelId: preset?.id ?? null };
     }),
-    held: queue.skipped.filter(s => !s.id || !projected.has(s.id) && !owned.has(s.id)).map(s => ({ key: s.key, reason: s.reason, ...(s.conflict ? { conflict: s.conflict, evidence: s.evidence } : {}), ...(s.ticket ? { projectId: s.ticket.projectId, title: s.ticket.title, priority: s.ticket.priority, difficulty: s.ticket.difficulty, automationReady: s.ticket.automationReady, labels: (s.ticket.labels ?? []).map(l => l.name), epicId: s.ticket.epicId ?? null } : {}) })),
+    held: queue.skipped.filter(s => !s.id || !projected.has(s.id) && !owned.has(s.id)).map(heldRow),
+    onHold: (queue.onHold ?? []).map(heldRow),
   };
 }
 // What Forge would start next. `manual` holds the projects left out of automatic work apart, because admission starts
 // from `tickets`; null keeps the rows of the last read that worked.
-export function upNext(c: Config, store: Store, queue: Pick<Queue, 'ready' | 'skipped'>, manual: Pick<Queue, 'ready' | 'skipped'> | null = { ready: [], skipped: [] }) {
+export function upNext(c: Config, store: Store, queue: QueueRead, manual: QueueRead | null = { ready: [], skipped: [] }) {
   const previous = JSON.parse(store.get('upNext') ?? 'null');
   const off = c.projects.filter(p => !p.enabled), kept = (rows: { projectId?: string }[] = []) => rows.filter(row => off.some(p => p.trackerProjectId === row.projectId));
   const result = {
     ...queueRows(c, store, queue, c.projects.filter(p => p.enabled)),
-    manual: manual ? queueRows(c, store, manual, off) : { tickets: kept(previous?.manual?.tickets), held: kept(previous?.manual?.held) },
+    manual: manual ? queueRows(c, store, manual, off) : { tickets: kept(previous?.manual?.tickets), held: kept(previous?.manual?.held), onHold: kept(previous?.manual?.onHold) },
   };
   const { at, ...before } = previous ?? {};
   return { at: isDeepStrictEqual(before, JSON.parse(JSON.stringify(result))) ? at as string : new Date().toISOString(), ...result };
