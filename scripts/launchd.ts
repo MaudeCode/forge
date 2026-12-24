@@ -17,6 +17,15 @@ function launchctl(...args: string[]) {
   }
 }
 
+export function isLoaded(domain: string, label: string) {
+  try {
+    launchctl("print", `${domain}/${label}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function bootout(domain: string, label: string) {
   const service = `${domain}/${label}`;
   try {
@@ -25,11 +34,7 @@ export async function bootout(domain: string, label: string) {
     // Not loaded; the first install.
   }
   for (const deadline = Date.now() + settleMs; Date.now() < deadline; await setTimeout(250)) {
-    try {
-      launchctl("print", service);
-    } catch {
-      return;
-    }
+    if (!isLoaded(domain, label)) return;
   }
   // Installing over a service that is still running would replace its files under it.
   throw new Error(`launchd did not unload ${service} within ${settleMs / 1000} seconds`);
