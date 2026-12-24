@@ -31,13 +31,15 @@ export function adoptOldSettings() {
     if (process.env[old] !== undefined) process.env[`FORGE_${key}`] ??= process.env[old];
 }
 
-// An installation stays in its old folder until it is moved; a new one starts in the Forge folder.
-function folder(parent: string) {
-  const [forge, old] = [current, previous].map(name => join(homedir(), parent, name));
-  return existsSync(forge) || !existsSync(old) ? forge : old;
-}
-export const dataDir = () => folder(".local/share");
-export const configDir = () => folder(".config");
+// The data and the configuration folder, each under its Forge name and its old one.
+export const dataFolders = () => folders(".local/share");
+export const configFolders = () => folders(".config");
+const folders = (parent: string) => ({ forge: join(homedir(), parent, current), old: join(homedir(), parent, previous) });
+
+// An installation stays in its old folder until scripts/migrate-to-forge.ts moves it; a new one starts in the Forge folder.
+const inUse = ({ forge, old }: ReturnType<typeof folders>) => existsSync(forge) || !existsSync(old) ? forge : old;
+export const dataDir = () => inUse(dataFolders());
+export const configDir = () => inUse(configFolders());
 export const configPath = () => process.env.FORGE_CONFIG ?? join(configDir(), "config.jsonc");
 
 // The launchd label of the scheduler, or of another service by its suffix, such as `web`.

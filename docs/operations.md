@@ -290,7 +290,33 @@ Forge was called T3 Factory. An existing installation keeps running under its ol
 | `forge_` API tokens | `t3f_` tokens, until they are regenerated |
 | `forge_status` MCP tool | `factory_status`, which `tools/list` leaves out |
 
-An explicit service label is used as given. Installing or upgrading never moves a folder. Start the Caddy template with `node scripts/run-caddy.ts` when `.env` still has the old settings: Caddy itself reads only the Forge ones.
+An explicit service label is used as given. Installing or upgrading never moves a folder; [move an installation to Forge](#move-an-installation-to-forge) does. Start the Caddy template with `node scripts/run-caddy.ts` when `.env` still has the old settings: Caddy itself reads only the Forge ones.
+
+### Move an installation to Forge
+
+`scripts/migrate-to-forge.ts` moves an installation from the T3 Factory folders, settings and services to the Forge ones in one run. It either finishes or puts everything back. Run it from a checkout of the release you want installed, after `npm ci`, with `FORGE_ENV` naming the installation's `.env`; without it the checkout's `.env` is used, then the installed copy.
+
+```sh
+export FORGE_ENV=/absolute/path/to/.env
+node scripts/migrate-to-forge.ts                              # lists the steps and changes nothing
+node scripts/migrate-to-forge.ts --apply --label local.forge  # moves the installation
+node scripts/migrate-to-forge.ts --rollback BACKUP            # undoes it
+```
+
+`--label` is the new service label, `local.forge` by default. Before changing anything, `--apply` refuses when a run is dispatching, running or waiting, when a Forge folder already has content, when a folder is on another volume, or when the new label is taken. It then:
+
+1. Unloads the old scheduler, web, DNS and deploy services and waits until launchd has removed each.
+2. Saves a backup.
+3. Renames both folders, and changes those paths in the stored report paths, `config.jsonc` and `dns.json`. Prompts already sent to sessions stay as written.
+4. Leaves a link at each old folder, so that sessions started before the move can still write their reports.
+5. Renames the `T3_FACTORY_` and `FACTORY_` settings in `.env` to `FORGE_` and sets `FORGE_SERVICE_LABEL`. Every other value stays, so a `FORGE_CONFIG` that names the old folder works through its link; the command says so. Change it before you remove the links.
+6. Installs and starts the same services under the new label, deletes the old definitions, and checks that the scheduler answers. Changes made by hand to a service definition are not carried over; the old definition is in the backup.
+
+When a step fails or the command is interrupted, it stops the new services, restores the folders, files and stored paths, and starts the old services again.
+
+The backup is `~/.local/share/forge-migration-<UTC time>`, readable only by you: a copy of the database, `.env`, `config.jsonc`, `dns.json`, the service definitions and the command, the previous runtime in `app`, and `migration.log` with the installers' output and the cause of a failure. It holds credentials, so delete it once you no longer need the rollback.
+
+`--rollback` works after a finished move and after one that was cut off, for example by a restart. It refuses while a run is active, because that run was told to write its report to the Forge folder. Runs recorded and settings saved in `config.jsonc` since the move are kept: the stored paths are changed back rather than the database replaced by its copy. `.env` returns to its earlier content, and the runtime to the version installed before the move; install the current release again afterwards.
 
 ## Cleanup management
 
