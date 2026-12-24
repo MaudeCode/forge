@@ -19,7 +19,9 @@ export function matchesRunFilters(row, filters = {}, query = "") {
 // Every row Up next can show: what Forge starts by itself and, from projects left out of automatic work, what only the
 // owner starts.
 export const queueTickets = (up) => [...(up?.tickets ?? []), ...(up?.manual?.tickets ?? [])];
-export const queueHeld = (up) => [...(up?.held ?? []), ...(up?.manual?.held ?? [])];
+// The rows of one list that wait: held by Forge, then the ones Kanvil holds.
+export const heldRows = (list) => [...(list?.held ?? []), ...(list?.onHold ?? [])];
+export const queueHeld = (up) => [...heldRows(up), ...heldRows(up?.manual)];
 // Project filter choices: the ones this browser picked most recently, then the ones with the most rows, then config order.
 export function projectsByUse(projects, used = {}, rows = []) {
   const count = new Map();

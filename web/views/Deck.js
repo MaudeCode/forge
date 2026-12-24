@@ -34,6 +34,7 @@ import {
   matchesRunFilters,
   queueTickets,
   queueHeld,
+  heldRows,
   hasRunFilters,
   isOpen,
   OVERRIDES,
@@ -480,7 +481,7 @@ export const Fold = ({ id, class: extra, children, ...section }) => html`<${Sect
 
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.
 const UP_NEXT_PAGE = 60;
-// One list of `{ tickets, held }` rows. `list` is null until the queue has been read; `optional` leaves out a list with
+// One list of `{ tickets, held, onHold }` rows. `list` is null until the queue has been read; `optional` leaves out a list with
 // no row to show. `id` keeps whether this list is closed and how far it was opened.
 function QueueRows({ id, title, hint, list, optional, limit, filters, query, start, order, children }) {
   const [pages, setPages] = useViewState(`${id}.pages`, 1);
@@ -488,7 +489,7 @@ function QueueRows({ id, title, hint, list, optional, limit, filters, query, sta
     visible = t => !startHold(t) && matchesRunFilters(t, filters, query),
     ready = (list?.tickets ?? []).filter(t => !startHold(t)),
     tickets = ready.filter(visible).toSorted(orderBy(order)),
-    held = (list?.held ?? []).filter(visible).toSorted(orderBy(order)),
+    held = heldRows(list).filter(visible).toSorted(orderBy(order)),
     all = limit === Infinity;
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
   if (optional && !tickets.length && !held.length) return null;
@@ -504,7 +505,7 @@ function QueueRows({ id, title, hint, list, optional, limit, filters, query, sta
     ${all && held.length > 0 && html`<h3 class="held-title">Held back<small>${held.length}</small></h3>
       ${Object.entries(Object.groupBy(held, (h) => h.reason)).map(([reason, list]) => html`<div class="held-group" key=${reason}>
         <p class="held-reason">${reason}<small>${list.length}</small></p>
-        ${list.map((h) => html`<div class="held" key=${h.key}><a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} href=${`?ticket=${encodeURIComponent(ticketKey(h.key))}`} onClick=${ticketClick(ticketKey(h.key))}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}><${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>${h.conflict === "artifacts" && html`<${Investigate} held=${h} quiet />`}</div>`)}
+        ${list.map((h) => html`<div class="held" key=${h.key}><a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} href=${`?ticket=${encodeURIComponent(ticketKey(h.key))}`} onClick=${ticketClick(ticketKey(h.key))}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>${h.conflict === "artifacts" && html`<${Investigate} held=${h} quiet />`}</div>`)}
       </div>`)}`}
     ${children?.(held.length)}
   <//>`;

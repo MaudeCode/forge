@@ -73,3 +73,34 @@ test('a project left out of automatic work lists its tickets apart from the ones
   assert.equal(queue().tickets[0].title, 'Renamed', 'the automatic queue still updates');
   assert.deepEqual(keys(queue().manual), [['OFF-7'], ['OFF-8']]);
 });
+
+test('tickets Kanvil holds are published apart from every row Forge acts on, without a read of their own', async t => {
+  const f = dispatchFixture(t), queue = () => JSON.parse(f.store.get('upNext')!);
+  const rows = (list: { onHold?: { key: string; reason: string; holdReason?: string }[] }) => list.onHold?.map(row => [row.key, row.reason, row.holdReason]);
+  f.c.projects.push({ ...f.c.projects[0], name: 'OFF', key: 'OFF', enabled: false, trackerProjectId: 'OFF', runtimeProjectId: 'OFF' });
+  const held = { ...f.task('held', 3, 'todo'), holdReason: 'Pick a difficulty first', automationReady: false, epicId: 'epic-1' };
+  const readiness = { ready: false, reasons: [{ code: 'criteria', message: 'Acceptance criteria are missing' }] };
+  f.tasks.push(held, { ...f.task('manual', 4, 'todo'), automationReady: false }, { ...f.task('incomplete', 5, 'todo'), readiness },
+    { ...f.task('archived', 6, 'todo'), holdReason: 'Old', archived: true }, { ...f.task('later', 7, 'backlog'), holdReason: 'Not yet' },
+    { ...f.task('off', 8, 'todo'), projectId: 'OFF', holdReason: 'Waits for a phone' });
+  const read = await inventory(f.c, f.kanvil, [], [], f.store);
+  assert.deepEqual([read.ready.map(row => row.key), read.skipped], [['FIX-1'], []], 'discovery and decisions read these, and a hold is free text');
+
+  f.calls.length = 0;
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.deepEqual(rows(queue()), [['FIX-3', 'On hold', 'Pick a difficulty first'], ['FIX-4', 'Agent work is not enabled', undefined], ['FIX-5', 'Acceptance criteria are missing', undefined]]);
+  assert.deepEqual([queue().onHold[0].projectId, queue().onHold[0].labels, queue().onHold[0].epicId], ['FIX', ['sf', 'med'], 'epic-1'], 'the filters need the metadata of a held row');
+  assert.deepEqual(rows(queue().manual), [['OFF-8', 'On hold', 'Waits for a phone']]);
+  assert.deepEqual([queue().tickets.map((row: { key: string }) => row.key), queue().held], [['FIX-1'], []], 'admission starts from these rows');
+  assert.deepEqual(f.calls.filter(call => /:(held|manual|incomplete|off):/.test(call)), [], 'listing a ticket on hold reads nothing for it');
+
+  Object.assign(held, { holdReason: null, automationReady: true });
+  const tasks = f.kanvil.tasks.bind(f.kanvil);
+  t.mock.method(f.kanvil, 'tasks', async (projectId: string, statuses?: string[]) => {
+    if (projectId === 'OFF') throw new Error('tracker is down');
+    return tasks(projectId, statuses);
+  });
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.deepEqual([queue().tickets.map((row: { key: string }) => row.key), rows(queue())?.map(([key]) => key)], [['FIX-1', 'FIX-3'], ['FIX-4', 'FIX-5']], 'a cleared hold makes the ticket ready on the next read');
+  assert.deepEqual(rows(queue().manual), [['OFF-8', 'On hold', 'Waits for a phone']], 'a failed read of the manual projects keeps their last rows');
+});
