@@ -34,4 +34,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: No test races its result against a timer
+        run: |
+          if grep -nE 'Promise\.race\(.*\b(delay|setTimeout)\(' test/*.ts; then
+            echo '::error::Await the operation itself while the held work stays blocked. A timer in the race fails a correct test on a loaded runner.'
+            exit 1
+          fi
       - run: npm test
