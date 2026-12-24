@@ -4,7 +4,7 @@ import { html, signal, useEffect, useLayoutEffect, useState } from "../lib/h.js"
 import { config, statusSection, needSection, sessionTicketCount, jobs, actions, busy, pendingEpic, pendingRun } from "../lib/store.js";
 import { isOpen, matchesRunFilters, hasRunFilters, overrideText, ticketStatusLabel, safeLink, orderBy, queueTickets, queueHeld, PROVIDERS } from "../lib/format.js";
 import { Button, Dialog, Segmented, Tag, Mark, Icon, Empty, Facts, Section, RowBody, Meta, Text, SortableList, RelativeTime } from "../ui/index.js";
-import { QueuePage, swipeActions, requestStart, UpNext, Operations, StartOptions, OverrideChips, startOptions, forceStart, PlanRows, planProgress, CancelPlan, TicketRow, RowActions, PanelBar, ProviderModelFields, planChoice, startModel, planModel, planProviderIcon, planProviderBadge } from "./Deck.js";
+import { QueuePage, Fold, foldTo, swipeActions, requestStart, UpNext, Operations, StartOptions, OverrideChips, startOptions, forceStart, PlanRows, planProgress, CancelPlan, TicketRow, RowActions, PanelBar, ProviderModelFields, planChoice, startModel, planModel, planProviderIcon, planProviderBadge } from "./Deck.js";
 // How far through its tickets an Epic is, for its progress ring.
 const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tickets.filter((t) => t.done || epic.dismissed?.includes(t.id)).length) / epic.tickets.length) : 0);
 import { useListFilters, useListOrder, carryListFilters, QUEUE_ORDERS, EPIC_ORDERS, RunFilters } from "./Runs.js";
@@ -136,17 +136,6 @@ export function EpicDetail({ epic, detail }) {
     </article>`) : html`<${Empty}>No comments yet.<//>`}`}`;
 }
 
-// The Epic groups the owner closed in this browser, by project ID or state name.
-const GROUPS = "factoryEpicGroups";
-const closedGroups = signal((() => {
-  try { const v = JSON.parse(globalThis.localStorage?.getItem(GROUPS) ?? "null"); return Array.isArray(v) ? v : []; } catch { return []; }
-})());
-// A details element also reports the open state it is drawn with, so only a change is kept.
-const toggleGroup = (key, open) => {
-  if (closedGroups.value.includes(key) !== open) return;
-  closedGroups.value = open ? closedGroups.value.filter((k) => k !== key) : [...closedGroups.value, key];
-  try { globalThis.localStorage?.setItem(GROUPS, JSON.stringify(closedGroups.value)); } catch { /* private window: the choice lasts until reload */ }
-};
 // An open Epic's group by state; the Running, Ready and Can't start groups are in this order.
 const stateOf = ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready", stateOrder = ["Running", "Ready", "Can't start"];
 // A link that names an Epic opens the group that holds it, by state and by project, so the Epic is on screen whichever
@@ -154,8 +143,8 @@ const stateOf = ({ epic }) => epic.state ? "Running" : epic.startBlock ? "Can't 
 const showGroupOf = (id) => {
   const epic = epicById(id);
   if (!epic) return;
-  toggleGroup(stateOf({ epic }), true);
-  toggleGroup(mainProject(epic, config.value.projects.map((p) => p.trackerProjectId)), true);
+  foldTo(stateOf({ epic }), true);
+  foldTo(mainProject(epic, config.value.projects.map((p) => p.trackerProjectId)), true);
 };
 
 function Epics({ filters, query, order }) {
@@ -175,9 +164,7 @@ function Epics({ filters, query, order }) {
       .sort(([a], [b]) => rank(projects, a) - rank(projects, b))
       .map(([id, list]) => [id, config.value.projects.find((p) => p.trackerProjectId === id)?.name ?? "No project", list])
     : Object.entries(Object.groupBy(shown, stateOf)).sort(([a], [b]) => stateOrder.indexOf(a) - stateOrder.indexOf(b)).map(([name, list]) => [name, name, list]);
-  // A group closes and opens anywhere on its title bar.
-  const group = ([key, name, list]) => html`<${Section} key=${key} collapsible class="epic-group" title=${name} count=${list.length}
-    open=${!closedGroups.value.includes(key)} onToggle=${(e) => toggleGroup(key, e.currentTarget.open)}>${list.map(section)}<//>`;
+  const group = ([key, name, list]) => html`<${Fold} key=${key} id=${key} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`;
   return html`<${Operations} />
     ${shown.length ? groups.map(group) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
     ${done.length > 0 && html`<${Section} collapsible class="epic-finished" title="Finished" count=${done.length} open=${!!query.trim() || hasRunFilters(filters)}>${done.map(section)}<//>`}`;
@@ -236,7 +223,7 @@ function Queued() {
     : html`<div class="queued-run"><div class="chain-row"><${Mark} label="Chain" /><${RowBody} title=${html`Chain to <b class="key">${p.target.key}</b>`}><${Meta} model=${planProviderBadge(p)}><span>${planProgress(p)}</span><//><//></div>
         <div class="next-actions"><${RowActions} menu label=${`More actions for the chain to ${p.target.key}`}>${top(p, i)}${changeProvider(p)}<${CancelPlan} plan=${p} title=${`Cancel the chain to ${p.target.key}?`} label="Cancel chain" icon="x" class="next-run" danger /><//></div></div>
       <div class="epic-tickets"><${PlanRows} plan=${p} /></div>`;
-  return html`<${Section} class="queued" title="Your queue" count=${plans.length} hint=${plans.length > 1 && "The top row gets the next free slot. Drag a handle to reorder, or focus it and press the arrow keys."}>
+  return html`<${Fold} id="queue.mine" class="queued" title="Your queue" count=${plans.length} hint=${plans.length > 1 && "The top row gets the next free slot. Drag a handle to reorder, or focus it and press the arrow keys."}>
     <${SortableList} label="Queued, in the order they start" items=${plans} keyOf=${planName} onMove=${move}
       render=${(p, i, grip) => html`<div class="queued-item" onTouchStart=${p.epic ? undefined : swipeActions}>${plans.length > 1 && grip}<div class="queued-body">${item(p, i)}</div></div>`} />
     <${PlanProviderDialog} plan=${editingPlan} onClose=${() => setProviderPlanId(null)} />
