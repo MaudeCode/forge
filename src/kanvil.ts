@@ -86,7 +86,7 @@ export class Kanvil implements Tracker {
   private headers() {
     const token = process.env.KANVIL_API_KEY?.trim();
     if (!token) throw new Error('Set KANVIL_API_KEY for the scheduler account');
-    return { Authorization: `Bearer ${token}` };
+    return { Authorization: `Bearer ${token}`, 'X-Kanvil-Agent': 'Forge' };
   }
   private async response(path: string, signal?: AbortSignal, streaming = false) {
     try {

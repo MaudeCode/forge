@@ -64,6 +64,7 @@ export function fixture(t: TestContext, read: (url: URL, init?: RequestInit) => 
     const url = new URL(input); calls.push(url.pathname + url.search);
     assert.equal(url.origin, 'https://tracker.example.test');
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-secret');
+    assert.equal(new Headers(init?.headers).get('x-kanvil-agent'), 'Forge');
     assert.equal(init?.redirect, 'error');
     if (url.pathname === '/api/v1/projects/project') return json({ id: 'project', workspaceId: 'workspace', key: 'APP', name: 'Fixture' });
     if (!scoped && url.pathname.endsWith('/events') && url.searchParams.has('projectId')) return new Response(new ReadableStream<Uint8Array>({ start(c) {
