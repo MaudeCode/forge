@@ -380,6 +380,32 @@ async function feedbackChecks() {
   assert(decisions.at(-1) === 't12/close:out_of_scope' && notice.value?.text === 'PIN-12 closed.', `the chosen reason is posted: ${decisions}`);
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
+// What a report's match leads to: one waits for the report it matches, and one the owner must decide says why.
+const wait = { id: 0, time: ago(50), kind: 'triage', text: 'PIN-16 waiting for PIN-12', data: { ticket: 'PIN-16', ticketId: 't16', inboxId: 'pin', projectId: 'p', project: 'Example', stage: 'working', outcome: 'waiting', waitsOn: 'PIN-12', feedback: true } };
+async function showMatches(view = Triage) {
+  state.status.triageReports = [
+    { id: 0, time: ago(9), kind: 'triage', text: 'PIN-15 needs the owner: EX-12 covers this problem and was cancelled', data: { ticket: 'PIN-15', ticketId: 't15', inboxId: 'pin', projectId: 'p', project: 'Example', stage: 'owner', outcome: 'needs-owner', feedback: true } },
+    { id: 0, time: ago(20), kind: 'triage', text: 'PIN-17 needs the owner: the code shows no defect, but EX-11 was first released in 1.9.0, reported from 1.9.1', data: { ticket: 'PIN-17', ticketId: 't17', inboxId: 'pin', projectId: 'p', project: 'Example', stage: 'owner', outcome: 'needs-owner', feedback: true } },
+    openReports[1], wait, openReports[3],
+  ];
+  const decision = state.status.triageDecision;
+  state.status.triageDecision = { at: ago(1), results: [{ ticket: 'PIN-16', outcome: 'waiting', reason: 'waiting for PIN-12' }, { ticket: 'PIN-13', outcome: 'waiting', reason: 'quota-budget', admission: true }] };
+  try { await show(); } finally { state.status.triageDecision = decision; }
+  render(null, root); render(html`<${view} />`, root); await pause();
+}
+async function matches() {
+  try {
+    await showMatches();
+    assert(row('PIN-15', 'Needs you').textContent.includes('Needs the owner: EX-12 covers this problem and was cancelled') && !root.querySelector('[aria-label^="Confirm PIN-15"]'), 'a match the owner decides names its reason and is not offered as a duplicate');
+    const waiting = row('PIN-16', 'In progress'), said = waiting.textContent.match(/waiting for PIN-12/gi);
+    assert(said?.length === 1 && [...waiting.querySelectorAll('a')].some((a) => a.textContent === 'Open PIN-12'), `a waiting report says once what it waits for and links it: ${waiting.textContent}`);
+    assert(row('PIN-13', 'In progress').querySelector('.tone-attention'), 'a report held for allowance still says so');
+    assert(document.documentElement.scrollWidth <= innerWidth, 'the matches stay within the viewport');
+    await showMatches(InboxReports);
+    assert(button('Run PIN-16 now').disabled && !button('Run PIN-13 now').disabled, 'a report that waits for another one cannot be run');
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { state.status.triageReports = openReports; }
+}
 async function phoneHeader() { await showReady(); return checkPageHead(); }
-window.triageTests = { phoneHeader, show, showReady, showInbox, inbox, run, ready, promotion, triageNow, showProviders, providers, showFeedback, feedback };
+window.triageTests = { phoneHeader, show, showReady, showInbox, inbox, run, ready, promotion, triageNow, showProviders, providers, showFeedback, feedback, showMatches, matches };
 await show();

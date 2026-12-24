@@ -86,7 +86,7 @@ export function decide(row) {
   const [first, ...rest] = decisions(row.event.data).map((a) => html`<${Button} key=${a.id} size="sm" icon class="next-run" aria-label=${a.name} title=${a.label} disabled=${busy.value} onClick=${a.run}><${Icon} name=${a.icon} /><span class="next-action-label">${a.label}</span><//>`);
   return rest.length ? { actions: first, secondaryActions: rest } : { actions: first };
 }
-// The ticket a duplicate verdict names, opened in the ticket panel.
+// The ticket a duplicate verdict names, or the report this one waits for, opened in the ticket panel.
 export const DuplicateLink = ({ of: key }) => key && html`<a href=${`?ticket=${encodeURIComponent(key)}`} onClick=${ticketClick(ticketKey(key))}>Open ${key}</a>`;
 
 // A report as a row's data. It keeps the project its journal entry recorded; older entries use the inbox's current project.
@@ -112,7 +112,7 @@ function Result({ row, selection, start, progress, decision, held }) {
   // A promoted result the scheduler could not read back links its tag to the promoted ticket.
   const promoted = d.promoted && row.projectId && trackerLink(c, "projects", row.projectId, "tickets", d.promotedId ?? d.promoted);
   const badge = promoted ? html`<${Tag} tone=${tone} href=${promoted} onClick=${ticketClick(ticketKey(d.promoted))} title=${`Open ${d.promoted}`}>${label}<//>` : tag;
-  return html`<${TicketRow} ticket=${{ id: d.ticketId, projectId: d.inboxId, key: d.ticket, title: row.title }} project=${{ name: d.project }} badge=${badge} selection=${selection} ...${decision} plain>${d.outcome === "triaged" && html`<${DuplicateLink} of=${d.duplicateOf} />`}${held && html`<b class="tone-attention">${streamReason(held)}</b>`}${provider}${when}<//>`;
+  return html`<${TicketRow} ticket=${{ id: d.ticketId, projectId: d.inboxId, key: d.ticket, title: row.title }} project=${{ name: d.project }} badge=${badge} selection=${selection} ...${decision} plain><${DuplicateLink} of=${d.outcome === "triaged" ? d.duplicateOf : d.waitsOn} />${held && html`<b class="tone-attention">${streamReason(held)}</b>`}${provider}${when}<//>`;
 }
 
 // Reports also arrive directly in the delivery project. A journal entry supplies provenance
@@ -139,7 +139,10 @@ const narrowedBy = (filters, query) => query.trim() || Object.values(filters).so
 function heldReason(row) {
   if (!["waiting", "awaiting-promotion"].includes(row.event.data.outcome)) return;
   const waits = (statusSection("triageDecision").value?.results ?? []).filter((r) => r.outcome === "waiting");
-  const wait = waits.find((r) => r.ticket === row.event.data.ticket) ?? waits.find((r) => r.admission);
+  const { ticket, waitsOn } = row.event.data, own = waits.find((r) => r.ticket === ticket);
+  // A report waiting for another one says so in its title, and allowance does not hold it.
+  if (waitsOn) return own?.reason === `waiting for ${waitsOn}` ? undefined : own?.reason;
+  const wait = own ?? waits.find((r) => r.admission);
   return wait?.providers?.length > 1 ? "waiting for a triage provider" : wait?.reason;
 }
 const triagingNow = (row) => row.event.data.outcome === "triaging";
@@ -149,8 +152,8 @@ const workingReports = (c = config.value) => (statusSection("triageReports").val
 // Starts one report's triage or promotion now, past the triage switch, the quota reserve and the daily limit.
 const RunReport = ({ row }) => {
   const d = row.event.data, running = triagingNow(row);
-  return html`<${Button} size="sm" icon="play" class="next-run" label=${`Run ${d.ticket} now`} disabled=${busy.value || running}
-    title=${running ? `${d.ticket} is running` : `Run ${d.ticket} now: the triage switch, quota reserve and daily limit overridden`} onClick=${() => actions.triageReport(d.ticketId, d.ticket, "run")} />`;
+  return html`<${Button} size="sm" icon="play" class="next-run" label=${`Run ${d.ticket} now`} disabled=${busy.value || running || !!d.waitsOn}
+    title=${running ? `${d.ticket} is running` : d.waitsOn ? `${d.ticket} waits for ${d.waitsOn}` : `Run ${d.ticket} now: the triage switch, quota reserve and daily limit overridden`} onClick=${() => actions.triageReport(d.ticketId, d.ticket, "run")} />`;
 };
 
 // Reports waiting for triage or promotion: the Queue page's Inbox view, each with its state and a button to run it now.

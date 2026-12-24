@@ -134,8 +134,12 @@ export class Kanvil implements Tracker {
   async removeRelation(projectId: string, relationId: string, requestId: string) {
     return this.send('DELETE', `/projects/${encodeURIComponent(projectId)}/relations/${encodeURIComponent(relationId)}`, { requestId });
   }
-  async addRelation(projectId: string, ticketId: string, targetId: string, type: 'duplicate', requestId: string) {
+  async addRelation(projectId: string, ticketId: string, targetId: string, type: 'duplicate' | 'related', requestId: string) {
     return this.send('POST', `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}/relations`, { targetId, type, requestId });
+  }
+  async duplicateOf(projectId: string, ticketId: string) {
+    const rows = z.array(z.object({ sourceId: z.string(), targetId: z.string(), type: z.string() })).parse(await this.request(`/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}/relations`));
+    return rows.find(row => row.type === 'duplicate' && row.sourceId === ticketId)?.targetId ?? null;
   }
   private async failure(response: Response): Promise<never> {
     const error = z.object({ error: z.object({ code: z.string().regex(/^[a-z_]+$/) }) }).safeParse(await response.json().catch(() => null));

@@ -227,10 +227,14 @@ export class FactoryService {
         providers = admission.providers;
         return admission;
       };
-      const results = await triagePass(c, this.store, tracker, { force, only, budget, holds: this.triageHolds, signal: this.abort.signal, onRun: publish });
+      const results = await triagePass(c, this.store, tracker, { force, only, budget, holds: this.triageHolds, signal: this.abort.signal, onRun: publish,
+        releases: repository => this.github?.releases(repository) ?? Promise.reject(new Error('no GitHub connection')) });
       if (results.length) { this.store.set('triageDecision', JSON.stringify({ at: new Date().toISOString(), results, providers })); }
       // What the owner sent by hand goes on to promotion past the same limits: a forced pass that leaves an actionable report forces the next.
-      if (force && results.some(r => r.outcome === 'triaged' && r.verdict === 'actionable')) { this.forceTriagePass(only); this.triage(); }
+      // A match that needs a source check wrote nothing to the tracker, so no event would start its pass.
+      const recheck = results.some(r => r.recheck), forceNext = force && (recheck || results.some(r => r.outcome === 'triaged' && r.verdict === 'actionable'));
+      if (forceNext) this.forceTriagePass(only);
+      if (forceNext || recheck) this.triage();
     });
   }
 

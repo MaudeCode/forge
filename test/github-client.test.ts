@@ -120,3 +120,10 @@ test('prTimeline fails closed when a commit has more check runs than one page ho
   const client = new GitHub(async () => 'fixture', undefined, f.endpoint); t.after(() => client.close());
   await assert.rejects(client.prTimeline('fixture/repo', 7), /exceed their verified limit/);
 });
+
+test('GitHub reads every release with its notes', async t => {
+  const release = (tagName: string, isDraft: boolean, more: boolean) => ({ body: { data: { repository: { releases: { nodes: [{ tagName, isDraft, description: `Notes of ${tagName}` }], pageInfo: { hasNextPage: more, endCursor: more ? 'next' : null } } } } } });
+  const f = await fixture(t, body => { assert.match(body.query, /releases\(/); return body.variables.cursor ? release('v1.0.0', false, false) : release('v1.1.0', true, true); });
+  const client = new GitHub(async () => 'fixture', undefined, f.endpoint); t.after(() => client.close());
+  assert.deepEqual(await client.releases('fixture/repo'), [{ tagName: 'v1.1.0', isDraft: true, description: 'Notes of v1.1.0' }, { tagName: 'v1.0.0', isDraft: false, description: 'Notes of v1.0.0' }]);
+});
