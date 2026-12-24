@@ -182,7 +182,7 @@ export function operationText(op) {
   if (op.choiceHandled) return "Choice submitted; a new check is queued below.";
   if (op.state === "queued") return "Queued";
   if (op.state === "running") return p?.phase === "queued" ? "Queued at scheduler" : p?.phase === "checking" ? `Checking · ${p.stage}` : p?.phase === "launching" ? "Starting T3 run" : "Waiting for scheduler progress";
-  return d?.reason === "dispatched" ? `Started ${d.ticket || "ticket"} with ${d.model}.` : d?.skipped?.[0]?.reason || d?.message || d?.reason || "Check Forge status before retrying.";
+  return d?.reason === "dispatched" ? `Started ${d.ticket || "ticket"} with ${d.model}.` : [d?.skipped?.[0]?.reason || d?.message || d?.reason || "Check Forge status before retrying.", d?.answerProgress].filter(Boolean).join(" ");
 }
 // A completed named start with an identified ticket-level refusal. Missing tickets and failed investigations offer no action.
 export function ticketRefusal(op) {

@@ -8,7 +8,7 @@ import { loadConfig } from './config.ts';
 import { Store, jobLabel } from './store.ts';
 import { cycle, log, safeError, stopJob, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, readStatus, readCachedStatus } from './scheduler.ts';
 import { FactoryService } from './service.ts';
-import { callControl, commandFor, dispatchOptions } from './control.ts';
+import { callControl, commandFor, dispatchOptions, readAnswer, refuseRunCaller, type ControlCommand } from './control.ts';
 import { codexApprovalCommand } from './codex-approval.ts';
 import { dismissSessionTicket } from './session-tickets.ts';
 import { saveSettings, editConfig, modelCatalog, sourceCatalog } from './settings.ts';
@@ -65,6 +65,7 @@ if (command === 'web') {
   // Dispatches and stops go straight to the running scheduler; without one, the CLI does the work.
   const viaService = async (args: string[], input?: unknown) => {
     const command = args[0] === 'cleanup' ? { type: 'cleanup' as const, input: cleanupRequestSchema.parse(input), operator: args[1] } : commandFor(args);
+    if (command?.type === 'dispatch') command.options = readAnswer(command.options, input);
     const reply = command && await callControl(c.stateDir, command);
     if (command?.type === 'health' && command.catalog && (reply?.data as { ok?: boolean })?.ok) return runFactory(args, input);
     return reply ?? runFactory(args, input);
@@ -325,9 +326,10 @@ if (command === 'web') {
   process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
   try { await service.start(); } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
 } else if (['doctor', 'once', 'dispatch'].includes(command)) {
-  const options: CycleOptions = command === 'dispatch' ? dispatchOptions(process.argv.slice(3)) : { dryRun: process.argv.includes('--dry-run'), doctor: command === 'doctor' };
+  const options: CycleOptions = command === 'dispatch' ? readAnswer(dispatchOptions(process.argv.slice(3))) : { dryRun: process.argv.includes('--dry-run'), doctor: command === 'doctor' };
   // A running scheduler runs dispatches, checks, dry runs, and diagnostics itself, so they never wait on its store claim.
-  const forwarded = await callControl(loadConfig(configPath).stateDir, commandFor(process.argv.slice(2))!);
+  const request: ControlCommand = command === 'dispatch' ? { type: 'dispatch', options: { ...options }, ...options.answer ? { callerCwd: process.cwd() } : {} } : { type: 'once', options: { ...options } };
+  const forwarded = await callControl(loadConfig(configPath).stateDir, request);
   if (forwarded) {
     log('decision', forwarded.data as Record<string, unknown>);
     process.exitCode = forwarded.code;
@@ -345,6 +347,8 @@ if (command === 'web') {
       await delay(500); claimed = store.claim();
     }
     if (!claimed) { store.close(); store = undefined; throw new Error('The scheduler is busy and not answering on its control socket. Try again shortly.'); }
+    const refused = await refuseRunCaller(request, () => store!.activeJobs(), async () => (await openRuntime(c).snapshot()).runs);
+    if (refused) throw new Error((refused.data as { message: string }).message);
     if (!(options.manual && options.dryRun)) decide = store.decisionRecorder({ workKind: 'tickets', manual: options.manual });
     const result = options.manual
       ? (await runManualRequest(c, store, options, async (work, _foreground, meta) => { await meta.context.run(() => work(0)); }, opts => cycle(c, store!, opts, { decide }))).data
@@ -363,6 +367,6 @@ if (command === 'web') {
   } finally { store?.close(); }
   }
 } else {
-  console.error('Usage: forge status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run [TICKET_ID] | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action] | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] | session-dismiss TASK_ID | dispatch [--ticket KEY | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
+  console.error('Usage: forge status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run [TICKET_ID] | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action] | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] | session-dismiss TASK_ID | dispatch [--ticket KEY [--answer-file PATH] | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
   process.exitCode = 2;
 }

@@ -14,7 +14,7 @@ import { collectSessionTickets, dismissSessionTicket, recordSessionTicketsFailur
 import { refuseRunCaller, serveControl, type ControlCommand, type ControlResult } from './control.ts';
 import { ticketDetail } from './ticket-detail.ts';
 import { readOperation, savedOperations } from './operations.ts';
-import { recoverOperation, runManualRequest } from './manual-request.ts';
+import { recoverOperation, resumesAnswer, runManualRequest } from './manual-request.ts';
 import { ReadContext, readPhase, waitFor, backgroundRead } from './read-context.ts';
 import { GitHub } from './github-client.ts';
 import { sweepTimeReports } from './time-report.ts';
@@ -97,7 +97,9 @@ export class FactoryService {
     if (!process.env.GH_HOST || process.env.GH_HOST === 'github.com') {
       this.github = new GitHub();
     }
+    const resumed: CycleOptions[] = [];
     for (const operation of savedOperations(c.stateDir, true)) if (operation.command) {
+      if (resumesAnswer(this.store, operation)) { resumed.push(operation.command); continue; }
       if (['running', 'uncertain'].includes(operation.state)) recoverOperation(this.stateDir, this.store, operation);
       if (operation.state === 'uncertain') this.uncertainRequests.add(operation.id);
     }
@@ -110,6 +112,7 @@ export class FactoryService {
     this.control = serveControl(c.stateDir, (command, receivedAt) => this.handle(command, receivedAt));
     this.watcher = watch(dirname(this.configPath), (_, name) => this.onConfigChange(name));
     this.wake('start');
+    for (const options of resumed) void this.request(c, options);
     this.scheduleQuota(c, true);
     this.eventLoop.enable();
     log('service-started', { pid: process.pid, stateDir: c.stateDir });
@@ -485,7 +488,11 @@ export class FactoryService {
     }
     const refused = await refuseRunCaller(command, () => this.store.activeJobs(), async () => (await this.runtime.snapshot(true, true)).runs);
     if (refused) return refused;
-    return runManualRequest(loadConfig(this.configPath), this.store, command.options as CycleOptions, this.enqueue.bind(this), (options, wait) => this.pass(options, 'dispatch', wait), this.requests, operation => { if (operation.state === 'uncertain') this.uncertainRequests.add(operation.id); }, receivedAt);
+    return this.request(loadConfig(this.configPath), command.options as CycleOptions, receivedAt);
+  }
+
+  private request(c: Config, manual: CycleOptions, receivedAt?: string) {
+    return runManualRequest(c, this.store, manual, this.enqueue.bind(this), (options, wait) => this.pass(options, 'dispatch', wait), this.requests, operation => { if (operation.state === 'uncertain') this.uncertainRequests.add(operation.id); }, receivedAt);
   }
 
 

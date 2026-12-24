@@ -1245,7 +1245,6 @@ async function holds() {
     assert(height > line * 1.5 && height <= line * 2 + 1, `a long reason takes two lines: ${height} of ${line}`);
     assert(note("APP-6").getBoundingClientRect().top >= row("APP-6").querySelector(".row-body > span").getBoundingClientRect().bottom - 1, "the reason sits under the title");
     assert(row("APP-6").querySelector(".meta").getBoundingClientRect().left === row("APP-8").querySelector(".meta").getBoundingClientRect().left, "the facets under a reason line up with the other rows");
-    assert(!row("APP-6").querySelector("button"), "a row on hold offers no start");
     assert(document.documentElement.scrollWidth <= innerWidth && [...root.querySelectorAll(".held-ticket")].every(a => a.getBoundingClientRect().right <= innerWidth), "long reasons fit the viewport");
     assert(root.querySelector(".queue-summary").textContent.includes("6 held"), `the held count covers these rows: ${root.querySelector(".queue-summary").textContent}`);
     await openFilters(); await pickFilter("Project", "Beta"); await closeFilters();
@@ -1257,6 +1256,56 @@ async function holds() {
     assert(facts.includes("Held back: On hold") && facts.split("Waits for a credential.").length === 2, `the panel gives the whole reason once: ${facts}`);
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { closeTicket(); window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); }
+}
+// Run on a held ticket, in its row or its panel, asks for the answer that clears the hold before anything is sent.
+async function answerHolds() {
+  const oldFetch = window.fetch, oldUrl = location.href, dispatches = [];
+  const asked = () => [...document.querySelectorAll("dialog[open]:not(.ticket-panel):not(.closing)")].at(-1), submit = () => byText("button", "Answer and run", asked());
+  const type = async (text) => { const box = asked().querySelector("textarea"); box.value = text; box.dispatchEvent(new Event("input", { bubbles: true })); await pause(); };
+  const press = async (name, within = root) => { [...within.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === name).click(); await until(asked); await pause(300); };
+  const fits = () => {
+    const box = asked().getBoundingClientRect(), actions = [...asked().querySelectorAll(".dialog-actions button")].map((b) => b.getBoundingClientRect()), body = asked().querySelector(".dialog-body");
+    assert(box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight && body.scrollWidth <= body.clientWidth, `the dialog fits ${innerWidth} by ${innerHeight}`);
+    assert(actions.every((b) => b.bottom <= innerHeight && (!matchMedia("(pointer: coarse)").matches || b.height >= 44)), `the actions stay in view at full touch size: ${actions.map((b) => b.height)}`);
+    asked().querySelector("textarea").scrollIntoView({ block: "nearest" });
+    assert(asked().querySelector("textarea").getBoundingClientRect().bottom <= actions[0].top, "the answer box scrolls clear of the actions");
+  };
+  try {
+    await showHolds(); setSessionProvider("codex"); setSessionOverrides(["idle"]);
+    render(html`<${Views} /><${TicketPanel} /><${Confirmation} />`, root); await pause();
+    window.fetch = async (url, init) => {
+      if (url === "/api/dispatch") { const input = JSON.parse(init.body); dispatches.push(input); return Response.json({ id: init.headers["Idempotency-Key"], input, state: "done", result: { data: { reason: "hold-changed" } } }); }
+      return url === "/api/tickets/WEB-10" ? Response.json({ id: "t10", key: "WEB-10", projectId: "q", title: "Held ticket 10", description: "Body", acceptanceCriteria: "", status: "todo", priority: "high", difficulty: "med", labels: [], automationReady: false, holdReason: "Waits for a credential.", readiness: ["Ticket is on hold"], blockedBy: [], blocks: [], epicId: null, epic: null, url: null, createdAt: new Date().toISOString(), inbox: false }) : Response.json([]);
+    };
+    const reason = status.value.upNext.onHold.find((h) => h.key === "APP-7").holdReason;
+    assert(reason.length > 1900 && ![...root.querySelectorAll(".held")].find((r) => r.querySelector(".key").textContent === "APP-4").querySelector('[aria-label^="Run "]'), "earlier work is investigated, not answered");
+    const run = root.querySelector('[aria-label="Run APP-7 now"]');
+    assert(run && (!matchMedia("(pointer: coarse)").matches || run.getBoundingClientRect().height >= 44), "a held ticket has a Run button at full touch size");
+    await press("Run APP-7 now");
+    assert(asked().querySelector("blockquote").textContent === reason && asked().querySelector(".dialog-body").scrollTop === 0, "the dialog gives the whole reason from its start");
+    assert(matchMedia("(pointer: coarse)").matches || document.activeElement === asked().querySelector("textarea"), "a keyboard can type at once");
+    fits();
+    await type("  "); assert(submit().disabled, "a hold needs an answer");
+    await type("Use build 12."); assert(!submit().disabled, "an answer can be sent");
+    byText("button", "Cancel", asked()).click(); await until(() => !asked()); await pause(300);
+    assert(!dispatches.length, "cancelling sends nothing");
+    await press("Run APP-7 now");
+    assert(asked().querySelector("textarea").value === "Use build 12.", "a cancelled answer is kept");
+    submit().click(); await until(() => dispatches.length === 1); await pause(300);
+    assert(JSON.stringify(dispatches[0]) === JSON.stringify({ ticket: "APP-7", model: "auto", overrideLimits: ["idle"], provider: "codex", answer: { text: "Use build 12.", holdReason: reason, automationReady: false } }), `the answer starts the ticket with the page's options: ${JSON.stringify(dispatches[0])}`);
+    setSessionOverrides(["idle", "reserve", "labels", "providers"]); await pause();
+    await press("Run APP-8 now");
+    assert(!asked().querySelector("blockquote") && !submit().disabled, "a ticket that is only not enabled needs no answer");
+    assert(asked().textContent.includes("without idle, quota reserve, label or provider limits"), "one dialog also covers overriding every limit");
+    fits(); submit().click(); await until(() => dispatches.length === 2);
+    assert(dispatches[1].answer.text === "" && dispatches[1].answer.holdReason === null && !asked(), "an empty answer is sent as one");
+    [...root.querySelectorAll(".held-ticket")].find((a) => a.querySelector(".key").textContent === "WEB-10").click(); await until(() => document.querySelector(".ticket-panel .facts"));
+    await press("Run now", document.querySelector(".ticket-panel"));
+    assert(asked().querySelector("blockquote").textContent === "Waits for a credential.", "the ticket panel asks the same way");
+    await type("It is in the vault."); submit().click(); await until(() => dispatches.length === 3);
+    assert(dispatches[2].ticket === "WEB-10" && dispatches[2].answer.text === "It is in the vault.", "and sends the same request");
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { finishConfirmation(); closeTicket(); window.fetch = oldFetch; operations.value = []; setSessionProvider("auto"); setSessionOverrides([]); window.history.replaceState(null, "", oldUrl); }
 }
 // Your queue, Up next and Manual only each close from their title bar and stay closed when the page is drawn again.
 async function showLists() {
@@ -1309,7 +1358,7 @@ async function manualOnly() {
   } finally { window.fetch = oldFetch; operations.value = []; window.history.replaceState(null, "", oldUrl); }
 }
 
-window.queueTests = { showManual, manualOnly, showHolds, holds, showLists, foldLists, queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

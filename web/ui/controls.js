@@ -43,8 +43,9 @@ const bind = (path, value, onChange) => [path ? at(path) : value, onChange ?? ((
 
 // Text, number, list, or date-and-time input. `kind` decides how the value is stored; "datetime" stores an ISO time.
 // A date being retyped is empty until it is whole, so an empty datetime keeps the stored one.
-export function Input({ path, kind = "text", mono, value, onChange, ...props }) {
+export function Input({ path, kind = "text", mono, value, onChange, rows, ...props }) {
   const [current, change] = bind(path, value, onChange);
+  if (rows) return html`<textarea rows=${rows} value=${current ?? ""} onInput=${(e) => change(e.target.value)} ...${props}></textarea>`;
   return html`<input
     class=${mono ? "mono" : undefined}
     type=${kind === "number" || kind === "integer" ? "number" : kind === "datetime" ? "datetime-local" : "text"}

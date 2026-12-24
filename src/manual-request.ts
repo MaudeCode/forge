@@ -6,6 +6,7 @@ import type { CycleOptions } from './scheduler.ts';
 import { dispatchPreview, log, safeError } from './scheduler.ts';
 import type { ControlResult } from './control.ts';
 import { readOperation, saveOperation, type Operation } from './operations.ts';
+import { answerByRequest, answerProgress } from './hold-answer.ts';
 import { ReadContext, ManualDeadline, readFailure } from './read-context.ts';
 
 type Enqueue = (work: (queueWaitMs: number) => Promise<void>, foreground: boolean, metadata: { reason: string; context: ReadContext; id: string }) => Promise<void>;
@@ -18,13 +19,17 @@ export function recoverOperation(stateDir: string, store: Store, operation: Oper
     operation.state = 'done'; operation.result = { code: 0, data: { reason: 'plan-started', planId: plan.id } }; saveOperation(stateDir, operation); return operation.result;
   }
   operation.state = job || operation.progress?.phase === 'launching' ? confirmed ? 'done' : 'uncertain' : 'done';
-  operation.result = confirmed ? { code: 0, data: { reason: 'dispatched', jobId: job.id, threadId: job.threadId, ticket: job.ticketKey } }
+  operation.result = confirmed ? { code: 0, data: { reason: 'dispatched', jobId: job.id, threadId: job.threadId, ticket: job.ticketKey, model: job.modelSelection?.model } }
     : { code: 1, data: { reason: job || operation.progress?.phase === 'launching' ? 'launch-uncertain' : 'scheduler-restarted',
       message: job || operation.progress?.phase === 'launching' ? 'Launch outcome is uncertain. Check the existing run before retrying.' : 'Not launched: scheduler restarted before launch ownership.',
       ...job ? { jobId: job.id, threadId: job.threadId } : {}, ...operation.state === 'uncertain' ? { uncertain: true } : { notLaunched: true } } };
   saveOperation(stateDir, operation);
   return operation.result;
 }
+
+// An answered hold interrupted before its start continues from its saved step instead of ending with the restart.
+export const resumesAnswer = (store: Store, { id, command, state, progress }: Operation) => !!command?.answer && ['running', 'uncertain'].includes(state)
+  && progress?.phase !== 'launching' && !!answerByRequest(store, id) && !store.jobByRequest(id) && !store.planByRequest(id, progress?.planId);
 
 export function runManualRequest(c: Config, store: Store, options: CycleOptions, enqueue: Enqueue, pass: (options: CycleOptions, queueWaitMs: number) => Promise<{ reason: string } & Record<string, unknown>>, requests = new Map<string, Promise<ControlResult>>(), finished: (operation: Operation) => void = () => {}, controlReceivedAt?: string): Promise<ControlResult> {
   const id = options.requestId ?? randomUUID(), command = { ...options, requestId: id, manual: true };
@@ -34,13 +39,14 @@ export function runManualRequest(c: Config, store: Store, options: CycleOptions,
   const running = requests.get(requestKey);
   if (running) return running;
   if (prior && !prior.command && ['done', 'failed', 'uncertain'].includes(prior.state)) return Promise.resolve(prior.result ?? { code: 1, data: { reason: 'launch-uncertain', uncertain: true, message: 'This legacy request has no confirmed outcome. Inspect its existing run before starting another request.' } });
-  if (prior?.command) {
+  const resumed = !!prior && resumesAnswer(store, prior);
+  if (prior?.command && !resumed) {
     if (prior.state === 'uncertain') return Promise.resolve(recoverOperation(c.stateDir, store, prior));
     return Promise.resolve(prior.result ?? recoverOperation(c.stateDir, store, prior));
   }
   const now = Date.now(), received = Date.parse(prior?.createdAt ?? '');
-  const accepted = Number.isFinite(received) ? Math.min(received, now) : now;
-  const operation: Operation = { ...prior, id, input: prior?.input ?? command, command, state: 'running', createdAt: prior?.createdAt ?? new Date(accepted).toISOString(),
+  const accepted = Number.isFinite(received) && !resumed ? Math.min(received, now) : now;
+  const operation: Operation = { ...prior, id, input: prior?.input ?? command, command, state: 'running', result: undefined, createdAt: prior?.createdAt ?? new Date(accepted).toISOString(),
     progress: { phase: 'queued', stage: 'queued', acceptedAt: new Date(accepted).toISOString(), updatedAt: new Date(now).toISOString(), deadlineAt: new Date(accepted + c.manualPrelaunchSeconds * 1000).toISOString(), controlReceivedAt, schedulerAcceptedAt: new Date(now).toISOString() } };
   log('manual-accepted', { requestId: id, receivedAt: prior?.createdAt ?? new Date(accepted).toISOString(), controlReceivedAt, acceptedAt: new Date(now).toISOString(), admissionMs: now - accepted });
   const publish = () => { if (!options.dryRun) saveOperation(c.stateDir, operation); };
@@ -55,6 +61,11 @@ export function runManualRequest(c: Config, store: Store, options: CycleOptions,
   requests.set(requestKey, result);
   const settle = (result: ControlResult) => {
     if (operation.state !== 'running') return;
+    if (options.answer && result.code && !(result.data as any)?.uncertain) {
+      const saved = answerByRequest(store, id);
+      if (store.jobByRequest(id)) result = recoverOperation(c.stateDir, store, operation); // an automatic start took the answer first
+      else if (saved) result = { ...result, data: { ...result.data as object, answerProgress: answerProgress(saved) } };
+    }
     log('manual-phase', { requestId: id, stage: context.stage, ms: Date.now() - Date.parse(operation.progress!.updatedAt), outcome: (result.data as any)?.reason });
     operation.state = (result.data as any)?.uncertain ? 'uncertain' : 'done'; operation.result = result;
     try { publish(); if (!options.dryRun) finished(operation); }

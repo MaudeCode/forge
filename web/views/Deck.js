@@ -48,20 +48,27 @@ import { Button, Page, Select, Segmented, Chips, Meter, Icon, Tag, Mark, Empty, 
 
 // UI confirmation belongs before enqueueing. Keep the store's replay and idempotency
 // boundary unchanged. A selection is one decision, even if it starts several tickets.
-export function requestStart(input, origin, accepted, tickets) {
+// `held` ({ holdReason, automationReady }) is what keeps the one ticket back: its dialog asks for the answer that clears it.
+const drafts = new Map(); // answers typed, by ticket and hold, so a cancelled or refused one is still there
+export function requestStart(input, origin, accepted, tickets, held) {
   const { overrideLimits: limits, provider, model } = input;
   const preset = config.value.models.find(m => m.id === model);
-  const submit = () => {
+  const submit = (extra) => {
     const inputs = tickets
       ? tickets.filter(t => !startHold(t) && !t.unavailable).map(t => ({ ...input, ticket: t.key }))
-      : [input];
+      : [{ ...input, ...extra }];
     const ids = inputs.map(item => startRun(item, origin));
     if (ids.some(Boolean)) accepted?.();
   };
-  if (limits !== true && !OVERRIDES.every(([id]) => Array.isArray(limits) && limits.includes(id))) return submit();
+  const all = limits === true || OVERRIDES.every(([id]) => Array.isArray(limits) && limits.includes(id));
+  if (!all && !held) return submit();
   const target = tickets ? tickets.map(t => t.key).join(", ") : input.ticket || input.upstream || (input.epic ? "the Epic" : "the next eligible ticket");
-  confirmAction({ title: "Override all limits?", label: "Override and start",
-    message: `Start ${target}${preset ? " on " + preset.name : provider ? " on " + providerName(provider) : ""} without idle, quota reserve, label or provider limits. This includes providers set to Off.` }, submit);
+  const message = all && `Start ${target}${preset ? " on " + preset.name : provider ? " on " + providerName(provider) : ""} without idle, quota reserve, label or provider limits. This includes providers set to Off.`;
+  if (!held) return confirmAction({ title: "Override all limits?", label: "Override and start", message }, () => submit());
+  const { holdReason = null, automationReady = false } = held, draft = `${input.ticket}\n${holdReason}`;
+  confirmAction({ title: holdReason ? `Answer the hold on ${input.ticket}` : `Enable agent work on ${input.ticket}`, label: "Answer and run", message, quote: holdReason, choice: drafts.get(draft) ?? "",
+    input: { label: holdReason ? "Answer" : "Answer (optional)", required: !!holdReason, maxLength: 4000, hint: "Saved as a comment on the ticket. Leave out passwords and keys.", onInput: (text) => drafts.set(draft, text) } },
+  (text) => submit({ answer: { text: text.trim(), holdReason, automationReady: !!automationReady } }));
 }
 
 // The switch of a section with its own pause (queued runs, inbox triage, upstream reviews, CI repairs), for its page's actions.
@@ -447,13 +454,16 @@ export const OrderChoice = ({ label, value, onChange, disabled, options }) => ht
 // Icon-only start of one ticket through the ordinary checks; `hold` names why it is disabled, `origin` the page that started it.
 // A named start that passes every limit, for a ticket its queue, chain or Epic keeps waiting; the page's start options apply.
 export const forceStart = (key) => requestStart({ ticket: key, ...startOptions(), overrideLimits: true });
-export const runNow = (t, hold, origin, { overrideLimits = true, provider, model = "auto" } = {}) => !startHold(t) && !hold ? requestStart({ ticket: t.key, model, overrideLimits, ...(provider ? { provider } : {}) }, origin) : null;
+export const runNow = (t, hold, origin, { overrideLimits = true, provider, model = "auto", held } = {}) => !startHold(t) && !hold ? requestStart({ ticket: t.key, model, overrideLimits, ...(provider ? { provider } : {}) }, origin, undefined, undefined, held) : null;
+// What an answer has to clear on a ticket, or undefined when nothing it can clear holds it.
+export const answerable = (t) => t.holdReason || t.automationReady === false ? { holdReason: t.holdReason || null, automationReady: !!t.automationReady } : undefined;
+export const answerTitle = (held) => held.holdReason ? "Answer the hold and run" : "Enable agent work and run";
 export function runSelected(tickets, origin, { overrideLimits, provider, model = "auto" }, accepted) {
   requestStart({ model, provider, overrideLimits }, origin, accepted, tickets);
 }
-export const RunNow = ({ ticket: t, hold, origin, overrideLimits = true, provider, model }) => html`<${Button} size="sm" icon class="next-run" aria-label=${`Run ${t.key} now`} disabled=${!!hold}
-  title=${hold ?? `${overrideText(overrideLimits)} and start this ticket now.`}
-  onClick=${() => runNow(t, hold, origin, { overrideLimits, provider, model })}><${Icon} name="play" /><//>`;
+export const RunNow = ({ ticket: t, hold, origin, overrideLimits = true, provider, model, held }) => html`<${Button} size="sm" icon class="next-run" aria-label=${`Run ${t.key} now`} disabled=${!!hold}
+  title=${hold ?? (held ? answerTitle(held) : `${overrideText(overrideLimits)} and start this ticket now.`)}
+  onClick=${() => runNow(t, hold, origin, { overrideLimits, provider, model, held })}><${Icon} name="play" /><//>`;
 
 // A ticket refused by the scheduler can be investigated in a new T3 run after confirmation.
 // An icon button named by its tooltip, offered wherever the hold is stated. `quiet` is for a list of several, where one
@@ -505,7 +515,7 @@ function QueueRows({ id, title, hint, list, optional, limit, filters, query, sta
     ${all && held.length > 0 && html`<h3 class="held-title">Held back<small>${held.length}</small></h3>
       ${Object.entries(Object.groupBy(held, (h) => h.reason)).map(([reason, list]) => html`<div class="held-group" key=${reason}>
         <p class="held-reason">${reason}<small>${list.length}</small></p>
-        ${list.map((h) => html`<div class="held" key=${h.key}><a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} href=${`?ticket=${encodeURIComponent(ticketKey(h.key))}`} onClick=${ticketClick(ticketKey(h.key))}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>${h.conflict === "artifacts" && html`<${Investigate} held=${h} quiet />`}</div>`)}
+        ${list.map((h) => html`<div class="held" key=${h.key}><a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} href=${`?ticket=${encodeURIComponent(ticketKey(h.key))}`} onClick=${ticketClick(ticketKey(h.key))}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>${h.conflict === "artifacts" ? html`<${Investigate} held=${h} quiet />` : answerable(h) && html`<span class="next-actions"><${RunNow} ticket=${h} held=${answerable(h)} hold=${startHold(h)} ...${start} /></span>`}</div>`)}
       </div>`)}`}
     ${children?.(held.length)}
   <//>`;

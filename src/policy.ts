@@ -202,6 +202,11 @@ export function automationHold(task: Pick<Ticket, 'holdReason' | 'automationRead
   if (!task.automationReady) return 'Agent work is not enabled in Kanvil';
   return '';
 }
+// The ticket as it stands once its owner answers that hold: every other refusal still applies.
+export function withoutHold(task: Ticket): Ticket {
+  const kept = task.readiness?.reasons.filter(r => !['hold', 'not_enabled'].includes(r.code));
+  return { ...task, automationReady: true, holdReason: null, ...task.readiness && kept!.length < task.readiness.reasons.length ? { readiness: { ready: !kept!.length, reasons: kept! } } : {} };
+}
 export function taskHold(task: Ticket): string {
   if (task.archived) return 'Ticket is archived';
   const hold = automationHold(task);
