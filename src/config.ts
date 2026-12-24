@@ -1,13 +1,12 @@
 import { githubRepoPattern } from '../web/lib/format.js';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
 import { z } from 'zod';
 import { ticketStatuses } from './policy.ts';
 import { DEFAULT_MONITORING_TIMEOUT_MINUTES } from './runtime.ts';
 import { migrateConfigKeys } from './migration.ts';
+import { configPath } from './names.ts';
 
 const positive = z.number().positive();
 const absolute = z.string().startsWith('/');
@@ -211,8 +210,7 @@ export function configuredModel(c: Pick<Config, 'models'>, id: string): ModelPre
   if (!selected) throw new Error(`Model ${id} is not configured`);
   return selected;
 }
-export const defaultConfigPath = resolve(homedir(), '.config/t3-factory/config.jsonc');
-export function loadConfig(path = process.env.T3_FACTORY_CONFIG ?? defaultConfigPath): Config {
+export function loadConfig(path = configPath()): Config {
   const errors: ParseError[] = [];
   const data = parse(readFileSync(path, 'utf8'), errors, { allowTrailingComma: true });
   if (errors.length) throw new Error(`Invalid JSONC: ${errors.map(e => `${printParseErrorCode(e.error)} at ${e.offset}`).join(', ')}`);

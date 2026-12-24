@@ -64,7 +64,7 @@ async function fixture(t: TestContext) {
   Object.assign(internal, { store, stateDir: c.stateDir, runtime: new T3(c.runtime), tracker: Promise.resolve(new Kanvil(c.tracker, c.projects)), runtimeSettings: JSON.stringify(c.runtime), trackerSettings: JSON.stringify(c.tracker) });
   // serveControl turns a thrown command into this failure; the tests read the same result the CLI receives.
   const handle = (jobId: string, resetTicket = false) => internal.handle({ type: 'job-dismiss', jobId, resetTicket }).catch((error: Error) => ({ code: 1, data: { message: error.message } }));
-  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname, 'job-dismiss', ...args], { env: { ...process.env, NODE_NO_WARNINGS: '1', T3_FACTORY_CONFIG: configPath }, encoding: 'utf8' })
+  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname, 'job-dismiss', ...args], { env: { ...process.env, NODE_NO_WARNINGS: '1', FORGE_CONFIG: configPath }, encoding: 'utf8' })
     .then(r => ({ code: 0, out: r.stdout }), (e: any) => ({ code: e.code as number, out: `${e.stdout}${e.stderr}` }));
   t.after(async () => {
     clearTimeout(internal.statusTimer); store.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));

@@ -16,7 +16,7 @@ function quotaFixture(t: Parameters<typeof dispatchFixture>[0]) {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const f = dispatchFixture(t);
   f.c.models.push({ id: 'claude', name: 'Claude', model: { instanceId: 'claudeAgent', model: 'fixture-claude', options: [] }, automatic: true, maxDifficulty: 'high' });
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const providers = [f.provider('claudeAgent'), f.provider()];
   t.mock.method(f.t3, 'providers', async () => structuredClone(providers));
   t.mock.method(f.t3, 'provider', async (id: string) => structuredClone(providers.find(provider => provider.instanceId === id)!));

@@ -28,7 +28,7 @@ const state = () => ({ config: saved, status: { jobs: [], journal: [], triageEna
     cooldownEndsAt: new Date(Date.now() + 40 * 60_000).toISOString() }] } });
 // The token API as the server answers it: a secret only on create and regenerate, field errors, 204 on revoke.
 let tokens, tokenCalls, made = 0;
-const secretFor = () => `t3f_${String(++made).padStart(43, "x")}`;
+const secretFor = () => `forge_${String(++made).padStart(43, "x")}`;
 function tokenServer(url, init = {}) {
   const method = init.method ?? "GET", body = init.body && JSON.parse(init.body), [, id, regenerate] = url.match(/^\/api\/tokens(?:\/([\w-]+)(\/regenerate)?)?$/);
   tokenCalls.push({ method, url, body });

@@ -28,8 +28,8 @@ function fixture(t: { after: (fn: () => void) => void }, upstreams: Record<strin
   writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec '${process.execPath}' '${new URL('./fixtures/upstream-gh.cjs', import.meta.url).pathname}' '${dir}' "$@"\n`, { mode: 0o755 });
   writeFileSync(join(dir, 'upstream.md'), 'Review {{name}} ({{repo}}) from {{base}} to {{candidate}}.');
   writeFileSync(join(dir, 'discovery.md'), 'Discover.'); writeFileSync(join(dir, 'skill'), '# Software factory');
-  const oldPath = process.env.PATH, oldConfig = process.env.T3_FACTORY_CONFIG;
-  process.env.PATH = `${dir}:${oldPath}`; process.env.T3_FACTORY_CONFIG = join(dir, 'config.jsonc');
+  const oldPath = process.env.PATH, oldConfig = process.env.FORGE_CONFIG;
+  process.env.PATH = `${dir}:${oldPath}`; process.env.FORGE_CONFIG = join(dir, 'config.jsonc');
   const budget = { reservePercent: 0, minRemainingPercent: 0 };
   const c = configSchema.parse({ enabled: true, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
     models: [{ id: 'opus', name: 'Opus', model: { instanceId: 'claudeAgent', model: 'claude-opus-5' }, automatic: true }],
@@ -41,14 +41,14 @@ function fixture(t: { after: (fn: () => void) => void }, upstreams: Record<strin
     upstream: { enabled: true, promptFile: join(dir, 'upstream.md'), checkMinutes: 60 },
     projects: [{ name: 'FIX', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: repo, githubRepo: 'fixture/app', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'], upstreams }],
   });
-  writeFileSync(process.env.T3_FACTORY_CONFIG, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG, JSON.stringify(c));
   const store = new Store(c.stateDir);
   const calls = () => existsSync(join(dir, 'gh-calls')) ? readFileSync(join(dir, 'gh-calls'), 'utf8').split('\n').filter(Boolean) : [];
   const releaseCalls = () => calls().filter(l => l.startsWith('release'));
   const ghCalls = () => releaseCalls().length;
   // Every upstream read: release lists and their comparisons, but not the project's own pull requests.
   const upstreamReads = () => calls().filter(l => l.startsWith('release') || l.startsWith('api graphql')).length;
-  t.after(() => { store.close(); process.env.PATH = oldPath; process.env.T3_FACTORY_CONFIG = oldConfig; rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { store.close(); process.env.PATH = oldPath; process.env.FORGE_CONFIG = oldConfig; rmSync(dir, { recursive: true, force: true }); });
   return { dir, c, store, ghCalls, releaseCalls, upstreamReads };
 }
 // The forward range a refresh verified and cached; manual starts read it without calling GitHub.
@@ -137,7 +137,7 @@ for (const [scenario, firstBase, published, candidate, error] of [
 for (const [section, missing] of [['upstream', 'No upstream reviews are configured'], ['repair', null]] as const) test(`${section} switch: the CLI flips only ${section}.enabled and ${missing ? 'refuses' : 'works on'} configs without ${section}`, t => {
   const { dir, c } = fixture(t, []);
   const main = new URL('../src/main.ts', import.meta.url).pathname, run = (file: string) => {
-    try { return { code: 0, out: execFileSync(process.execPath, [main, `${section}-resume`], { env: { ...process.env, NODE_NO_WARNINGS: '1', T3_FACTORY_CONFIG: file }, encoding: 'utf8', stdio: 'pipe' }) }; }
+    try { return { code: 0, out: execFileSync(process.execPath, [main, `${section}-resume`], { env: { ...process.env, NODE_NO_WARNINGS: '1', FORGE_CONFIG: file }, encoding: 'utf8', stdio: 'pipe' }) }; }
     catch (error: any) { return { code: error.status, out: String(error.stderr) }; }
   };
   const file = join(dir, 'config.jsonc'), off = { enabled: false, promptFile: join(dir, 'upstream.md') };
@@ -165,7 +165,7 @@ for (const scenario of ['priority', 'ambiguous-launch', 'dry-run', 'tickets-paus
   if (scenario.startsWith('tickets-paused')) c.enabled = false;
   if (scenario === 'reviews-paused') c.upstream!.enabled = false;
   if (['owner-busy', 'activity-unreadable'].includes(scenario)) c.concurrency.claude = 2; // a free slot, so only the idle gate can hold the ticket back
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
   const tasks = scenario === 'tickets-paused-empty' ? [] : [{ id: 'task-1', projectId: 'FIX', title: 'Ready work', number: 1, status: 'todo', priority: 'urgent', createdAt: '2026-01-01T00:00:00Z', labels: [{ name: 'sf' }, { name: 'high' }] }];
   const providers = [{ instanceId: 'claudeAgent', driver: 'claudeAgent', status: 'ready', installed: true, enabled: true, models: [{ slug: 'claude-opus-5' }] },
     { instanceId: 'codex', driver: 'codex', status: 'ready', installed: true, enabled: true, models: [{ slug: 'gpt-6-astra' }] }];
@@ -283,7 +283,7 @@ for (const model of ['auto', 'sol']) test(`manual upstream dispatch: ${model} st
   c.enabled = false;
   c.upstream = { enabled: false, promptFile: c.factorySkill, checkMinutes: 60 };
   c.projects[0].upstreams = [{ name: 'Stable', repo: 'up/stable', firstBase: 'v1', prereleases: false }, { name: 'Other', repo: 'up/other', firstBase: 'v1', prereleases: false }];
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
   verified(store, 'up/stable', 'v1', 'v2'); verified(store, 'up/other', 'v1', 'v3');
   const options = { manual: true, model, upstream: 'UP/Stable', overrideLimits: true };
   const result = await cycle(configSchema.parse(c), store, options, { runtime: f.t3, tracker: f.kanvil });
@@ -302,7 +302,7 @@ for (const scenario of ['unknown', 'current', 'behind', 'disabled', 'candidate-o
   c.upstream = { enabled: false, promptFile: c.factorySkill, checkMinutes: 60 };
   c.projects[0].upstreams = [{ name: 'Stable', repo: 'up/stable', firstBase: 'v1', prereleases: false }];
   c.projects[0].enabled = scenario !== 'disabled';
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
   // behind: an older scheduler cached the newest published release, v1, which the reviewed v2 already contains.
   if (scenario === 'behind') { store.set('upstreamReviewed:up/stable', 'v2'); store.set('upstreamLatest:up/stable', 'v1'); }
   else if (scenario !== 'current') verified(store, 'up/stable', 'v1', 'v2');
@@ -314,7 +314,7 @@ for (const scenario of ['unknown', 'current', 'behind', 'disabled', 'candidate-o
     store.save(job({ threadId: 'waiting-thread', state: 'waiting', upstream: { name: 'Other', repo: 'up/other', base: 'v1', candidate: 'v2' } }));
     f.threads.push(v2Thread({ id: 'waiting-thread', projectId: 'FIX', status: 'waiting', pendingRuntimeRequest: { kind: 'approval' } }));
   }
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
   const result = await cycle(configSchema.parse(c), store, { manual: true, model: 'sol', upstream: scenario === 'unknown' ? 'up/unknown' : 'up/stable', overrideLimits: true }, { runtime: f.t3, tracker: f.kanvil });
   assert.equal(result.reason, scenario === 'fresh-change' ? 'upstream-changed-before-dispatch' : scenario === 'exhausted' ? 'codex-quota-exhausted' : scenario === 'waiting-cap' ? 'waiting-cap' : 'upstream-not-due');
   assert.equal(f.launches.length, 0, 'a refused review never falls back to ticket or discovery');
@@ -327,7 +327,7 @@ test('concurrent provider lanes reserve one upstream review at the final boundar
   f.c.projects[0].upstreams = [{ name: 'Shared', repo: 'up/shared', firstBase: 'v1', prereleases: false }];
   f.c.models.push({ ...f.c.models[0], id: 'opus', name: 'Opus', model: { instanceId: 'claudeAgent', model: 'fixture-opus', options: [] } });
   const c = configSchema.parse(f.c);
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
   verified(f.store, 'up/shared', 'v1', 'v2');
   const provider = (instanceId: string) => ({ ...f.provider(), instanceId, driver: instanceId, models: [{ slug: instanceId === 'codex' ? 'fixture-sol' : 'fixture-opus' }],
     usageLimits: { checkedAt: new Date(Date.now() + 1000).toISOString(), windows: [

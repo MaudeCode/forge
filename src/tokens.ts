@@ -3,14 +3,18 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
+import { tokenPrefixes } from './names.ts';
 
 export const PERMISSIONS = ['read', 'dispatch', 'stop', 'dismiss', 'plans'] as const;
 export type Permission = typeof PERMISSIONS[number];
 export type Token = { id: string; name: string; permissions: Permission[]; createdAt: string; lastUsedAt: string | null };
 
-export const redactTokens = (text: string) => text.replace(/t3f_[A-Za-z0-9_-]{43}/g, '[redacted token]');
+const secretPattern = `(?:${tokenPrefixes.join('|')})[A-Za-z0-9_-]{43}`, wholeSecret = new RegExp(`^${secretPattern}$`), anySecret = new RegExp(secretPattern, 'g');
+export const redactTokens = (text: string) => text.replace(anySecret, '[redacted token]');
+// Whether a bearer is presented as an API token, valid or not.
+export const isTokenBearer = (bearer: string) => tokenPrefixes.some(prefix => bearer.startsWith(prefix));
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
-const newSecret = () => `t3f_${randomBytes(32).toString('base64url')}`;
+const newSecret = () => `${tokenPrefixes[0]}${randomBytes(32).toString('base64url')}`;
 
 // Field errors for the token form, keyed by field.
 export class TokenError extends Error {
@@ -72,7 +76,7 @@ export class Tokens {
   }
   // The active token a secret belongs to. Use is recorded at most once a minute per token.
   authenticate(secret: string) {
-    if (!/^t3f_[A-Za-z0-9_-]{43}$/.test(secret)) return undefined;
+    if (!wholeSecret.test(secret)) return undefined;
     const row = this.db.prepare(`SELECT ${columns} FROM api_tokens WHERE hash = ? AND revoked_at IS NULL`).get(hash(secret)) as Row | undefined;
     if (!row) return undefined;
     if (!row.last_used_at || this.now() - Date.parse(row.last_used_at) >= 60_000) {

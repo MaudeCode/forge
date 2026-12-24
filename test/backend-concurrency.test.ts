@@ -17,7 +17,7 @@ import { Store, type Job } from '../src/store.ts';
 for (const workKind of ['upstream', 'chains', 'tickets'] as const) test(`${workKind} check failure recovers in its own persisted domain`, async t => {
   const f = serviceFixture(t);
   f.c.enabled = false; f.c.upstream = { enabled: true, promptFile: f.c.factorySkill, checkMinutes: 360 };
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const shell = f.t3.shell.bind(f.t3);
   let refused = true;
   t.mock.method(f.t3, 'shell', async () => {
@@ -108,7 +108,7 @@ for (const legacy of ['transport', 'unknown', 'manual']) test(`legacy ${legacy} 
 
 for (const held of ['read', 'launch']) test(`independent manual dispatch completes while another ${held} is held`, async t => {
   const f = serviceFixture(t), { internal } = f;
-  f.c.concurrency.codex = 2; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.concurrency.codex = 2; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.tasks.push(f.task('second', 3, 'todo'));
   const entered = deferred(), release = deferred();
   let first = true;
@@ -278,7 +278,7 @@ for (const lane of ['reconcile', 'inventory', 'automatic', 'upstream', 'workspac
 
 test('automatic assignments prepare and launch independently within configured capacity', async t => {
   const f = dispatchFixture(t), entered = deferred(), release = deferred(), other = deferred();
-  f.c.concurrency.codex = 2; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.concurrency.codex = 2; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.tasks.push(f.task('second', 3, 'todo'));
   let first = true;
   f.hooks.quota = async refresh => { if (refresh && first) { first = false; entered.resolve(); await release.promise; } };
@@ -306,7 +306,7 @@ test('racing automatic passes reserve the last provider slot exactly once', asyn
 test('racing manual admissions respect the last shared label slot', async t => {
   const f = serviceFixture(t), both = deferred(), release = deferred();
   f.tasks.push(f.task('second', 3, 'todo')); f.c.projects[0].labelLimits = { med: 1 };
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   let reads = 0;
   f.hooks.quota = async refresh => { if (refresh && ++reads <= 2) { if (reads === 2) both.resolve(); await release.promise; } };
   const runs = [1, 3].map(number => f.internal.handle({ type: 'dispatch', options: { ticket: `FIX-${number}`, model: 'sol' } }));
@@ -356,7 +356,7 @@ test('shutdown drains an owned launch before closing clients and the ledger', as
 test('an owned automatic launch cannot make another checking assignment survive shutdown', async t => {
   const f = serviceFixture(t), owned = deferred(), reading = deferred(), releaseOwned = deferred(), releaseRead = deferred();
   f.tasks.push(f.task('second', 3, 'todo')); f.c.concurrency.codex = 2;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   let refreshes = 0;
   f.hooks.quota = async refresh => { if (refresh && ++refreshes === 2) { reading.resolve(); await releaseRead.promise; } };
   t.mock.method(f.t3, 'launch', async (command: any) => { f.launches.push(command); if (command.title === 'Factory: FIX-1') { owned.resolve(); await releaseOwned.promise; } });
@@ -397,7 +397,7 @@ test('status stage bursts write serviceWork at most once a second without losing
 test('service validates its configured path independently of the CLI environment', async t => {
   const f = serviceFixture(t), other = join(f.dir, 'other-config.jsonc');
   writeFileSync(other, JSON.stringify({ ...f.c, enabled: false }));
-  process.env.T3_FACTORY_CONFIG = other;
+  process.env.FORGE_CONFIG = other;
   const result = await f.internal.handle({ type: 'dispatch', options: { ticket: 'FIX-1', model: 'sol' } });
   assert.equal(result.data.reason, 'dispatched', 'the service must validate the path it actually loaded');
   assert.equal(f.launches.length, 1);
@@ -442,7 +442,7 @@ test('unavailable automatic lanes leave unnamed manual starts and explicit chain
   f.c.concurrency = { claude: 0, codex: 10, antigravity: 0 };
   f.c.models[0].automatic = false;
   f.c.upstream = { enabled: true, promptFile: f.c.factorySkill, checkMinutes: 60 };
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const ticket = { id: 'root', key: 'FIX-1', title: 'Fixture', projectId: 'FIX', status: 'todo', priority: 'high', createdAt: '2026-01-01', difficulty: 'med' as const, automationReady: true, runnable: true, blockedBy: [], done: false };
   f.store.savePlan({ id: 'explicit-chain', createdAt: new Date().toISOString(), target: ticket, tickets: [], model: 'sol', overrideLimits: [], state: 'active' });
   for (let n = 3; n < 515; n++) { f.tasks.push({ ...f.task(`ready-${n}`, n, 'todo'), version: 1, readiness: { ready: true, reasons: [] } }); f.relations.push({ sourceTaskId: 'blocker', targetTaskId: `ready-${n}`, relationType: 'blocks' }); }
@@ -489,7 +489,7 @@ test('zero provider capacity still observes completed explicit chains without la
   const f = serviceFixture(t);
   f.c.concurrency = { claude: 0, codex: 0, antigravity: 0 };
   f.c.enabled = false; f.c.models[0].automatic = false;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.tasks[0].status = 'done';
   const target = { id: 'root', key: 'FIX-1', title: 'Fixture', projectId: 'FIX', status: 'todo', priority: 'high', createdAt: '2026-01-01', difficulty: 'med' as const, runnable: true, blockedBy: [], done: false };
   f.store.savePlan({ id: 'completed-chain', createdAt: new Date().toISOString(), target, tickets: [], model: 'sol', overrideLimits: [], state: 'active' });
@@ -502,7 +502,7 @@ test('a chain overriding provider limits advances on a provider set to Off', asy
   const f = serviceFixture(t);
   f.c.concurrency = { claude: 10, codex: 0, antigravity: 0 };
   f.c.enabled = false; f.c.models[0].automatic = false;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const target = { id: 'root', key: 'FIX-1', title: 'Fixture', projectId: 'FIX', status: 'todo', priority: 'high', createdAt: '2026-01-01', difficulty: 'med' as const, automationReady: true, runnable: true, blockedBy: [], done: false };
   f.store.savePlan({ id: 'override-chain', createdAt: new Date().toISOString(), target, tickets: [], model: 'sol', overrideLimits: ['providers'], state: 'active' });
   f.internal.scheduleAdmissions('fixture', 'chains'); await f.internal.idle;
@@ -512,7 +512,7 @@ test('a chain overriding provider limits advances on a provider set to Off', asy
 test('fallback maintenance continues without admission and is not postponed by thread wakes', async t => {
   const f = serviceFixture(t), reasons: string[] = [];
   f.c.enabled = false; f.c.concurrency = { claude: 0, codex: 0, antigravity: 0 }; f.c.models[0].automatic = false; f.c.pollSeconds = 15;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c)); f.internal.pollSeconds = 15;
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c)); f.internal.pollSeconds = 15;
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const wake = f.internal.wake.bind(f.internal), runLane = f.internal.runLane.bind(f.internal);
   t.mock.method(f.internal, 'wake', (reason: string) => { reasons.push(reason); wake(reason); });
@@ -524,7 +524,7 @@ test('fallback maintenance continues without admission and is not postponed by t
   assert.equal(reasons.filter(reason => reason === 'timer').length, 1, 'manual-only startup still needs its own fallback timer');
   t.mock.timers.tick(15000); await f.internal.idle;
   assert.equal(reasons.filter(reason => reason === 'timer').length, 2, 'fallback must rearm independently of successful admissions');
-  f.c.pollSeconds = 30; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.pollSeconds = 30; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.internal.onConfigChange('config.jsonc'); await f.internal.idle;
   t.mock.timers.tick(15000); await f.internal.idle;
   assert.equal(reasons.filter(reason => reason === 'timer').length, 2, 'configuration edits must replace the previous cadence');
@@ -545,7 +545,7 @@ test('a runtime without quota reporting admits up to its provider slot limit', a
   f.c.concurrency.codex = 2;
   f.tasks.splice(0, f.tasks.length, ...[1, 2, 3].map(n => f.task(`task-${n}`, n, 'todo')));
   f.relations.length = 0;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const { usageLimits, ...provider } = f.provider();
   const runtime = new Proxy(f.t3, { get(target, key) {
     if (key === 'provider') return undefined;
@@ -761,7 +761,7 @@ test('prepared selection rechecks selected-repository branches and moves to the 
 
 test('parallel warm requests prepare distinct hints without repeating the selected read', async t => {
   const f = serviceFixture(t), { inventory, upNext } = await import('../src/scheduler.ts'), first = deferred(), release = deferred(), second = deferred();
-  f.c.concurrency.codex = 2; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.concurrency.codex = 2; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.tasks.push(f.task('parallel-hint', 3, 'todo'));
   const queue = await inventory(f.c, f.kanvil, [], [], f.store); f.store.set('upNext', JSON.stringify(upNext(f.c, f.store, queue))); f.calls.length = 0;
   const quote = f.provider(); quote.usageLimits.checkedAt = new Date(Date.now() - 5000).toISOString();
@@ -779,7 +779,7 @@ test('parallel warm requests prepare distinct hints without repeating the select
 test('parallel unnamed starts choose other eligible labels instead of colliding on the last app slot', async t => {
   const f = serviceFixture(t), { inventory, upNext } = await import('../src/scheduler.ts');
   f.c.concurrency.codex = 2;
-  f.c.projects[0].labelLimits = { app: 1 }; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.projects[0].labelLimits = { app: 1 }; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.tasks[0].labels!.push({ name: 'app' });
   const app = f.task('another-app', 3, 'todo'); app.labels!.push({ name: 'app' }); f.tasks.push(app, f.task('web-work', 4, 'todo'));
   f.store.set('upNext', JSON.stringify(upNext(f.c, f.store, await inventory(f.c, f.kanvil, [], [], f.store))));
@@ -792,7 +792,7 @@ test('parallel unnamed starts choose other eligible labels instead of colliding 
 
 test('a failed preparation releases its temporary label occupancy', async t => {
   const f = serviceFixture(t);
-  f.c.projects[0].labelLimits = { app: 1 }; f.tasks[0].labels!.push({ name: 'app' }); writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.projects[0].labelLimits = { app: 1 }; f.tasks[0].labels!.push({ name: 'app' }); writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const prepare = f.t3.prepareLaunch.bind(f.t3); let first = true;
   t.mock.method(f.t3, 'prepareLaunch', async () => { if (first) { first = false; throw new Error('Fixture connection failed'); } return prepare(); });
   const failed = await f.internal.handle({ type: 'dispatch', options: { ticket: '', model: 'sol' } });
@@ -804,7 +804,7 @@ test('a failed preparation releases its temporary label occupancy', async t => {
 test('an unnamed start skips a hint whose fresh labels hit an occupied slot', async t => {
   const f = dispatchFixture(t), { inventory, upNext } = await import('../src/scheduler.ts');
   f.c.concurrency.codex = 2;
-  f.c.projects[0].labelLimits = { app: 1 }; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.projects[0].labelLimits = { app: 1 }; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const app = f.task('occupied-app', 3, 'todo'); app.labels!.push({ name: 'app' }); f.tasks.push(app, f.task('other-web', 4, 'todo'));
   assert.equal((await cycle(f.c, f.store, { manual: true, model: 'sol', ticket: 'FIX-3' }, { runtime: f.t3, tracker: f.kanvil })).reason, 'dispatched');
   f.store.set('upNext', JSON.stringify(upNext(f.c, f.store, await inventory(f.c, f.kanvil, [], f.store.jobs(), f.store))));
@@ -817,7 +817,7 @@ test('an unnamed start skips a hint whose fresh labels hit an occupied slot', as
 test('quota recovery runs one bounded backoff per provider, ends on a fresh reading and wakes admission', async t => {
   const f = serviceFixture(t);
   f.c.models.push({ ...f.c.models[0], id: 'opus', name: 'Opus', automatic: false, model: { ...f.c.models[0].model, instanceId: 'claudeAgent', model: 'fixture-claude' } });
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const failing = new Set(['codex', 'claudeAgent']), probes: string[] = [], admissions: string[] = [];
   let gate: Promise<void> | undefined;
   t.mock.method(f.t3, 'provider', async (id: string, refresh: boolean) => {
@@ -891,7 +891,7 @@ test('two simultaneous Epic starts make one plan', async t => {
   f.relations.splice(0);
   f.tasks.splice(0, f.tasks.length, f.task('a', 1, 'todo'), f.task('b', 2, 'todo'));
   f.epics.push({ id: 'epic', title: 'Launch', archived: false, members: ['a', 'b'], restrictedCount: 0 });
-  f.c.concurrency.codex = 2; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.concurrency.codex = 2; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   let arrivals = 0;
   f.hooks.epics = async () => { if (++arrivals === 2) gate.resolve(); await gate.promise; };
   const start = () => cycle(f.c, f.store, { manual: true, epic: 'epic', model: 'auto', overrideLimits: ['idle', 'reserve', 'labels'] } as any, { runtime: f.t3, tracker: f.kanvil });
@@ -919,7 +919,7 @@ test('an Epic started during an automatic pass final validation takes the ticket
 test('the service accepts a limit-blocked request and its admission lane resumes it while automation is paused', async t => {
   const f = serviceFixture(t);
   f.c.enabled = false; f.c.projects[0].labelLimits = { med: 0 };
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const result = await f.internal.handle({ type: 'dispatch', options: { requestId: '85361558-2392-4b82-a7eb-73d8f1154c45', ticket: 'FIX-1', model: 'sol', overrideLimits: [] } });
   assert.equal(result.code, 0, JSON.stringify(result));
   assert.equal(result.data.reason, 'plan-started');
@@ -927,7 +927,7 @@ test('the service accepts a limit-blocked request and its admission lane resumes
   f.internal.scheduleAdmissions('timer', 'chains'); await f.internal.idle;
   assert.equal(f.launches.length, 0);
   f.c.projects[0].labelLimits = {};
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.internal.scheduleAdmissions('config', 'chains'); await f.internal.idle;
   assert.equal(f.launches.length, 1);
   assert.equal(f.store.plan(result.data.planId)?.state, 'done');

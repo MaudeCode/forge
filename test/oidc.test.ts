@@ -402,12 +402,12 @@ test("SSO validates the OIDC flow and enforces group membership on every control
 
 test("auth configuration is explicit and fails closed without leaking deployment values", () => {
   assert.throws(() => webSettings({}));
-  assert.throws(() => webSettings({ FACTORY_AUTH_MODE: "oidc" }));
-  assert.throws(() => webSettings({ FACTORY_AUTH_MODE: "pairing" }));
+  assert.throws(() => webSettings({ FORGE_AUTH_MODE: "oidc" }));
+  assert.throws(() => webSettings({ FORGE_AUTH_MODE: "pairing" }));
   assert.equal(
     webSettings({
-      FACTORY_AUTH_MODE: "pairing",
-      FACTORY_WEB_SESSION_SECRET: "a".repeat(32),
+      FORGE_AUTH_MODE: "pairing",
+      FORGE_WEB_SESSION_SECRET: "a".repeat(32),
     }).oidc,
     undefined,
   );

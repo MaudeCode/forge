@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { isIPv4 } from "node:net";
-import { homedir, networkInterfaces } from "node:os";
+import { networkInterfaces } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { configDir } from "../src/names.ts";
 
 const configSchema = z.object({
   recordUrl: z.url().refine(value => {
@@ -92,7 +93,7 @@ export async function updateDns(
 
 if (import.meta.main) {
   try {
-    const config = readDnsConfig(process.argv[2] ?? join(homedir(), ".config/t3-factory/dns.json"));
+    const config = readDnsConfig(process.argv[2] ?? join(configDir(), "dns.json"));
     const result = await updateDns(config, readDnsApiKey(config.apiKeyFile));
     if (result !== "unchanged") console.log(`Factory DNS: ${result}`);
   } catch (error) {

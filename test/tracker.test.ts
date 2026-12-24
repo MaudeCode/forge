@@ -31,7 +31,7 @@ test('an unmodified config naming Kanvil directly loads as the tracker config', 
 });
 
 test('the first settings save rewrites a legacy file to the tracker keys', t => {
-  const f = dispatchFixture(t), path = process.env.T3_FACTORY_CONFIG!;
+  const f = dispatchFixture(t), path = process.env.FORGE_CONFIG!;
   const { tracker, projects, ...rest } = JSON.parse(readFileSync(path, 'utf8'));
   writeFileSync(path, JSON.stringify({ ...rest, kanvil: { url: tracker.url, workspaceId: tracker.workspaceId }, projects: projects.map(({ trackerProjectId, ...p }: { trackerProjectId: string }) => ({ ...p, kanvilId: trackerProjectId })) }, null, 2));
   const base = loadConfig(path), next = { ...base, idleMinutes: base.idleMinutes + 1 };
@@ -83,7 +83,7 @@ test('without claims, resetting a dismissed run writes the ready status with no 
 
 test('without Epics, holding Epic members until their Epic starts holds nothing and an Epic start finds none', async t => {
   const f = dispatchFixture(t);
-  f.c.holdEpicTicketsUntilStarted = true; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  f.c.holdEpicTicketsUntilStarted = true; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const tracker = bareTracker(f.kanvil);
   assert.equal((await cycle(f.c, f.store, { manual: true, model: 'sol', epic: 'epic' }, { runtime: f.t3, tracker })).reason, 'epic-not-found');
   const result = await cycle(f.c, f.store, {}, { runtime: f.t3, tracker });

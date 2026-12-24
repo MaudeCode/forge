@@ -74,7 +74,7 @@ for (const [input, miss, change] of [
   ['a Kanvil ticket version', ['tracker'], f => { f.tasks[0].version = 2; f.kanvil.revision++; }],
   ['a job write', ['store'], f => { f.store.save({ id: 'other', kind: 'ticket', projectId: 'FIX', taskId: 'other', ticketKey: 'FIX-9', threadId: 'thread-other', messageId: 'm', createdAt: new Date().toISOString(), completedAt: new Date().toISOString(), state: 'complete', reason: 'Done', lastPersonalActivity: null, reportPath: '/dev/null', prUrls: [], command: {} }); }],
   ['the prepared Up next list', ['store'], f => { f.store.set('upNext', JSON.stringify({ tickets: [], held: [] })); }],
-  ['the configuration', ['config'], f => { writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify({ ...f.c, idleMinutes: 2 })); }],
+  ['the configuration', ['config'], f => { writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify({ ...f.c, idleMinutes: 2 })); }],
   ['T3 and Kanvil together', ['t3', 'tracker'], f => { f.inputs.views++; f.kanvil.revision++; }],
 ] satisfies [string, string[], (f: ReturnType<typeof quietLane>) => unknown][]) test(`changing ${input} makes the next pass run in full and names ${miss.join(' and ')} in miss`, async t => {
   const f = quietLane(t);
@@ -213,7 +213,7 @@ test('a lane held by a preparation\'s label reservation runs in full once that p
   const f = quietLane(t);
   f.tasks[1].status = 'done';
   f.c.projects[0].labelLimits = { app: 1 }; f.tasks[0].labels!.push({ name: 'app' });
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   // A manual start holds root's lock and the only app slot while it prepares its launch, then fails.
   const preparing = Promise.withResolvers<void>(), fail = Promise.withResolvers<void>();
   t.mock.method(f.t3, 'prepareLaunch', async () => { preparing.resolve(); await fail.promise; throw new Error('Fixture connection failed'); });
@@ -386,7 +386,7 @@ test('an outcome change or a slow pass writes one line', async t => {
   const f = quietLane(t, { live: false });
   await lanePass(f);
   const lines = logLines(t);
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify({ ...f.c, idleMinutes: 2, enabled: false }));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify({ ...f.c, idleMinutes: 2, enabled: false }));
   await lanePass(f);
   assert.deepEqual(lines.map(line => [line.event, (line as { outcome?: string }).outcome]), [['pass', 'disabled']]);
   lines.length = 0;
@@ -397,12 +397,12 @@ test('an outcome change or a slow pass writes one line', async t => {
 });
 
 function verbose(t: TestContext) {
-  const previous = process.env.T3_FACTORY_LOG_VERBOSE;
-  process.env.T3_FACTORY_LOG_VERBOSE = '1';
-  t.after(() => { if (previous === undefined) delete process.env.T3_FACTORY_LOG_VERBOSE; else process.env.T3_FACTORY_LOG_VERBOSE = previous; });
+  const previous = process.env.FORGE_LOG_VERBOSE;
+  process.env.FORGE_LOG_VERBOSE = '1';
+  t.after(() => { if (previous === undefined) delete process.env.FORGE_LOG_VERBOSE; else process.env.FORGE_LOG_VERBOSE = previous; });
 }
 
-test('T3_FACTORY_LOG_VERBOSE=1 restores the work, pass and decision lines', async t => {
+test('FORGE_LOG_VERBOSE=1 restores the work, pass and decision lines', async t => {
   const f = quietLane(t, { live: false });
   await lanePass(f);
   const lines = logLines(t);
@@ -417,7 +417,7 @@ test('a skipped pass writes no line, and a dropped held decision names what chan
   lines.length = 0;
   await lanePass(f);
   assert.equal(lines.length, 0, 'the skipped pass decided the same');
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify({ ...f.c, enabled: false }));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify({ ...f.c, enabled: false }));
   await lanePass(f);
   assert.deepEqual(lines.map(line => [line.outcome, line.miss]), [['disabled', ['config']]]);
 });
@@ -460,7 +460,7 @@ test('two lanes that start A then B select B when B finishes first', async t => 
 
 for (const cause of ['an unreadable configuration', 'a failed tracker connection'] as const) test(`${cause} before the cycle is still recorded as an error decision`, async t => {
   const f = quietLane(t);
-  if (cause === 'an unreadable configuration') writeFileSync(process.env.T3_FACTORY_CONFIG!, '{');
+  if (cause === 'an unreadable configuration') writeFileSync(process.env.FORGE_CONFIG!, '{');
   else f.internal.tracker = Promise.reject(new Error('fixture tracker offline'));
   await assert.rejects(f.pass());
   const decision = f.store.currentDecision();

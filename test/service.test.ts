@@ -82,7 +82,7 @@ const deferred = () => { let resolve!: () => void; const promise = new Promise<v
 
 
 for (const model of ['sol', 'auto']) for (const afterOwnership of [false, true]) test(`manual expiry at the durable launch boundary: model=${model}, ownership=${afterOwnership}`, async t => {
-  const f = dispatchFixture(t), service = new FactoryService(process.env.T3_FACTORY_CONFIG!), internal = service as any;
+  const f = dispatchFixture(t), service = new FactoryService(process.env.FORGE_CONFIG!), internal = service as any;
   Object.assign(internal, { store: f.store, stateDir: f.c.stateDir, runtime: f.t3, tracker: Promise.resolve(f.kanvil), runtimeSettings: JSON.stringify(f.c.runtime), trackerSettings: JSON.stringify(f.c.tracker) });
   for (const method of ['scheduleCleanup', 'scheduleCollection', 'scheduleInventory']) t.mock.method(internal, method, () => {});
   const entered = deferred(), release = deferred();
@@ -437,7 +437,7 @@ test('health reports each operation\'s live age and the event-loop delay', async
 test('reconcile, cleanup, quota refresh, the pass tail and the source lanes read only the jobs they use', async t => {
   const f = serviceFixture(t), at = new Date().toISOString();
   Object.assign(f.c, { upstream: { enabled: true, promptFile: f.c.factorySkill, checkMinutes: 360 }, repair: { ...f.c.repair, enabled: true } });
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const job = (id: string, state: Job['state'], extra: Partial<Job> = {}): Job => ({ id, kind: 'ticket', projectId: 'FIX', taskId: `task-${id}`, ticketKey: 'FIX-1', threadId: `thread-${id}`, messageId: 'm', createdAt: at, state, reason: 'Fixture', lastPersonalActivity: null, completedAt: null, reportPath: join(f.dir, `${id}.json`), prUrls: [], command: null, modelSelection: f.c.models[0].model, ...extra });
   const command = { initialMessage: { text: 'x'.repeat(100_000) }, workspaceStrategy: { branch: 'fixture' } };
   f.store.save(job('live', 'running', { command }));

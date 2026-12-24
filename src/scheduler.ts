@@ -47,8 +47,8 @@ function projectFor(c: Config, job: Job): Project {
   if (!p) throw new Error(`Keep project ${job.projectId} configured while its jobs are unfinished; disable it instead of removing it`);
   return p;
 }
-/** `T3_FACTORY_LOG_VERBOSE=1` also logs every operation, every pass and decisions that changed nothing. */
-export const verboseLog = () => process.env.T3_FACTORY_LOG_VERBOSE === '1';
+/** `FORGE_LOG_VERBOSE=1` also logs every operation, every pass and decisions that changed nothing. */
+export const verboseLog = () => process.env.FORGE_LOG_VERBOSE === '1';
 // Outcomes that start, change and fail nothing; known holds and reasons a quiet pass reports per stream, model and dispatch.
 const QUIET = new Set(['disabled', 'plans-checked', 'watching-streams', 'autonomous-job-running', 'no-eligible-ticket', 'no-eligible-model', 'label-limit', 'difficulty-limit', 'needs-classification',
   'waiting-for-idle', 'provider-running', 'provider-disabled', 'quota-exhausted', 'quota-budget', 'quota-reserve', 'personal-provider-running', 'personal-provider-recently-active']);
@@ -2512,7 +2512,7 @@ export function triageResults(c: Config, store: Store) {
   });
 }
 const iso = (ms: string | null) => (ms && Number(ms) ? new Date(Number(ms)).toISOString() : null);
-// Factory status, read from the Store on demand by the web page, factory_status and `t3-factory status`.
+// Factory status, read from the Store on demand by the web page, factory_status and `forge status`.
 // Only requested fields are built. Session tickets and triage share the Store's launch projection.
 export function readStatus<K extends keyof ReturnType<typeof statusFields>>(c: Config, store: Store, fields?: readonly K[]) {
   const builders = statusFields(c, store);

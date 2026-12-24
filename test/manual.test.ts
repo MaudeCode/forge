@@ -19,7 +19,7 @@ test('manual override runs the specified ticket/model while paused, but retains 
   const dir = mkdtempSync(join(tmpdir(), 'factory-manual-')), repo = join(dir, 'repo'); mkdirSync(repo);
   execFileSync('/usr/bin/git', ['init', '-q', repo]);
   writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "[]\\n"\n', { mode: 0o755 });
-  const oldPath = process.env.PATH, oldConfig = process.env.T3_FACTORY_CONFIG;
+  const oldPath = process.env.PATH, oldConfig = process.env.FORGE_CONFIG;
   process.env.PATH = `${dir}:${oldPath}`;
   const c = configSchema.parse({ enabled: false, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
     model: { instanceId: 'claudeAgent', model: 'claude-opus-5' },
@@ -35,7 +35,7 @@ test('manual override runs the specified ticket/model while paused, but retains 
   c.projects.push(other);
   writeFileSync(c.factorySkill, '# Software factory\nMerge without asking after review and CI.');
   c.models.forEach(m => { m.automatic = false; });
-  const file = join(dir, 'config.jsonc'); process.env.T3_FACTORY_CONFIG = file;
+  const file = join(dir, 'config.jsonc'); process.env.FORGE_CONFIG = file;
   writeFileSync(file, '// preserve this comment\n' + JSON.stringify(c));
   const tasks = [1, 2, 3, 4, 5].map(number => ({ id: `task-${number}`, projectId: 'kp', title: 'Fixture', number, description: '', status: 'todo', priority: number === 1 ? 'urgent' : 'low', createdAt: '2026-01-01T00:00:00Z', labels: [{ name: 'sf' }, { name: 'high' }] }));
   const store = new Store(c.stateDir); const dispatches: Record<string, any>[] = []; let blocked = true, usedPercent = 99;
@@ -196,7 +196,7 @@ test('manual override runs the specified ticket/model while paused, but retains 
     assert.equal(readFileSync(file, 'utf8'), saved, 'invalid settings never replace the working config');
   } finally {
     store.close(); process.env.PATH = oldPath;
-    if (oldConfig === undefined) delete process.env.T3_FACTORY_CONFIG; else process.env.T3_FACTORY_CONFIG = oldConfig;
+    if (oldConfig === undefined) delete process.env.FORGE_CONFIG; else process.env.FORGE_CONFIG = oldConfig;
     rmSync(dir, { recursive: true, force: true });
   }
 });

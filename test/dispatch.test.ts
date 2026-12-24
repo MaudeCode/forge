@@ -20,7 +20,7 @@ for (const overrideLimits of [false, ['idle', 'reserve', 'labels'], ['providers'
   const f = dispatchFixture(t);
   f.c.concurrency = { claude: 0, codex: 10, antigravity: 0 };
   f.c.models.unshift({ ...structuredClone(f.c.models[0]), id: 'claude', name: 'Claude', model: { instanceId: 'claudeAgent', model: 'fixture-claude', options: [] } });
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   t.mock.method(f.t3, 'providers', async () => [f.provider('claudeAgent'), f.provider('codex')]);
   t.mock.method(f.t3, 'provider', async (id: string) => f.provider(id));
   const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', model: 'auto', overrideLimits: typeof overrideLimits === 'boolean' ? overrideLimits : [...overrideLimits] }, { runtime: f.t3, tracker: f.kanvil });
@@ -32,7 +32,7 @@ for (const overrideLimits of [false, ['idle', 'reserve', 'labels'], ['providers'
 for (const overrideLimits of [false, ['providers'], true] as const) test(`explicit manual model respects zero capacity: ${JSON.stringify(overrideLimits)}`, async t => {
   const f = dispatchFixture(t);
   f.c.concurrency.codex = 0;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', model: 'sol', overrideLimits: typeof overrideLimits === 'boolean' ? overrideLimits : [...overrideLimits] }, { runtime: f.t3, tracker: f.kanvil });
   assert.equal(result.reason, overrideLimits === false ? 'plan-started' : 'dispatched');
   assert.equal(f.launches.length, overrideLimits === false ? 0 : 1);
@@ -41,7 +41,7 @@ for (const overrideLimits of [false, ['providers'], true] as const) test(`explic
 for (const scenario of ['override', 'model', 'provider', 'same', 'omitted'] as const) test(`queued redispatch applies request choices: ${scenario}`, async t => {
   const f = dispatchFixture(t);
   f.c.concurrency.codex = 0;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const dispatch = (choices: Partial<Parameters<typeof cycle>[2]> = {}) =>
     cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', ...choices }, { runtime: f.t3, tracker: f.kanvil });
   const initial = await dispatch({ model: 'auto', overrideLimits: ['idle', 'labels'] });
@@ -78,7 +78,7 @@ for (const scenario of ['override', 'model', 'provider', 'same', 'omitted'] as c
 test('queued redispatch waits for ticket preparation before cancellation', async t => {
   const f = dispatchFixture(t);
   f.c.concurrency.codex = 0;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const initial = await f.run('auto');
   assert.equal(initial.reason, 'plan-started');
   const prior = f.store.plans('active')[0];
@@ -128,7 +128,7 @@ for (const provider of ['codex', 'claudeAgent', 'antigravity'] as const) test(`m
     { ...structuredClone(f.c.models[0]), id: 'claude', model: { instanceId: 'claudeAgent', model: 'fixture-claude', options: [] } },
     { ...structuredClone(f.c.models[0]), id: 'neon', model: { instanceId: 'antigravity', model: 'gemini-4-neon', options: [] } },
   ];
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   t.mock.method(f.t3, 'providers', async () => [f.provider('claudeAgent'), f.provider('codex'), f.provider('antigravity')]);
   t.mock.method(f.t3, 'provider', async (id: string) => f.provider(id));
   const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', model: 'auto', provider, overrideLimits: true }, { runtime: f.t3, tracker: f.kanvil });
@@ -143,8 +143,8 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
     execFileSync('/usr/bin/git', ['init', '-q', repo]);
     writeFileSync(join(dir, 'prs'), '[]');
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncat ${JSON.stringify(join(dir, 'prs'))}\n`, { mode: 0o755 });
-    const oldPath = process.env.PATH, oldConfig = process.env.T3_FACTORY_CONFIG;
-    process.env.PATH = `${dir}:${oldPath}`; process.env.T3_FACTORY_CONFIG = join(dir, 'config.jsonc');
+    const oldPath = process.env.PATH, oldConfig = process.env.FORGE_CONFIG;
+    process.env.PATH = `${dir}:${oldPath}`; process.env.FORGE_CONFIG = join(dir, 'config.jsonc');
     writeFileSync(join(dir, 'discovery.md'), 'Discover and validate useful work.');
     const budget = { reservePercent: 0, minRemainingPercent: 0 };
     const preset = (id: string, provider: string, model: string) => ({ id, name: id, model: { instanceId: provider, model }, automatic: true, maxDifficulty: 'high' });
@@ -168,7 +168,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
     if (scenario === 'ceiling') c.models.forEach(m => { m.maxDifficulty = 'low'; });
     if (scenario.startsWith('label-')) c.projects[0].priorityLabels = [['compatibility'], ['security']];
     if (scenario.startsWith('parallel-label')) c.projects[0].labelLimits = { app: 2 };
-    writeFileSync(process.env.T3_FACTORY_CONFIG, JSON.stringify(c));
+    writeFileSync(process.env.FORGE_CONFIG, JSON.stringify(c));
     const tasks = ['discovery', 'parallel-discovery'].includes(scenario) ? [] : (parallel ? [1, 2, 3, 4, 5, 6] : [1, 2, 3]).map(number => ({ id: `task-${number}`, projectId: 'FIX', title: 'Bounded work', number, status: 'todo', priority: number === 1 ? 'urgent' : 'high', createdAt: `2026-01-0${number}T00:00:00Z`, labels: [{ name: 'sf' }, ...scenario === 'unclassified' ? [] : [{ name: 'high' }]] }));
     if (scenario.startsWith('parallel-label')) tasks.slice(0, 4).forEach(task => task.labels.push({ name: 'app' }));
     if (scenario === 'truncated-labels') tasks.forEach(task => { task.labels = ['app', 'web', 'contracts', 'sec', 'med', 'sf'].map(name => ({ name })); });
@@ -296,7 +296,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
           if (scenario === 'parallel-discovery') assert.equal(new Set(attempts.map(a => a.projectId)).size, attempts.length);
           if (scenario === 'parallel-label-limit') {
             // Provider capacity stays available while this scenario exercises label holds.
-            c.concurrency.codex = 10; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+            c.concurrency.codex = 10; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
             const keys = attempts.map(a => a.initialMessage.text.match(/Deliver (FIX-\d+):/)?.[1]);
             assert.deepEqual(keys.filter(k => ['FIX-1', 'FIX-2', 'FIX-3', 'FIX-4'].includes(k!)).length, 2, 'only two app runs start at once');
             const next = await cycle(c, store);
@@ -310,7 +310,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
             }
             assert.equal(attempts.length, 4);
             c.projects[0].labelLimits = { app: { limit: 2, mode: 'full' } };
-            writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+            writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
             for (const job of store.jobs().filter(j => j.labels?.includes('app'))) { job.state = 'waiting'; store.save(job); }
             await cycle(c, store);
             assert.equal(attempts.length, 4, 'two waiting app runs retain both full-block resource slots');
@@ -321,7 +321,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
             }
             assert.equal((await cycle(c, store, { manual: true, model: 'astra', ticket: waitingApp()[0], overrideLimits: ['labels'] })).reason, 'dispatched', 'overriding label limits exceeds a full label');
             c.projects[0].labelLimits = { app: { limit: 2, mode: 'running' } };
-            writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(c));
+            writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
             await cycle(c, store);
             assert.equal(attempts.length, 6, 'running blocks release human-waiting slots');
           }
@@ -377,7 +377,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
       }
     } finally {
       store.close(); process.env.PATH = oldPath;
-      if (oldConfig === undefined) delete process.env.T3_FACTORY_CONFIG; else process.env.T3_FACTORY_CONFIG = oldConfig;
+      if (oldConfig === undefined) delete process.env.FORGE_CONFIG; else process.env.FORGE_CONFIG = oldConfig;
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -425,7 +425,7 @@ for (const change of ['blocker', 'child', 'automation', 'difficulty', 'status', 
       if (change === 'status') f.tasks[0].status = 'done';
       if (change === 'open-pr') writeFileSync(join(f.dir, 'prs'), JSON.stringify([{ title: 'Delivery', headRefName: 'fix/FIX-1-work' }]));
       if (change === 'thread') f.threads.push(v2Thread({ id: 'new', projectId: 'FIX', title: 'FIX-1', status: 'running', activeRunId: 'run' }));
-      if (change === 'config') writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify({ ...f.c, idleMinutes: 2 }));
+      if (change === 'config') writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify({ ...f.c, idleMinutes: 2 }));
     };
     f.hooks.read = async (name, _id, final) => { if (change === 'read-failure' && final && name === 'relations') throw new Error('Required relation read failed'); };
     if (change === 'mapping') t.mock.method(f.t3, 'provider', async (_id: string, refresh: boolean) => {
@@ -497,7 +497,7 @@ for (const failed of ['shell', 'task', 'labels', 'relations', 'columns', 'pull-r
 test('automatic dispatch keeps ownership and launches serial while reads overlap', async t => {
   const f = dispatchFixture(t), release = deferred(), started = deferred();
   f.c.concurrency.codex = 2;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   f.tasks.push(f.task('next', 3, 'todo'));
   t.mock.method(f.t3, 'launch', async (command: unknown) => {
     assert(f.store.jobs().every(j => ['dispatching', 'running'].includes(j.state)));
@@ -520,7 +520,7 @@ for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', '
   const context = new ReadContext();
   if (change === 'validation-cap') {
     f.c.maxValidating = 1;
-    writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+    writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   }
   const addValidation = () => {
     f.threads.push(v2Thread({ id: 'parked-thread', projectId: 'FIX', providerInstanceId: 'codex',
@@ -531,7 +531,7 @@ for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', '
       modelSelection: f.c.models[0].model, providerDriver: 'codex' });
   }
   if (change === 'validation-wake') addValidation();
-  if (change === 'waiting-cap') { f.c.maxWaitingPRs = 1; writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c)); }
+  if (change === 'waiting-cap') { f.c.maxWaitingPRs = 1; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c)); }
   let changed = false;
   const provider = f.provider;
   t.mock.method(f.t3, 'detail', async () => ({ messages: [], responses: [] }));
@@ -543,7 +543,7 @@ for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', '
     if (change === 'automation') f.tasks[0].automationReady = false;
     if (change === 'blockers') f.tasks[1].status = 'todo';
     if (change === 'activity') f.threads.push(v2Thread({ id: 'personal', projectId: 'FIX', status: 'running', activeRunId: 'active', providerInstanceId: 'codex', updatedAt: new Date().toISOString() }));
-    if (change === 'config') writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify({ ...f.c, enabled: false }));
+    if (change === 'config') writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify({ ...f.c, enabled: false }));
     if (change === 'waiting-cap') f.store.save({ id: 'parked', kind: 'ticket', projectId: 'FIX', taskId: 'parked-task', ticketKey: 'FIX-99', threadId: 'parked-thread', messageId: 'message', createdAt: new Date().toISOString(), state: 'waiting', reason: 'Foreground run needs input', lastPersonalActivity: null, reportPath: join(f.dir, 'parked-report'), command: {}, prUrls: [], completedAt: null, modelSelection: { instanceId: 'claudeAgent', model: 'fixture-other', options: [] }, providerDriver: 'claudeAgent' });
     if (change === 'foreground-slot') f.store.save({ id: 'manual', kind: 'ticket', projectId: 'FIX', taskId: 'manual-task', ticketKey: 'FIX-99', threadId: 'manual-thread', messageId: 'message', createdAt: new Date().toISOString(), state: 'dispatching', reason: 'Foreground launch accepted', lastPersonalActivity: null, reportPath: join(f.dir, 'manual-report'), command: {}, prUrls: [], completedAt: null, modelSelection: f.c.models[0].model, providerDriver: 'codex' });
   };
@@ -622,7 +622,7 @@ for (const fields of [{ automationReady: false }, { holdReason: 'Decision pendin
 for (const entry of ['manual', 'automatic', 'dry-run'] as const) for (const scenario of ['below', 'equal', 'disabled', 'unreadable'] as const) test(`dispatch free-space preflight: ${entry} ${scenario}`, async t => {
   const f = dispatchFixture(t), block = 4096, required = 1000 * block;
   f.c.minFreeSpaceBytes = scenario === 'disabled' ? 0 : required;
-  writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const reads: string[] = [];
   t.mock.method(fs.promises, 'statfs', async (path: string) => {
     reads.push(path);

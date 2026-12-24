@@ -63,8 +63,8 @@ test('a blocked manual ticket offers its chain, runs the first blocker, or runs 
   const dir = mkdtempSync(join(tmpdir(), 'factory-chain-')), repo = join(dir, 'repo'); mkdirSync(repo);
   execFileSync('/usr/bin/git', ['init', '-q', repo]);
   writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "[]\\n"\n', { mode: 0o755 });
-  const oldPath = process.env.PATH, oldConfig = process.env.T3_FACTORY_CONFIG;
-  process.env.PATH = `${dir}:${oldPath}`; process.env.T3_FACTORY_CONFIG = join(dir, 'config.jsonc');
+  const oldPath = process.env.PATH, oldConfig = process.env.FORGE_CONFIG;
+  process.env.PATH = `${dir}:${oldPath}`; process.env.FORGE_CONFIG = join(dir, 'config.jsonc');
   writeFileSync(join(dir, 'discovery.md'), 'Discover.'); writeFileSync(join(dir, 'skill'), '# Software factory');
   const budget = { reservePercent: 0, minRemainingPercent: 0 };
   const c = configSchema.parse({ enabled: false, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null, concurrency: { claude: 2, codex: 1 },
@@ -75,7 +75,7 @@ test('a blocked manual ticket offers its chain, runs the first blocker, or runs 
     discovery: { promptFile: join(dir, 'discovery.md'), emptyCooldownHours: 24 }, factorySkill: join(dir, 'skill'),
     projects: [{ name: 'FIX', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: repo, githubRepo: 'fixture/FIX', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'], priorityLabels: ['security'] }],
   });
-  writeFileSync(process.env.T3_FACTORY_CONFIG, JSON.stringify(c));
+  writeFileSync(process.env.FORGE_CONFIG, JSON.stringify(c));
   const task = (number: number, priority: string, labels: string[]) => ({ id: `task-${number}`, projectId: 'FIX', title: `Work ${number}`, number, status: 'todo', priority, createdAt: `2026-01-${String(number).padStart(2, '0')}T00:00:00Z`, labels: labels.map(name => ({ name })) });
   const tasks = [task(50, 'urgent', ['sf', 'med']), task(49, 'low', ['sf', 'low']), task(48, 'high', ['sf', 'med']), task(47, 'medium', ['low', 'bug']), task(13, 'low', ['sf', 'low', 'security'])];
   const relations = [
@@ -171,7 +171,7 @@ test('a blocked manual ticket offers its chain, runs the first blocker, or runs 
     assert.deepEqual(store.events(20).filter(e => e.kind.startsWith('plan.')).map(e => e.text).toReversed(), ['Chain to FIX-50 started with 3 tickets ahead of it', 'Chain to FIX-50 finished']);
   } finally {
     store.close();
-    process.env.PATH = oldPath; process.env.T3_FACTORY_CONFIG = oldConfig;
+    process.env.PATH = oldPath; process.env.FORGE_CONFIG = oldConfig;
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -187,7 +187,7 @@ const finishBlocker = (f: ReturnType<typeof dispatchFixture>) => {
   const blocker = f.store.jobs().find(job => job.ticketKey === 'FIX-2')!; blocker.state = 'complete'; f.store.save(blocker); f.tasks[1].status = 'done';
 };
 const advance = (f: ReturnType<typeof dispatchFixture>) => runPlans(f.c, f.store, f.t3, f.kanvil, new Map([['codex', 'codex']]), projectRuns(f.threads));
-const setConfig = (f: ReturnType<typeof dispatchFixture>, change: () => void) => { change(); writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify(f.c)); };
+const setConfig = (f: ReturnType<typeof dispatchFixture>, change: () => void) => { change(); writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c)); };
 
 test('a provider hold cannot queue a ticket on manual-only presets', async t => {
   const f = dispatchFixture(t);

@@ -3,8 +3,9 @@ import { applyEdits, modify, parse } from 'jsonc-parser';
 import type { Tracker } from './tracker.ts';
 import type { Runtime } from './runtime.ts';
 import { repoFromDescription } from '../web/lib/format.js';
-import { configSchema, SUPPORTED_DRIVERS, loadConfig, defaultConfigPath, SUPPORTED_PROVIDERS, type Config, type ProviderConfigKey } from './config.ts';
+import { configSchema, SUPPORTED_DRIVERS, loadConfig, SUPPORTED_PROVIDERS, type Config, type ProviderConfigKey } from './config.ts';
 import { legacyConfigKeys } from './migration.ts';
+import { configPath } from './names.ts';
 
 const formattingOptions = { insertSpaces: true, tabSize: 2 };
 const replace = (file: string, text: string) => { writeFileSync(`${file}.tmp`, text, { mode: 0o600 }); renameSync(`${file}.tmp`, file); };
@@ -34,7 +35,7 @@ export function applySchedule(file: string, c: Pick<Config, 'schedule'>, resets:
   return { enabled: last.enabled, text: `Automation and queued runs turned ${last.enabled ? 'on by the schedule' : reset ? `off at the ${reset} weekly reset` : 'off by the schedule'}` };
 }
 
-export function saveSettings(input: unknown, file = process.env.T3_FACTORY_CONFIG ?? defaultConfigPath) {
+export function saveSettings(input: unknown, file = configPath()) {
   const { base, config } = input as { base?: unknown; config?: unknown };
   const next = configSchema.parse(config), previous = configSchema.parse(base);
   if (JSON.stringify(loadConfig(file)) !== JSON.stringify(previous)) throw new Error('Settings changed since this window opened. Reload before saving.');

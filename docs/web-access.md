@@ -2,11 +2,11 @@
 
 The web page controls the same factory as the CLI. It can show provider status, pause or resume automation, dispatch a ticket, and edit models, budgets, projects, and discovery settings.
 
-The backend binds to loopback by default. Choose how clients reach it and set `FACTORY_PUBLIC_ORIGIN` to that exact browser origin. Host and origin checks reject unconfigured origins. Authentication settings are read at startup.
+The backend binds to loopback by default. Choose how clients reach it and set `FORGE_PUBLIC_ORIGIN` to that exact browser origin. Host and origin checks reject unconfigured origins. Authentication settings are read at startup.
 
 ## OIDC sign-in
 
-Set `FACTORY_AUTH_MODE=oidc` in `.env`. Register a confidential authorization-code client with PKCE at your provider and configure:
+Set `FORGE_AUTH_MODE=oidc` in `.env`. Register a confidential authorization-code client with PKCE at your provider and configure:
 
 | Setting | Value |
 | --- | --- |
@@ -41,12 +41,12 @@ If the browser goes offline or a state read fails, Factory shows a reconnect dia
 
 ## Device pairing
 
-For a trusted private network without OIDC, explicitly choose `FACTORY_AUTH_MODE=pairing` and set `FACTORY_WEB_SESSION_SECRET` to at least 32 random characters. For example, generate a value locally with `openssl rand -hex 32` and save it only in `.env`.
+For a trusted private network without OIDC, explicitly choose `FORGE_AUTH_MODE=pairing` and set `FORGE_WEB_SESSION_SECRET` to at least 32 random characters. For example, generate a value locally with `openssl rand -hex 32` and save it only in `.env`.
 
 After starting the service:
 
 ```sh
-t3-factory web-pair
+forge web-pair
 ```
 
 Open the resulting one-use link within ten minutes. The device receives a 30-day HttpOnly session cookie. A pairing link grants control of the factory; treat it as a credential. Rotating the session secret invalidates paired sessions after restart.
@@ -61,7 +61,7 @@ In a client that supports Streamable HTTP and bearer tokens, set the server URL 
 
 When moving Codex from stdio to a shared HTTP registration, replace the local stdio entry before enabling HTTP under the same name. Codex can merge the two configurations and reject startup. Verify the new registration in a fresh session by listing the Factory tools and running `factory_status`.
 
-A token is `t3f_` followed by 43 base64url characters. Factory stores only its SHA-256 hash and shows the secret once, when the token is created or regenerated. Logs show any such value as `[redacted token]`. A token's row on the page shows its name, permissions, when it was created and when it was last used; use is recorded at most once a minute.
+A token is `forge_` followed by 43 base64url characters; tokens issued [under the old name](operations.md#names-from-t3-factory) keep working. Factory stores only its SHA-256 hash and shows the secret once, when the token is created or regenerated. Logs show any such value as `[redacted token]`. A token's row on the page shows its name, permissions, when it was created and when it was last used; use is recorded at most once a minute.
 
 ### Permissions
 
@@ -81,7 +81,7 @@ Remote dispatch uses automatic model selection and honors the scheduler's limits
 
 ### Token API
 
-Only the owner manages tokens: a signed-in session (OIDC or a paired device), or in pairing mode the `FACTORY_WEB_SESSION_SECRET` bearer. An API token cannot manage tokens: it gets 403 on `/api/tokens` and everywhere else outside `/mcp`, and opens no web session or page.
+Only the owner manages tokens: a signed-in session (OIDC or a paired device), or in pairing mode the `FORGE_WEB_SESSION_SECRET` bearer. An API token cannot manage tokens: it gets 403 on `/api/tokens` and everywhere else outside `/mcp`, and opens no web session or page.
 
 - `GET /api/tokens` lists active tokens with `id`, `name`, `permissions`, `createdAt` and `lastUsedAt`, never a hash or secret.
 - `POST /api/tokens` with `{name, permissions}` returns 201 with `{token, secret}`.
@@ -93,12 +93,12 @@ A name has 1 to 100 characters and is unique among active tokens; permissions ar
 
 ## HTTPS and DNS
 
-You can use an existing reverse proxy. Route the configured hostname to the machine running the factory and proxy to `FACTORY_WEB_HOST:FACTORY_WEB_PORT`, preserving the original Host header. Keep the backend on loopback when the proxy runs on that machine. A private DNS record is enough for local access; external access is a separate networking decision.
+You can use an existing reverse proxy. Route the configured hostname to the machine running the factory and proxy to `FORGE_WEB_HOST:FORGE_WEB_PORT`, preserving the original Host header. Keep the backend on loopback when the proxy runs on that machine. A private DNS record is enough for local access; external access is a separate networking decision.
 
 The optional [Caddy template](../deploy/Caddyfile) uses a Cloudflare DNS challenge. It requires a Caddy binary with `dns.providers.cloudflare` and these environment values:
 
-- `FACTORY_HOSTNAME`: browser hostname, without a scheme or path.
-- `FACTORY_WEB_UPSTREAM`: backend address, usually `127.0.0.1:3848`.
+- `FORGE_HOSTNAME`: browser hostname, without a scheme or path.
+- `FORGE_WEB_UPSTREAM`: backend address, usually `127.0.0.1:3848`.
 - `CLOUDFLARE_API_TOKEN`: a DNS-challenge credential scoped to the relevant zone.
 - `CADDY_BINARY`: executable path, or `caddy` if available on `PATH`.
 
@@ -116,7 +116,7 @@ For a Mac that changes networks, the optional DNS updater changes an existing Un
 
 This requires the UniFi Network [DNS Policies API](https://developer.ui.com/network/v10.6.106/getdnspolicypage), an existing enabled A record, and an API key authorized to update it. Store the key in its own mode-0600 file owned by the user running Factory. Both the installer and updater reject files owned by another user or accessible to other users. Use an HTTPS API endpoint reachable from the networks the Mac uses. The UniFi cloud connector is an option when the local gateway API is not reachable from another network. TLS verification stays enabled; for a private certificate authority, set `NODE_EXTRA_CA_CERTS` before running the updater or its installer.
 
-Create `~/.config/t3-factory/dns.json` with mode `0600`, using the record's actual site and policy IDs:
+Create `~/.config/forge/dns.json` with mode `0600`, using the record's actual site and policy IDs:
 
 ```json
 {
@@ -133,7 +133,7 @@ node scripts/update-dns.ts
 node scripts/install-dns.ts
 ```
 
-Both commands accept an absolute configuration path as their first argument. The installer reads `.env` for the service label, reuses the existing launchd helpers, and installs a separate `.dns` LaunchAgent. It runs at login and checks every 30 seconds, including after wake. It does not restart the scheduler, website, or proxy. Logs are `~/Library/Logs/t3-factory-dns.log` and `t3-factory-dns-error.log`.
+Both commands accept an absolute configuration path as their first argument. The installer reads `.env` for the service label, reuses the existing launchd helpers, and installs a separate `.dns` LaunchAgent. It runs at login and checks every 30 seconds, including after wake. It does not restart the scheduler, website, or proxy. Logs are `~/Library/Logs/forge-dns.log` and `forge-dns-error.log`.
 
 Each pass reads the current policy rather than trusting a saved address. It preserves the TTL, skips matching records, and confirms writes with another API read. It refuses a disabled record, a different hostname or record type, VPN addresses, and ambiguous interface aliases. With no active private LAN IPv4 address, or if the network changes during the read, it leaves DNS alone and retries on the next pass. Failures exit nonzero without logging credentials or response bodies. DNS caches can retain the previous address until its existing TTL expires; use a short TTL on this record if it must follow changes promptly.
 
@@ -145,13 +145,13 @@ After the base scheduler setup and web environment configuration:
 node scripts/install-web.ts
 ```
 
-Visit `FACTORY_PUBLIC_ORIGIN` and sign in or pair. Verify that an unauthenticated browser cannot read `/api/state`, that the intended group can sign in, and that a user outside that group is denied. In OIDC mode, `/api/pair` and pairing exchanges return 403.
+Visit `FORGE_PUBLIC_ORIGIN` and sign in or pair. Verify that an unauthenticated browser cannot read `/api/state`, that the intended group can sign in, and that a user outside that group is denied. In OIDC mode, `/api/pair` and pairing exchanges return 403.
 
 The page saves settings through the CLI's validation and stale-edit checks. Manual runs retain the [dispatch guards](operations.md#manual-runs). Web dispatches have persistent request IDs; a lost response should be investigated in status before trying a different request.
 
 ### Ticket-launch links
 
-Agents can link to `/start?ticket=APP-123` on `FACTORY_PUBLIC_ORIGIN`, for example `https://factory.example/start?ticket=APP-123`. The link opens the existing manual-run form with the ticket selected and a **Start APP-123** button. Sign in or pair first when required; the ticket stays selected after authentication.
+Agents can link to `/start?ticket=APP-123` on `FORGE_PUBLIC_ORIGIN`, for example `https://factory.example/start?ticket=APP-123`. The link opens the existing manual-run form with the ticket selected and a **Start APP-123** button. Sign in or pair first when required; the ticket stays selected after authentication.
 
 Opening the link, previewing it, reloading or using browser history never starts a run. Click Start to submit through the normal authenticated request queue. When all limits are overridden, review the target and confirm before the request is submitted. The form defaults to automatic model selection and the visible Override limits choices, all on. Only the ticket comes from the URL; readiness waivers, chain choices and merge permission cannot be supplied by a link. Missing, invalid or repeated ticket parameters require a valid ticket before submission. Pending or uncertain requests for the same ticket prevent another submission until their outcome is known or the request is explicitly dismissed.
 

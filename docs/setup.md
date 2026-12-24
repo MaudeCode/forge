@@ -13,7 +13,7 @@ cp .env.example .env
 chmod 600 config.jsonc .env
 ```
 
-In `.env`, set `T3_FACTORY_CONFIG` to the absolute path of your `config.jsonc`. The default is `~/.config/t3-factory/config.jsonc` if no override is set. JSONC paths must be absolute; `~` and shell variables are not expanded inside JSON strings.
+In `.env`, set `FORGE_CONFIG` to the absolute path of your `config.jsonc`. The default is `~/.config/forge/config.jsonc` if no override is set. JSONC paths must be absolute; `~` and shell variables are not expanded inside JSON strings.
 
 The example is intentionally incomplete. It keeps automation off and contains placeholder IDs, paths, and a sample T3 port. [Configuration](configuration.md) explains the fields.
 
@@ -85,12 +85,12 @@ node src/main.ts dispatch --ticket APP-123 --model default-model --dry-run
 node scripts/install.ts
 ```
 
-The installer copies the runtime to `~/.local/share/t3-factory/app`, creates `~/.local/bin/t3-factory`, and installs a LaunchAgent. When reinstalling, it first copies the new runtime into a staging directory inside the installed one while the previous service keeps running, then waits up to 15 seconds for launchd to unload that service, moves the staged files into place, and loads the new one; it stops if the old service is still loaded. Links in `node_modules` are copied as written, so they point inside the runtime rather than at the checkout. The web installer does the same. A failed copy leaves the previous service running on its previous files and needs nothing done by hand: fix the cause and run the installer again. If an install stops after the old service was unloaded, the service stays stopped until the installer is run again. Both installers record the checkout's version in the runtime's `VERSION` file: the tag on its commit, such as `v0.5.0` from a release, else its short commit SHA. The web app's sidebar shows it. Add `~/.local/bin` to your shell's `PATH` if needed. The scheduler runs with `--max-old-space-size=1024`, about four times its live heap, so V8 collects regularly instead of letting garbage grow toward Node's multi-gigabyte default. The service starts immediately, but the example's `enabled: false` keeps automatic dispatch paused.
+The installer copies the runtime to `~/.local/share/forge/app`, creates `~/.local/bin/forge` with `~/.local/bin/t3-factory` as an alias, and installs a LaunchAgent. When reinstalling, it first copies the new runtime into a staging directory inside the installed one while the previous service keeps running, then waits up to 15 seconds for launchd to unload that service, moves the staged files into place, and loads the new one; it stops if the old service is still loaded. Links in `node_modules` are copied as written, so they point inside the runtime rather than at the checkout. The web installer does the same. A failed copy leaves the previous service running on its previous files and needs nothing done by hand: fix the cause and run the installer again. If an install stops after the old service was unloaded, the service stays stopped until the installer is run again. Both installers record the checkout's version in the runtime's `VERSION` file: the tag on its commit, such as `v0.5.0` from a release, else its short commit SHA. The web app's sidebar shows it. Add `~/.local/bin` to your shell's `PATH` if needed. The scheduler runs with `--max-old-space-size=1024`, about four times its live heap, so V8 collects regularly instead of letting garbage grow toward Node's multi-gigabyte default. The service starts immediately, but the example's `enabled: false` keeps automatic dispatch paused.
 
 When ready to authorize automatic work:
 
 ```sh
-t3-factory resume
+forge resume
 ```
 
 Model and project eligibility still apply. Pausing later stops new automatic dispatches; existing T3 work continues.
@@ -101,7 +101,7 @@ Model and project eligibility still apply. Pausing later stops new automatic dis
 node scripts/install-deploy.ts
 ```
 
-Run it once, from a checkout of your repository with its `.env`, after the scheduler and web service are installed. It installs a `.deploy` LaunchAgent that fetches tags over HTTPS every five minutes. When a `vX.Y.Z` tag newer than the one it last tried appears, it checks that tag out in `~/.local/share/t3-factory/deploy/source` and runs the tag's `./install-release` (`npm ci`, then `scripts/install.ts` and `scripts/install-web.ts`), using the `.env` it was installed with. A deployer of your own can run the same script from a checked-out tag, with `T3_FACTORY_ENV` set to that `.env`. Prerelease tags are skipped. Each tag is tried once and recorded in `~/.local/share/t3-factory/deploy/tag`; after a failure, read `~/Library/Logs/t3-factory-deploy-error.log`, fix the cause and release the next version. Tags come from the release workflow, which creates one only after CI passes on the commit; see [development](development.md#releases).
+Run it once, from a checkout of your repository with its `.env`, after the scheduler and web service are installed. It installs a `.deploy` LaunchAgent that fetches tags over HTTPS every five minutes. When a `vX.Y.Z` tag newer than the one it last tried appears, it checks that tag out in `~/.local/share/forge/deploy/source` and runs the tag's `./install-release` (`npm ci`, then `scripts/install.ts` and `scripts/install-web.ts`), using the `.env` it was installed with. A deployer of your own can run the same script from a checked-out tag, with `FORGE_ENV` set to that `.env`. Prerelease tags are skipped. Each tag is tried once and recorded in `~/.local/share/forge/deploy/tag`; after a failure, read `~/Library/Logs/forge-deploy-error.log`, fix the cause and release the next version. Tags come from the release workflow, which creates one only after CI passes on the commit; see [development](development.md#releases).
 
 ## Web controls
 
