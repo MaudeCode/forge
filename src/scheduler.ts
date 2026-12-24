@@ -901,13 +901,14 @@ async function historicalArtifacts(project: Project, history: Job[], threads: re
 async function openPullRequests(project: Project, store?: Store, fresh = false) {
   const read = async () => {
     const client = store && githubClients.get(store);
-    return pullRequestsSchema.parse(client ? await client.pullRequests(project.githubRepo) : await gh(['pr', 'list', '--repo', project.githubRepo, '--state', 'open', '--limit', '1000', '--json', 'title,headRefName,body']));
+    return pullRequestsSchema.parse(client ? await client.pullRequests(project.githubRepo) : await gh(['pr', 'list', '--repo', project.githubRepo, '--state', 'open', '--limit', '1000', '--json', 'title,headRefName']));
   };
   return store ? repositoryRead(store, `prs:${project.githubRepo}`, read, fresh) : read();
 }
 // Extend historical release checks to explicit settlements outside Factory, without releasing any Factory-owned work by this path.
 async function ticketArtifacts(project: Project, key: string, taskId: string, threads: readonly RuntimeRun[], jobs: Job[], store: Store, prs: Promise<Awaited<ReturnType<typeof openPullRequests>>>, persist: boolean) {
-  const openPR = (await prs).some(pr => mentionsTicket(`${pr.title}\n${pr.headRefName}\n${pr.body}`, key));
+  // As with threads, the title and branch say which ticket a PR delivers. Its description also names related tickets.
+  const openPR = (await prs).some(pr => mentionsTicket(`${pr.title}\n${pr.headRefName}`, key));
   const history = jobs.filter(j => j.taskId === taskId && ['complete', 'dismissed'].includes(j.state));
   const artifacts = await historicalArtifacts(project, history, threads, undefined, store, persist);
   for (const thread of threadsReferencingTicket(threads, project.runtimeProjectId, key)) {

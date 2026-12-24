@@ -84,7 +84,7 @@ test('a reconcile run names its ticket and the earlier work, and holds the four 
     writeFileSync(c.factorySkill, '# Software factory\n');
     const prompt = promptFor(job, project, c, true);
     assert.ok(prompt.includes(`Reconcile APP-7 (Export the ledger): ${c.tracker.url}/projects/${project.trackerProjectId}/tickets/task-7`));
-    for (const evidence of ['Existing Git branch references this ticket', 'thread-old', 'refs/heads/feat/APP-7-factory-1a2b3c4d', 'An open pull request mentions APP-7']) assert.ok(prompt.includes(evidence), evidence);
+    for (const evidence of ['Existing Git branch references this ticket', 'thread-old', 'refs/heads/feat/APP-7-factory-1a2b3c4d', 'An open pull request names APP-7 in its title or branch']) assert.ok(prompt.includes(evidence), evidence);
     assert.match(prompt, /already merged on the release branch.*close it in a configured done status/s);
     assert.match(prompt, /unmerged branch or open pull request.*deliver it/is);
     assert.match(prompt, /abandoned or superseded.*so the ticket becomes eligible again/is);

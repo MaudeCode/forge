@@ -186,7 +186,7 @@ for (const scenario of ['both', 'codex-busy', 'claude-waiting', 'claude-handoff'
       // The pass reads the shell once and each dispatch re-reads it just before launch: the second read is the first dispatch's final check.
       shellReads++;
       if (scenario === 'parallel-resumed' && shellReads >= 2) threads.forEach(thread => { thread.status = 'running'; thread.pendingRuntimeRequest = null; });
-      if (scenario === 'new-open-pr' && shellReads === 2) writeFileSync(join(dir, 'prs'), JSON.stringify([{ title: 'Implement FIX-1', headRefName: 'fix/delivery', body: '' }]));
+      if (scenario === 'new-open-pr' && shellReads === 2) writeFileSync(join(dir, 'prs'), JSON.stringify([{ title: 'Implement FIX-1', headRefName: 'fix/delivery' }]));
       else if (scenario.startsWith('new-') && shellReads === 2) threads.push(v2Thread({ id: 'new-reference', projectId: scenario === 'new-project-reference' ? 'FIX' : 'maintenance', title: 'Investigate FIX-1', branch: 'fix/FIX-1-investigation', status: 'running', activeRunId: 'run' }));
       return { threads: [...threads], projects: c.projects.map(p => ({ id: p.runtimeProjectId, title: p.name, workspaceRoot: p.repoPath })) };
     });
@@ -406,6 +406,13 @@ test('dispatch read phases overlap independent reads and deduplicate fresh snaps
   assert.equal(f.calls.filter(x => x === 'ticket:blocker:true').length, 1);
 });
 
+test('an open PR that names a ticket only in its description leaves the ticket free to start', async t => {
+  const f = dispatchFixture(t);
+  writeFileSync(join(f.dir, 'prs'), JSON.stringify([{ title: 'Fix the parser (FIX-2)', headRefName: 'fix/FIX-2-parser', body: 'FIX-1 covers the flaky test.' }]));
+  assert.equal((await f.run('auto')).reason, 'dispatched');
+  assert.deepEqual(f.store.jobs().map(job => job.ticketKey), ['FIX-1']);
+});
+
 for (const change of ['blocker', 'child', 'automation', 'difficulty', 'status', 'open-pr', 'thread', 'config', 'read-failure', 'mapping'] as const) {
   test(`final dispatch reads fail closed after inventory: ${change}`, async t => {
     const f = dispatchFixture(t);
@@ -416,7 +423,7 @@ for (const change of ['blocker', 'child', 'automation', 'difficulty', 'status', 
       if (change === 'automation') f.tasks[0].automationReady = false;
       if (change === 'difficulty') f.tasks[0].labels = [{ name: 'sf' }, { name: 'low' }];
       if (change === 'status') f.tasks[0].status = 'done';
-      if (change === 'open-pr') writeFileSync(join(f.dir, 'prs'), JSON.stringify([{ title: 'FIX-1 delivery', headRefName: 'fix/work', body: '' }]));
+      if (change === 'open-pr') writeFileSync(join(f.dir, 'prs'), JSON.stringify([{ title: 'Delivery', headRefName: 'fix/FIX-1-work' }]));
       if (change === 'thread') f.threads.push(v2Thread({ id: 'new', projectId: 'FIX', title: 'FIX-1', status: 'running', activeRunId: 'run' }));
       if (change === 'config') writeFileSync(process.env.T3_FACTORY_CONFIG!, JSON.stringify({ ...f.c, idleMinutes: 2 }));
     };
