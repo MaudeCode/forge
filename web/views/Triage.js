@@ -1,7 +1,7 @@
 import { html, useEffect, useState } from "../lib/h.js";
 import { config, statusSection, live, busy, actions, launchOperations, TRIAGE_ORIGIN as ORIGIN } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { orderBy, trackerLink, matchesRunFilters, operationText, overrideText, projectLink, promotionLimit, providerName, streamReason, ticketKey, triageSummary } from "../lib/format.js";
+import { orderBy, trackerLink, matchesRunFilters, operationText, overrideText, projectLink, promotionLimit, providerName, queueTickets, streamReason, ticketKey, triageSummary } from "../lib/format.js";
 import { Button, Field, Input, Slots, Check, Tag, Icon, Empty, Link, Section, Page, RelativeTime } from "../ui/index.js";
 import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, StartOptions, startOptions, SectionSwitch } from "./Deck.js";
 import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
@@ -119,7 +119,7 @@ function Result({ row, selection, start, progress, decision, held }) {
 // when available, and its listing decision wins over a stale Up next snapshot.
 function reportTickets(c) {
   const rows = new Map();
-  for (const t of statusSection("upNext").value?.tickets ?? []) {
+  for (const t of queueTickets(statusSection("upNext").value)) {
     if (t.automationReady && t.labels?.includes("from-user-report") && !openRun(t)) rows.set(t.id, t);
   }
   // Apply the newest decision last, including a removal after a launch.

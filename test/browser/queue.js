@@ -1216,7 +1216,39 @@ async function investigate() {
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
 
-window.queueTests = { queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+// Tickets of a project left out of automatic work sit in their own list, start from it, and follow the same filters.
+async function showManual() {
+  await showProjects();
+  const { upNext } = filterState.status;
+  status.value = { ...status.value, jobs: [], upNext: { ...upNext, tickets: upNext.tickets.filter(t => t.projectId === "p"), held: upNext.held.filter(t => t.projectId === "p"),
+    manual: { tickets: upNext.tickets.filter(t => t.projectId === "q"), held: upNext.held.filter(t => t.projectId === "q") } } };
+  await pause();
+}
+async function manualOnly() {
+  const oldFetch = window.fetch, oldUrl = location.href, dispatches = [];
+  const sections = () => [...root.querySelectorAll(".queue-list .section")].map(s => [s.querySelector("h2").firstChild.textContent, [...s.querySelectorAll(".next .key, .held .key")].map(k => k.textContent).join()].join(":"));
+  try {
+    setSessionProvider("auto"); setSessionOverrides([]);
+    await showManual();
+    assert(sections().join(" ") === "Up next:APP-1,APP-3,APP-4 Manual only:WEB-2,WEB-5", `each project's tickets sit in their own list: ${sections()}`);
+    assert(document.documentElement.scrollWidth <= innerWidth, "the lists fit the viewport");
+    window.fetch = async (url, init) => {
+      if (url !== "/api/dispatch") return oldFetch(url, init);
+      const input = JSON.parse(init.body); dispatches.push(input);
+      return Response.json({ id: init.headers["Idempotency-Key"], input, state: "done", result: { data: { reason: "quota-exhausted" } } });
+    };
+    byText("button", "Run WEB-2 now").click(); await until(() => dispatches.length);
+    assert(dispatches[0].ticket === "WEB-2", "Run starts the ticket");
+    window.fetch = oldFetch; await showManual();
+    await openFilters(); await pickFilter("Project", "Beta"); await closeFilters();
+    assert(sections()[1] === "Manual only:WEB-2,WEB-5" && filterButton().textContent.trim() === "1", "the project filter offers and keeps the manual project");
+    await openFilters(); await pickFilter("Project", "Beta"); await pickFilter("Project", "Alpha"); await closeFilters();
+    assert(sections().join() === "Up next:APP-1,APP-3,APP-4", "a list with nothing to show is left out");
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { window.fetch = oldFetch; operations.value = []; window.history.replaceState(null, "", oldUrl); }
+}
+
+window.queueTests = { showManual, manualOnly, queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

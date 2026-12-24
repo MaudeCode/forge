@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inventory, upNext, blockerTree } from '../src/scheduler.ts';
+import { inventory, refreshInventory, upNext, blockerTree } from '../src/scheduler.ts';
 import { dispatchFixture } from './dispatch-fixture.ts';
 
 test('queue projections retain actual labels and metadata for ready, dependency-projected and held tickets', async t => {
@@ -52,4 +52,24 @@ test('ticket projections preserve native automation readiness independently of l
   const tree = await blockerTree(f.c, f.kanvil, 'root');
   assert.equal(tree.target.automationReady, true);
   assert.equal(tree.tickets[0].automationReady, true, 'dependency details retain native readiness');
+});
+
+test('a project left out of automatic work lists its tickets apart from the ones Forge starts, and its failed read keeps the last rows', async t => {
+  const f = dispatchFixture(t), queue = () => JSON.parse(f.store.get('upNext')!);
+  const keys = (list?: { tickets: { key: string }[]; held: { key: string }[] }) => [list?.tickets, list?.held].map(rows => rows?.map(row => row.key));
+  f.c.projects.push({ ...f.c.projects[0], name: 'OFF', key: 'OFF', enabled: false, trackerProjectId: 'OFF', runtimeProjectId: 'OFF' });
+  f.tasks.push({ ...f.task('off', 7, 'todo'), projectId: 'OFF' }, { ...f.task('off-unclassified', 8, 'todo'), projectId: 'OFF', labels: [] });
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.deepEqual(keys(queue()), [['FIX-1'], []], 'admission reads these rows, so the project must stay out of them');
+  assert.deepEqual(keys(queue().manual), [['OFF-7'], ['OFF-8']]);
+
+  f.tasks[0].title = 'Renamed';
+  const tasks = f.kanvil.tasks.bind(f.kanvil);
+  t.mock.method(f.kanvil, 'tasks', async (projectId: string, statuses?: string[]) => {
+    if (projectId === 'OFF') throw new Error('tracker is down');
+    return tasks(projectId, statuses);
+  });
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.equal(queue().tickets[0].title, 'Renamed', 'the automatic queue still updates');
+  assert.deepEqual(keys(queue().manual), [['OFF-7'], ['OFF-8']]);
 });

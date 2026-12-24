@@ -32,6 +32,8 @@ import {
   modelStatus,
   projectOf,
   matchesRunFilters,
+  queueTickets,
+  queueHeld,
   hasRunFilters,
   isOpen,
   OVERRIDES,
@@ -404,8 +406,8 @@ export function QueuePage({ tools, tabs, children, ...props }) {
   const queued = (statusSection("plans").value ?? []).filter(p => p.state === "active");
   const summary = up && html`<span class="queue-summary">
     <span><b>${queued.length}</b> queued</span>
-    <span><b>${(up.tickets ?? []).filter(t => !startHold(t)).length}</b> ready</span>
-    <span><b>${(up.held ?? []).filter(t => !startHold(t)).length}</b> held</span>
+    <span><b>${queueTickets(up).filter(t => !startHold(t)).length}</b> ready</span>
+    <span><b>${queueHeld(up).filter(t => !startHold(t)).length}</b> held</span>
   </span>`;
   const { onAt, offAt } = live.value.schedule;
   const queueSwitch = html`<${SectionSwitch} kind="queue" label="Queued runs" on=${offAt ? html`Holds <${RelativeTime} at=${offAt} form="in" />` : "Queue on"} off=${onAt ? html`Starts <${RelativeTime} at=${onAt} form="in" />` : "Queue held"} />`;
@@ -461,22 +463,22 @@ export const Investigate = ({ held: h, quiet, onStart }) => html`<${Button} size
     : `A Forge run in a new ${runtimeShortName()} thread checks why the ticket cannot start and asks you if it needs a decision.`, label: "Start run" },
     () => { if (startRun({ ticket: h.key, reconcile: true, ...startOptions(), overrideLimits: true })) onStart?.(); })} />`;
 
-// What Forge would start next, in order. The same list feeds the deck and the runs page.
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.
 const UP_NEXT_PAGE = 60;
-// `order` sorts the ready and held tickets; the scheduler's order is the default.
-export function UpNext({ limit = 5, children, filters, query = "", start, order = "queue" }) {
-  const [pages, setPages] = useViewState("next.pages", 1);
+// One list of `{ tickets, held }` rows. `list` is null until the queue has been read; `optional` leaves out a list with
+// no row to show. `pageKey` keeps how far this list was opened.
+function QueueRows({ title, hint, list, pageKey, optional, limit, aside, filters, query, start, order, children }) {
+  const [pages, setPages] = useViewState(pageKey, 1);
   const c = config.value,
-    q = needSection("upNext").value,
     visible = t => !startHold(t) && matchesRunFilters(t, filters, query),
-    ready = (q?.tickets ?? []).filter(t => !startHold(t)),
+    ready = (list?.tickets ?? []).filter(t => !startHold(t)),
     tickets = ready.filter(visible).toSorted(orderBy(order)),
-    held = (q?.held ?? []).filter(visible).toSorted(orderBy(order)),
+    held = (list?.held ?? []).filter(visible).toSorted(orderBy(order)),
     all = limit === Infinity;
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
-  return html`<${Section} title="Up next" count=${q ? tickets.length : null} aside=${children}>
-    ${!q
+  if (optional && !tickets.length && !held.length) return null;
+  return html`<${Section} title=${title} hint=${hint} count=${list ? tickets.length : null} aside=${aside}>
+    ${!list
       ? html`<${Empty}>The queue has not been read yet.<//>`
       : tickets.length
         ? html`${tickets.slice(0, all ? pages * UP_NEXT_PAGE : limit).map((t) => html`<${TicketRow} key=${t.id} ticket=${t} project=${project(t.projectId)} actions=${html`<${RunNow} ticket=${t} hold=${startHold(t)} ...${start} />`}>
@@ -489,8 +491,17 @@ export function UpNext({ limit = 5, children, filters, query = "", start, order 
         <p class="held-reason">${reason}<small>${list.length}</small></p>
         ${list.map((h) => html`<div class="held" key=${h.key}><a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} href=${`?ticket=${encodeURIComponent(ticketKey(h.key))}`} onClick=${ticketClick(ticketKey(h.key))}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}><${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>${h.conflict === "artifacts" && html`<${Investigate} held=${h} quiet />`}</div>`)}
       </div>`)}`}
-    ${q && html`<p class="hint">Queue read <${RelativeTime} at=${q.at} />${!all && held.length ? `. ${held.length} held back` : ""}.</p>`}
+    ${children?.(held.length)}
   <//>`;
+}
+// What Forge would start next, in order, then the tickets only the owner starts, from projects left out of automatic work.
+// `order` sorts the ready and held tickets; the scheduler's order is the default.
+export function UpNext({ limit = 5, children, filters, query = "", start, order = "queue" }) {
+  const q = needSection("upNext").value, shared = { limit, filters, query, start, order };
+  return html`<${QueueRows} ...${shared} title="Up next" list=${q} pageKey="next.pages" aside=${children}>
+      ${(held) => q && html`<p class="hint">Queue read <${RelativeTime} at=${q.at} />${limit !== Infinity && held ? `. ${held} held back` : ""}.</p>`}
+    <//>
+    <${QueueRows} ...${shared} optional title="Manual only" hint="These projects are left out of automatic work. Each ticket starts only when you run it." list=${q?.manual} pageKey="manual.pages" />`;
 }
 
 // One run. Used on the deck, the runs page, upstream reviews and CI repairs.

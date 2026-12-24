@@ -2,7 +2,7 @@
 // from T3 sessions and inbox reports. The automatic queue and the owner's own stay visibly apart.
 import { html, signal, useEffect, useLayoutEffect, useState } from "../lib/h.js";
 import { config, statusSection, needSection, sessionTicketCount, jobs, actions, busy, pendingEpic, pendingRun } from "../lib/store.js";
-import { isOpen, matchesRunFilters, hasRunFilters, overrideText, ticketStatusLabel, safeLink, orderBy, PROVIDERS } from "../lib/format.js";
+import { isOpen, matchesRunFilters, hasRunFilters, overrideText, ticketStatusLabel, safeLink, orderBy, queueTickets, queueHeld, PROVIDERS } from "../lib/format.js";
 import { Button, Dialog, Segmented, Tag, Mark, Icon, Empty, Facts, Section, RowBody, Meta, Text, SortableList, RelativeTime } from "../ui/index.js";
 import { QueuePage, swipeActions, requestStart, UpNext, Operations, StartOptions, OverrideChips, startOptions, forceStart, PlanRows, planProgress, CancelPlan, TicketRow, RowActions, PanelBar, ProviderModelFields, planChoice, startModel, planModel, planProviderIcon, planProviderBadge } from "./Deck.js";
 // How far through its tickets an Epic is, for its progress ring.
@@ -265,7 +265,7 @@ export function Queue() {
   }, [search.value]);
   const start = startOptions(), epics = epicLists(), up = needSection("upNext").value;
   // The open view counts what its filters leave, as its rows do; the others count everything they hold.
-  const totals = { next: up?.tickets.length ?? 0, epics: epics.open.length, sessions: sessionTicketCount(), reports: readyReportCount(), inbox: inboxReportCount() };
+  const totals = { next: queueTickets(up).length, epics: epics.open.length, sessions: sessionTicketCount(), reports: readyReportCount(), inbox: inboxReportCount() };
   const tabs = (count) => html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v], carryListFilters)}
     options=${[["next", "Up next"], ["epics", "Epics"], ["sessions", "Sessions"], ["reports", "Reports"], ["inbox", "Inbox"]].map(([id, name]) => [id, name, (id === view ? count : null) ?? totals[id]])} />`;
   if (view === "sessions") return html`<${SessionTickets} lead=${tabs} />`;
@@ -278,9 +278,9 @@ function QueueList({ view, tabs, up, epics, start }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
   const orders = view === "next" ? QUEUE_ORDERS : EPIC_ORDERS;
   const [order, setOrder] = useListOrder(orders, view === "next" ? "queue" : "project");
-  const rows = [...(up?.tickets ?? []), ...(up?.held ?? []), ...[...epics.open, ...epics.finished].flatMap((epic) => epic.tickets)];
+  const rows = [...queueTickets(up), ...queueHeld(up), ...[...epics.open, ...epics.finished].flatMap((epic) => epic.tickets)];
   // Both views have a count, so the title block keeps its shape and the toolbar stays put.
-  const count = view === "next" ? (up?.tickets ?? []).filter((t) => matchesRunFilters(t, filters, query)).length : matchEpics(epics.open, filters, query).length;
+  const count = view === "next" ? queueTickets(up).filter((t) => matchesRunFilters(t, filters, query)).length : matchEpics(epics.open, filters, query).length;
   return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} epics=${view === "next"} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: orders }} />`}>
     ${view === "next"
       ? html`<${Queued} /><${Operations} /><${UpNext} limit=${Infinity} filters=${filters} query=${query} start=${start} order=${order} />`
