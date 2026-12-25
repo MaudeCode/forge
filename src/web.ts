@@ -10,14 +10,14 @@ import {
 import { randomBytes, createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   readFileSync,
-  existsSync,
   statSync,
 } from "node:fs";
 import { join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runtimeMilestones } from "./runtime.ts";
-import { oidcSchema, type createOidc } from "./oidc.ts";
+import { cookie, oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
+import { buildDispatchCommand } from "./control.ts";
 import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
 import { overrideLimitsSchema, dispatchProviderSchema, type Config } from "./config.ts";
 import { spawn } from "node:child_process";
@@ -54,8 +54,6 @@ export const webConfigSchema = z
   }, "The address must be HTTPS, or HTTP on your private network");
 type WebConfig = z.infer<typeof webConfigSchema>;
 type Result = { code: number; data: any };
-// The CLI's spelling of a set of overridden limits; none means every limit is respected.
-const overrideFlags = (limits: z.infer<typeof overrideLimitsSchema> | undefined) => limits === true ? ["--override-limits"] : limits && limits.length ? ["--override", limits.join(",")] : [];
 const dispatchSchema = z
   .object({
     ticket: z
@@ -79,11 +77,15 @@ const dispatchSchema = z
     reconcile: z.literal(true).optional(),
   })
   .strict()
-  .refine(input => !input.reconcile || (!!input.ticket && !input.chain && !input.upstream && !input.epic), "A reconcile run names one ticket and nothing else")
-  .refine(input => !input.answer || (!!input.ticket && !input.chain && !input.reconcile), "An answer names one ticket and nothing else")
-  .refine(input => !input.upstream || (!input.ticket && !input.chain), "An upstream review cannot include ticket options")
-  .refine(input => !input.epic || (!input.ticket && !input.chain && !input.upstream), "An Epic start cannot include ticket, chain or upstream options")
-  .refine(input => !input.provider || input.model === "auto", "A provider choice requires automatic model selection");
+  .superRefine((input, context) => {
+    try { webDispatch(input); } catch (error) { context.addIssue({ code: "custom", message: (error as Error).message }); }
+  });
+type DispatchRequest = Omit<z.input<typeof dispatchSchema>, "ticket"> & { ticket: string };
+// The scheduler's command for a dispatch request; it refuses options that do not go together.
+function webDispatch({ ticket, reconcile, ticketKeyRevision: _, ...input }: DispatchRequest, requestId?: string) {
+  const key = ticket.toUpperCase();
+  return buildDispatchCommand({ ...input, requestId, ...reconcile ? { reconcile: key } : { ticket: key || undefined } });
+}
 const requestId = z.string().uuid();
 // Toggle endpoints and the CLI commands for [off, on].
 const toggles: Record<string, [string, string]> = {
@@ -237,7 +239,6 @@ export function createFactoryWeb(options: {
   };
   const pairs = new Map<string, number>(),
     attempts = new Map<string, { count: number; until: number }>();
-  const operations = join(dataDir, "web-requests");
   for (const saved of savedOperations(dataDir, true)) {
     if (saved.state === "running" && !saved.command)
       saveOperation(dataDir, {
@@ -313,13 +314,9 @@ export function createFactoryWeb(options: {
   const sign = (value: string) =>
     createHmac("sha256", secret).update(value).digest("base64url");
   const authenticated = (req: IncomingMessage) => {
-    const cookie = req.headers.cookie
-      ?.split(";")
-      .map((s) => s.trim())
-      .find((s) => s.startsWith("factory_session="))
-      ?.slice(16);
-    if (!cookie || cookie.length > 300) return false;
-    const [expires, nonce, signature] = cookie.split(".");
+    const session = cookie(req, "factory_session");
+    if (!session || session.length > 300) return false;
+    const [expires, nonce, signature] = session.split(".");
     return (
       !!signature &&
       /^\d+$/.test(expires) &&
@@ -617,7 +614,7 @@ export function createFactoryWeb(options: {
         const limits = path.match(/^\/api\/plans\/([\w-]{1,64})\/overrides$/);
         if (limits && req.method === "POST") {
           const { overrideLimits } = z.object({ overrideLimits: overrideLimitsSchema }).strict().parse(await body(req));
-          const result = await run(["plan-override", limits[1], ...overrideFlags(overrideLimits)]);
+          const result = await run(["plan-override", limits[1], "-"], { overrideLimits });
           return json(res, result.code ? 409 : 200, result.data);
         }
         const planProvider = path.match(/^\/api\/plans\/(\w[\w-]{0,63})\/provider$/);
@@ -626,11 +623,7 @@ export function createFactoryWeb(options: {
             model: z.string().regex(/^[a-z][a-z0-9-]*$/).default("auto"),
             provider: z.union([z.literal("auto"), dispatchProviderSchema]).optional(),
           }).strict().refine(input => !input.provider || input.provider === "auto" || input.model === "auto", "A provider choice requires automatic model selection").parse(await body(req));
-          const flags = [
-            ...(model !== "auto" ? ["--model", model] : []),
-            ...(provider && provider !== "auto" ? ["--provider", provider] : []),
-          ];
-          const result = await run(["plan-provider", planProvider[1], ...flags]);
+          const result = await run(["plan-provider", planProvider[1], "-"], { ...(model !== "auto" && { model }), ...(provider && provider !== "auto" && { provider }) });
           return json(res, result.code ? 409 : 200, result.data);
         }
         if (path === "/api/cowtail/test" && req.method === "POST") {
@@ -701,11 +694,8 @@ export function createFactoryWeb(options: {
             input = cleanup ? cleanupRequestSchema.parse({ ...z.record(z.string(), z.unknown()).parse(await body(req)), id })
               : dispatchSchema.parse(reconcileKey ? { ...z.record(z.string(), z.unknown()).parse(await body(req)), ticket: reconcileKey, reconcile: true } : await body(req));
           if (cleanup && !["retry", "remove", "force"].includes((input as any).type)) return json(res, 400, { message: "Expected a cleanup action" });
-          const file = join(operations, `${id}.json`);
-          if (existsSync(file)) {
-            const previous = JSON.parse(
-              readFileSync(file, "utf8"),
-            ) as Operation;
+          const previous = readOperation(dataDir, id);
+          if (previous) {
             if (JSON.stringify(previous.input) !== JSON.stringify(input))
               return json(res, 409, {
                 message: "Request ID already belongs to another operation",
@@ -727,19 +717,8 @@ export function createFactoryWeb(options: {
             return json(res, 202, operation);
           }
           saveOperation(dataDir, operation, true);
-          const args = cleanup ? ["cleanup", `web-session:${sign(req.headers.cookie ?? "").slice(0, 16)}`] : [
-            "dispatch",
-            "--request-id", id,
-            "--model",
-            dispatch.model,
-            ...(dispatch.provider ? ["--provider", dispatch.provider] : []),
-            ...(dispatch.ticket ? [dispatch.reconcile ? "--reconcile" : "--ticket", dispatch.ticket.toUpperCase()] : []),
-            ...(dispatch.upstream ? ["--upstream", dispatch.upstream] : []),
-            ...(dispatch.epic ? ["--epic", dispatch.epic] : []),
-            ...overrideFlags(dispatch.overrideLimits),
-            ...(dispatch.chain ? ["--chain", dispatch.chain] : []),
-            ...(dispatch.answer ? ["--answer-file", "-"] : []),
-          ];
+          const started = cleanup ? run(["cleanup", `web-session:${sign(req.headers.cookie ?? "").slice(0, 16)}`], input)
+            : run(["dispatch", "-"], webDispatch(dispatch, id).options);
           const finish = (result: Result) => {
             const current = readOperation(dataDir, id) ?? operation;
             // A lost control response can precede the scheduler's eventual result. Never overwrite that result.
@@ -749,16 +728,15 @@ export function createFactoryWeb(options: {
             }
             saveOperation(dataDir, { ...current, state: cleanup ? cleanupOperationState(result) : result.data?.uncertain ? "uncertain" : "done", result });
           };
-          void run(args, cleanup ? input : dispatch.answer).then(finish).catch(() => finish({ code: 1, data: {
+          void started.then(finish).catch(() => finish({ code: 1, data: {
             uncertain: true, message: "Operation response was lost. Inspect its result before submitting another request.",
           } }));
           return json(res, 202, operation);
         }
         if (path.startsWith("/api/operations/") && req.method === "GET") {
-          const id = requestId.parse(path.slice("/api/operations/".length)),
-            file = join(operations, `${id}.json`);
-          return existsSync(file)
-            ? json(res, 200, JSON.parse(readFileSync(file, "utf8")))
+          const operation = readOperation(dataDir, requestId.parse(path.slice("/api/operations/".length)));
+          return operation
+            ? json(res, 200, operation)
             : json(res, 404, { message: "Dispatch request not found" });
         }
         return json(res, 404, { message: "Not found" });

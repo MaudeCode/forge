@@ -8,7 +8,7 @@ import { boundedTicketKeyPattern, githubRepoPattern } from '../web/lib/format.js
 import { createInterface } from 'node:readline';
 import type { IncomingHttpHeaders } from 'node:http';
 import { z } from 'zod';
-import { callControl, dispatchOptions, jobPhases, type ControlCommand } from './control.ts';
+import { buildDispatchCommand, callControl, jobPhases, type ControlCommand } from './control.ts';
 import { dispatchProviderSchema, overridableLimits, type Config } from './config.ts';
 import { readStatus } from './scheduler.ts';
 import { Store } from './store.ts';
@@ -53,13 +53,7 @@ export const tools: Record<string, Tool> = {
     }),
     command: input => {
       const owner = input.overrideLimits !== undefined || input.model !== undefined || input.provider !== undefined;
-      const limits = input.overrideLimits === true ? ['--override-limits'] : input.overrideLimits ? ['--override', input.overrideLimits.join(',')] : [];
-      return { type: 'dispatch', ...owner || input.epic ? { callerCwd: process.cwd() } : {}, options: dispatchOptions([...owner ? [] : ['--agent'],
-        ...input.ticket ? ['--ticket', input.ticket.toUpperCase()] : [], ...input.epic ? ['--epic', input.epic] : [],
-        ...input.upstream ? ['--upstream', input.upstream] : [], ...input.chain ? ['--chain', input.chain] : [], ...limits,
-        ...input.model ? ['--model', input.model] : [], ...input.provider ? ['--provider', input.provider] : [],
-        ...input.dryRun ? ['--dry-run'] : [],
-      ]) };
+      return buildDispatchCommand({ ...input, ticket: input.ticket?.toUpperCase(), model: input.model || undefined, ...owner ? {} : { agent: true } }, owner || input.epic ? process.cwd() : undefined);
     },
   },
   mark_phase: {

@@ -4,7 +4,7 @@ import { readFileSync, existsSync, watch } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { parse } from 'jsonc-parser';
 import { setTimeout as delay } from 'node:timers/promises';
-import { loadConfig } from './config.ts';
+import { loadConfig, type Config } from './config.ts';
 import { Store, jobLabel } from './store.ts';
 import { cycle, log, safeError, stopJob, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, readStatus, readCachedStatus } from './scheduler.ts';
 import { FactoryService } from './service.ts';
@@ -46,6 +46,21 @@ const switches: Record<string, { path: string[]; value: boolean; message: string
   'triage-pause': { path: ['triage', 'enabled'], value: false, message: 'Inbox triage paused. A running report finishes.' },
   'triage-resume': { path: ['triage', 'enabled'], value: true, message: 'Inbox triage enabled; each provider\'s quota reserve still applies.' },
 };
+// Send this command to the running scheduler and print its reply. Without a scheduler, `fallback` does the work here and its result is printed;
+// a request the scheduler took and never answered is reported, never repeated here.
+async function forwardOrFallback<T extends ControlCommand['type']>(type: T, usage: string, fallback: (c: Config, owner: Extract<ControlCommand, { type: T }>) => unknown) {
+  try {
+    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
+    if (owner?.type !== type) throw new Error(`Usage: forge ${usage}`);
+    const forwarded = await callControl(c.stateDir, owner);
+    if (forwarded) process.exitCode = forwarded.code;
+    console.log(JSON.stringify(forwarded ? forwarded.data : await fallback(c, owner as Extract<ControlCommand, { type: T }>)));
+  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+}
+async function withStore<T>(c: Config, work: (store: Store) => T | Promise<T>) {
+  const store = new Store(c.stateDir);
+  try { return await work(store); } finally { store.close(); }
+}
 // A section switch needs its section; the message names what is missing.
 // Sections that need a prompt in the file before their switch means anything. Repairs default theirs, so they are not here.
 const sections: Record<string, string> = { upstream: 'No upstream reviews are configured', triage: 'No inbox triage is configured' };
@@ -64,8 +79,7 @@ if (command === 'web') {
   const compact = (j: any) => ({ id: j.id, historyOnly: j.historyOnly, taskId: j.taskId, title: j.title || j.reconcile?.title || knownTitle(j.taskId), projectId: j.projectId, ticketKey: j.ticketKey, kind: j.kind, upstream: j.upstream, repair: j.repair, label: jobLabel(j), state: j.state, reason: j.reason, createdAt: j.createdAt, completedAt: j.completedAt, dismissedAt: j.dismissedAt, threadId: j.threadId, thread: j.thread, workspaceCleanup: j.workspaceCleanup, workspaceCleanedAt: j.workspaceCleanedAt, workspaceCleanupError: j.workspaceCleanupError, workspaceCleanupBlockedAt: j.workspaceCleanupBlockedAt, prUrls: j.prUrls, modelSelection: j.modelSelection, modelReason: j.modelReason, providerDriver: j.providerDriver, difficulty: j.difficulty, labels: j.labels, priority: j.priority, lastExecutionAt: j.lastExecutionAt, lastPersonalActivity: j.lastPersonalActivity });
   // Dispatches and stops go straight to the running scheduler; without one, the CLI does the work.
   const viaService = async (args: string[], input?: unknown) => {
-    const command = args[0] === 'cleanup' ? { type: 'cleanup' as const, input: cleanupRequestSchema.parse(input), operator: args[1] } : commandFor(args);
-    if (command?.type === 'dispatch') command.options = readAnswer(command.options, input);
+    const command = args[0] === 'cleanup' ? { type: 'cleanup' as const, input: cleanupRequestSchema.parse(input), operator: args[1] } : commandFor(args, input);
     const reply = command && await callControl(c.stateDir, command);
     if (command?.type === 'health' && command.catalog && (reply?.data as { ok?: boolean })?.ok) return runFactory(args, input);
     return reply ?? runFactory(args, input);
@@ -158,102 +172,41 @@ if (command === 'web') {
   finally { await tracker?.close().catch(() => {}); store?.close(); }
 } else if (command === 'job-stop') {
   // The running scheduler stops the thread and reconciles at once; otherwise stop it here and leave reconciliation to the next pass.
-  try {
-    const c = loadConfig(configPath);
-    const forwarded = await callControl(c.stateDir, { type: 'job-stop', jobId: process.argv[3] ?? '' });
-    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
-    else {
-      const store = new Store(c.stateDir);
-      const result = await stopJob(c, store, openRuntime(c), process.argv[3] ?? '');
-      store.close();
-      console.log(JSON.stringify(result));
-    }
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+  await forwardOrFallback('job-stop', 'job-stop JOB_ID', (c, owner) => withStore(c, store => stopJob(c, store, openRuntime(c), owner.jobId)));
 } else if (command === 'phase') {
   // Only the running scheduler stamps a phase, with its own clock; there is no local fallback.
-  try {
-    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'job-phase') throw new Error('Usage: forge phase JOB_ID PHASE_KEY PHASE');
-    const forwarded = await callControl(c.stateDir, owner);
-    if (!forwarded) throw new Error('The Forge scheduler is not running');
-    console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code;
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+  await forwardOrFallback('job-phase', 'phase JOB_ID PHASE_KEY PHASE', () => { throw new Error('The Forge scheduler is not running'); });
 } else if (command === 'job-dismiss') {
-  // The running scheduler dismisses through its writer. Without one, this process claims the state directory first;
-  // a request the scheduler took and never answered is reported, never repeated here.
-  let store: Store | undefined, tracker: Tracker | undefined;
-  try {
-    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'job-dismiss') throw new Error('Usage: forge job-dismiss JOB_ID [--reset-ticket]');
-    const forwarded = await callControl(c.stateDir, owner);
-    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
-    else {
-      store = new Store(c.stateDir);
-      if (!store.claim()) throw new Error('Scheduler owns this state directory but is not answering; dismissal refused');
-      const connect = async () => { if (!tracker) { tracker = openTracker(c); await tracker.connect(); } return tracker; };
-      console.log(JSON.stringify(await dismissDeletedJob(c, store, openRuntime(c), connect, owner.jobId, owner.resetTicket)));
-    }
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
-  finally { await tracker?.close().catch(() => {}); store?.close(); }
+  // The running scheduler dismisses through its writer. Without one, this process claims the state directory first.
+  await forwardOrFallback('job-dismiss', 'job-dismiss JOB_ID [--reset-ticket]', (c, owner) => withStore(c, async store => {
+    if (!store.claim()) throw new Error('Scheduler owns this state directory but is not answering; dismissal refused');
+    let tracker: Tracker | undefined;
+    const connect = async () => { if (!tracker) { tracker = openTracker(c); await tracker.connect(); } return tracker; };
+    try { return await dismissDeletedJob(c, store, openRuntime(c), connect, owner.jobId, owner.resetTicket); }
+    finally { await tracker?.close().catch(() => {}); }
+  }));
 } else if (command === 'plan-cancel') {
-  try {
-    const c = loadConfig(configPath);
-    const forwarded = await callControl(c.stateDir, { type: 'plan-cancel', planId: process.argv[3] ?? '' });
-    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
-    else { const store = new Store(c.stateDir); console.log(JSON.stringify(cancelPlan(store, process.argv[3] ?? ''))); store.close(); }
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+  await forwardOrFallback('plan-cancel', 'plan-cancel PLAN_ID', (c, owner) => withStore(c, store => cancelPlan(store, owner.planId)));
 } else if (command === 'plan-dismiss') {
-  try {
-    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'plan-dismiss') throw new Error('Usage: forge plan-dismiss PLAN_ID TASK_ID');
-    const forwarded = await callControl(c.stateDir, owner);
-    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
-    else { const store = new Store(c.stateDir); console.log(JSON.stringify(dismissPlanTicket(store, owner.planId, owner.taskId))); store.close(); }
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+  await forwardOrFallback('plan-dismiss', 'plan-dismiss PLAN_ID TASK_ID', (c, owner) => withStore(c, store => dismissPlanTicket(store, owner.planId, owner.taskId)));
 } else if (command === 'plan-order') {
   // Set which active queued runs, chains and Epics get free slots first.
-  try {
-    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'plan-order') throw new Error('Usage: forge plan-order PLAN_ID...');
-    const forwarded = await callControl(c.stateDir, owner);
-    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
-    else { const store = new Store(c.stateDir); console.log(JSON.stringify(orderPlans(store, owner.planIds))); store.close(); }
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+  await forwardOrFallback('plan-order', 'plan-order PLAN_ID...', (c, owner) => withStore(c, store => orderPlans(store, owner.planIds)));
 } else if (command === 'plan-override') {
   // Change the limits an active chain or Epic overrides; no flag means it respects them all from here on.
-  try {
-    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'plan-override') throw new Error('Usage: forge plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers]');
-    const forwarded = await callControl(c.stateDir, owner);
-    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
-    else { const store = new Store(c.stateDir); console.log(JSON.stringify(setPlanOverrides(store, owner.planId, owner.overrideLimits))); store.close(); }
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+  await forwardOrFallback('plan-override', 'plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers]', (c, owner) => withStore(c, store => setPlanOverrides(store, owner.planId, owner.overrideLimits)));
 } else if (command === 'plan-provider') {
   // Change the provider or model an active queued run, chain or Epic runs on; no flag sets Auto.
-  try {
-    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== 'plan-provider') throw new Error('Usage: forge plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity]');
-    const forwarded = await callControl(c.stateDir, owner);
-    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
-    else { const store = new Store(c.stateDir); console.log(JSON.stringify(setPlanProvider(c, store, owner.planId, { provider: owner.provider, model: owner.model }))); store.close(); }
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+  await forwardOrFallback('plan-provider', 'plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity]', (c, owner) => withStore(c, store => setPlanProvider(c, store, owner.planId, { provider: owner.provider, model: owner.model })));
 } else if (command === 'session-dismiss') {
-  try {
-    const c = loadConfig(configPath);
-    const forwarded = await callControl(c.stateDir, { type: 'session-dismiss', taskId: process.argv[3] ?? '' });
-    if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
-    else { const store = new Store(c.stateDir); console.log(JSON.stringify(dismissSessionTicket(store, process.argv[3] ?? ''))); store.close(); }
-  } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
+  await forwardOrFallback('session-dismiss', 'session-dismiss TASK_ID', (c, owner) => withStore(c, store => dismissSessionTicket(store, owner.taskId)));
 } else if (command === 'triage-run') {
   // Triage now: one forced pass in the running scheduler, past the pause and the quota reserve; with a ticket ID, for that report alone.
-  const forwarded = await callControl(loadConfig(configPath).stateDir, commandFor(process.argv.slice(2))!);
-  console.log(JSON.stringify(forwarded?.data ?? { message: 'The scheduler is not running. Start it to triage reports.' }));
-  process.exitCode = forwarded?.code ?? 1;
+  await forwardOrFallback('triage-run', 'triage-run [TICKET_ID]', () => { process.exitCode = 1; return { message: 'The scheduler is not running. Start it to triage reports.' }; });
 } else if (command === 'triage-retry' || command === 'triage-close' || command === 'triage-promote') {
   // The owner's decision on one open inbox report, by its tracker ticket ID.
-  const owner = commandFor(process.argv.slice(2)), forwarded = owner ? await callControl(loadConfig(configPath).stateDir, owner) : null;
-  console.log(JSON.stringify(forwarded?.data ?? { message: owner ? 'The scheduler is not running. Start it to change reports.' : command === 'triage-close' ? 'Usage: forge triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action]' : `Usage: forge ${command} TICKET_ID [--override-limits]` }));
-  process.exitCode = forwarded?.code ?? 1;
+  await forwardOrFallback('triage-report', command === 'triage-close' ? 'triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action]' : `${command} TICKET_ID [--override-limits]`,
+    () => { process.exitCode = 1; return { message: 'The scheduler is not running. Start it to change reports.' }; });
 } else if (command === 'ticket' || command === 'epic') {
   // Ticket reads may reuse the scheduler; Epic reads stay compatible with older control sockets.
   try {

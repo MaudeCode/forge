@@ -262,6 +262,50 @@ test('native relations include blockers and parentId hierarchy, with every page 
   ]);
 });
 
+// Each list is read in two pages of one row; every fault shows only on the second.
+for (const [list, own] of [['epic members', {}], ['eligibility', {}], ['children', { parentId: 'ticket' }]] as const) {
+  const faults: [string, { row?: Record<string, unknown>; items?: number; total?: number }, RegExp][] = [
+    ['its total changes', { total: 3 }, /changed during pagination/],
+    ['a page is empty before the total', { items: 0 }, /changed during pagination/],
+    ['it holds more rows than its total', { items: 2 }, /count mismatch/],
+    ...list === 'epic members' ? [] : [
+      ['a row repeats', { row: { id: 'row-0' } }, /ownership mismatch/],
+      ['a row belongs to another project', { row: { projectId: 'other' } }, /ownership mismatch/],
+    ] satisfies [string, object, RegExp][],
+    ...list === 'children' ? [['a row has another parent', { row: { parentId: 'other' } }, /ownership mismatch/]] satisfies [string, object, RegExp][] : [],
+  ];
+  for (const [when, fault, error] of faults) test(`a read of ${list} is refused when ${when}`, async t => {
+    const f = fixture(t, url => {
+      if (/\/tickets\/(resolve|ticket)$/.test(url.pathname)) return json({ ticket: ticket(), readiness: { ready: true, reasons: [] } });
+      if (url.pathname.endsWith('/relations')) return json([]);
+      const second = url.searchParams.get('offset') === '1';
+      const rows = Array.from({ length: second ? fault.items ?? 1 : 1 }, (_, n) => ticket({ id: `row-${second ? n + 1 : 0}`, ...own, ...second ? fault.row : {} }));
+      return json({ items: list === 'eligibility' ? rows.map(row => ({ ticket: row, readiness: { ready: true, reasons: [] } })) : rows, total: second ? fault.total ?? 2 : 2, restrictedCount: 0 });
+    });
+    await assert.rejects(list === 'epic members' ? f.client.epicTickets('live') : list === 'eligibility' ? f.client.tasks('project', ['todo']) : f.client.relations('ticket'), error);
+  });
+}
+
+test('a blocker that changes while a later eligibility page is read refuses that inventory', async t => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const events: string[] = [];
+  const send = (event: string, id: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${event}\nid: ${id}\ndata: ${JSON.stringify(data)}\n\n`));
+  const f = fixture(t, async url => {
+    if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
+    if (url.pathname.endsWith('/eligibility')) {
+      const second = url.searchParams.get('offset') === '1';
+      if (second) { send('change', '6', { id: '6', projectId: 'other', ticketId: 'blocker', type: 'ticket.updated' }); await until(() => events.includes('blocker')); }
+      return json({ items: [{ ticket: ticket({ id: second ? 'free' : 'blocked' }), readiness: second ? { ready: true, reasons: [] } : { ready: false, reasons: [{ code: 'blocked', message: 'Blocked', ticketId: 'blocker' }] } }], total: 2 });
+    }
+    return new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const abort = new AbortController(), stream = f.client.subscribe(event => { events.push(event?.ticketId ?? 'stream'); }, abort.signal);
+  try {
+    await until(() => !!controller); send('checkpoint', '5', { cursor: '5' }); await until(() => events.length === 1);
+    await assert.rejects(f.client.tasks('project', ['todo']), /eligibility changed during read/);
+  } finally { abort.abort(); await stream; }
+});
+
 test('selected-ticket children are read while its independent relation request is held', async t => {
   const release = Promise.withResolvers<Response>(); let children = false;
   const f = fixture(t, url => {

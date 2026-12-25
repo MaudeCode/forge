@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 import type { Tracker } from './tracker.ts';
 import type { Runtime } from './runtime.ts';
@@ -6,14 +6,14 @@ import { PROVIDERS, repoFromDescription } from '../web/lib/format.js';
 import { configSchema, SUPPORTED_DRIVERS, loadConfig, type Config, type ProviderConfigKey } from './config.ts';
 import { legacyConfigKeys } from './migration.ts';
 import { configPath } from './names.ts';
+import { writeAtomic } from './operations.ts';
 
 const formattingOptions = { insertSpaces: true, tabSize: 2 };
-const replace = (file: string, text: string) => { writeFileSync(`${file}.tmp`, text, { mode: 0o600 }); renameSync(`${file}.tmp`, file); };
 // Set values in the config file in place, keeping its comments and layout.
 export function editConfig(file: string, edits: [path: (string | number)[], value: unknown][]) {
   let text = readFileSync(file, 'utf8');
   for (const [path, value] of edits) text = applyEdits(text, modify(text, path, value, { formattingOptions }));
-  replace(file, text);
+  writeAtomic(file, text);
 }
 
 // A weekly reset this much later than the one `offAt` was taken from is the next window: the reset came early.
@@ -60,7 +60,7 @@ export function saveSettings(input: unknown, file = configPath()) {
   update(previous, next, [], parse(text));
   // Reject stale UI snapshots and replace the file atomically.
   if (JSON.stringify(loadConfig(file)) !== JSON.stringify(previous)) throw new Error('Settings changed while saving. Reload before saving.');
-  replace(file, text);
+  writeAtomic(file, text);
   return next;
 }
 
