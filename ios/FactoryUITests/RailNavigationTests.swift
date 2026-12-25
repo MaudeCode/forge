@@ -7,13 +7,20 @@ final class RailNavigationTests: XCTestCase {
 
     @MainActor
     override func setUp() async throws {
-        // An app left running could spend the fresh fixture's first responses.
+        // An app left running would keep loading pages into the next test.
         XCUIApplication().terminate()
+        try await fixture("reset")
+    }
+
+    // The fixture fails until told to hold or serve: the app also retries by itself, when it becomes active or the
+    // network changes, and would spend a failure served only once before the test taps Retry.
+    @MainActor
+    private func fixture(_ step: String) async throws {
         let host = try XCTUnwrap(ProcessInfo.processInfo.environment["FACTORY_HOST"], "Run these tests with ios/test-rail.py")
-        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://\(host)/__reset")))
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://\(host)/__\(step)")))
         request.httpMethod = "POST"
         let (_, response) = try await URLSession.shared.data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "The fixture did not reset")
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "The fixture refused \(step)")
     }
 
     @MainActor
@@ -37,12 +44,13 @@ final class RailNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testRunLinksReachTheRequestedPageOnLaunchAndWhileRunning() {
+    func testRunLinksReachTheRequestedPageOnLaunchAndWhileRunning() async throws {
         let app = XCUIApplication()
         let first = "runs/link-first?ticket=APP-12"
         app.open(URL(string: "factory://" + first)!)
         let retry = app.buttons["Retry connection"].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: Self.waitTimeout))
+        try await fixture("serve")
         retry.tap()
         XCTAssertTrue(app.webViews.staticTexts["/" + first].firstMatch.waitForExistence(timeout: Self.waitTimeout))
         let next = "runs/link-second?ticket=APP-13"
@@ -51,15 +59,17 @@ final class RailNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testRetryReplacesALoadThatHangs() {
+    func testRetryReplacesALoadThatHangs() async throws {
         let app = XCUIApplication()
         let page = "runs/link-held"
         app.open(URL(string: "factory://" + page)!)
         let retry = app.buttons["Retry connection"].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: Self.waitTimeout))
+        try await fixture("hold")
         retry.tap()
         // The fixture holds this attempt until the next reset.
         XCTAssertTrue(app.staticTexts["Reconnecting"].waitForExistence(timeout: Self.waitTimeout))
+        try await fixture("serve")
         retry.tap()
         XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: Self.waitTimeout))
     }
@@ -94,7 +104,7 @@ final class RailNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testSystemSignInThenBackRetracesRelatedTicketToQueue() throws {
+    func testSystemSignInThenBackRetracesRelatedTicketToQueue() async throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         // Start from Now, whatever page an earlier test left saved.
@@ -106,7 +116,11 @@ final class RailNavigationTests: XCTestCase {
             element.tap()
         }
         XCTAssertTrue(app.staticTexts["Forge is unreachable"].waitForExistence(timeout: Self.waitTimeout))
-        tap(app.buttons["Retry connection"].firstMatch)
+        try await fixture("serve")
+        let retry = app.buttons["Retry connection"].firstMatch
+        tap(retry)
+        // The page is in the tree before the offline screen over it leaves, and that screen would take the tap.
+        waitUntil("the offline screen to leave") { !retry.exists }
         tap(app.buttons["Sign in with SSO"])
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let consent = system.alerts.buttons["Continue"]

@@ -23,10 +23,10 @@ class SignInFixture(SimpleHTTPRequestHandler):
     """A test identity that returns through the same browser callback and cookie boundary as Forge."""
     cookie = "fixture=" + secrets.token_urlsafe()
     grants = {}
-    first_page = True
-    first_run = True
-    held_loads = 0
-    held_count = Lock()
+    # The app also retries by itself, so a failure lasts until the test moves on and never only for the first load.
+    mode = "fail"
+    lock = Lock()
+    held = Event()
     release = Event()
 
     def reply(self, status, body=b"", **headers):
@@ -38,25 +38,19 @@ class SignInFixture(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
-        if url.path == "/runs/link-first" and SignInFixture.first_run:
-            SignInFixture.first_run = False
+        with SignInFixture.lock:
+            mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
+        if url.path in ("/runs/link-first", "/runs/link-held") and mode == "fail":
             return self.reply(404)  # The public gateway serves only Apple's association file.
-        if url.path == "/runs/link-held":
-            with SignInFixture.held_count:
-                SignInFixture.held_loads += 1
-                attempt = SignInFixture.held_loads
-                release = SignInFixture.release
-            if attempt == 1:
-                return self.reply(404)
-            if attempt == 2:
-                # A load on a route that has gone hangs. Only a retry that replaces it reaches the page.
-                release.wait()
-                return
+        if url.path == "/runs/link-held" and mode == "hold":
+            # A load on a route that has gone hangs. Only a retry that replaces it reaches the page.
+            held.set()
+            release.wait()
+            return
         if url.path.startswith("/runs/link-"):
             # A unique page and query show which URL the scene actually loaded.
             return self.reply(200, f"<p>{escape(self.path)}</p>".encode(), **{"Content-Type": "text/html"})
-        if url.path == "/" and SignInFixture.first_page:
-            SignInFixture.first_page = False
+        if url.path == "/" and mode == "fail":
             return self.reply(503)
         if url.path == "/api/auth":
             return self.reply(200, b'{"nativeHandoff":true}', **{"Content-Type": "application/json"})
@@ -76,18 +70,27 @@ class SignInFixture(SimpleHTTPRequestHandler):
 
     @classmethod
     def reset(cls):
-        """Start the next test from a fresh fixture: nothing served, held or signed in."""
-        with cls.held_count:
+        """Start the next test from a fresh fixture: failing, with nothing held or signed in."""
+        with cls.lock:
             cls.release.set()
             cls.release = Event()
-            cls.first_page = cls.first_run = True
-            cls.held_loads = 0
+            cls.held = Event()
+            cls.mode = "fail"
             cls.grants.clear()
             cls.cookie = "fixture=" + secrets.token_urlsafe()
 
     def do_POST(self):
         if self.path == "/__reset":
             SignInFixture.reset()
+            return self.reply(204)
+        if self.path == "/__hold":
+            SignInFixture.mode = "hold"
+            return self.reply(204)
+        if self.path == "/__serve":
+            # A load that was to hang must have arrived first, or the retry after it would prove nothing.
+            if SignInFixture.mode == "hold" and not SignInFixture.held.wait(30):
+                return self.reply(409)
+            SignInFixture.mode = "serve"
             return self.reply(204)
         if self.path != "/api/auth/native/exchange":
             return self.reply(404)

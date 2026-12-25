@@ -40,7 +40,7 @@ If the private site cannot load, the native shell offers Retry connection and at
 
 Run `python3 ios/test-rail.py` to test cold-launch recovery, system-browser sign-in, the return to a cookie-authenticated page, and Queue → ticket → related ticket → Back on the latest available iPhone Duo runtime with synthetic data. Set `FACTORY_SIMULATOR="platform=iOS Simulator,id=<simulator UUID>"` to select a particular local device. Arguments go to `xcodebuild`, so `-only-testing:FactoryUITests/RailNavigationTests/<test>` reruns one failure. The iOS workflow compiles the app and its UI test bundle without booting a simulator. It runs on demand, and on pull requests and pushes to main that change `ios/`, the app icon, `web/lib/` (which `FactoryRail.js` imports), the ticket fixture, or that workflow. Run the interaction test locally.
 
-Every test resets the fixture through `POST /__reset` before it runs, so tests can run alone, in any order, or repeatedly with `-test-iterations 2`. Reset any new fixture state in `SignInFixture.reset`.
+Every test resets the fixture through `POST /__reset` before it runs, so tests can run alone, in any order, or repeatedly with `-test-iterations 2`. Its offline pages keep failing until the test posts `/__hold` or `/__serve`, because the app also retries by itself. Reset any new fixture state in `SignInFixture.reset`.
 
 ## Conditional iOS publication
 
