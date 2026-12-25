@@ -195,6 +195,8 @@ function panel(name, parse) {
     },
   };
 }
+// A click the browser keeps for itself: a new tab, a new window, a download, or a middle click.
+export const isModifiedClick = (e) => !!(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button);
 // A link that opens a panel on a plain click; a modified or middle click keeps the link's own address.
 // A panel link inside a row keeps the click, so the row's own link does not open over it.
 let panelOrigin;
@@ -205,7 +207,7 @@ export function restorePanelOrigin() {
   if (route.peek().path === saved.path) restorePosition(saved.position);
 }
 const panelClick = (open) => (key) => key ? (e) => {
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+  if (isModifiedClick(e)) return;
   e.preventDefault();
   e.stopPropagation();
   if (e.currentTarget.closest("main")) panelOrigin = { path: route.peek().path, position: readingPosition(e.currentTarget) };
@@ -271,7 +273,7 @@ export function runParentHref() {
   return url?.origin === location.origin && !url.pathname.startsWith("//") ? url.pathname + url.search : null;
 }
 export function backFromRun(event) {
-  if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button)) return;
+  if (event && isModifiedClick(event)) return;
   event?.preventDefault();
   if (runParentHref()) history.back();
   else navigate("/runs", true);
@@ -280,14 +282,14 @@ export function backFromRun(event) {
 // A run chosen from the Runs list. Where the list and the run sit side by side, the list stays where it is scrolled;
 // where the run replaces the list, the page starts at its top like any other navigation.
 export const followRun = (event) => {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+  if (isModifiedClick(event)) return;
   event.preventDefault();
   const beside = !!document.querySelector(".runs-split") && getComputedStyle(document.querySelector(".runs-split")).display === "grid";
   navigate(event.currentTarget.getAttribute("href"), false, beside, event.currentTarget);
 };
 // Click handler for internal links: same-tab navigation without a reload.
 export const follow = (event) => {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+  if (isModifiedClick(event)) return;
   event.preventDefault();
   navigate(event.currentTarget.getAttribute("href"));
 };

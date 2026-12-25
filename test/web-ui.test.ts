@@ -142,6 +142,12 @@ test('addresses of pages that moved into Queue, Sources and Settings land on the
   for (const [path] of [...NAV.flatMap(([, pages]: any) => pages), ...TABS]) assert.equal(match(moved(path)).page, path, `${path} is a page`);
 });
 
+test('every internal link leaves a modified or middle click to the browser', async () => {
+  const { follow, followRun, backFromRun, ticketClick, epicClick } = await import('../web/lib/router.js');
+  for (const [name, click] of Object.entries({ follow, followRun, backFromRun, ticketClick: ticketClick('APP-1'), epicClick: epicClick('epic-1') }))
+    for (const held of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])
+      click!({ button: 0, ...held, preventDefault: () => assert.fail(`${name} took a click with ${Object.keys(held)}`) } as any);
+});
 test('the iPhone app opens exactly the addresses the router has a page for', async () => {
   const { match, moved, PAGES } = await import('../web/lib/router.js');
   const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');

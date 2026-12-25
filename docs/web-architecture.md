@@ -443,6 +443,12 @@ Web confirmations for cancelling a chain, stopping a run, and discarding edits o
 
 The shared `Select` keeps its listbox inside the control's DOM tree and uses a native top-layer popover so a dialog cannot clip it. It opens below or above its trigger to fit the visible viewport, follows scrolling and resizing, and scrolls its own choices. Arrow keys, Home and End move the active choice; Enter or Space commits it. Escape closes the list before the containing dialog; Tab and outside clicks dismiss the list.
 
+`useAnchoredPopover` in `web/ui/overlay.js` owns the open life of every panel anchored to a trigger, for both `Select` and `Popover`: it shows the panel in the top layer, repositions it when the page scrolls or the panel, trigger or viewport resizes, and closes it on a pointer or focus outside, on Escape (which returns the focus to the trigger) or with its dialog. Escape closes the innermost open panel first. A new anchored panel supplies only its `position`.
+
+Lists with a selection mode share `useSelection`, `SelectionBar` and `SelectionCheck` in `web/views/Deck.js` and the `TicketSelection` button in `web/views/Runs.js`. `useSelection` takes the IDs of the rows that can be picked and drops a picked row once it leaves them.
+
+A link's click handler that navigates in place starts with `isModifiedClick` from `web/lib/router.js`, so a click with ⌘, Ctrl, Shift or Alt, or a middle click, stays the browser's.
+
 For browser regression checks, serve the repository root with a static HTTP server and open `/test/browser/select.html`. In the browser console run `await selectTests.run()` and `await selectTests.runProjects()` at 1280 × 800 and 390 × 844. These assert actual popup geometry, hit testing beyond the dialog, unchanged dialog scroll extent, final-option selection, keyboard handlers, dismissal, cleanup, and the real Projects view's catalog filtering and add behavior. All data is synthetic and changes stay in memory. Also use real keyboard input to verify that the first Escape closes the list and the next closes the dialog, and that Tab retains modal focus containment.
 
 `await selectTests.projects()` opens the real Add project view for screenshots. The fixture disables transitions to measure settled geometry; it does not replace the components or their styles. These browser checks complement `npm test`, which covers the pure placement helper without a DOM.

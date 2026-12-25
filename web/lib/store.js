@@ -618,15 +618,21 @@ export async function pollOperation(id) {
     message("Checking dispatch status: " + error.message, true);
   }
 }
-const pendingRequest = (matches) => operations.value.some((op) => matches(op.input) && ["queued", "running", "uncertain"].includes(op.state));
+const pendingRequest = (matches) => operations.value.find((op) => matches(op.input) && ["queued", "running", "uncertain"].includes(op.state));
+// The saved request to start `ticket`, until its outcome is known.
 export function pendingRun(ticket) {
   const key = ticketKey(ticket);
-  return !!key && pendingRequest((input) => ticketKey(input.ticket) === key);
+  return key ? pendingRequest((input) => ticketKey(input.ticket) === key) : undefined;
+}
+// The same request while it still makes progress. An uncertain one waits on the owner in the notification area instead.
+export function startingRun(ticket) {
+  const op = pendingRun(ticket);
+  return op?.state === "uncertain" ? undefined : op;
 }
 export function pendingReview(repo) {
-  return !!repo && pendingRequest((input) => input.upstream?.toLowerCase() === repo.toLowerCase());
+  return !!repo && !!pendingRequest((input) => input.upstream?.toLowerCase() === repo.toLowerCase());
 }
-export const pendingEpic = (epic) => !!epic && pendingRequest((input) => input.epic === epic);
+export const pendingEpic = (epic) => !!epic && !!pendingRequest((input) => input.epic === epic);
 // `origin` names the page that started the request; it stays on the saved request, never in the dispatch input.
 export function startRun(input, origin) {
   if (pendingRun(input.ticket) || pendingReview(input.upstream) || pendingEpic(input.epic)) return null;

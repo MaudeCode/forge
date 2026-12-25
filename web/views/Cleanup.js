@@ -3,9 +3,10 @@ import { html, useEffect, useState, useRef } from "../lib/h.js";
 import { config, statusSection, operations, loadCleanup, inspectCleanup, startCleanup, stopCleanupQueue, cleanupOperationHolds, actions, message, runtimeName, runtimeShortName } from "../lib/store.js";
 import { cleanupResultSummary, projectCleanupResults, clockTime, formatBytes as bytes, ticketLink, threadLink, safeLink, prLabel } from "../lib/format.js";
 import { useViewState, follow } from "../lib/router.js";
-import { Button, RowBody, Meta, Tag, Help, Icon, Page, Section, Segmented, Facts, Empty, Timeline, Link, Check, RelativeTime } from "../ui/index.js";
+import { Button, RowBody, Meta, Tag, Help, Icon, Page, Section, Segmented, Facts, Empty, Timeline, Link, RelativeTime } from "../ui/index.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { RunFilters } from "./Runs.js";
+import { useSelection, SelectionBar, SelectionCheck } from "./Deck.js";
+import { RunFilters, TicketSelection } from "./Runs.js";
 
 const keyOf = item => `${item.projectId}:${item.path}`;
 const targetOf = item => ({ projectId: item.projectId, path: item.path });
@@ -41,7 +42,7 @@ function previousFailure(item) {
 
 // One worktree on one fixed-height row: name, project, state tag, a glyph that explains a blocker on hover, age and one
 // action. Expanding reads what the inventory already knows; only Check and Delete anyway contact the backend.
-function CleanupRow({ item, selecting, selected, onSelect, onRemove, refreshing }) {
+function CleanupRow({ item, selection, onRemove, refreshing }) {
   const [open, setOpen] = useState(false), [detail, setDetail] = useState(null), [loading, setLoading] = useState(false), [error, setError] = useState("");
   const [reviewing, setReviewing] = useState(false), [copied, setCopied] = useState(false);
   const inspection = useRef();
@@ -88,7 +89,7 @@ function CleanupRow({ item, selecting, selected, onSelect, onRemove, refreshing 
   const note = next.group === "ready" ? "" : `${next.reason}${previous && !next.reason.includes(previous.message) ? `. Last attempt: ${previous.message}` : ""}${outcome?.state === "failed" && !next.reason.includes(outcome.message) ? `. Failed: ${outcome.message}` : ""}`;
   return html`<div class=${`cleanup-row-group ${open ? "is-current" : ""}`}>
     <div class="cleanup-row">
-      ${selecting && (selectable(item) ? html`<${Check} aria-label=${`Select ${item.path}`} checked=${selected} disabled=${pending} onChange=${() => onSelect(item)} />` : html`<span class="cleanup-spacer"></span>`)}
+      ${selectable(item) ? html`<${SelectionCheck} selection=${selection} id=${keyOf(item)} name=${item.path} disabled=${pending} />` : selection.selecting && html`<span class="cleanup-spacer"></span>`}
       <button type="button" class="cleanup-open" aria-label=${`Details ${item.path}`} aria-expanded=${open} onClick=${toggle}>
         <${RowBody} title=${html`<b class="key">${folder}</b>${item.branch && item.branch !== "HEAD" && html`<span class="muted">${item.branch}</span>`}`}>
           <${Meta} project=${projectOf(item)}><${Tag} tone=${tone} title=${next.reason}>${groupLabel}<//><//>
@@ -119,13 +120,14 @@ export function Cleanup() {
   const [filters, setFilters] = useViewState("storage.filters", {
     query: query ?? "", repository: "", ownership: "", view: "present", sort: "action",
   }, { restore: query === null });
-  const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState([]), [revision, setRevision] = useState(0), [preparing, setPreparing] = useState(false);
+  const [revision, setRevision] = useState(0), [preparing, setPreparing] = useState(false);
   const batchRead = useRef(), generation = useRef(0), wasRunning = useRef(false), rescan = useRef(false), scope = useRef("");
   const ops = operations.value.filter(op => op.kind === "cleanup"), running = ops.some(op => ["queued", "running"].includes(op.state));
   const data = projectCleanupResults(snapshot, ops, filters);
+  const selection = useSelection((data?.items ?? []).filter(selectable).map(keyOf)), { selecting, picked } = selection;
   const summary = cleanupResultSummary(ops), totalTargets = summary.total;
   const outcomeSummary = [["deleted", summary.removed], ["already gone", summary.absent], ["failed", summary.failed], ["unconfirmed", summary.uncertain], ["still pending", summary.pending], ["not sent", summary.cancelled]].filter(([label, n]) => label === "deleted" || n).map(([label, n]) => `${n} ${label}`).join(" · ");
-  useEffect(() => { if (wasRunning.current && !running) { setRevision(n => n + 1); setSelected([]); } wasRunning.current = running; }, [running]);
+  useEffect(() => { if (wasRunning.current && !running) { setRevision(n => n + 1); selection.clear(); } wasRunning.current = running; }, [running]);
   useEffect(() => {
     const abort = new AbortController(), force = rescan.current, filtered = JSON.stringify(filters);
     // Status pushes reload what is already on screen: the selection, extra pages and a bulk read survive. A filter change or
@@ -134,24 +136,22 @@ export function Cleanup() {
     scope.current = filtered; setError("");
     if (!silent) { generation.current++; batchRead.current?.abort(); setPreparing(false); }
     if (!snapshot || force) setLoading(true);
-    const keep = value => { const live = new Set(value.items.filter(selectable).map(keyOf)); return current => current.every(key => live.has(key)) ? current : current.filter(key => live.has(key)); };
-    const timer = setTimeout(() => { rescan.current = false; return loadRows({ ...filters, ...force ? { refresh: true } : {} }, silent ? Math.max(50, snapshot.items.length) : 50, abort.signal).then(value => { if (!abort.signal.aborted) { setData(value); setSelected(silent ? keep(value) : []); } }, e => { if (!abort.signal.aborted) setError(e.message); }).finally(() => { if (!abort.signal.aborted) setLoading(false); }); }, 120);
+    const timer = setTimeout(() => { rescan.current = false; return loadRows({ ...filters, ...force ? { refresh: true } : {} }, silent ? Math.max(50, snapshot.items.length) : 50, abort.signal).then(value => { if (!abort.signal.aborted) { setData(value); if (!silent) selection.clear(); } }, e => { if (!abort.signal.aborted) setError(e.message); }).finally(() => { if (!abort.signal.aborted) setLoading(false); }); }, 120);
     return () => { clearTimeout(timer); abort.abort(); };
   }, [JSON.stringify(filters), revision, statusSection("cleanupRevision").value ?? statusSection("at").value]);
   useEffect(() => () => batchRead.current?.abort(), []);
   const refresh = () => { rescan.current = true; setRevision(n => n + 1); };
-  const change = (key, value) => { setSelected([]); setFilters(current => ({ ...current, [key]: value })); };
-  const pick = item => { const key = keyOf(item); setSelected(current => current.includes(key) ? current.filter(v => v !== key) : [...current, key]); };
+  const change = (key, value) => { selection.clear(); setFilters(current => ({ ...current, [key]: value })); };
   const remove = items => { const id = startCleanup({ type: "remove", targets: items.map(targetOf), reason: REASON }); if (!id) setError("An earlier cleanup request needs verification before these worktrees can be deleted."); return id; };
-  const unused = data?.groups?.ready ?? 0, visible = (data?.items ?? []).filter(selectable);
+  const unused = data?.groups?.ready ?? 0;
   const removeBatch = async () => {
     batchRead.current?.abort(); batchRead.current = new AbortController(); const signal = batchRead.current.signal;
     setPreparing(true); setError("");
     try {
       let items = [];
-      if (selected.length) items = data.items.filter(i => selected.includes(keyOf(i)));
+      if (picked.length) items = data.items.filter(i => picked.includes(keyOf(i)));
       else items = (await loadRows({ ...filters, view: "ready" }, Infinity, signal)).items;
-      const forced = selected.length ? items.filter(i => nextOf(i).action === "force") : [], plain = items.filter(i => !forced.includes(i));
+      const forced = picked.length ? items.filter(i => nextOf(i).action === "force") : [], plain = items.filter(i => !forced.includes(i));
       if (!signal.aborted && items.length) confirmAction({ title: `Delete ${items.length} ${items.length === 1 ? "worktree" : "worktrees"}?`, message: `${plain.length ? "Each one is rechecked first: it must be merged into the release branch, idle, and free of tracked or untracked changes. " : ""}${forced.length ? `${forced.length} of them ${forced.length === 1 ? "has" : "have"} unmerged work or local changes that will be lost. ` : ""}Ignored files are deleted with the folder. Branches, reports and threads stay.`, label: "Delete" }, async () => {
         if (plain.length) remove(plain);
         for (const item of forced) {
@@ -174,7 +174,7 @@ export function Cleanup() {
     { key: "sort", label: "Order worktrees", options: [["action", "Next action, oldest first"], ["repository", "Repository"], ["branch", "Branch"], ["path", "Path"], ["attempt", "Last attempt"], ["size", "Known size"]] },
   ];
   const activeFilters = [filters.repository, filters.ownership, filters.sort !== "action"].filter(Boolean).length;
-  return html`<${Page} title="Storage" count=${data?.staleResults ? undefined : data?.total} class="cleanup-page" tools=${html`<${RunFilters} rows=${[]} filters=${filters} query=${filters.query} onQuery=${v => change("query", v)} onFilters=${v => { setSelected([]); setFilters(current => ({ ...current, repository: "", ownership: "", sort: "action", ...v })); }} searchLabel="Find a branch or folder" filterLabel="Filter worktrees" activeCount=${activeFilters} facets=${facets} /><${Button} size="sm" icon=${selecting ? "check" : "checklist"} label=${selecting ? "Done selecting worktrees" : "Select worktrees"} aria-pressed=${selecting} onClick=${() => { setSelecting(!selecting); setSelected([]); }} /><${Button} size="sm" icon="sync" label="Refresh cleanup inventory" disabled=${loading} onClick=${refresh} />
+  return html`<${Page} title="Storage" count=${data?.staleResults ? undefined : data?.total} class="cleanup-page" tools=${html`<${RunFilters} rows=${[]} filters=${filters} query=${filters.query} onQuery=${v => change("query", v)} onFilters=${v => { selection.clear(); setFilters(current => ({ ...current, repository: "", ownership: "", sort: "action", ...v })); }} searchLabel="Find a branch or folder" filterLabel="Filter worktrees" activeCount=${activeFilters} facets=${facets} /><${TicketSelection} selection=${selection} what="worktrees" disabled=${false} /><${Button} size="sm" icon="sync" label="Refresh cleanup inventory" disabled=${loading} onClick=${refresh} />
       ${data && !selecting && html`<${Button} size="sm" icon="trash" label=${preparing ? "Preparing…" : `Delete ${unused} unused ${unused === 1 ? "worktree" : "worktrees"}`} disabled=${loading || data.staleResults || preparing || !unused} onClick=${removeBatch} />`}`}>
     <${Segmented} label="Worktrees" value=${filters.view} onChange=${v => change("view", v)} options=${VIEWS.map(([value, label]) => [value, label, counts[value]])} />
     ${data?.filesystems?.length > 0 && html`<p class="hint cleanup-free">${data.filesystems.map(f => `${bytes(f.freeBytes)} free`).join(" · ")}</p>`}
@@ -185,13 +185,11 @@ export function Cleanup() {
     ${!data && html`<${Empty}>${loading ? "Loading worktrees…" : "Inventory unavailable."}<//>`}
     ${data && html`
       <${Section} class="list">
-        ${selecting && !!data.items.length && html`<div class="selection-bar">
-          <${Check} label="Select visible" aria-label="Select visible worktrees" checked=${visible.length > 0 && selected.length === visible.length} indeterminate=${selected.length > 0 && selected.length < visible.length} onChange=${() => setSelected(selected.length === visible.length ? [] : visible.map(keyOf))} />
-          <span class="muted">${selected.length} selected</span>
-          <${Button} size="sm" icon="trash" label="Delete selected worktrees" disabled=${!selected.length || preparing || loading || data.staleResults} onClick=${removeBatch} />
-        </div>`}
+        ${selecting && !!data.items.length && html`<${SelectionBar} selection=${selection} what="worktrees">
+          <${Button} size="sm" icon="trash" label="Delete selected worktrees" disabled=${!picked.length || preparing || loading || data.staleResults} onClick=${removeBatch} />
+        <//>`}
         ${data.staleResults && html`<p role="status" class="small muted">Refreshing inventory to reconcile these results…</p>`}
-        ${data.items.map(item => html`<${CleanupRow} key=${keyOf(item)} item=${item} selecting=${selecting} selected=${selected.includes(keyOf(item))} onSelect=${pick} onRemove=${remove} refreshing=${loading || data.staleResults} />`)}
+        ${data.items.map(item => html`<${CleanupRow} key=${keyOf(item)} item=${item} selection=${selection} onRemove=${remove} refreshing=${loading || data.staleResults} />`)}
         ${data.items.length < data.total && html`<${Button} size="sm" variant="ghost" icon="arrowDown" label="Show more worktrees" disabled=${loading} onClick=${more} />`}
         ${!data.total && html`<${Empty}>${data.refreshing ? "Discovering worktrees…" : filters.view === "ready" ? "No unused worktrees." : "No worktrees match."}<//>`}
       <//>

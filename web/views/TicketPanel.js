@@ -4,8 +4,8 @@
 import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/h.js";
 import { config, needSection, sessionTicketList, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
 import { api } from "../lib/api.js";
-import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
-import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, PENDING_KINDS, ticketRefusal, evidenceLines, planHold, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
+import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, isModifiedClick, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
+import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, waitingReason, ticketRefusal, evidenceLines, planHold, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
 import { Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
 import { startHold, runNow, answerable, answerTitle, forceStart, startOptions, Investigate, DismissPlanTicket, PanelBar } from "./Deck.js";
 import { RunDetail } from "./Runs.js";
@@ -63,7 +63,7 @@ function Detail({ ticket: t, tab }) {
   const session = sessionTicketList()?.rows.find((r) => r.taskId === t.id), source = reportOf(t.id);
   // Where the ticket stands, for the panel's bar: a mark and a few words. The property list says it in full.
   const standing = t.inbox ? (report ? { tone: report.data.stage === "owner" ? "attention" : "", label: report.data.stage === "owner" ? "Needs you" : "In progress" } : {})
-    : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(current.thread?.pending ? PENDING_KINDS[current.thread.pending] ?? current.reason : current.reason) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }
+    : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(waitingReason(current)) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }
     : CLOSED.includes(t.status) ? { tone: t.status === "done" ? "ok" : "", label: ticketStatusLabel(t.status) }
     : pendingRun(t.key) ? { tone: "on", label: "Starting" }
     : block ? { tone: "attention", label: "Held back", detail: holdNote(block) }
@@ -92,7 +92,7 @@ function Detail({ ticket: t, tab }) {
       : html`<${Empty}>${t.inbox ? "Inbox reports are triaged, not run." : "No runs yet."}<//>`}`;
   // Forge's side of the ticket in full: the run under way, or why it is not starting and what was found in the way.
   const factory = t.inbox ? report && html`<p class="ticket-line">${outcomeText(report)}. ${advice} <${DuplicateLink} of=${verdict === "duplicate" && report.data.duplicateOf} /></p>`
-    : current ? html`<p class="ticket-state"><${Tag} state=${current.state} />${current.state === "waiting" ? html`<span>${current.thread?.pending ? PENDING_KINDS[current.thread.pending] ?? current.reason : current.reason}</span>` : html`<span>for <${RelativeTime} at=${current.createdAt} form="for" /></span>`}</p>`
+    : current ? html`<p class="ticket-state"><${Tag} state=${current.state} />${current.state === "waiting" ? html`<span>${waitingReason(current)}</span>` : html`<span>for <${RelativeTime} at=${current.createdAt} form="for" /></span>`}</p>`
     : pendingRun(t.key) ? html`<p class="ticket-line">${hold}</p>`
     : block ? html`<div class="ticket-callout">
         <p class="ticket-line"><b>${held || blockedInPlan ? "Held back" : "Not started"}:</b> ${block.reason}</p>
@@ -111,7 +111,7 @@ function Detail({ ticket: t, tab }) {
       ["Waits on", t.blockedBy.length ? html`<${Related} list=${t.blockedBy} />` : null],
       ["Blocks", t.blocks.length ? html`<${Related} list=${t.blocks} />` : null],
       ["Epic", t.epic ? html`<ul class="ticket-related"><li>${memberOf
-        ? html`<a href=${epicHref(memberOf.epic?.id ?? memberOf.id)} onClick=${(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); navigate(epicHref(memberOf.epic?.id ?? memberOf.id), false, true); }} title=${t.epic}><span>${t.epic}</span></a>`
+        ? html`<a href=${epicHref(memberOf.epic?.id ?? memberOf.id)} onClick=${(e) => { if (isModifiedClick(e)) return; e.preventDefault(); navigate(epicHref(memberOf.epic?.id ?? memberOf.id), false, true); }} title=${t.epic}><span>${t.epic}</span></a>`
         : html`<span class="ticket-related-plain">${t.epic}</span>`}</li></ul>` : null],
       ["Session", session ? sessionNames(session) : null],
       ["Report", source ? html`<ul class="ticket-related"><li><a href=${`?ticket=${encodeURIComponent(source)}`} onClick=${ticketClick(ticketKey(source))} title=${`Open the report ${source}`}><b class="key">${source}</b></a></li></ul>` : null],

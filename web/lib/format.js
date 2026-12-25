@@ -366,6 +366,8 @@ export function nowSections({ jobs = [], plans = [], operations = [], reports = 
 
 // T3 names a pending request in its own words; `user_input` and `user-input` are the forms a live run sends.
 export const PENDING_KINDS = { approval: "waiting for an approval", question: "asked a question", input: "waiting for input", user_input: "waiting for your reply", "user-input": "waiting for your reply" };
+// What a waiting run waits for: its pending request, else the reason Forge recorded.
+export const waitingReason = (job) => job.thread?.pending ? PENDING_KINDS[job.thread.pending] ?? `waiting: ${job.thread.pending}` : job.reason;
 
 export function safeLink(url) {
   try {

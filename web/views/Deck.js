@@ -9,7 +9,7 @@ import {
   duration,
   PROVIDERS,
   WINDOW_NAMES,
-  PENDING_KINDS,
+  waitingReason,
   streamReason,
   holdNote,
   runTitle,
@@ -45,7 +45,7 @@ import {
   ORDERS,
   orderBy,
 } from "../lib/format.js";
-import { Button, Page, Select, Segmented, Chips, Meter, Icon, Tag, Mark, Empty, Meta, RowBody, Section, More, Popover, Switch, RelativeTime } from "../ui/index.js";
+import { Button, Check, Page, Select, Segmented, Chips, Meter, Icon, Tag, Mark, Empty, Meta, RowBody, Section, More, Popover, Switch, RelativeTime } from "../ui/index.js";
 
 // UI confirmation belongs before enqueueing. Keep the store's replay and idempotency
 // boundary unchanged. A selection is one decision, even if it starts several tickets.
@@ -530,6 +530,36 @@ export function UpNext({ limit = 5, filters, query = "", start, order = "queue" 
     <${QueueRows} ...${shared} optional id="queue.manual" title="Manual only" hint="These projects are left out of automatic work. Each ticket starts only when you run it." list=${q?.manual} />`;
 }
 
+// Stops one open run once the owner confirms. A `row` names its run, and its menu on a phone spells the action out.
+export const StopRunButton = ({ job, row }) => html`<${Button} variant="danger" size="sm" icon="circleSlash" class=${row && "btn-icon next-run"} label=${row ? `Stop run ${job.label}` : "Stop run"} disabled=${busy.value}
+  onClick=${() => confirmAction({ title: `Stop ${job.label}?`, message: `${runtimeShortName()} ends the run; the worktree and any open PR stay as they are.`, label: "Stop run" }, () => actions.stopJob(job.id))}>${row && html`<span class="next-action-label">Stop run</span>`}<//>`;
+
+// Selection mode for a list, by row ID. `ids` are the rows on the page that can be picked, in order: a row that leaves
+// them leaves the selection. `picked` holds the chosen IDs still on the page, in that order.
+export function useSelection(ids) {
+  const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState([]);
+  const listed = JSON.stringify(ids.toSorted());
+  useEffect(() => {
+    const live = new Set(JSON.parse(listed));
+    setSelected((previous) => previous.every((id) => live.has(id)) ? previous : previous.filter((id) => live.has(id)));
+  }, [listed]);
+  const picked = ids.filter((id) => selected.includes(id)), clear = () => setSelected([]);
+  return {
+    selecting, ids, picked, clear,
+    toggleMode: () => { setSelecting(!selecting); clear(); },
+    toggle: (id) => setSelected((previous) => previous.includes(id) ? previous.filter((x) => x !== id) : [...previous, id]),
+    toggleAll: () => setSelected(picked.length === ids.length ? [] : ids),
+  };
+}
+// The bar over a list in selection mode: every row at once, the count, and the bulk actions as children. `what` names the rows.
+export const SelectionBar = ({ selection: { ids, picked, toggleAll }, what, disabled, children }) => html`<div class="selection-bar">
+  <${Check} label="Select visible" aria-label=${`Select visible ${what}`} checked=${picked.length > 0 && picked.length === ids.length} indeterminate=${picked.length > 0 && picked.length < ids.length} disabled=${disabled} onChange=${toggleAll} />
+  <span class="muted">${picked.length} selected</span>
+  ${children}
+</div>`;
+// One row's checkbox, shown only in selection mode.
+export const SelectionCheck = ({ selection: { selecting, picked, toggle }, id, name, disabled }) => selecting && html`<${Check} aria-label=${`Select ${name}`} checked=${picked.includes(id)} disabled=${disabled} onChange=${() => toggle(id)} />`;
+
 // One run. Used on the deck, the runs page, upstream reviews and CI repairs.
 // `selected` is set by the Runs list: true marks the row as the run shown beside it, and either value keeps the click in place.
 export function RunRow({ job, showProject = true, selected }) {
@@ -552,7 +582,7 @@ export function RunRow({ job, showProject = true, selected }) {
           ? [`${ago(job.dismissedAt, now)} · ${duration(job.createdAt, job.dismissedAt)}`, `Settled ${ago(job.dismissedAt, now)} after ${duration(job.createdAt, job.dismissedAt)}`]
           : [ago(job.createdAt, now), `Started ${ago(job.createdAt, now)}`];
   // Settling in T3 is the ordinary way a run ends, so only an unusual reason is worth a line.
-  const note = waiting ? (job.thread?.pending ? PENDING_KINDS[job.thread.pending] ?? `waiting: ${job.thread.pending}` : job.reason) : job.state === "dismissed" && !/^Dismissed by settling/.test(job.reason ?? "") ? job.reason : "";
+  const note = waiting ? waitingReason(job) : job.state === "dismissed" && !/^Dismissed by settling/.test(job.reason ?? "") ? job.reason : "";
   return html`<${TicketRow} ticket=${{ ...job, id: job.taskId, key: job.label, title: runTitle(job) }} project=${project} plain
     link=${{ href: `/runs/${job.id}`, onClick: open, "aria-current": selected ? "true" : undefined }}
     mark=${html`<${Mark} tone=${toneOf(job.state) || (active ? "on" : "")} label=${stateLabel(job.state)} />`}
@@ -561,7 +591,7 @@ export function RunRow({ job, showProject = true, selected }) {
     secondaryActions=${(ticket || prs.length > 0 || job.threadId || isOpen(job)) && html`${ticket && html`<a class="btn btn-sm btn-icon next-run" href=${ticket} target="_blank" rel="noopener noreferrer" aria-label=${`Open ticket ${job.label}`} title=${`Open ticket ${job.label}`}><${Icon} name="tag" /><span class="next-action-label">Open ticket</span></a>`}
       ${prs.map(href => html`<a key=${href} class="btn btn-sm btn-icon next-run" href=${href} target="_blank" rel="noopener noreferrer" aria-label=${prLabel(href)} title=${prLabel(href)}><${Icon} name="pullRequest" /><span class="next-action-label">${prLabel(href)}</span></a>`)}
       ${job.threadId && html`<a class="btn btn-sm btn-icon next-run" href=${threadLink(job)} aria-label=${`Open ${job.label} in ${runtimeName()}`} title=${`Open ${job.label} in ${runtimeName()}`}><${Icon} name="commentDiscussion" /><span class="next-action-label">Open session</span></a>`}
-      ${isOpen(job) && html`<${Button} variant="danger" size="sm" icon="circleSlash" class="btn-icon next-run" label=${`Stop run ${job.label}`} disabled=${busy.value} onClick=${() => confirmAction({ title: `Stop ${job.label}?`, message: `${runtimeShortName()} ends the run; the worktree and any open PR stay as they are.`, label: "Stop run" }, () => actions.stopJob(job.id))}><span class="next-action-label">Stop run</span><//>`}`}>
+      ${isOpen(job) && html`<${StopRunButton} job=${job} row />`}`}>
     <${RelativeTime} class="muted" text=${(now) => timing(now)[0]} title=${(now) => timing(now)[1]} />
     ${note && html`<span class="tone-attention meta-note">${note}</span>`}
   <//>`;

@@ -77,6 +77,28 @@ for (const [name, engine] of engines) {
         await page.keyboard.press("Escape");
         await tooltip.waitFor({ state: "hidden" });
       }],
+      ["Escape closes a picker before the popover around it", "start", "startTests", 1440, async page => {
+        await page.evaluate(() => startTests.show("/"));
+        const trigger = page.locator(".side").getByRole("button", { name: "Start a run" }), panel = page.getByRole("group", { name: "Start a run" });
+        await trigger.click();
+        await panel.getByRole("combobox", { name: /^Model: / }).click();
+        await page.getByRole("listbox", { name: "Model" }).waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("listbox", { name: "Model" }).waitFor({ state: "hidden" });
+        assert(await panel.isVisible());
+        await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "hidden" });
+        assert(await trigger.evaluate(el => el === document.activeElement));
+      }],
+      ["a popover closes when the focus moves to the page behind it", "start", "startTests", 1440, async page => {
+        await page.evaluate(() => startTests.show("/"));
+        const panel = page.getByRole("group", { name: "Start a run" });
+        await page.locator(".side").getByRole("button", { name: "Start a run" }).click();
+        await panel.getByRole("textbox", { name: "Ticket number" }).focus();
+        assert(await panel.isVisible());
+        await page.locator('.side a[href="/queue"]').focus();
+        await panel.waitFor({ state: "hidden" });
+      }],
       ["desktop pages fill the space beside the sidebar", "start", "startTests", 1920, async page => {
         for (const path of ["/controls", "/", "/queue", "/sources", "/activity"]) {
           await page.evaluate(path => startTests.show(path), path);
