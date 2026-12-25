@@ -83,7 +83,7 @@ Remote dispatch uses automatic model selection and honors the scheduler's limits
 
 Only the owner manages tokens: a signed-in session (OIDC or a paired device), or in pairing mode the `FORGE_WEB_SESSION_SECRET` bearer. An API token cannot manage tokens: it gets 403 on `/api/tokens` and everywhere else outside `/mcp`, and opens no web session or page.
 
-- `GET /api/tokens` lists active tokens with `id`, `name`, `permissions`, `createdAt` and `lastUsedAt`, never a hash or secret.
+- `GET /api/tokens` returns `{tokens, permissions}`: the active tokens with `id`, `name`, `permissions`, `createdAt` and `lastUsedAt`, never a hash or secret, and every permission with its `id`, `label` and the `tools` it grants.
 - `POST /api/tokens` with `{name, permissions}` returns 201 with `{token, secret}`.
 - `PUT /api/tokens/:id` replaces `name` and `permissions` and returns `{token}`.
 - `POST /api/tokens/:id/regenerate` returns `{token, secret}`.

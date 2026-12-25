@@ -27,13 +27,15 @@ const state = () => ({ config: saved, status: { jobs: [], journal: [], triageEna
     cooldownEndsAt: new Date(Date.now() + 40 * 60_000).toISOString() }] } });
 // The token API as the server answers it: a secret only on create and regenerate, field errors, 204 on revoke.
 let tokens, tokenCalls, made = 0;
+const permissions = [{ id: "read", label: "Read", tools: ["forge_status", "get_ticket"] }, { id: "dispatch", label: "Dispatch", tools: ["dispatch", "mark_phase"] }, { id: "stop", label: "Stop runs", tools: ["stop_run"] },
+  { id: "dismiss", label: "Dismiss runs", tools: ["dismiss_run"] }, { id: "plans", label: "Epic plans", tools: ["cancel_plan", "dismiss_plan_ticket", "order_plans"] }];
 const secretFor = () => `forge_${String(++made).padStart(43, "x")}`;
 function tokenServer(url, init = {}) {
   const method = init.method ?? "GET", body = init.body && JSON.parse(init.body), [, id, regenerate] = url.match(/^\/api\/tokens(?:\/([\w-]+)(\/regenerate)?)?$/);
   tokenCalls.push({ method, url, body });
   const view = ({ secret, ...token }) => token, find = () => tokens.find((t) => t.id === id);
   const invalid = () => body.name.trim() === "" ? { name: "Enter a name" } : tokens.some((t) => t.name === body.name.trim() && t.id !== id) ? { name: "Another token has this name" } : null;
-  if (!id && method === "GET") return Response.json(tokens.map(view));
+  if (!id && method === "GET") return Response.json({ tokens: tokens.map(view), permissions });
   if ((!id && method === "POST") || method === "PUT") { const fields = invalid(); if (fields) return Response.json({ message: Object.values(fields).join("; "), fields }, { status: 400 }); }
   if (!id && method === "POST") { const token = { id: `tok-${made + 1}`, name: body.name.trim(), permissions: body.permissions, createdAt: new Date(Date.now() - 60_000).toISOString(), lastUsedAt: null, secret: secretFor() }; tokens.push(token); return Response.json({ token: view(token), secret: token.secret }, { status: 201 }); }
   if (method === "PUT") { Object.assign(find(), { name: body.name.trim(), permissions: body.permissions }); return Response.json({ token: view(find()) }); }
@@ -157,6 +159,9 @@ async function tokensTab() {
   const toggle = (label) => press(chip(label), label, ((before) => () => chip(label).getAttribute("aria-pressed") !== before)(chip(label)?.getAttribute("aria-pressed")));
   const create = () => press(main().querySelector('.page-head button[aria-label="Create token"]'), "Create token", () => dialog()?.querySelector(".field input"));
   await create();
+  const tooltips = ["Read: forge_status, get_ticket", "Dispatch: dispatch, mark_phase", "Stop runs: stop_run", "Dismiss runs: dismiss_run", "Epic plans: cancel_plan, dismiss_plan_ticket, order_plans"];
+  const chips = [...dialog().querySelectorAll('[aria-label="Permissions"] button')];
+  assert(chips.map((b) => b.getAttribute("aria-label")).join("; ") === tooltips.join("; "), `each permission names every tool it grants: ${chips.map((b) => b.getAttribute("aria-label")).join("; ")}`);
   await name("laptop");
   await toggle("Read"); await toggle("Dispatch");
   await press(button("Create token"), "the dialog's Create token", secretShown);

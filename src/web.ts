@@ -17,7 +17,7 @@ import { join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runtimeMilestones } from "./runtime.ts";
 import { oidcSchema, type createOidc } from "./oidc.ts";
-import { handleHttpMcp } from "./mcp.ts";
+import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
 import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
 import { overrideLimitsSchema, dispatchProviderSchema, type Config } from "./config.ts";
 import { spawn } from "node:child_process";
@@ -509,7 +509,7 @@ export function createFactoryWeb(options: {
           if (req.method !== "GET" && !admin && !allowedOrigins.includes(req.headers.origin ?? ""))
             return json(res, 403, { message: "Origin is not allowed" });
           try {
-            if (!id && req.method === "GET") return json(res, 200, tokens.list());
+            if (!id && req.method === "GET") return json(res, 200, { tokens: tokens.list(), permissions: permissionCatalog() });
             if (!id && req.method === "POST") return json(res, 201, tokens.create(await body(req)));
             const missing = () => json(res, 404, { message: "Token not found" });
             if (id && regenerate && req.method === "POST") { const made = tokens.regenerate(id); return made ? json(res, 200, made) : missing(); }

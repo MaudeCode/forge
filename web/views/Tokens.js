@@ -6,12 +6,8 @@ import { run, message, busy } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { Button, Field, Input, Chips, Dialog, Empty, Section, Page, RowBody, RelativeTime } from "../ui/index.js";
 
-// [permission, name, its chip's name and tooltip: the MCP tools it grants]
-const PERMISSIONS = [["read", "Read", "Read: forge_status, get_ticket"], ["dispatch", "Dispatch", "Dispatch: dispatch"], ["stop", "Stop runs", "Stop runs: stop_run"], ["dismiss", "Dismiss runs", "Dismiss runs: dismiss_run"], ["plans", "Epic plans", "Epic plans: cancel_plan, order_plans"]];
-const names = Object.fromEntries(PERMISSIONS.map(([value, name]) => [value, name]));
-
-// A new token, or the name and permissions of an existing one.
-function TokenDialog({ edit, onClose, onSaved }) {
+// A new token, or the name and permissions of an existing one. Each permission's chip names the MCP tools it grants.
+function TokenDialog({ edit, catalog, onClose, onSaved }) {
   const [name, setName] = useState(edit.token?.name ?? "");
   const [permissions, setPermissions] = useState(edit.token?.permissions ?? []);
   const [errors, setErrors] = useState({});
@@ -29,7 +25,7 @@ function TokenDialog({ edit, onClose, onSaved }) {
     actions=${html`<${Button} variant="ghost" onClick=${onClose}>Cancel<//><${Button} variant="primary" disabled=${busy.value || !name.trim()} onClick=${save}>${edit.token ? "Save" : "Create token"}<//>`}>
     <${Field} label="Name" hint="The client that uses it, such as a laptop or a CI job." error=${errors.name}><${Input} value=${name} maxlength="100" onChange=${setName} /><//>
     <${Field} group label="Permissions" hint="A token can call only the tools these grant. With none, it can list tools and call nothing." error=${errors.permissions}>
-      <${Chips} label="Permissions" value=${permissions} onChange=${setPermissions} options=${PERMISSIONS} />
+      <${Chips} label="Permissions" value=${permissions} onChange=${setPermissions} options=${catalog.map((p) => [p.id, p.label, `${p.label}: ${p.tools.join(", ")}`])} />
     <//>
   <//>`;
 }
@@ -54,9 +50,10 @@ function SecretDialog({ made, onClose }) {
 }
 
 export function Tokens({ lead } = {}) {
-  const [tokens, setTokens] = useState(null), [error, setError] = useState("");
+  const [data, setData] = useState(null), [error, setError] = useState("");
+  const tokens = data?.tokens, names = new Map(data?.permissions.map((p) => [p.id, p.label]));
   const [edit, setEdit] = useState(null), [made, setMade] = useState(null);
-  const load = () => api("/api/tokens").then((list) => { setTokens(list); setError(""); }, (e) => setError(e.message));
+  const load = () => api("/api/tokens").then((result) => { setData(result); setError(""); }, (e) => setError(e.message));
   useEffect(() => { load(); }, []);
   const show = (result) => { setEdit(null); if (result.secret) setMade(result); else message(`${result.token.name} saved.`); load(); };
   const regenerate = (token) => confirmAction({ title: `Regenerate ${token.name}?`, message: "Its current secret stops working at once. Clients using it need the new one.", label: "Regenerate" },
@@ -64,16 +61,16 @@ export function Tokens({ lead } = {}) {
   const revoke = (token) => confirmAction({ title: `Revoke ${token.name}?`, message: "Clients using it are refused at once. Its name can be used again.", label: "Revoke" },
     () => run(async () => { await api(`/api/tokens/${token.id}`, { method: "DELETE" }); await load(); message(`${token.name} revoked.`); }));
   return html`<${Page} class="settings-page" title="Settings" hint="Each MCP client connects to /mcp with its own token. A token cannot open this app or manage tokens."
-    actions=${html`<${Button} variant="primary" size="sm" icon="plus" label="Create token" onClick=${() => setEdit({})} />`}>
+    actions=${html`<${Button} variant="primary" size="sm" icon="plus" label="Create token" disabled=${!data} onClick=${() => setEdit({})} />`}>
     ${lead}
-    ${edit && html`<${TokenDialog} edit=${edit} onClose=${() => setEdit(null)} onSaved=${show} />`}
+    ${edit && html`<${TokenDialog} edit=${edit} catalog=${data.permissions} onClose=${() => setEdit(null)} onSaved=${show} />`}
     ${made && html`<${SecretDialog} made=${made} onClose=${() => setMade(null)} />`}
     <${Section} title="API tokens" count=${tokens?.length}>
       ${error ? html`<p class="tone-attention">${error}</p>`
         : !tokens ? html`<p class="muted">Loading…</p>`
         : !tokens.length ? html`<${Empty}>No tokens. Remote MCP clients are refused until you create one.<//>`
         : tokens.map((t) => html`<div class="release" key=${t.id}>
-            <span><${RowBody} title=${html`<b>${t.name}</b>`}>${t.permissions.length ? t.permissions.map((p) => names[p] ?? p).join(", ") : "No permissions"}<//></span>
+            <span><${RowBody} title=${html`<b>${t.name}</b>`}>${t.permissions.length ? t.permissions.map((p) => names.get(p) ?? p).join(", ") : "No permissions"}<//></span>
             <span class="release-state row-actions">
               <${Button} size="sm" icon="pencil" label=${`Edit ${t.name}`} onClick=${() => setEdit({ token: t })} />
               <${Button} size="sm" icon="sync" label=${`Regenerate ${t.name}`} disabled=${busy.value} onClick=${() => regenerate(t)} />
