@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { Runtime, RuntimeProvider as Provider } from './runtime.ts';
 import { configuredModel, providerDisplayName, SUPPORTED_DRIVERS, type Config } from './config.ts';
-import { providerQuotaSnapshot, quotaDecision, reserveAt } from './policy.ts';
+import { evaluateQuotaWindow, providerQuotaSnapshot, quotaDecision } from './policy.ts';
 import type { Reservations } from './store.ts';
 
 type ModelConfig = Pick<Config, 'models' | 'quota'>;
@@ -30,12 +30,10 @@ export function modelQuota(c: ModelConfig, reservations: Consumed, id: string, p
   let specificRemaining: number | null = null;
   let specificRequired = 0;
   if (provider.driver === 'codex') {
-    windows = z.array(z.object({ id: z.string(), usedPercent: z.number().min(0).max(100), windowDurationMins: z.number().positive(), resetsAt: z.iso.datetime({ offset: true }).optional() })).min(1).parse(limits.windows).map(w => {
-      const reset = w.resetsAt ?? (w.usedPercent === 0 ? new Date(now + w.windowDurationMins * 60_000).toISOString() : '');
-      if (!Number.isFinite(Date.parse(reset)) || Date.parse(reset) <= now || Date.parse(reset) > now + w.windowDurationMins * 60_000 + 60_000) throw new Error('Invalid or expired Codex quota window; refresh required');
-      const rule = w.windowDurationMins === 10080 ? c.quota.codex.weekly : { reservePercent: 0, minRemainingPercent: 0 };
-      const start = manual || w.windowDurationMins !== 10080 ? 0 : rule.reservePercent;
-      return { name: w.windowDurationMins === 10080 ? 'weekly' : w.windowDurationMins === 300 ? 'fiveHour' : w.id, remaining: 100 - w.usedPercent, reserved: Math.max(reserveAt(start, Date.parse(reset), w.windowDurationMins * 60_000, now), manual ? 0 : rule.minRemainingPercent), resetsAt: reset };
+    windows = z.array(z.object({ id: z.string(), windowDurationMins: z.number() }).passthrough()).min(1).parse(limits.windows).map(w => {
+      const weekly = w.windowDurationMins === 10080, label = weekly ? 'weekly' : w.windowDurationMins === 300 ? 'fiveHour' : w.id;
+      const rule = weekly && !manual ? c.quota.codex.weekly : { reservePercent: 0, minRemainingPercent: 0 };
+      return { name: label, ...evaluateQuotaWindow(w, { ...rule, name: `Codex ${label}`, now }) };
     });
   } else if (provider.driver === 'antigravity') {
     const matched = provider.models.find(m => m.slug === preset.model.model || m.aliases?.includes(preset.model.model));
@@ -48,11 +46,7 @@ export function modelQuota(c: ModelConfig, reservations: Consumed, id: string, p
         if (required) throw new Error(`Antigravity ${label} quota window is missing; refresh required`);
         return undefined;
       }
-      const w = z.object({ usedPercent: z.number().min(0).max(100), windowDurationMins: z.literal(minutes), resetsAt: z.iso.datetime({ offset: true }).optional() }).parse(found[0]);
-      const reset = w.resetsAt ?? (w.usedPercent === 0 ? new Date(now + minutes * 60_000).toISOString() : '');
-      if (!Number.isFinite(Date.parse(reset)) || Date.parse(reset) <= now || Date.parse(reset) > now + minutes * 60_000 + 60_000) throw new Error(`Invalid or expired Antigravity ${label} quota window; refresh required`);
-      const rule = c.quota.antigravity[label];
-      return { name: label, remaining: 100 - w.usedPercent, reserved: Math.max(reserveAt(rule.reservePercent, Date.parse(reset), minutes * 60_000, now), rule.minRemainingPercent), resetsAt: reset };
+      return { name: label, ...evaluateQuotaWindow(found[0], { ...c.quota.antigravity[label], name: `Antigravity ${label}`, expectedMinutes: minutes, now }) };
     };
     const fiveHour = pick(thirdParty ? ['3p-5h'] : ['gemini-5h'], 300, 'fiveHour', false);
     const weekly = pick(thirdParty ? ['3p-weekly', `${thirdParty}-weekly`] : ['gemini-weekly'], 10080, 'weekly', true)!;
@@ -61,14 +55,11 @@ export function modelQuota(c: ModelConfig, reservations: Consumed, id: string, p
     if (preset.quotaWindowId) {
       const found = limits.windows.filter(w => w.id === preset.quotaWindowId);
       if (found.length !== 1) throw new Error('Model allowance is missing or ambiguous; refresh required');
-      const w = z.object({ usedPercent: z.number().min(0).max(100), windowDurationMins: z.literal(10080), resetsAt: z.iso.datetime({ offset: true }).optional() }).parse(found[0]);
-      const reset = w.resetsAt ? Date.parse(w.resetsAt) : w.usedPercent === 0 ? now + 7 * 86_400_000 : NaN;
-      if (!Number.isFinite(reset) || reset <= now || reset > now + 7 * 86_400_000 + 60_000) throw new Error('Invalid or expired model allowance; refresh required');
-      specificRemaining = 100 - w.usedPercent;
-      const rule = c.quota.claude.fable;
-      specificRequired = Math.max(reserveAt(rule.reservePercent, reset, 10080 * 60_000, now), rule.minRemainingPercent);
+      const specific = evaluateQuotaWindow(found[0], { ...c.quota.claude.fable, name: 'Claude model', expectedMinutes: 10080, now });
+      specificRemaining = specific.remaining;
+      specificRequired = specific.reserved;
     }
-    windows = quotaDecision(providerQuotaSnapshot(limits.checkedAt, limits.windows), { maxAgeSeconds: c.quota.maxAgeSeconds, fiveHourReservePercent: c.quota.claude.fiveHour.reservePercent, weeklyReservePercent: c.quota.claude.weekly.reservePercent }, now, specificRemaining !== null).windows.map(w => ({ ...w, reserved: specificRemaining !== null && w.name === 'weekly' ? 0 : Math.max(w.reserved, c.quota.claude[w.name === 'fiveHour' ? 'fiveHour' : 'weekly'].minRemainingPercent) }));
+    windows = quotaDecision(providerQuotaSnapshot(limits.checkedAt, limits.windows), c.quota, now, specificRemaining !== null).windows;
   }
   // Report the model allowance for display even when another preset on this provider was routed.
   let displayedRemaining = specificRemaining;

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { reserveAt, quotaDecision, providerQuotaSnapshot, selectTicket, mentionsTicket, threadReferencesTicket, threadsReferencingTicket, subagentDescendants } from '../src/policy.ts';
+import { reserveAt, evaluateQuotaWindow, quotaDecision, providerQuotaSnapshot, selectTicket, mentionsTicket, threadReferencesTicket, threadsReferencingTicket, subagentDescendants } from '../src/policy.ts';
 import { commandWait, executing, providerExecuting, waiting, stalledMonitor, threadSchema } from '../src/t3/run.ts';
 
 test('matching one ticket across many shell entries does not repeatedly compile its matcher', t => {
@@ -47,14 +47,26 @@ import { Store, type Job } from '../src/store.ts';
 import { configSchema } from '../src/config.ts';
 
 const now = Date.parse('2026-09-06T01:00:00Z');
-const quota = { snapshotFile: '/tmp/fake.json', maxAgeSeconds: 600, fiveHourReservePercent: 40, weeklyReservePercent: 70 };
-function snapshot(used = 10) { return { entries: [{ provider: 'claude', updatedAt: new Date(now).toISOString(), primary: { usedPercent: used, windowMinutes: 300, resetsAt: new Date(now + 300 * 60_000).toISOString() }, secondary: { usedPercent: 10, windowMinutes: 10080, resetsAt: new Date(now + 10080 * 60_000).toISOString() } }] }; }
+const quota = { maxAgeSeconds: 600, claude: { fiveHour: { reservePercent: 40, minRemainingPercent: 0 }, weekly: { reservePercent: 70, minRemainingPercent: 0 } } };
+function snapshot(used = 10) { return { entries: [{ provider: 'claude', updatedAt: new Date(now).toISOString(), primary: { usedPercent: used, windowDurationMins: 300, resetsAt: new Date(now + 300 * 60_000).toISOString() }, secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: new Date(now + 10080 * 60_000).toISOString() } }] }; }
 test('both reserves decay by time remaining, with boundaries clamped', () => {
   assert.equal(reserveAt(40, now + 150 * 60_000, 300 * 60_000, now), 20);
   assert.equal(reserveAt(70, now + 5040 * 60_000, 10080 * 60_000, now), 35);
   assert.equal(reserveAt(40, now, 300, now), 0);
   assert.equal(reserveAt(70, now - 1, 100, now), 0);
   assert.equal(reserveAt(40, now + 1000, 100, now), 40);
+});
+test('one quota window evaluation owns reset inference, reset bounds and the reserve floor', () => {
+  const evaluate = (window: object, options = {}) => evaluateQuotaWindow({ usedPercent: 0, windowDurationMins: 300, ...window }, { name: 'Test', reservePercent: 40, minRemainingPercent: 10, now, ...options });
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  assert.deepEqual(evaluate({}), { remaining: 100, reserved: 40, resetsAt: '2026-09-06T06:00:00.000Z' }, 'an unused window starts its full duration now');
+  assert.throws(() => evaluate({ usedPercent: 1 }), /Invalid or expired Test quota window/, 'a used window must report its reset');
+  assert.equal(evaluate({ resetsAt: at(301) }).reserved, 40, 'one minute of clock skew is accepted');
+  for (const minutes of [-1, 0, 301.01]) assert.throws(() => evaluate({ resetsAt: at(minutes) }), /Invalid or expired Test quota window/, `reset in ${minutes} minutes`);
+  assert.throws(() => evaluate({}, { expectedMinutes: 10080 }), /Invalid or expired Test quota window/);
+  for (const usedPercent of [-1, 101]) assert.throws(() => evaluate({ usedPercent }));
+  assert.deepEqual(evaluate({ usedPercent: 25, resetsAt: at(150) }), { remaining: 75, reserved: 20, resetsAt: at(150) }, 'the decayed reserve applies while it is above the floor');
+  assert.equal(evaluate({ usedPercent: 25, resetsAt: at(30) }).reserved, 10, 'the floor applies once the reserve decays below it');
 });
 test('quota rejects stale, expired, missing, ambiguous and invalid data', () => {
   assert.equal(quotaDecision(snapshot(), quota, now).allowed, true);
@@ -70,15 +82,22 @@ test('near-reset quota can dispatch below the original 40% reserve', () => {
   const s = snapshot(95); s.entries[0].primary.resetsAt = new Date(now + 10 * 60_000).toISOString();
   assert.equal(quotaDecision(s, quota, now).allowed, true);
 });
+test('each Claude window keeps its own minimum remaining allowance', () => {
+  const none = { reservePercent: 0, minRemainingPercent: 0 };
+  for (const name of ['fiveHour', 'weekly'] as const) {
+    const claude = { fiveHour: none, weekly: none, [name]: { reservePercent: 0, minRemainingPercent: 90 } };
+    assert.equal(quotaDecision(snapshot(), { maxAgeSeconds: 600, claude }, now).allowed, false, name);
+  }
+});
 test('explicit zero-use inactive windows keep full reserves; absent windows never imply zero', () => {
   const windows = [{ id: 'five_hour', usedPercent: 0, windowDurationMins: 300 }, { id: 'seven_day', usedPercent: 0, windowDurationMins: 10080 }];
-  const q = quotaDecision(providerQuotaSnapshot(new Date(now).toISOString(), windows, now), quota, now);
+  const q = quotaDecision(providerQuotaSnapshot(new Date(now).toISOString(), windows), quota, now);
   assert.equal(q.allowed, true); assert.deepEqual(q.windows.map(w => w.reserved), [40, 70]);
-  assert.throws(() => quotaDecision(providerQuotaSnapshot(new Date(now).toISOString(), [], now), quota, now));
+  assert.throws(() => quotaDecision(providerQuotaSnapshot(new Date(now).toISOString(), []), quota, now));
 });
 test('Claude weekly-only accounts omit the five-hour constraint and retain weekly validation', () => {
   const weekly = { id: 'seven_day', usedPercent: 10, windowDurationMins: 10080, resetsAt: new Date(now + 10080 * 60_000).toISOString() };
-  const evaluate = (windows: Parameters<typeof providerQuotaSnapshot>[1], checkedAt = new Date(now).toISOString()) => quotaDecision(providerQuotaSnapshot(checkedAt, windows, now), quota, now);
+  const evaluate = (windows: Parameters<typeof providerQuotaSnapshot>[1], checkedAt = new Date(now).toISOString()) => quotaDecision(providerQuotaSnapshot(checkedAt, windows), quota, now);
   assert.doesNotThrow(() => evaluate([weekly]), 'a fresh weekly-only account must have a usable quota decision');
   const result = evaluate([weekly]);
   assert.equal(result.allowed, true);
