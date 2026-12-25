@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, copyFileSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configSchema, loadConfig } from '../src/config.ts';
 import { applySchedule, editConfig } from '../src/settings.ts';
 import { weeklyResets } from '../src/scheduler.ts';
-import { dispatchFixture } from './dispatch-fixture.ts';
+import { createTempDir, createTestConfig, dispatchFixture } from './dispatch-fixture.ts';
 
 const NOW = Date.parse('2026-03-10T12:00:00Z'), PAST = '2026-03-10T11:00:00Z', EARLIER = '2026-03-10T10:00:00Z', FUTURE = '2026-03-12T12:00:00Z';
 const none = { onAt: null, offAt: null, offAtReset: null };
@@ -24,26 +23,24 @@ const cases: [string, Partial<Schedule>, Record<string, string>, { on: boolean; 
   ['a reset that came early turns both off before its recorded time', { offAt: FUTURE, offAtReset: 'claude' }, { claude: '2026-03-19T12:00:00Z', codex: FUTURE }, { on: false, schedule: {} }, 'Automation and queued runs turned off at the Claude weekly reset'],
   ['a reset reading that drifts by seconds, or another provider resetting, changes nothing', { offAt: FUTURE, offAtReset: 'claude' }, { claude: '2026-03-12T12:00:05Z', codex: '2026-03-19T12:00:00Z' }, { on: true, schedule: { offAt: FUTURE, offAtReset: 'claude' } }],
 ];
-for (const [name, schedule, resets, expected, line] of cases) test(`schedule: ${name}`, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-schedule-')), file = join(dir, 'config.jsonc');
-  try {
-    // A timer that fires starts from the opposite of what it sets, so the write is what the result shows.
-    const start = line ? !expected.on : expected.on;
-    // The example file has comments and neither section, like a file written before the schedule existed.
-    copyFileSync(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)), file);
-    editConfig(file, [[['enabled'], start], [['schedule'], schedule], ...start ? [] : [[['queue', 'enabled'], false] as [string[], boolean]]]);
-    const text = readFileSync(file, 'utf8'), before = loadConfig(file);
-    assert.equal(applySchedule(file, before, () => resets, NOW)?.text, line);
-    const after = loadConfig(file);
-    assert.deepEqual({ enabled: after.enabled, queue: after.queue, schedule: after.schedule }, { enabled: expected.on, queue: { enabled: expected.on }, schedule: { ...none, ...expected.schedule } });
-    assert.deepEqual({ ...after, enabled: start, queue: before.queue, schedule: before.schedule }, before, 'no other setting changes');
-    assert.equal(readFileSync(file, 'utf8').includes('// Replace all placeholders'), true, 'the file keeps its comments');
-    if (!line) assert.equal(readFileSync(file, 'utf8'), text, 'nothing due leaves the file untouched');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+for (const [name, schedule, resets, expected, line] of cases) test(`schedule: ${name}`, t => {
+  const file = join(createTempDir(t), 'config.jsonc');
+  // A timer that fires starts from the opposite of what it sets, so the write is what the result shows.
+  const start = line ? !expected.on : expected.on;
+  // The example file has comments and neither section, like a file written before the schedule existed.
+  copyFileSync(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)), file);
+  editConfig(file, [[['enabled'], start], [['schedule'], schedule], ...start ? [] : [[['queue', 'enabled'], false] as [string[], boolean]]]);
+  const text = readFileSync(file, 'utf8'), before = loadConfig(file);
+  assert.equal(applySchedule(file, before, () => resets, NOW)?.text, line);
+  const after = loadConfig(file);
+  assert.deepEqual({ enabled: after.enabled, queue: after.queue, schedule: after.schedule }, { enabled: expected.on, queue: { enabled: expected.on }, schedule: { ...none, ...expected.schedule } });
+  assert.deepEqual({ ...after, enabled: start, queue: before.queue, schedule: before.schedule }, before, 'no other setting changes');
+  assert.equal(readFileSync(file, 'utf8').includes('// Replace all placeholders'), true, 'the file keeps its comments');
+  if (!line) assert.equal(readFileSync(file, 'utf8'), text, 'nothing due leaves the file untouched');
 });
 
 test('a weekly reset schedule needs the reset time it was taken from', () => {
-  const base = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+  const base = createTestConfig('/unused', '/unused');
   assert.throws(() => configSchema.parse({ ...base, schedule: { offAtReset: 'claude' } }), /A weekly reset needs its time/);
 });
 

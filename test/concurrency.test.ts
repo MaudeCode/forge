@@ -1,44 +1,41 @@
 import { projectRuns, v2Thread } from './v2-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { configSchema, loadConfig } from '../src/config.ts';
 import { saveSettings } from '../src/settings.ts';
 import { writeAtomic } from '../src/operations.ts';
 import { busyProviders, fullLabel } from '../src/scheduler.ts';
 import type { Job } from '../src/store.ts';
+import { createTempDir, createTestConfig } from './test-env.ts';
 
-test('run limits default safely for old settings and persist independent edits', () => {
-  const { concurrency, ...legacy } = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
-  const dir = mkdtempSync(join(tmpdir(), 'factory-concurrency-')), file = join(dir, 'config.jsonc');
-  try {
-    writeFileSync(file, JSON.stringify(legacy));
-    const base = loadConfig(file);
-    assert.deepEqual(base.concurrency, { claude: 1, codex: 1, antigravity: 1 });
-    const next = { ...base, maxValidating: 5, concurrency: { claude: 3, codex: 2, antigravity: 4 } };
-    saveSettings({ base, config: next }, file);
-    assert.deepEqual(loadConfig(file).concurrency, next.concurrency);
-    assert.equal(loadConfig(file).maxValidating, 5);
-    assert.throws(() => saveSettings({ base, config: next }, file), /Settings changed/);
-    const paused = { ...next, concurrency: { claude: 0, codex: 0, antigravity: 0 } };
-    saveSettings({ base: next, config: paused }, file);
-    assert.deepEqual(loadConfig(file).concurrency, { claude: 0, codex: 0, antigravity: 0 });
-    for (const value of [-1, 1.5, Infinity])
-      assert.throws(() => configSchema.parse({ ...base, concurrency: { claude: value, codex: 1, antigravity: 1 } }));
-    // Legacy files without quota.antigravity default cleanly and survive partial budget edits.
-    const { antigravity: _drop, ...legacyQuota } = paused.quota;
-    writeFileSync(file, JSON.stringify({ ...paused, concurrency: { claude: 1, codex: 1 }, quota: legacyQuota }));
-    const loaded = loadConfig(file);
-    assert.equal(loaded.concurrency.antigravity, 1);
-    assert.deepEqual(loaded.quota.antigravity, { fiveHour: { reservePercent: 50, minRemainingPercent: 10 }, weekly: { reservePercent: 50, minRemainingPercent: 10 } });
-    const edited = structuredClone(loaded);
-    edited.quota.antigravity.weekly.reservePercent = 35;
-    saveSettings({ base: loaded, config: edited }, file);
-    assert.deepEqual(loadConfig(file).quota.antigravity, edited.quota.antigravity);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+test('run limits default safely for old settings and persist independent edits', t => {
+  const { concurrency, ...legacy } = createTestConfig('/unused', '/unused');
+  const dir = createTempDir(t), file = join(dir, 'config.jsonc');
+  writeFileSync(file, JSON.stringify(legacy));
+  const base = loadConfig(file);
+  assert.deepEqual(base.concurrency, { claude: 1, codex: 1, antigravity: 1 });
+  const next = { ...base, maxValidating: 5, concurrency: { claude: 3, codex: 2, antigravity: 4 } };
+  saveSettings({ base, config: next }, file);
+  assert.deepEqual(loadConfig(file).concurrency, next.concurrency);
+  assert.equal(loadConfig(file).maxValidating, 5);
+  assert.throws(() => saveSettings({ base, config: next }, file), /Settings changed/);
+  const paused = { ...next, concurrency: { claude: 0, codex: 0, antigravity: 0 } };
+  saveSettings({ base: next, config: paused }, file);
+  assert.deepEqual(loadConfig(file).concurrency, { claude: 0, codex: 0, antigravity: 0 });
+  for (const value of [-1, 1.5, Infinity])
+    assert.throws(() => configSchema.parse({ ...base, concurrency: { claude: value, codex: 1, antigravity: 1 } }));
+  // Legacy files without quota.antigravity default cleanly and survive partial budget edits.
+  const { antigravity: _drop, ...legacyQuota } = paused.quota;
+  writeFileSync(file, JSON.stringify({ ...paused, concurrency: { claude: 1, codex: 1 }, quota: legacyQuota }));
+  const loaded = loadConfig(file);
+  assert.equal(loaded.concurrency.antigravity, 1);
+  assert.deepEqual(loaded.quota.antigravity, { fiveHour: { reservePercent: 50, minRemainingPercent: 10 }, weekly: { reservePercent: 50, minRemainingPercent: 10 } });
+  const edited = structuredClone(loaded);
+  edited.quota.antigravity.weekly.reservePercent = 35;
+  saveSettings({ base: loaded, config: edited }, file);
+  assert.deepEqual(loadConfig(file).quota.antigravity, edited.quota.antigravity);
 });
 
 test('capacity counts active, resumed and uncertain runs but releases waiting and completed runs', () => {
@@ -67,7 +64,7 @@ test('capacity looks up threads only for unfinished runs', () => {
 });
 
 test('full label blocks retain waiting resource reservations independently of provider capacity', () => {
-  const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+  const c = createTestConfig('/unused', '/unused');
   const projectId = c.projects[0].trackerProjectId;
   // Structured limits are the new opt-in; numbers retain running-only behavior.
   c.projects[0].labelLimits = { app: { limit: 2, mode: 'full' }, web: 2 };
@@ -91,7 +88,7 @@ test('full label blocks retain waiting resource reservations independently of pr
 });
 
 test('provider and running label slots release a run only while its pull request checks run elsewhere', () => {
-  const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+  const c = createTestConfig('/unused', '/unused');
   const projectId = c.projects[0].trackerProjectId;
   c.projects[0].labelLimits = { app: 1 };
   const jobs = [{ id: 'one', threadId: 'one', projectId, state: 'running', labels: ['app'], providerDriver: 'codex' } as Job];
@@ -109,25 +106,23 @@ test('provider and running label slots release a run only while its pull request
   }
 });
 
-test('label block modes validate and persist alongside legacy numeric limits', () => {
-  const base = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+test('label block modes validate and persist alongside legacy numeric limits', t => {
+  const base = createTestConfig('/unused', '/unused');
   base.projects[0].labelLimits = { app: 2, web: 1 };
-  const dir = mkdtempSync(join(tmpdir(), 'factory-label-modes-')), file = join(dir, 'config.jsonc');
-  try {
-    writeFileSync(file, JSON.stringify(base));
-    const input = structuredClone(base);
-    input.projects[0].labelLimits.app = { limit: 2, mode: 'full' };
-    const next = configSchema.parse(input);
-    saveSettings({ base, config: next }, file);
-    assert.deepEqual(loadConfig(file).projects[0].labelLimits, { app: { limit: 2, mode: 'full' }, web: 1 });
-    const running = structuredClone(next);
-    running.projects[0].labelLimits.app = { limit: 0, mode: 'running' };
-    saveSettings({ base: next, config: running }, file);
-    assert.deepEqual(loadConfig(file).projects[0].labelLimits.app, { limit: 0, mode: 'running' });
-    for (const invalid of [{ limit: -1, mode: 'full' }, { limit: 1.5, mode: 'full' }, { limit: 2, mode: 'unknown' }, { limit: 2 }, { limit: 2, mode: 'full', extra: true }]) {
-      assert.throws(() => configSchema.parse({ ...input, projects: [{ ...input.projects[0], labelLimits: { app: invalid } }] }));
-    }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const dir = createTempDir(t), file = join(dir, 'config.jsonc');
+  writeFileSync(file, JSON.stringify(base));
+  const input = structuredClone(base);
+  input.projects[0].labelLimits.app = { limit: 2, mode: 'full' };
+  const next = configSchema.parse(input);
+  saveSettings({ base, config: next }, file);
+  assert.deepEqual(loadConfig(file).projects[0].labelLimits, { app: { limit: 2, mode: 'full' }, web: 1 });
+  const running = structuredClone(next);
+  running.projects[0].labelLimits.app = { limit: 0, mode: 'running' };
+  saveSettings({ base: next, config: running }, file);
+  assert.deepEqual(loadConfig(file).projects[0].labelLimits.app, { limit: 0, mode: 'running' });
+  for (const invalid of [{ limit: -1, mode: 'full' }, { limit: 1.5, mode: 'full' }, { limit: 2, mode: 'unknown' }, { limit: 2 }, { limit: 2, mode: 'full', extra: true }]) {
+    assert.throws(() => configSchema.parse({ ...input, projects: [{ ...input.projects[0], labelLimits: { app: invalid } }] }));
+  }
 });
 
 test('only a watched pull request frees its provider until T3 queues or resumes it', () => {
@@ -154,23 +149,22 @@ test('only a watched pull request frees its provider until T3 queues or resumes 
 });
 
 test('remote Kanvil origins require TLS before bearer credentials can be used', () => {
-  const base = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+  const base = createTestConfig('/unused', '/unused');
   for (const url of ['http://kanvil.example.test', 'http://192.0.2.10:8080', 'http://localhost.example.test']) {
     assert.equal(configSchema.safeParse({ ...base, tracker: { ...base.tracker, url } }).success, false, `plaintext remote origin must be rejected: ${url}`);
   }
 });
 
 test('Kanvil permits HTTPS and loopback-only HTTP development origins', () => {
-  const base = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
+  const base = createTestConfig('/unused', '/unused');
   for (const url of ['https://kanvil.example.test', 'http://localhost:3774', 'http://127.0.0.1:3774', 'http://[::1]:3774']) {
     assert.equal(configSchema.safeParse({ ...base, tracker: { ...base.tracker, url } }).success, true, `supported secure or local origin: ${url}`);
   }
 });
 
 test("a settings save never takes over another writer's temporary file, and a failed write leaves none behind", t => {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-atomic-')), file = join(dir, 'config.jsonc');
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(file, readFileSync(new URL('../config.example.jsonc', import.meta.url)));
+  const dir = createTempDir(t), file = join(dir, 'config.jsonc');
+  writeFileSync(file, JSON.stringify(createTestConfig('/unused', '/unused')));
   writeFileSync(`${file}.tmp`, 'another writer');
   const base = loadConfig(file);
   saveSettings({ base, config: { ...base, maxValidating: 7 } }, file);

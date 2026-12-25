@@ -38,6 +38,7 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 - Browser fixtures under `test/browser` mount the real pages with synthetic data, and `npm run test:browser` runs them all. [Web architecture](web-architecture.md#browser-fixtures) covers the runners and names the fixture and checks for each page.
 - [Triage tests](triage-internals.md#triage-tests) never run a live model.
 - `npm test` runs test files side by side but the tests inside a file one after another, so give a slow area its own file. A fixture that needs a Git repository builds it once per file with `gitTemplate` (`test/git-template.ts`) and copies it for each test.
+- Set up a scheduler test with the helpers in `test/test-env.ts`, which `test/dispatch-fixture.ts` re-exports: `createTempDir`, `createTempGitRepo`, `createTestConfig`, `installTestConfig`, `installFakeGh`, `setEnv` and `quotaWindows`. Each undoes itself when the test ends, passed or failed. Close a store or service with `onCleanup` instead of `t.after`, so it closes before its directory is removed. A new required setting needs its test default only in `createTestConfig`.
 - `test/docs.test.ts` checks every relative link and heading anchor in the root and `docs/` Markdown files, and that `config.example.jsonc` shows every setting and stays valid.
 
 ## Source layout

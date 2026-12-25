@@ -1,17 +1,16 @@
 import { projectRuns, mockT3, v2Thread } from './v2-fixture.ts';
 import { mockTracker } from './tracker-fixture.ts';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { configSchema, loadConfig } from '../src/config.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import { Store, type Job } from '../src/store.ts';
 import { cycle, pendingReviews, reconcile, upstreamRows, readStatus } from '../src/scheduler.ts';
-import { dispatchFixture, mockLaunchConnection } from './dispatch-fixture.ts';
+import { createTempGitRepo, createTestConfig, dispatchFixture, installFakeGh, installTestConfig, mockLaunchConnection, onCleanup, quotaWindows } from './dispatch-fixture.ts';
 
 // Releases gh lists after --exclude-drafts, on a synthetic commit graph: v1 <- v2 <- v2.1 <- exp-3 <- exp-4, with fork branching from v2.1.
 // v2.1 is a stable release cut behind the experimental line, and fork diverges from it.
@@ -21,34 +20,19 @@ const graph = { parents: { c1: [], c2: ['c1'], c3: ['c2'], c4: ['c3'], c5: ['c4'
 type World = { releases?: Record<string, { tagName: string; publishedAt: string; pre?: boolean }[]>; broken?: string[] };
 
 // Synthetic config, fake gh on PATH that records its calls, and a disposable store.
-function fixture(t: { after: (fn: () => void) => void }, upstreams: Record<string, unknown>[], world: World = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-upstream-')), repo = join(dir, 'repo'); mkdirSync(repo);
-  execFileSync('/usr/bin/git', ['init', '-q', repo]);
+function fixture(t: TestContext, upstreams: Record<string, unknown>[], world: World = {}) {
+  const { dir, repo } = createTempGitRepo(t);
   writeFileSync(join(dir, 'world.json'), JSON.stringify({ ...graph, broken: ['up/broken'], ...world, releases: { '*': [prerelease('exp-3', '03'), ...stable], ...world.releases } }));
-  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec '${process.execPath}' '${new URL('./fixtures/upstream-gh.cjs', import.meta.url).pathname}' '${dir}' "$@"\n`, { mode: 0o755 });
+  installFakeGh(t, dir, `#!/bin/sh\nexec '${process.execPath}' '${new URL('./fixtures/upstream-gh.cjs', import.meta.url).pathname}' '${dir}' "$@"\n`);
   writeFileSync(join(dir, 'upstream.md'), 'Review {{name}} ({{repo}}) from {{base}} to {{candidate}}.');
-  writeFileSync(join(dir, 'discovery.md'), 'Discover.'); writeFileSync(join(dir, 'skill'), '# Software factory');
-  const oldPath = process.env.PATH, oldConfig = process.env.FORGE_CONFIG;
-  process.env.PATH = `${dir}:${oldPath}`; process.env.FORGE_CONFIG = join(dir, 'config.jsonc');
-  const budget = { reservePercent: 0, minRemainingPercent: 0 };
-  const c = configSchema.parse({ enabled: true, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
-    models: [{ id: 'opus', name: 'Opus', model: { instanceId: 'claudeAgent', model: 'claude-opus-5' }, automatic: true }],
-    quota: { maxAgeSeconds: 300, claude: { fiveHour: budget, weekly: budget, fable: budget }, codex: { weekly: budget } },
-    runtimeMode: 'full-access', stateDir: join(dir, 'state'),
-    t3: { url: 'http://127.0.0.1:3773', credentialFile: join(dir, 'unused') },
-    tracker: { kind: 'kanvil', url: 'https://kanvil.example.test', workspaceId: 'workspace' },
-    discovery: { promptFile: join(dir, 'discovery.md'), emptyCooldownHours: 24 }, factorySkill: join(dir, 'skill'),
-    upstream: { enabled: true, promptFile: join(dir, 'upstream.md'), checkMinutes: 60 },
-    projects: [{ name: 'FIX', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: repo, githubRepo: 'fixture/app', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'], upstreams }],
-  });
-  writeFileSync(process.env.FORGE_CONFIG, JSON.stringify(c));
-  const store = new Store(c.stateDir);
+  const c = createTestConfig(dir, repo, { enabled: true, upstream: { enabled: true, promptFile: join(dir, 'upstream.md'), checkMinutes: 60 }, projects: [{ githubRepo: 'fixture/app', upstreams }] });
+  installTestConfig(t, dir, c);
+  const store = new Store(c.stateDir); onCleanup(t, () => store.close());
   const calls = () => existsSync(join(dir, 'gh-calls')) ? readFileSync(join(dir, 'gh-calls'), 'utf8').split('\n').filter(Boolean) : [];
   const releaseCalls = () => calls().filter(l => l.startsWith('release'));
   const ghCalls = () => releaseCalls().length;
   // Every upstream read: release lists and their comparisons, but not the project's own pull requests.
   const upstreamReads = () => calls().filter(l => l.startsWith('release') || l.startsWith('api graphql')).length;
-  t.after(() => { store.close(); process.env.PATH = oldPath; process.env.FORGE_CONFIG = oldConfig; rmSync(dir, { recursive: true, force: true }); });
   return { dir, c, store, ghCalls, releaseCalls, upstreamReads };
 }
 // The forward range a refresh verified and cached; manual starts read it without calling GitHub.
@@ -174,9 +158,7 @@ for (const scenario of ['priority', 'ambiguous-launch', 'dry-run', 'tickets-paus
   const personal = ['owner-busy', 'activity-unreadable'].includes(scenario) ? [v2Thread({ id: 'personal', projectId: 'FIX', status: 'running', activeRunId: 'run', updatedAt: new Date().toISOString(), latestUserMessageAt: new Date().toISOString(), providerInstanceId: 'claudeAgent', modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5' } })] : [];
   t.mock.method(T3.prototype, 'shell', async () => ({ threads: personal, projects: c.projects.map(p => ({ id: p.runtimeProjectId, title: p.name, workspaceRoot: p.repoPath })) }));
   t.mock.method(T3.prototype, 'detail', async () => { if (scenario === 'activity-unreadable') throw new Error('detail read failed'); return { messages: [], responses: [] }; });
-  const window = (id: string, minutes: number) => ({ id, usedPercent: 0, windowDurationMins: minutes, resetsAt: new Date(Date.now() + minutes * 60_000).toISOString() });
-  t.mock.method(T3.prototype, 'provider', async (instanceId: string) => ({ ...providers.find(p => p.instanceId === instanceId)!, usageLimits: { checkedAt: new Date(Date.now() + 1000).toISOString(),
-    windows: instanceId === 'codex' ? [window('primary', 10080)] : [window('five_hour', 300), window('seven_day', 10080)] } }));
+  t.mock.method(T3.prototype, 'provider', async (instanceId: string) => ({ ...providers.find(p => p.instanceId === instanceId)!, usageLimits: quotaWindows({ driver: instanceId }) }));
   t.mock.method(Kanvil.prototype, 'connect', async () => {}); t.mock.method(Kanvil.prototype, 'close', async () => {});
   mockTracker(t, Kanvil.prototype, async (name: string, args: Record<string, unknown>) => {
     if (scenario.startsWith('tickets-paused')) throw new Error(`ticket read ${name} must not block a review`);
@@ -329,11 +311,7 @@ test('concurrent provider lanes reserve one upstream review at the final boundar
   const c = configSchema.parse(f.c);
   writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
   verified(f.store, 'up/shared', 'v1', 'v2');
-  const provider = (instanceId: string) => ({ ...f.provider(), instanceId, driver: instanceId, models: [{ slug: instanceId === 'codex' ? 'fixture-sol' : 'fixture-opus' }],
-    usageLimits: { checkedAt: new Date(Date.now() + 1000).toISOString(), windows: [
-      { id: instanceId === 'codex' ? 'primary' : 'five_hour', usedPercent: 0, windowDurationMins: instanceId === 'codex' ? 10080 : 300 },
-      ...instanceId === 'codex' ? [] : [{ id: 'seven_day', usedPercent: 0, windowDurationMins: 10080 }],
-    ] } });
+  const provider = (instanceId: string) => ({ ...f.provider(), instanceId, driver: instanceId, models: [{ slug: instanceId === 'codex' ? 'fixture-sol' : 'fixture-opus' }], usageLimits: quotaWindows({ driver: instanceId }) });
   t.mock.method(f.t3, 'providers', async () => [provider('codex'), provider('claudeAgent')]);
   const both = Promise.withResolvers<void>(); let finals = 0;
   t.mock.method(f.t3, 'provider', async (id: string, fresh: boolean) => {

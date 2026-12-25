@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { configSchema } from '../src/config.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Store, type Job } from '../src/store.ts';
 import { collectHosted, collectTimeline, type HostedInterval } from '../src/timeline.ts';
 import type { PrTimeline } from '../src/github-client.ts';
+import { createTempDir, createTestConfig, onCleanup } from './test-env.ts';
 import { v2Thread } from './v2-fixture.ts';
 
 // Synthetic T3 turn items and journal events. No live T3, threads or jobs.
@@ -20,9 +19,9 @@ const command = (threadId: string, id: string, input: string, start: number, end
   item(threadId, id, 'command_execution', start, end, { input, exitCode: end === null ? undefined : 0, output: 'omitted' });
 
 function fixture(t: test.TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-timeline-'));
+  const dir = createTempDir(t);
   const store = new Store(join(dir, 'state'));
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  onCleanup(t, () => store.close());
   const credentialFile = join(dir, 'credential.json');
   writeFileSync(credentialFile, JSON.stringify({ token: 'fixture-token' }));
   const t3 = new T3({ url: 'http://t3.invalid', credentialFile });
@@ -98,17 +97,9 @@ test('collectTimeline reads every interval of the job thread and its subagents, 
 });
 
 test('project timing patterns must be valid regular expressions', () => {
-  const budget = { reservePercent: 0, minRemainingPercent: 0 };
-  const config = (timing: unknown) => ({ enabled: false, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
-    models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'fixture-sol' } }],
-    quota: { maxAgeSeconds: 300, claude: { fiveHour: budget, weekly: budget, fable: budget }, codex: { weekly: budget } },
-    runtimeMode: 'full-access', stateDir: '/tmp/state', t3: { url: 'http://127.0.0.1:3773', credentialFile: '/tmp/unused' },
-    tracker: { kind: 'kanvil', url: 'https://kanvil.example.test', workspaceId: 'workspace' },
-    discovery: { promptFile: '/tmp/prompt', emptyCooldownHours: 24 }, factorySkill: '/tmp/skill',
-    projects: [{ name: 'Fixture', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: '/tmp', githubRepo: 'fixture/FIX', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'], timing }],
-  });
-  assert.deepEqual(configSchema.parse(config({ test: ['^make check$'] })).projects[0].timing, { test: ['^make check$'] });
-  assert.throws(() => configSchema.parse(config({ build: ['npm run (build'] })), /Invalid regular expression/);
+  const config = (timing: unknown) => createTestConfig('/unused', '/unused', { projects: [{ timing }] });
+  assert.deepEqual(config({ test: ['^make check$'] }).projects[0].timing, { test: ['^make check$'] });
+  assert.throws(() => config({ build: ['npm run (build'] }), /Invalid regular expression/);
 });
 
 // Synthetic GitHub PR timelines: PR 7 is the job's own with two heads, PR 9 the one that superseded it.

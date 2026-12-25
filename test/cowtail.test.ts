@@ -1,13 +1,12 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Store, type Job, type Plan } from '../src/store.ts';
 import { CowtailNotifier, cowtailSettings, type CowtailSettings } from '../src/cowtail.ts';
 import { configSchema, loadConfig } from '../src/config.ts';
 import { saveSettings } from '../src/settings.ts';
+import { createTempDir, createTestConfig, onCleanup, setEnv } from './test-env.ts';
 
 const PR = 'https://github.com/org/repo/pull/7', TOKEN = 'cts_fixture-token', URL_ = 'https://cowtail.example.com';
 const DEFAULTS = { needsYou: 'today', failed: 'today', quotaHold: 'today', noPr: 'today', finished: 'whenever', intake: 'whenever', intakeProblems: 'today', intakePromoted: 'whenever', intakeHeld: 'today', intakeNeedsYou: 'today' } as const;
@@ -21,21 +20,22 @@ const plan = (over: Partial<Plan> = {}): Plan => ({
   id: 'plan-1', createdAt: '2026-01-01T00:00:00.000Z', epic: { id: 'epic-1', title: 'Phone alerts' }, tickets: [], model: 'opus', overrideLimits: false, state: 'active', ...over,
 });
 
-function fixture(request: (url: URL, init: RequestInit) => Promise<Response> = async () => new Response('{}'), settings: () => CowtailSettings | undefined = () => ({ url: URL_, token: TOKEN, events: DEFAULTS })) {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-cowtail-')), store = new Store(dir), sent: { url: string; init: RequestInit; body: any }[] = [];
+function fixture(t: TestContext, request: (url: URL, init: RequestInit) => Promise<Response> = async () => new Response('{}'), settings: () => CowtailSettings | undefined = () => ({ url: URL_, token: TOKEN, events: DEFAULTS })) {
+  const store = new Store(createTempDir(t)), sent: { url: string; init: RequestInit; body: any }[] = [];
   const notifier = new CowtailNotifier(store, settings, (async (url: URL, init: RequestInit) => {
     sent.push({ url: String(url), init, body: JSON.parse(String(init.body)) });
     return request(url, init);
   }) as typeof fetch);
   store.onEvent = notifier.notify;
-  return { store, sent, notifier, [Symbol.dispose]() { store.close(); rmSync(dir, { recursive: true, force: true }); } };
+  onCleanup(t, () => store.close());
+  return { store, sent, notifier };
 }
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const quotaCheck = (store: Store, at: string, reason = 'quota-budget') =>
   store.decisionRecorder({ workKind: 'tickets', providerDriver: 'codex' })({ reason: 'watching-streams', at, eligible: 1, streams: [{ driver: 'codex', provider: 'Codex', reason }] });
 
-test('a run that needs the owner and then merges its PR posts one question and one done item', () => {
-  using f = fixture();
+test('a run that needs the owner and then merges its PR posts one question and one done item', t => {
+  const f = fixture(t);
   f.store.save(job());
   f.store.save(job({ state: 'waiting', reason: 'Merge PR #7?', prUrls: [PR] }));
   f.store.save(job({ state: 'running', reason: 'Owner answered', prUrls: [PR] }));
@@ -55,8 +55,8 @@ test('a run that needs the owner and then merges its PR posts one question and o
   }
 });
 
-test('a run that ends without a PR or an unconfirmed launch posts for today; an owner dismissal or a cancelled or dispatched plan posts nothing', () => {
-  using f = fixture();
+test('a run that ends without a PR or an unconfirmed launch posts for today; an owner dismissal or a cancelled or dispatched plan posts nothing', t => {
+  const f = fixture(t);
   const owner = '33333333-3333-4333-8333-333333333333';
   f.store.save(job());
   f.store.save(job({ state: 'complete', reason: 'No work' }));
@@ -75,15 +75,15 @@ test('a run that ends without a PR or an unconfirmed launch posts for today; an 
   ]);
 });
 
-test('a finished Epic posts one done item for the inbox', () => {
-  using f = fixture();
+test('a finished Epic posts one done item for the inbox', t => {
+  const f = fixture(t);
   f.store.savePlan(plan());
   f.store.savePlan(plan({ state: 'done', finishedAt: '2026-01-02T00:00:00.000Z' }));
   assert.deepEqual(f.sent.map(s => s.body), [{ kind: 'done', urgency: 'whenever', title: 'Epic Phone alerts finished', dedupeKey: 't3-factory:plan.state:plan-1:done' }]);
 });
 
-test('a failed dispatch and a new quota hold each post one item for today', () => {
-  using f = fixture();
+test('a failed dispatch and a new quota hold each post one item for today', t => {
+  const f = fixture(t);
   f.store.record('dispatch.failed', 'Dispatch of APP-1 failed', { requestId: 'req-1', stage: 't3.shell', message: 'T3 unreachable', ticketKey: 'APP-1', projectId: 'p', state: 'failed' });
   quotaCheck(f.store, '2026-01-01T02:00:00.000Z'); quotaCheck(f.store, '2026-01-01T02:05:00.000Z');
   assert.deepEqual(f.sent.map(s => s.body), [
@@ -93,10 +93,8 @@ test('a failed dispatch and a new quota hold each post one item for today', () =
 });
 
 test('intake posts each report it triages, promotes, cannot promote, queues or holds for the owner, asks the owner about spam it must confirm, and posts nothing for cancelled spam or a closed report', t => {
-  const saved = process.env.FORGE_PUBLIC_ORIGIN;
-  process.env.FORGE_PUBLIC_ORIGIN = 'https://factory.example.com';
-  t.after(() => { if (saved === undefined) delete process.env.FORGE_PUBLIC_ORIGIN; else process.env.FORGE_PUBLIC_ORIGIN = saved; });
-  using f = fixture();
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', 'https://factory.example.com');
+  const f = fixture(t);
   const triage = (outcome: string, text: string, extra: Record<string, unknown> = {}) =>
     f.store.record('triage', `INB-1 ${text}`, { ticket: 'INB-1', outcome, ticketId: 'report-1', inboxId: 'inbox', projectId: 'p', project: 'App', ...extra });
   triage('triaged', 'triaged: actionable', { verdict: 'actionable' });
@@ -122,17 +120,17 @@ test('intake posts each report it triages, promotes, cannot promote, queues or h
   ]);
 });
 
-test('a triage quota pause posts one fyi item for today', () => {
-  using f = fixture();
+test('a triage quota pause posts one fyi item for today', t => {
+  const f = fixture(t);
   f.store.record('triage.hold', 'Inbox triage paused for quota: quota-budget', { holdId: '2026-01-01T03:00:00.000Z', reason: 'quota-budget', state: 'held' });
   assert.deepEqual(f.sent.map(s => s.body), [
     { kind: 'fyi', urgency: 'today', title: 'Inbox triage paused for quota: quota-budget', body: 'quota-budget', dedupeKey: 't3-factory:triage.hold:2026-01-01T03:00:00.000Z:held' },
   ]);
 });
 
-for (const urgency of ['off', 'whenever', 'today', 'now'] as const) test(`every event set to ${urgency} ${urgency === 'off' ? 'posts nothing while the test button still posts' : 'posts its fixed kind at that urgency'}`, async () => {
+for (const urgency of ['off', 'whenever', 'today', 'now'] as const) test(`every event set to ${urgency} ${urgency === 'off' ? 'posts nothing while the test button still posts' : 'posts its fixed kind at that urgency'}`, async t => {
   const events = { needsYou: urgency, failed: urgency, quotaHold: urgency, noPr: urgency, finished: urgency, intake: urgency, intakeProblems: urgency, intakePromoted: urgency, intakeHeld: urgency, intakeNeedsYou: urgency };
-  using f = fixture(undefined, () => ({ url: URL_, token: TOKEN, events }));
+  const f = fixture(t, undefined, () => ({ url: URL_, token: TOKEN, events }));
   f.store.save(job());
   f.store.save(job({ state: 'waiting', reason: 'Question' }));
   f.store.save(job({ state: 'complete', reason: 'Merged', prUrls: [PR] }));
@@ -150,16 +148,16 @@ for (const urgency of ['off', 'whenever', 'today', 'now'] as const) test(`every 
   if (urgency === 'off') assert.deepEqual(await f.notifier.test(), { ok: true }, 'the test button ignores the settings');
 });
 
-test('a report waiting for the owner follows its own setting, and a run waiting on a question still follows Run needs you', () => {
-  using f = fixture(undefined, () => ({ url: URL_, token: TOKEN, events: { ...DEFAULTS, needsYou: 'now', intakeNeedsYou: 'off' } }));
+test('a report waiting for the owner follows its own setting, and a run waiting on a question still follows Run needs you', t => {
+  const f = fixture(t, undefined, () => ({ url: URL_, token: TOKEN, events: { ...DEFAULTS, needsYou: 'now', intakeNeedsYou: 'off' } }));
   f.store.record('triage', 'INB-1 needs the owner: questionable URL', { ticket: 'INB-1', outcome: 'needs-owner', ticketId: 'report-1', reason: 'questionable URL' });
   f.store.record('thread.needs_input', 'APP-1 asks a question', { requestId: 'req-1', threadId: 'th', ticketKey: 'APP-1' });
   assert.deepEqual(f.sent.map(s => [s.body.kind, s.body.urgency, s.body.title]), [['question', 'now', 'APP-1 asks a question']]);
 });
 
-test('the test button posts one fyi item now and reports each outcome without the token', async () => {
+test('the test button posts one fyi item now and reports each outcome without the token', async t => {
   const replies: (() => Response)[] = [() => new Response('{}'), () => new Response('', { status: 503 }), () => { throw new Error(`connect failed for ${URL_} with Bearer ${TOKEN}`); }];
-  using f = fixture(async () => replies.shift()!());
+  const f = fixture(t, async () => replies.shift()!());
   assert.deepEqual(await f.notifier.test(), { ok: true });
   const { dedupeKey, ...item } = f.sent[0]!.body;
   assert.deepEqual(item, { kind: 'fyi', urgency: 'now', title: 'Test notification from Forge' });
@@ -168,7 +166,7 @@ test('the test button posts one fyi item now and reports each outcome without th
   const failed = await f.notifier.test();
   assert.equal(failed.ok, false);
   assert.doesNotMatch(JSON.stringify(failed), new RegExp(`${TOKEN}|cowtail\\.example\\.com`));
-  using off = fixture(undefined, () => undefined);
+  const off = fixture(t, undefined, () => undefined);
   assert.deepEqual(await off.notifier.test(), { ok: false, reason: 'not-configured' });
   assert.deepEqual(off.sent, []);
 });
@@ -176,7 +174,7 @@ test('the test button posts one fyi item now and reports each outcome without th
 test('a rejected post leaves the store write standing and logs one scrubbed error', async t => {
   const logged: string[] = [], failure = Promise.withResolvers<void>();
   t.mock.method(console, 'log', (line: string) => { if (line.includes('cowtail-error')) { logged.push(line); failure.resolve(); } });
-  using f = fixture(async () => { throw new Error(`connect failed for https://cowtail.example.com with Bearer ${TOKEN}`); });
+  const f = fixture(t, async () => { throw new Error(`connect failed for https://cowtail.example.com with Bearer ${TOKEN}`); });
   f.store.save(job());
   f.store.save(job({ state: 'waiting', reason: 'Question' }));
   assert.equal(f.store.job(job().id)?.state, 'waiting');
@@ -187,48 +185,41 @@ test('a rejected post leaves the store write standing and logs one scrubbed erro
   assert.doesNotMatch(logged[0]!, new RegExp(`${TOKEN}|cowtail\\.example\\.com`));
 });
 
-test('without Cowtail settings a run that needs the owner posts nothing', () => {
-  using f = fixture(undefined, () => cowtailSettings({}, undefined));
+test('without Cowtail settings a run that needs the owner posts nothing', t => {
+  const f = fixture(t, undefined, () => cowtailSettings({}, undefined));
   f.store.save(job());
   f.store.save(job({ state: 'waiting', reason: 'Question', prUrls: [PR] }));
   assert.deepEqual(f.sent, []);
 });
 
-test('Cowtail turns on with both its URL and token, stays off with neither, and names the missing one', () => {
-  const base = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url))), saved = process.env.COWTAIL_TOKEN;
+test('Cowtail turns on with both its URL and token, stays off with neither, and names the missing one', t => {
+  setEnv(t, 'COWTAIL_TOKEN', undefined);
+  const base = createTestConfig('/unused', '/unused');
   const parse = (url: string | undefined, token: string | undefined) => {
-    if (token === undefined) delete process.env.COWTAIL_TOKEN; else process.env.COWTAIL_TOKEN = token;
+    setEnv(t, 'COWTAIL_TOKEN', token);
     return configSchema.safeParse({ ...base, ...url ? { cowtail: { url } } : {} });
   };
-  try {
-    assert.deepEqual(parse('https://cowtail.example.com', TOKEN).data?.cowtail, { url: 'https://cowtail.example.com', events: DEFAULTS });
-    process.env.COWTAIL_TOKEN = TOKEN;
-    assert.equal(configSchema.safeParse({ ...base, cowtail: { url: URL_, events: { finished: 'loud' } } }).success, false);
-    assert.deepEqual(configSchema.parse({ ...base, cowtail: { url: URL_, events: { finished: 'off' } } }).cowtail?.events, { ...DEFAULTS, finished: 'off' });
-    assert.equal(parse(undefined, undefined).data?.cowtail, undefined);
-    assert.match(parse('https://cowtail.example.com', undefined).error!.message, /needs COWTAIL_TOKEN/);
-    assert.match(parse(undefined, TOKEN).error!.message, /needs cowtail\.url/);
-  } finally { if (saved === undefined) delete process.env.COWTAIL_TOKEN; else process.env.COWTAIL_TOKEN = saved; }
-});
-
-test('a delivery choice saved from Settings lands in config.jsonc', () => {
-  const example = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
-  const dir = mkdtempSync(join(tmpdir(), 'factory-cowtail-settings-')), file = join(dir, 'config.jsonc'), saved = process.env.COWTAIL_TOKEN;
+  assert.deepEqual(parse('https://cowtail.example.com', TOKEN).data?.cowtail, { url: 'https://cowtail.example.com', events: DEFAULTS });
   process.env.COWTAIL_TOKEN = TOKEN;
-  try {
-    writeFileSync(file, JSON.stringify({ ...example, cowtail: { url: URL_ } }));
-    const base = loadConfig(file);
-    saveSettings({ base, config: { ...base, cowtail: { ...base.cowtail!, events: { ...base.cowtail!.events, quotaHold: 'now' } } } }, file);
-    assert.deepEqual(loadConfig(file).cowtail?.events, { ...DEFAULTS, quotaHold: 'now' });
-    assert.match(readFileSync(file, 'utf8'), /"quotaHold": "now"/);
-  } finally {
-    if (saved === undefined) delete process.env.COWTAIL_TOKEN; else process.env.COWTAIL_TOKEN = saved;
-    rmSync(dir, { recursive: true, force: true });
-  }
+  assert.equal(configSchema.safeParse({ ...base, cowtail: { url: URL_, events: { finished: 'loud' } } }).success, false);
+  assert.deepEqual(configSchema.parse({ ...base, cowtail: { url: URL_, events: { finished: 'off' } } }).cowtail?.events, { ...DEFAULTS, finished: 'off' });
+  assert.equal(parse(undefined, undefined).data?.cowtail, undefined);
+  assert.match(parse('https://cowtail.example.com', undefined).error!.message, /needs COWTAIL_TOKEN/);
+  assert.match(parse(undefined, TOKEN).error!.message, /needs cowtail\.url/);
 });
 
-test('a report failing twice for the same reason posts once; another reason posts again', () => {
-  using f = fixture();
+test('a delivery choice saved from Settings lands in config.jsonc', t => {
+  const example = createTestConfig('/unused', '/unused'), file = join(createTempDir(t), 'config.jsonc');
+  setEnv(t, 'COWTAIL_TOKEN', TOKEN);
+  writeFileSync(file, JSON.stringify({ ...example, cowtail: { url: URL_ } }));
+  const base = loadConfig(file);
+  saveSettings({ base, config: { ...base, cowtail: { ...base.cowtail!, events: { ...base.cowtail!.events, quotaHold: 'now' } } } }, file);
+  assert.deepEqual(loadConfig(file).cowtail?.events, { ...DEFAULTS, quotaHold: 'now' });
+  assert.match(readFileSync(file, 'utf8'), /"quotaHold": "now"/);
+});
+
+test('a report failing twice for the same reason posts once; another reason posts again', t => {
+  const f = fixture(t);
   const failed = (reason: string) => f.store.record('triage', `INB-1 triage error: ${reason}`, { ticket: 'INB-1', outcome: 'error', reason, ticketId: 'report-1', inboxId: 'inbox', projectId: 'p', project: 'App' });
   failed('Kanvil request failed (HTTP 403, insufficient_scope)');
   failed('Kanvil request failed (HTTP 403, insufficient_scope)');
@@ -238,8 +229,8 @@ test('a report failing twice for the same reason posts once; another reason post
   assert.notEqual(first, third);
 });
 
-test('an inbox held because the tracker refuses writes posts one intake problem', () => {
-  using f = fixture();
+test('an inbox held because the tracker refuses writes posts one intake problem', t => {
+  const f = fixture(t);
   f.store.record('triage.hold', 'Inbox INB triage held: Kanvil request failed (HTTP 403, insufficient_scope)', { holdId: 'tracker:inbox:2026-01-01T03:00:00.000Z', reason: 'Kanvil request failed (HTTP 403, insufficient_scope)', state: 'held', inboxId: 'inbox', cause: 'tracker' });
   assert.deepEqual(f.sent.map(s => [s.body.kind, s.body.urgency]), [['failure', 'today']]);
 });

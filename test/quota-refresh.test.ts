@@ -5,7 +5,7 @@ import { T3 } from '../src/t3/clients.ts';
 import { callT3Rpc } from '../src/t3/rpc.ts';
 import { liveModelQuota, readModelQuota } from '../src/models.ts';
 import type { Config } from '../src/config.ts';
-import { dispatchFixture, deferred } from './dispatch-fixture.ts';
+import { dispatchFixture, deferred, quotaWindows } from './dispatch-fixture.ts';
 import type { Job } from '../src/store.ts';
 import { Store } from '../src/store.ts';
 import { cycle, refreshQuota, readStatus } from '../src/scheduler.ts';
@@ -266,13 +266,7 @@ test('background quota refresh seeds newly supported providers absent from persi
   const ag = {
     ...f.provider('antigravity'),
     models: [{ slug: 'gemini-4-neon' }],
-    usageLimits: {
-      checkedAt: new Date().toISOString(),
-      windows: [
-        { id: 'gemini-5h', usedPercent: 40, windowDurationMins: 300, resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
-        { id: 'gemini-weekly', usedPercent: 12, windowDurationMins: 10080, resetsAt: new Date(Date.now() + 5 * 86_400_000).toISOString() },
-      ],
-    },
+    usageLimits: quotaWindows({ driver: 'antigravity', used: { 'gemini-5h': 40, 'gemini-weekly': 12 }, checkedAt: Date.now() }),
   };
   f.providers.push(ag);
   // Persisted pre-upgrade state only contains Claude and Codex.
@@ -333,10 +327,7 @@ function cachedClaudeT3(t: TestContext) {
   const provider = () => ({
     instanceId: 'claudeAgent', driver: 'claudeAgent', status: 'ready', enabled: true, installed: true,
     models: [{ slug: 'claude-test' }],
-    usageLimits: { checkedAt: new Date(server.probedAt).toISOString(), windows: [
-      { id: 'five_hour', usedPercent: 20, windowDurationMins: 300, resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
-      { id: 'seven_day', usedPercent: 20, windowDurationMins: 10080, resetsAt: new Date(Date.now() + 86_400_000).toISOString() },
-    ] },
+    usageLimits: quotaWindows({ used: 20, checkedAt: server.probedAt }),
   });
   class FixtureSocket extends EventTarget {
     readyState = 1;
@@ -431,10 +422,7 @@ test('a failed refresh serves the newest retained reading only while the shared 
   t3.onQuota = (_id, healthy) => reports.push(healthy);
   const reading = (checkedAt: number, used = 20, patch: Record<string, unknown> = {}) => ({
     instanceId: 'claudeAgent', driver: 'claudeAgent', status: 'ready', enabled: true, installed: true, models: [{ slug: 'claude-test' }], auth: { email: 'Fixture@example.test' },
-    usageLimits: { checkedAt: new Date(checkedAt).toISOString(), windows: [
-      { id: 'five_hour', usedPercent: used, windowDurationMins: 300, resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
-      { id: 'seven_day', usedPercent: used, windowDurationMins: 10080, resetsAt: new Date(Date.now() + 86_400_000).toISOString() },
-    ] }, ...patch,
+    usageLimits: quotaWindows({ used, checkedAt }), ...patch,
   });
   const probeFailed = (patch: Record<string, unknown> = {}) => reading(Date.now(), 0, { usageLimits: { checkedAt: new Date().toISOString(), windows: [], unavailable: { reason: 'probeFailed' } }, ...patch });
   let reply: ReturnType<typeof reading> = reading(Date.now());
@@ -508,15 +496,7 @@ function throttledAntigravityT3(t: TestContext, options: { persistent?: boolean;
   const provider = () => ({
     instanceId: 'antigravity', driver: 'antigravity', status: 'ready', enabled: true, installed: true,
     models: [{ slug: 'gemini-4-neon' }],
-    ...(server.probedAt === undefined ? {} : {
-      usageLimits: {
-        checkedAt: new Date(server.probedAt).toISOString(),
-        windows: [
-          { id: 'gemini-5h', usedPercent: 10, windowDurationMins: 300, resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
-          { id: 'gemini-weekly', usedPercent: 10, windowDurationMins: 10080, resetsAt: new Date(Date.now() + 86_400_000).toISOString() },
-        ],
-      },
-    }),
+    ...server.probedAt === undefined ? {} : { usageLimits: quotaWindows({ driver: 'antigravity', used: 10, checkedAt: server.probedAt }) },
   });
   const pushStream = () => {
     if (!configRequestId || !activeSocket || activeSocket.readyState !== 1) return;

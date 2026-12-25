@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { configSchema } from '../src/config.ts';
 import { serveControl } from '../src/control.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Kanvil } from '../src/kanvil.ts';
@@ -14,11 +12,12 @@ import { FactoryService } from '../src/service.ts';
 import { Store, type Job } from '../src/store.ts';
 import { readStatus } from '../src/scheduler.ts';
 import { childGate } from './child-gate.ts';
+import { createTempDir, createTestConfig, onCleanup, setEnv } from './test-env.ts';
 
 // One fake T3 and Kanvil over real HTTP, so the scheduler's writer and the offline CLI process hit the same boundaries.
 type Ticket = { status: string; version: number; claimRequired: boolean; claim: null | { id: string; workerId: string; createdAt: string; expiresAt: string } };
 async function fixture(t: TestContext) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'factory-dismiss-')));
+  const dir = createTempDir(t);
   const threads: Record<string, [number, unknown]> = {
     gone: [404, { _tag: 'EnvironmentResourceNotFoundError', code: 'not_found', reason: 'thread_not_found', traceId: 'trace' }],
     'gone-2': [404, { _tag: 'EnvironmentResourceNotFoundError', code: 'not_found', reason: 'thread_not_found', traceId: 'trace' }],
@@ -50,15 +49,10 @@ async function fixture(t: TestContext) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const credentialFile = join(dir, 'credential.json'); writeFileSync(credentialFile, JSON.stringify({ token: 'fixture' }));
-  const c = configSchema.parse({ enabled: false, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
-    models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'gpt-6.1-sol' } }],
-    quota: { maxAgeSeconds: 300, claude: { fiveHour: { reservePercent: 0, minRemainingPercent: 0 }, weekly: { reservePercent: 0, minRemainingPercent: 0 }, fable: { reservePercent: 0, minRemainingPercent: 0 } }, codex: { weekly: { reservePercent: 0, minRemainingPercent: 0 } } },
-    runtimeMode: 'full-access', stateDir: join(dir, 'state'), t3: { url, credentialFile }, kanvil: { url, workspaceId: 'workspace' },
-    discovery: { promptFile: join(dir, 'prompt'), emptyCooldownHours: 24 }, factorySkill: join(dir, 'skill'),
-    projects: [{ name: 'FIX', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: dir, githubRepo: 'fixture/FIX', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'] }],
-  });
+  const c = createTestConfig(dir, dir, { models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'gpt-6.1-sol' } }],
+    t3: { url, credentialFile }, tracker: { kind: 'kanvil', url, workspaceId: 'workspace' } });
   const configPath = join(dir, 'config.jsonc'); writeFileSync(configPath, JSON.stringify(c));
-  const previousKey = process.env.KANVIL_API_KEY; process.env.KANVIL_API_KEY = 'fixture';
+  setEnv(t, 'KANVIL_API_KEY', 'fixture');
   const store = new Store(c.stateDir);
   const job = (id: string, threadId: string, taskId: string | null = null): Job => ({ id, kind: 'ticket', projectId: 'FIX', taskId, ticketKey: taskId ? 'FIX-1' : null, threadId, messageId: 'm', createdAt: '2026-01-01T00:00:00Z', completedAt: null, state: 'running', reason: 'Claude is executing', lastPersonalActivity: null, reportPath: join(dir, `${id}.json`), prUrls: [], command: {} });
   const service = new FactoryService(configPath), internal = service as any;
@@ -67,10 +61,8 @@ async function fixture(t: TestContext) {
   const handle = (jobId: string, resetTicket = false) => internal.handle({ type: 'job-dismiss', jobId, resetTicket }).catch((error: Error) => ({ code: 1, data: { message: error.message } }));
   const cli = (...args: string[]) => promisify(execFile)(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname, 'job-dismiss', ...args], { env: { ...process.env, NODE_NO_WARNINGS: '1', FORGE_CONFIG: configPath }, encoding: 'utf8' })
     .then(r => ({ code: 0, out: r.stdout }), (e: any) => ({ code: e.code as number, out: `${e.stdout}${e.stderr}` }));
-  t.after(async () => {
+  onCleanup(t, async () => {
     clearTimeout(internal.statusTimer); store.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
-    if (previousKey === undefined) delete process.env.KANVIL_API_KEY; else process.env.KANVIL_API_KEY = previousKey;
-    rmSync(dir, { recursive: true, force: true });
   });
   return { c, store, job, handle, cli, threads, ticket, writes, refuse: (value: boolean) => { refuseWrite = value; } };
 }
@@ -182,10 +174,9 @@ test('job-dismiss --reset-ticket refuses another status, an older claim or a liv
 
 // History deltas select by change time, so a dismissal's time is taken when it is saved, after the workspace's head is read.
 test('a dismissal is stamped after the workspace read it waits on, so a history cursor cannot pass it', async t => {
-  const f = await fixture(t), bin = mkdtempSync(join(tmpdir(), 'factory-git-')), gate = await childGate(t);
+  const f = await fixture(t), bin = createTempDir(t), gate = await childGate(t);
   writeFileSync(join(bin, 'git'), `#!${process.execPath}\nfetch('${gate.url}').then(() => console.log('0123456789abcdef'));\n`, { mode: 0o755 });
-  const path = process.env.PATH; process.env.PATH = `${bin}:${path}`;
-  t.after(() => { process.env.PATH = path; rmSync(bin, { recursive: true, force: true }); });
+  setEnv(t, 'PATH', `${bin}:${process.env.PATH}`);
   f.store.save({ ...f.job('deleted', 'gone'), thread: { worktreePath: bin, branch: 'feat/FIX-1' } } as Job);
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-02-01T00:00:00Z') });
   const result = f.handle('deleted');
