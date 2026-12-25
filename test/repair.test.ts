@@ -1,10 +1,8 @@
 import { autoSettleCommand, projectRuns, mockT3, v2Thread } from './v2-fixture.ts';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
 import { configSchema, loadConfig } from '../src/config.ts';
@@ -13,7 +11,7 @@ import type { T3 } from '../src/t3/clients.ts';
 import type { Tracker } from '../src/tracker.ts';
 import { Store, type Job } from '../src/store.ts';
 import { cycle, pendingRepairs, reconcile, repairRows, readStatus } from '../src/scheduler.ts';
-import { dispatchFixture } from './dispatch-fixture.ts';
+import { createTempDir, createTempGitRepo, createTestConfig, dispatchFixture, installFakeGh, installTestConfig, onCleanup } from './dispatch-fixture.ts';
 
 type Run = { databaseId: number; status: string; conclusion: string; headSha: string; url: string; createdAt: string; updatedAt: string };
 // A controlled clock an hour in the past, so a report verified by reconcile is always newer than any read below.
@@ -23,8 +21,8 @@ const run = (id: number, conclusion: string, minutes: number, status = conclusio
   ({ databaseId: id, status, conclusion, headSha: `sha-${id}`, url: `https://github.com/fixture/app/actions/runs/${id}`, createdAt: at(minutes), updatedAt: at(minutes + 5) });
 
 // A fake gh on PATH that answers only the reads repairs make, keyed by workflow, run and pull request; anything else fails.
-function fakeGitHub(dir: string) {
-  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+function fakeGitHub(t: TestContext, dir: string) {
+  installFakeGh(t, dir, `#!/bin/sh
 echo "$*" >> "${join(dir, 'gh-calls')}"
 wf=""; prev=""; for a in "$@"; do [ "$prev" = "--workflow" ] && wf="$a"; prev="$a"; done
 case "$1 $2" in
@@ -34,7 +32,7 @@ case "$1 $2" in
   "pr list") printf "[]\\n" ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
-`, { mode: 0o755 });
+`);
   return {
     runs: (workflow: string, runs: Run[]) => writeFileSync(join(dir, `runs-${workflow}.json`), JSON.stringify(runs)),
     jobs: (id: number, failed: string[], passed: string[] = []) => writeFileSync(join(dir, `jobs-${id}.json`), JSON.stringify({ jobs: [...failed.map(name => ({ name, conclusion: 'failure' })), ...passed.map(name => ({ name, conclusion: 'success' }))] })),
@@ -44,23 +42,12 @@ esac
 }
 
 function fixture(t: TestContext, repair: Record<string, unknown> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-repair-')), repo = join(dir, 'repo'); mkdirSync(repo);
-  execFileSync('/usr/bin/git', ['init', '-q', repo]);
-  for (const file of ['discovery.md', 'skill']) writeFileSync(join(dir, file), 'Fixture.');
-  const oldPath = process.env.PATH; process.env.PATH = `${dir}:${oldPath}`;
-  const budget = { reservePercent: 0, minRemainingPercent: 0 };
-  const c = configSchema.parse({ enabled: true, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
-    models: [{ id: 'opus', name: 'Opus', model: { instanceId: 'claudeAgent', model: 'claude-opus-5' }, automatic: true }],
-    quota: { maxAgeSeconds: 300, claude: { fiveHour: budget, weekly: budget, fable: budget }, codex: { weekly: budget } },
-    runtimeMode: 'full-access', stateDir: join(dir, 'state'), t3: { url: 'http://127.0.0.1:3773', credentialFile: join(dir, 'unused') },
-    tracker: { kind: 'kanvil', url: 'https://kanvil.example.test', workspaceId: 'workspace' },
-    discovery: { promptFile: join(dir, 'discovery.md'), emptyCooldownHours: 24 }, factorySkill: join(dir, 'skill'),
-    repair: { enabled: true, promptFile: new URL('../prompts/repair.md', import.meta.url).pathname, ...repair },
-    projects: [{ name: 'FIX', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: repo, githubRepo: 'fixture/app', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'], repairWorkflows: ['ci.yml'] }],
-  });
-  const store = new Store(c.stateDir);
-  t.after(() => { store.close(); process.env.PATH = oldPath; rmSync(dir, { recursive: true, force: true }); });
-  return { dir, c, store, gh: fakeGitHub(dir) };
+  const { dir, repo } = createTempGitRepo(t);
+  const c = createTestConfig(dir, repo, { enabled: true, repair: { enabled: true, promptFile: new URL('../prompts/repair.md', import.meta.url).pathname, ...repair },
+    projects: [{ githubRepo: 'fixture/app', repairWorkflows: ['ci.yml'] }] });
+  installTestConfig(t, dir, c);
+  const store = new Store(c.stateDir); onCleanup(t, () => store.close());
+  return { dir, c, store, gh: fakeGitHub(t, dir) };
 }
 // The tracker as a repair report's verification reads it: every ticket it names is in the fixture project.
 const tracker = { task: async () => ({ projectId: 'FIX' }) } as unknown as Tracker;
@@ -172,7 +159,7 @@ test('repair status: each watched workflow shows its newest result, the run bein
 });
 
 test('repair config: a file with no repair section has repairs off with the shipped prompt, and watching a workflow from settings adds nothing else to it', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-repair-config-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = createTempDir(t);
   const { repair: _, ...bare } = JSON.parse(readFileSync(new URL('../config.example.jsonc', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
   const file = join(dir, 'config.jsonc'); writeFileSync(file, JSON.stringify({ ...bare, projects: [{ ...bare.projects[0], repairWorkflows: [] }] }));
   const before = loadConfig(file);
@@ -185,7 +172,7 @@ test('repair config: a file with no repair section has repairs off with the ship
 });
 
 test('repair dispatch: a failed run takes the free slot ahead of a ready ticket, without waiting for idle time, once', async t => {
-  const f = dispatchFixture(t), { c, store } = f, gh = fakeGitHub(f.dir);
+  const f = dispatchFixture(t), { c, store } = f, gh = fakeGitHub(t, f.dir);
   c.repair = { enabled: true, promptFile: new URL('../prompts/repair.md', import.meta.url).pathname, cooldownMinutes: 60, checkMinutes: 30 };
   c.projects[0].repairWorkflows = ['ci.yml'];
   writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));

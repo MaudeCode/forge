@@ -1,17 +1,16 @@
 import { mockTracker } from './tracker-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync, existsSync } from 'node:fs';
 import { EventEmitter, once } from 'node:events';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { configSchema } from '../src/config.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import { TicketNotFound } from '../src/tracker.ts';
 import { FactoryService } from '../src/service.ts';
 import { readStatus } from '../src/scheduler.ts';
 import { Store } from '../src/store.ts';
+import { createTempDir, createTestConfig, onCleanup } from './test-env.ts';
 import { v2Thread } from './v2-fixture.ts';
 import { ReadContext, readPhase } from '../src/read-context.ts';
 
@@ -23,16 +22,8 @@ const task = (id: string, number: number, projectId = 'FIX', extra: Record<strin
   ({ id, number, projectId, workspaceId: 'workspace', title: `Ticket ${number}`, priority: 'high', status: 'todo', createdAt: AT.created, description: 'Problem\n\nFix it.', ...extra });
 
 function serviceFixture(t: test.TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-session-tickets-'));
-  const budget = { reservePercent: 0, minRemainingPercent: 0 };
-  const c = configSchema.parse({ enabled: false, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
-    models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'fixture-sol' } }],
-    quota: { maxAgeSeconds: 300, claude: { fiveHour: budget, weekly: budget, fable: budget }, codex: { weekly: budget } },
-    runtimeMode: 'full-access', stateDir: join(dir, 'state'), t3: { url: 'http://127.0.0.1:3773', credentialFile: join(dir, 'unused') },
-    tracker: { kind: 'kanvil', url: 'https://kanvil.example.test', workspaceId: 'workspace' },
-    discovery: { promptFile: join(dir, 'prompt'), emptyCooldownHours: 24 }, factorySkill: join(dir, 'skill'),
-    projects: [{ name: 'Fixture', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: dir, githubRepo: 'fixture/FIX', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'] }],
-  });
+  const dir = createTempDir(t);
+  const c = createTestConfig(dir, dir, { models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'fixture-sol' } }], projects: [{ name: 'Fixture' }] });
   const path = join(dir, 'config.jsonc'); writeFileSync(path, JSON.stringify(c));
   writeFileSync(c.runtime.credentialFile, JSON.stringify({ token: 'fixture-token' }));
   const thread = v2Thread({ id: 'session-1', projectId: 'FIX', title: 'Plan the uploads fix', createdAt: AT.threadStart, updatedAt: AT.threadEnd, latestUserMessageAt: AT.threadStart });
@@ -56,10 +47,9 @@ function serviceFixture(t: test.TestContext) {
     if (name === 'ticket') { const found = tasks.find(x => x.id === args.taskId); if (!found) throw new Error('Kanvil ticket failed'); return structuredClone(found); }
     throw new Error(`Unexpected Kanvil tool ${name}`);
   });
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   // The web page's view: its own Store connection beside the service's.
   let reader: Store | undefined;
-  t.after(() => reader?.close());
+  onCleanup(t, () => reader?.close());
   const status = (): any => readStatus(c, reader ??= new Store(c.stateDir));
   // The collector publishes through these two writes; each is committed when it returns.
   const changes = new EventEmitter(), { set, saveSessionTicket } = Store.prototype;
@@ -609,16 +599,8 @@ test('tool-call references retry a failed T3 read and are found on older activit
 });
 
 function collectorFixture(t: test.TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-collector-'));
-  const budget = { reservePercent: 0, minRemainingPercent: 0 };
-  const c = configSchema.parse({ enabled: false, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
-    models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'fixture-sol' } }],
-    quota: { maxAgeSeconds: 300, claude: { fiveHour: budget, weekly: budget, fable: budget }, codex: { weekly: budget } },
-    runtimeMode: 'full-access', stateDir: join(dir, 'state'), t3: { url: 'http://127.0.0.1:3773', credentialFile: join(dir, 'unused') },
-    tracker: { kind: 'kanvil', url: 'https://kanvil.example.test', workspaceId: 'workspace' },
-    discovery: { promptFile: join(dir, 'prompt'), emptyCooldownHours: 24 }, factorySkill: join(dir, 'skill'),
-    projects: [{ name: 'Fixture', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: dir, githubRepo: 'fixture/FIX', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'] }],
-  });
+  const dir = createTempDir(t);
+  const c = createTestConfig(dir, dir, { models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'fixture-sol' } }], projects: [{ name: 'Fixture' }] });
   const session = (id: string, extra: Record<string, unknown> = {}) => ({ id, projectId: 'FIX', title: `Session ${id}`, createdAt: AT.threadStart, updatedAt: AT.threadEnd, lineage: { parentThreadId: null, relationshipToParent: null }, ...extra });
   type Page = { items: unknown[]; cursor: string | null; more: boolean };
   const f = {
@@ -663,7 +645,7 @@ function collectorFixture(t: test.TestContext) {
     if (name === 'ticket') { const found = f.tasks.find(x => x.id === args.taskId); if (!found) throw new TicketNotFound('Kanvil ticket not found or inaccessible'); return structuredClone(found); }
     throw new Error(`Unexpected Kanvil tool ${name}`);
   });
-  t.after(() => { f.store.close(); rmSync(dir, { recursive: true, force: true }); });
+  onCleanup(t, () => f.store.close());
   return f;
 }
 
@@ -1250,9 +1232,7 @@ test('a row dismissed by another writer while its refresh reads the tracker is n
 });
 
 test('T3 sessions are the same top-level, undeleted threads on the persistent and the one-shot client', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-sessions-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const credentialFile = join(dir, 'credential');
+  const credentialFile = join(createTempDir(t), 'credential');
   writeFileSync(credentialFile, JSON.stringify({ token: 'fixture-token' }));
   const threads = [v2Thread({ id: 'active', title: 'Active' }), v2Thread({ id: 'deleted', deletedAt: AT.threadEnd }),
     v2Thread({ id: 'subagent', lineage: { parentThreadId: 'active', relationshipToParent: 'subagent' } })];

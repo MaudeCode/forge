@@ -2,8 +2,6 @@ import { projectRuns, publicStopCommand, v2Projection, v2Thread } from './v2-fix
 import { mockTracker } from './tracker-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { globalAgent } from 'node:http';
 import { readPhase, ReadContext } from '../src/read-context.ts';
@@ -11,73 +9,70 @@ import { serveControl, callControl, commandFor } from '../src/control.ts';
 import { readOperation, saveOperation } from '../src/operations.ts';
 
 // The control socket is how the CLI and the web server hand work to the running scheduler.
-test('commands reach the running scheduler over its socket and fall back without one', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-control-'));
-  try {
-    assert.equal(await callControl(dir, { type: 'health' }), null, 'no socket means the caller does the work itself');
-    const seen: unknown[] = [];
-    const server = serveControl(dir, async command => { seen.push(command); return command.type === 'dispatch' ? { code: 0, data: { reason: 'dispatched', ticket: (command.options as any).ticket } } : { code: 0, data: { ok: true } }; });
-    await new Promise(resolve => server.once('listening', resolve));
-    const dispatch = commandFor(['dispatch', '--model', 'opus', '--ticket', 'APP-1', '--override-limits'])!;
-    assert.deepEqual(dispatch, { type: 'dispatch', options: { manual: true, model: 'opus', ticket: 'APP-1', overrideLimits: true } });
-    assert.deepEqual(await callControl(dir, dispatch), { code: 0, data: { reason: 'dispatched', ticket: 'APP-1' } });
-    assert.deepEqual(commandFor(['once']), { type: 'once', options: { dryRun: false, doctor: false } });
-    assert.deepEqual(commandFor(['doctor']), { type: 'once', options: { dryRun: false, doctor: true } });
-    assert.throws(() => commandFor(['dispatch', '--chain', 'later']), /--chain requires first or all/);
-    assert.deepEqual(commandFor(['plan-override', 'p1', '--override', 'idle,labels']), { type: 'plan-override', planId: 'p1', overrideLimits: ['idle', 'labels'] });
-    assert.deepEqual(commandFor(['plan-order', 'p2', 'p1']), { type: 'plan-order', planIds: ['p2', 'p1'] });
-    assert.deepEqual(commandFor(['plan-override', 'p1']), { type: 'plan-override', planId: 'p1', overrideLimits: [] }, 'no flag respects every limit');
-    assert.deepEqual(commandFor(['plan-provider', 'p1', '--provider', 'codex']), { type: 'plan-provider', planId: 'p1', provider: 'codex' });
-    assert.deepEqual(commandFor(['plan-provider', 'p1', '--model', 'sol']), { type: 'plan-provider', planId: 'p1', model: 'sol' });
-    assert.deepEqual(commandFor(['plan-provider', 'p1', '--model', 'auto']), { type: 'plan-provider', planId: 'p1', model: 'auto' });
-    assert.deepEqual(commandFor(['plan-provider', 'p1']), { type: 'plan-provider', planId: 'p1' }, 'no flag defaults to auto');
-    assert.throws(() => commandFor(['plan-provider', 'p1', '--provider', 'other']), /Invalid option/);
-    assert.throws(() => commandFor(['plan-provider', 'p1', '--provider', 'codex', '--model', 'sol']), /requires automatic model selection/);
-    assert.throws(() => commandFor(['plan-provider', 'p1', '--ticket', 'APP-1']), /only accepts --provider and --model/);
-    assert.deepEqual(commandFor(['dispatch', '--epic', 'epic-1', '--model', 'opus', '--override', 'idle']), { type: 'dispatch', options: { manual: true, epic: 'epic-1', model: 'opus', overrideLimits: ['idle'] } });
-    for (const other of [['--ticket', 'APP-1'], ['--chain', 'all'], ['--upstream', 'up/stable']]) assert.throws(() => commandFor(['dispatch', '--epic', 'epic-1', ...other]), /--epic cannot be combined/);
-    assert.throws(() => commandFor(['dispatch', '--epic']), /--epic requires/);
-    assert.deepEqual(commandFor(['dispatch', '--override', 'idle,labels']), { type: 'dispatch', options: { manual: true, overrideLimits: ['idle', 'labels'] } });
-    assert.deepEqual(commandFor(['dispatch', '--override', 'providers']), { type: 'dispatch', options: { manual: true, overrideLimits: ['providers'] } });
-    assert.deepEqual(commandFor(['dispatch', '--provider', 'codex', '--override-limits']), { type: 'dispatch', options: { manual: true, provider: 'codex', overrideLimits: true } });
-    assert.throws(() => commandFor(['dispatch', '--provider', 'other']), /Invalid option/);
-    assert.throws(() => commandFor(['dispatch', '--provider', 'codex', '--model', 'sol']), /requires automatic model selection/);
-    for (const bad of [[], ['quota']]) assert.throws(() => commandFor(['dispatch', '--override', ...bad]), /--override requires/);
-    assert.deepEqual(commandFor(['model-catalog']), { type: 'health', catalog: 'model-catalog' });
-    assert.deepEqual(commandFor(['job-stop', 'j1']), { type: 'job-stop', jobId: 'j1' });
-    assert.deepEqual(commandFor(['job-dismiss', 'j1', '--reset-ticket']), { type: 'job-dismiss', jobId: 'j1', resetTicket: true });
-    assert.throws(() => commandFor(['job-dismiss', 'j1', '--force']), /Unknown job-dismiss argument/);
-    assert.deepEqual(commandFor(['session-dismiss', 'task-1']), { type: 'session-dismiss', taskId: 'task-1' });
-    assert.deepEqual(commandFor(['triage-run']), { type: 'triage-run' });
-    assert.deepEqual(commandFor(['triage-run', 't-6']), { type: 'triage-run', ticketId: 't-6' }, 'a report ID limits the forced pass to that report');
-    assert.deepEqual(commandFor(['dispatch', '--upstream', 'UP/Stable']), { type: 'dispatch', options: { manual: true, upstream: 'up/stable' } });
-    assert.throws(() => commandFor(['dispatch', '--upstream', 'no-slash']), /requires owner\/repo/);
-    for (const args of [['--ticket', 'APP-1'], ['--chain', 'all']]) assert.throws(() => commandFor(['dispatch', '--upstream', 'up/stable', ...args]), /cannot be combined/);
-    assert.throws(() => commandFor(['dispatch', '--allow-missing-ready-label']), /Unknown dispatch argument/);
-    assert.throws(() => commandFor(['dispatch', '--bogus']), /Unknown dispatch argument/);
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    globalAgent.destroy(); // The replacement server must receive the next request, not a pooled socket from the old server.
-    assert.equal(seen.length, 1);
-    // A scheduler that takes the request and then drops the connection leaves the outcome unknown; that is not "no scheduler".
-    const dropping = serveControl(dir, async () => new Promise(() => {}));
-    await new Promise(resolve => dropping.once('listening', resolve));
-    dropping.on('request', req => setTimeout(() => req.socket.destroy(), 50));
-    const lost = await callControl(dir, dispatch);
-    assert.equal((lost?.data as any)?.uncertain, true, JSON.stringify(lost));
-    await new Promise<void>(resolve => { dropping.closeAllConnections(); dropping.close(() => resolve()); });
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+test('commands reach the running scheduler over its socket and fall back without one', async t => {
+  const dir = createTempDir(t);
+  assert.equal(await callControl(dir, { type: 'health' }), null, 'no socket means the caller does the work itself');
+  const seen: unknown[] = [];
+  const server = serveControl(dir, async command => { seen.push(command); return command.type === 'dispatch' ? { code: 0, data: { reason: 'dispatched', ticket: (command.options as any).ticket } } : { code: 0, data: { ok: true } }; });
+  await new Promise(resolve => server.once('listening', resolve));
+  const dispatch = commandFor(['dispatch', '--model', 'opus', '--ticket', 'APP-1', '--override-limits'])!;
+  assert.deepEqual(dispatch, { type: 'dispatch', options: { manual: true, model: 'opus', ticket: 'APP-1', overrideLimits: true } });
+  assert.deepEqual(await callControl(dir, dispatch), { code: 0, data: { reason: 'dispatched', ticket: 'APP-1' } });
+  assert.deepEqual(commandFor(['once']), { type: 'once', options: { dryRun: false, doctor: false } });
+  assert.deepEqual(commandFor(['doctor']), { type: 'once', options: { dryRun: false, doctor: true } });
+  assert.throws(() => commandFor(['dispatch', '--chain', 'later']), /--chain requires first or all/);
+  assert.deepEqual(commandFor(['plan-override', 'p1', '--override', 'idle,labels']), { type: 'plan-override', planId: 'p1', overrideLimits: ['idle', 'labels'] });
+  assert.deepEqual(commandFor(['plan-order', 'p2', 'p1']), { type: 'plan-order', planIds: ['p2', 'p1'] });
+  assert.deepEqual(commandFor(['plan-override', 'p1']), { type: 'plan-override', planId: 'p1', overrideLimits: [] }, 'no flag respects every limit');
+  assert.deepEqual(commandFor(['plan-provider', 'p1', '--provider', 'codex']), { type: 'plan-provider', planId: 'p1', provider: 'codex' });
+  assert.deepEqual(commandFor(['plan-provider', 'p1', '--model', 'sol']), { type: 'plan-provider', planId: 'p1', model: 'sol' });
+  assert.deepEqual(commandFor(['plan-provider', 'p1', '--model', 'auto']), { type: 'plan-provider', planId: 'p1', model: 'auto' });
+  assert.deepEqual(commandFor(['plan-provider', 'p1']), { type: 'plan-provider', planId: 'p1' }, 'no flag defaults to auto');
+  assert.throws(() => commandFor(['plan-provider', 'p1', '--provider', 'other']), /Invalid option/);
+  assert.throws(() => commandFor(['plan-provider', 'p1', '--provider', 'codex', '--model', 'sol']), /requires automatic model selection/);
+  assert.throws(() => commandFor(['plan-provider', 'p1', '--ticket', 'APP-1']), /only accepts --provider and --model/);
+  assert.deepEqual(commandFor(['dispatch', '--epic', 'epic-1', '--model', 'opus', '--override', 'idle']), { type: 'dispatch', options: { manual: true, epic: 'epic-1', model: 'opus', overrideLimits: ['idle'] } });
+  for (const other of [['--ticket', 'APP-1'], ['--chain', 'all'], ['--upstream', 'up/stable']]) assert.throws(() => commandFor(['dispatch', '--epic', 'epic-1', ...other]), /--epic cannot be combined/);
+  assert.throws(() => commandFor(['dispatch', '--epic']), /--epic requires/);
+  assert.deepEqual(commandFor(['dispatch', '--override', 'idle,labels']), { type: 'dispatch', options: { manual: true, overrideLimits: ['idle', 'labels'] } });
+  assert.deepEqual(commandFor(['dispatch', '--override', 'providers']), { type: 'dispatch', options: { manual: true, overrideLimits: ['providers'] } });
+  assert.deepEqual(commandFor(['dispatch', '--provider', 'codex', '--override-limits']), { type: 'dispatch', options: { manual: true, provider: 'codex', overrideLimits: true } });
+  assert.throws(() => commandFor(['dispatch', '--provider', 'other']), /Invalid option/);
+  assert.throws(() => commandFor(['dispatch', '--provider', 'codex', '--model', 'sol']), /requires automatic model selection/);
+  for (const bad of [[], ['quota']]) assert.throws(() => commandFor(['dispatch', '--override', ...bad]), /--override requires/);
+  assert.deepEqual(commandFor(['model-catalog']), { type: 'health', catalog: 'model-catalog' });
+  assert.deepEqual(commandFor(['job-stop', 'j1']), { type: 'job-stop', jobId: 'j1' });
+  assert.deepEqual(commandFor(['job-dismiss', 'j1', '--reset-ticket']), { type: 'job-dismiss', jobId: 'j1', resetTicket: true });
+  assert.throws(() => commandFor(['job-dismiss', 'j1', '--force']), /Unknown job-dismiss argument/);
+  assert.deepEqual(commandFor(['session-dismiss', 'task-1']), { type: 'session-dismiss', taskId: 'task-1' });
+  assert.deepEqual(commandFor(['triage-run']), { type: 'triage-run' });
+  assert.deepEqual(commandFor(['triage-run', 't-6']), { type: 'triage-run', ticketId: 't-6' }, 'a report ID limits the forced pass to that report');
+  assert.deepEqual(commandFor(['dispatch', '--upstream', 'UP/Stable']), { type: 'dispatch', options: { manual: true, upstream: 'up/stable' } });
+  assert.throws(() => commandFor(['dispatch', '--upstream', 'no-slash']), /requires owner\/repo/);
+  for (const args of [['--ticket', 'APP-1'], ['--chain', 'all']]) assert.throws(() => commandFor(['dispatch', '--upstream', 'up/stable', ...args]), /cannot be combined/);
+  assert.throws(() => commandFor(['dispatch', '--allow-missing-ready-label']), /Unknown dispatch argument/);
+  assert.throws(() => commandFor(['dispatch', '--bogus']), /Unknown dispatch argument/);
+  await new Promise<void>(resolve => server.close(() => resolve()));
+  globalAgent.destroy(); // The replacement server must receive the next request, not a pooled socket from the old server.
+  assert.equal(seen.length, 1);
+  // A scheduler that takes the request and then drops the connection leaves the outcome unknown; that is not "no scheduler".
+  const dropping = serveControl(dir, async () => new Promise(() => {}));
+  await new Promise(resolve => dropping.once('listening', resolve));
+  dropping.on('request', req => setTimeout(() => req.socket.destroy(), 50));
+  const lost = await callControl(dir, dispatch);
+  assert.equal((lost?.data as any)?.uncertain, true, JSON.stringify(lost));
+  await new Promise<void>(resolve => { dropping.closeAllConnections(); dropping.close(() => resolve()); });
 });
 
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { configSchema, loadConfig } from '../src/config.ts';
+import { loadConfig } from '../src/config.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import { FactoryService } from '../src/service.ts';
 import { Store, type Job } from '../src/store.ts';
 import { cycle, stopJob, reconcile, cleanupNextWorkspace, refreshQuota } from '../src/scheduler.ts';
 import { readCleanupCatalog } from '../src/cleanup.ts';
-import { dispatchFixture, mockLaunchConnection, serviceFixture } from './dispatch-fixture.ts';
+import { createTempDir, createTempGitRepo, createTestConfig, dispatchFixture, git, onCleanup, serviceFixture } from './dispatch-fixture.ts';
 
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
 
@@ -129,7 +124,7 @@ test('scheduler restart recovers accepted operation IDs without resending checks
     assert.equal(checks, before, 'recovery never executes an accepted request again');
     const collision = await internal.handle({ type: 'dispatch', options: { ...options(ids[0]), ticket: 'FIX-2' } });
     assert.match(collision.data.message, /another command/);
-  } finally { await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+  } finally { await service.stop(); }
 });
 
 test('scheduler restart continues an answered hold from its saved step', async t => {
@@ -145,26 +140,18 @@ test('scheduler restart continues an answered hold from its saved step', async t
     await service.start(); await internal.idle;
     assert.deepEqual(passes, [command]);
     assert.deepEqual([readOperation(f.c.stateDir, id)!.state, readOperation(f.c.stateDir, id)!.result?.data.reason], ['done', 'dispatched']);
-  } finally { await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+  } finally { await service.stop(); }
 });
 
 // No external services or real workspaces: a completed job without a path still needs the fresh cleanup shell.
 
-async function maintenanceFixture(t: import('node:test').TestContext) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'factory-maintenance-')));
-  const budget = { reservePercent: 0, minRemainingPercent: 0 };
-  const c = configSchema.parse({ enabled: false, pollSeconds: 60, idleMinutes: 30, maxWaitingPRs: null,
-    models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'gpt-6.1-sol' } }],
-    quota: { maxAgeSeconds: 300, claude: { fiveHour: budget, weekly: budget, fable: budget }, codex: { weekly: budget } },
-    runtimeMode: 'full-access', stateDir: join(dir, 'state'), t3: { url: 'http://127.0.0.1:3773', credentialFile: join(dir, 'unused') },
-    tracker: { kind: 'kanvil', url: 'https://kanvil.example.test', workspaceId: 'workspace' },
-    discovery: { promptFile: join(dir, 'prompt'), emptyCooldownHours: 24 }, factorySkill: join(dir, 'skill'),
-    projects: [{ name: 'FIX', key: 'FIX', enabled: true, trackerProjectId: 'FIX', runtimeProjectId: 'FIX', repoPath: dir, githubRepo: 'fixture/FIX', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'] }],
-  });
+async function maintenanceFixture(t: import('node:test').TestContext, commit: 'empty' | 'local' = 'empty') {
+  const { dir, repo } = createTempGitRepo(t, { commit });
+  const c = createTestConfig(dir, repo, { models: [{ id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'gpt-6.1-sol' } }] });
   const path = join(dir, 'config.jsonc'); writeFileSync(path, JSON.stringify(c));
   const thread = v2Thread({ id: 'completed', projectId: 'FIX', status: 'completed', activeRunId: null, updatedAt: '2026-01-01T00:00:00Z', latestUserMessageAt: '2026-01-01T00:00:00Z', latestRunCompletedAt: '2026-01-01T00:00:00Z', worktreePath: null });
   const job: Job = { id: 'completed', kind: 'discovery', projectId: 'FIX', taskId: null, ticketKey: null, threadId: thread.id, messageId: 'initial', createdAt: thread.updatedAt, completedAt: '2026-01-02T00:00:00Z', state: 'complete', reason: 'Done', lastPersonalActivity: null, reportPath: join(dir, 'report'), prUrls: [], command: {} };
-  const shell = async () => ({ threads: [thread], projects: [{ id: 'FIX', title: 'FIX', workspaceRoot: dir }] });
+  const shell = async () => ({ threads: [thread], projects: [{ id: 'FIX', title: 'FIX', workspaceRoot: repo }] });
   t.mock.method(T3.prototype, 'subscribe', async (_: unknown, signal: AbortSignal) => new Promise<void>(resolve => signal.addEventListener('abort', () => resolve())));
   t.mock.method(T3.prototype, 'shell', shell);
   t.mock.method(T3.prototype, 'providers', async () => []);
@@ -174,7 +161,7 @@ async function maintenanceFixture(t: import('node:test').TestContext) {
     if (name === 'tickets') return { data: { workspaceId: 'workspace', columns: [{ tasks: [] }] }, pagination: { total: 0, totalPages: 1 } };
     throw new Error(name);
   });
-  return { dir, c, path, thread, job, shell };
+  return { dir, repo, c, path, thread, job, shell };
 }
 
 
@@ -199,7 +186,7 @@ test('shutdown aborts and drains the shared Kanvil subscription before closing t
     assert.deepEqual(events, ['stream-aborted']);
     release.resolve(); await stopping; stopped = true;
     assert.deepEqual(events, ['stream-aborted', 'stream-drained', 'close-client', 'stopped']);
-  } finally { release.resolve(); if (!stopped) await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+  } finally { release.resolve(); if (!stopped) await service.stop(); }
 });
 
 
@@ -246,7 +233,7 @@ for (const failedDispatch of [false, true]) test(`maintenance survives ${failedD
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse(saved.workspaceCleanupBlockedAt) + 16 * 60_000 });
     await internal.handle({ type: 'once', options: {} }); await retried.promise;
     assert.ok(internal.store.job(f.job.id).workspaceCleanedAt);
-  } finally { await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+  } finally { await service.stop(); }
 });
 
 
@@ -257,7 +244,7 @@ test('paused service startup performs pending maintenance without a manual reque
   t.mock.method(Store.prototype, 'save', function(this: Store, job: Job) { const result = original.call(this, job); if (job.workspaceCleanedAt) done.resolve(); return result; });
   const service = new FactoryService(f.path);
   try { await service.start(); await done.promise; }
-  finally { await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+  finally { await service.stop(); }
 });
 
 
@@ -271,7 +258,7 @@ test('the running scheduler applies a due schedule timer and records it', { time
     await service.start(); await applied.promise;
     const c = loadConfig(f.path);
     assert.deepEqual([c.enabled, c.queue.enabled, c.schedule.offAt], [false, false, null]);
-  } finally { await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+  } finally { await service.stop(); }
 });
 
 for (const options of [{ manual: true }, { manual: true, model: 'sol' }, { dryRun: true }, { doctor: true }, {}]) {
@@ -284,7 +271,7 @@ for (const options of [{ manual: true }, { manual: true, model: 'sol' }, { dryRu
       await cycle(f.c, store, options, { runtime: new T3(f.c.runtime), tracker: new Kanvil(f.c.tracker) });
       assert.equal(!!store.job(f.job.id)?.workspaceCleanedAt, Object.keys(options).length === 0, 'only ordinary once performs cleanup inline');
       assert.equal(store.job('reporting')?.state, 'manual' in options ? 'running' : 'waiting', 'manual starts leave unrelated reconciliation to its independent worker');
-    } finally { store.close(); rmSync(f.dir, { recursive: true, force: true }); }
+    } finally { store.close(); }
   });
 }
 
@@ -304,7 +291,7 @@ test('rejected or uncertain Stops preserve ownership and never record a false su
       assert.equal(store.job(job.id)!.reason, job.reason);
       assert.equal(store.events().some(e => e.kind === 'job.stop'), false);
     }
-  } finally { store.close(); rmSync(f.dir, { recursive: true, force: true }); }
+  } finally { store.close(); }
 });
 
 
@@ -325,7 +312,7 @@ test('cleanup page reads return stored inventory without waiting for the writer 
     assert.equal(result.code, 0);
     assert.equal(discoveryFinished, false, 'the page response finishes while its independent T3 discovery remains held');
   } finally {
-    release.resolve(); discoveryRelease.resolve(); await writer; await read; await service.stop(); rmSync(f.dir, { recursive: true, force: true });
+    release.resolve(); discoveryRelease.resolve(); await writer; await read; await service.stop();
   }
 });
 
@@ -333,10 +320,8 @@ test('cleanup page reads return stored inventory without waiting for the writer 
 
 // A real worktree and job behind the maintained catalog. Fake timers and Date drive the refresh spacing; each refresh is counted when it starts.
 async function catalogFixture(t: import('node:test').TestContext) {
-  const f = await maintenanceFixture(t), service = new FactoryService(f.path), internal = service as any;
-  const git = (...args: string[]) => execFileSync('git', ['-C', f.dir, ...args], { encoding: 'utf8' });
-  git('init', '-qb', 'main'); writeFileSync(join(f.dir, 'tracked'), 'fixture'); git('add', 'tracked'); git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'fixture');
-  const tree = join(f.dir, 'tree'); git('worktree', 'add', '-qb', 'feature', tree);
+  const f = await maintenanceFixture(t, 'local'), service = new FactoryService(f.path), internal = service as any;
+  const tree = join(f.dir, 'tree'); git(f.repo, 'worktree', 'add', '-qb', 'feature', tree);
   f.thread.worktreePath = tree; f.thread.branch = 'feature';
   const job: Job = { ...f.job, state: 'waiting', completedAt: null, thread: { title: 'Fixture', status: 'completed', worktreePath: tree, branch: 'feature', updatedAt: f.thread.updatedAt, pending: null, background: [] } } as Job;
   const seed = new Store(f.c.stateDir); seed.save(job); seed.close();
@@ -353,9 +338,9 @@ async function catalogFixture(t: import('node:test').TestContext) {
   const advance = async (ms: number) => { t.mock.timers.tick(started + ms - Date.now()); await internal.idle; };
   const refreshing = () => JSON.parse(internal.store.get('cleanupCatalogRefresh') ?? '{}').refreshing;
   const holdNext = () => { hold = deferred(); held = deferred(); return { started: held.promise, release: () => { const gate = hold!; hold = undefined; gate.resolve(); } }; };
-  t.after(async () => { hold?.resolve(); await service.stop(); rmSync(f.dir, { recursive: true, force: true }); });
+  onCleanup(t, async () => { hold?.resolve(); await service.stop(); });
   await service.start(); await advance(0);
-  return { ...f, git, tree, job, service, internal, refreshes, advance, refreshing, holdNext };
+  return { ...f, tree, job, service, internal, refreshes, advance, refreshing, holdNext };
 }
 
 
@@ -396,7 +381,7 @@ test('owner and configuration refreshes run at once and absorb a waiting backgro
   const f = await catalogFixture(t);
   await f.advance(1000);
   f.internal.store.save({ ...f.job, state: 'complete' });
-  const external = join(f.dir, 'external'); f.git('worktree', 'add', '-qb', 'external', external);
+  const external = join(f.dir, 'external'); git(f.repo, 'worktree', 'add', '-qb', 'external', external);
   const response = await f.internal.handle({ type: 'cleanup', input: { type: 'inventory', refresh: true } });
   assert.equal(response.data.refreshing, true);
   assert.equal(f.refreshing(), true, 'an owner refresh shows as refreshing at once');
