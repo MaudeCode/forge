@@ -1,13 +1,53 @@
 import { options } from "../../web/vendor/preact.js";
 import { clock } from "../../web/lib/store.js";
 
+// How long a wait may take before it fails. No passing check depends on it.
+const LIMIT = 30_000;
 // Wait for the browser or component to publish the state the next interaction needs.
-export async function until(predicate, message = "Fixture did not settle") {
-  const end = Date.now() + 3000;
+export async function until(predicate, message = `Never became true: ${predicate}`) {
+  const end = Date.now() + LIMIT;
   while (!predicate()) {
     if (Date.now() > end) throw new Error(message);
     await new Promise(resolve => setTimeout(resolve, 20));
   }
+}
+// A notice leaves on a real four-second timer, which a step on a starved runner outlasts. Fixtures read notices, so here
+// they stay until the page replaces or dismisses them. toast.js owns their lifetime and drives it with its own timers.
+const timeout = window.setTimeout;
+window.setTimeout = (fn, delay, ...args) => delay >= 4000 ? 0 : timeout(fn, delay, ...args);
+// Responses whose body the page is still reading. A request a fixture holds open has no response yet and is not one.
+let reading = 0;
+const json = Response.prototype.json;
+Response.prototype.json = function () { reading++; return json.call(this).finally(() => reading--); };
+// Back, Forward and closing a panel move through history, which reports back only once the browser has moved.
+let traversing = 0;
+for (const move of ["back", "forward", "go"]) {
+  const native = History.prototype[move];
+  History.prototype[move] = function (...steps) {
+    traversing++;
+    addEventListener("popstate", () => traversing--, { once: true });
+    native.apply(this, steps);
+  };
+}
+// Wait until the page has finished reacting to the last step: no view is loading, no response is being read, no history
+// move is under way, and three frames in a row, each with the task Preact runs its effects in, changed nothing. A check
+// that something did not happen reads after this. A step that waits on a held request or a product timer names what it
+// waits for with `until`.
+export async function settle() {
+  const end = performance.now() + LIMIT;
+  let changed;
+  const observer = new MutationObserver(([record]) => { changed = `${record.type} on ${record.target.nodeName}`; });
+  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  try {
+    for (let quiet = 0; quiet < 3;) {
+      changed = null;
+      await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)));
+      const view = document.querySelector('div[aria-busy="true"]:empty')?.getAttribute("aria-label");
+      const busy = view ? `${view} is loading` : reading ? "a response is being read" : traversing ? "a history move is under way" : changed;
+      quiet = busy ? 0 : quiet + 1;
+      if (busy && performance.now() > end) throw new Error(`The page never settled: ${busy}`);
+    }
+  } finally { observer.disconnect(); }
 }
 
 // Moves the clock on by `ms` and returns the names of the components that rendered for it. Preact renders every
@@ -17,7 +57,7 @@ export async function tickRenders(ms = 1000) {
   options.diffed = (vnode) => { if (typeof vnode.type === "function") names.add(vnode.type.name); previous?.(vnode); };
   try {
     clock.value += ms;
-    for (let n = 0; n < 100 && !names.size; n++) await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => names.size, "A clock tick rendered nothing");
   } finally { options.diffed = previous; }
   return [...names];
 }

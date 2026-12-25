@@ -1,6 +1,6 @@
 // Synthetic data, actual queue component and dispatch store. No live dispatches.
 import { finishConfirmation } from "../../web/lib/confirmation.js";
-import { until, openSearch, checkPageHead, tickRenders, checkTickRendersTimesOnly } from "./search.js";
+import { settle, until, openSearch, checkPageHead, tickRenders, checkTickRendersTimesOnly } from "./search.js";
 import { html, render } from "../../web/lib/h.js";
 import "../../web/lib/theme.js";
 import { applyState, operations, status, history, config, providers as catalog, setSessionProvider, setSessionModel, setSessionOverrides, startRun, clock, projectUse } from "../../web/lib/store.js";
@@ -14,7 +14,6 @@ const Views = () => (route.value.page === "/queue" ? html`<${Queue} />` : html`<
 import { Confirmation } from "../../web/ui/index.js";
 
 const root = document.querySelector("#root");
-const pause = () => new Promise(resolve => setTimeout(resolve, 60));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const ticket = (n, modelId = "preset-sol") => ({ id: `t${n}`, key: `APP-${n}`, title: `Queued ticket ${n}`, projectId: "p", difficulty: "med", priority: n === 1 ? "high" : "medium", labelRank: 0, modelId, model: modelId ? "Sol" : null });
 const state = {
@@ -27,7 +26,7 @@ async function show(limit = 5) {
   operations.value = [];
   applyState(state, true);
   render(html`${Deck.Operations && html`<${Deck.Operations} />`}<${Deck.UpNext} limit=${limit} />`, root);
-  await pause();
+  await settle();
 }
 async function run() {
   for (const limit of [5, Infinity]) {
@@ -52,45 +51,45 @@ async function run() {
       assert(!operations.value.length, "declining the override leaves the ticket unqueued");
       first.click();
       finishConfirmation(true);
-      await pause();
+      await settle();
       assert(!button(1), "starting request replaces the clicked queue row");
       assert(root.querySelectorAll('.operation').length === 1, "one request row represents the starting ticket");
       first.click();
       assert(!button(2).disabled, "other tickets remain usable");
       button(2).click(); finishConfirmation(true);
-      await pause();
+      await settle();
       assert(calls.length === 1, "checks serialize and double clicks do not resend");
       assert(JSON.stringify(calls[0].input) === JSON.stringify({ ticket: "APP-1", model: "auto", overrideLimits: true }), "Run now chooses the model at dispatch with the named ticket and override");
       assert(location.href === href, "Run now does not navigate");
     } finally { release(); }
-    for (let n = 0; n < 100 && operations.value.some(op => op.state !== "done"); n++) await pause();
+    await until(() => operations.value.every(op => op.state === "done")); await settle();
     assert(calls.length === 2 && calls[1].input.ticket === "APP-2", "later request drains");
     assert(calls[0].id !== calls[1].id, "each row has its own idempotency key");
     assert(!button(1).disabled, "refused request can be retried");
     assert(root.querySelector(".operation")?.textContent.includes("quota-exhausted"), "existing request rows expose refusal feedback");
     assert(!button(3).disabled, "missing predicted model does not prevent automatic dispatch");
     button(3).click(); finishConfirmation(true);
-    await pause();
+    await settle();
     assert(calls[2]?.input.ticket === "APP-3" && calls[2].input.model === "auto", "a row without a predicted model dispatches automatically");
     status.value = { ...state.status, upNext: { ...state.status.upNext, tickets: [ticket(1), { ...ticket(2), modelId: "removed", model: "Retired model" }, ticket(3, null)] } };
-    await pause();
+    await settle();
     assert(!button(2).disabled, "a removed predicted model does not prevent automatic dispatch");
     button(2).click(); finishConfirmation(true);
-    await pause();
+    await settle();
     assert(calls[3]?.input.ticket === "APP-2" && calls[3].input.model === "auto", "stale model metadata is never pinned to a request");
     operations.value = [{ id: "unknown", input: { ticket: "app-1" }, state: "uncertain" }];
-    await pause();
+    await settle();
     assert(!button(1), "uncertain request replaces its queue row regardless of key casing");
     operations.value = [];
     status.value = { ...state.status, jobs: [{ taskId: "t1", state: "running" }] };
-    await pause();
+    await settle();
     assert(!button(1), "an open run replaces a stale queue row");
     status.value = { ...state.status, plans: [{ state: "active", target: { id: "t1" } }] };
-    await pause();
+    await settle();
     assert(!button(1), "an active chain replaces its target before the target has a job");
     assert(!button(2).disabled, "an active chain leaves other tickets available");
     status.value = { ...state.status, plans: [{ state: "cancelled", target: { id: "t1" } }] };
-    await pause();
+    await settle();
     assert(!button(1).disabled, "a cancelled chain does not hold its target");
     const b = button(2).getBoundingClientRect();
     assert(b.left >= 0 && b.right <= innerWidth && b.height >= (matchMedia("(pointer: coarse)").matches ? 44 : 32), "action fits viewport with usable target");
@@ -129,7 +128,9 @@ const filterState = {
     { key: "WEB-5", projectId: "q", labels: ["bug"], difficulty: "low", priority: "low", reason: "Needs classification" },
   ] } },
 };
-const runFixture = (id, projectId, labels, difficulty, priority, providerDriver = "codex") => ({ id, kind: "ticket", label: `APP-${id}`, projectId, labels, difficulty, priority, providerDriver, state: "running", createdAt: new Date().toISOString(), prUrls: [] });
+// One start for every run: rows that each read the clock change order when a millisecond passes between them.
+const runsStarted = new Date().toISOString();
+const runFixture = (id, projectId, labels, difficulty, priority, providerDriver = "codex") => ({ id, kind: "ticket", label: `APP-${id}`, projectId, labels, difficulty, priority, providerDriver, state: "running", createdAt: runsStarted, prUrls: [] });
 const filterJobs = [runFixture("1", "p", ["bug", "web"], "med", "high"), runFixture("2", "q", ["bug"], "low", "low", "claudeAgent"), runFixture("old", "p")];
 async function showProjects() {
   const oldFetch = window.fetch;
@@ -141,7 +142,7 @@ async function showProjects() {
   navigate("/queue", true);
   render(null, root);
   render(html`<${Views} /><${Confirmation} />`, root);
-  await pause();
+  await settle();
   window.fetch = oldFetch;
 }
 const queueKeys = () => [...root.querySelectorAll(".next .key")].map(e => e.textContent).join();
@@ -152,7 +153,7 @@ const picker = (group) => dialog().querySelector(`[role="combobox"][aria-label="
 // The names a dropdown facet offers right now; opens it if needed and leaves it open.
 async function choicesOf(group) {
   const button = picker(group);
-  if (button.getAttribute("aria-expanded") !== "true") { button.click(); await pause(); }
+  if (button.getAttribute("aria-expanded") !== "true") { button.click(); await settle(); }
   return [...document.getElementById(button.getAttribute("aria-controls")).children].map(li => li.textContent).join();
 }
 // A button is found by its accessible name: every action is an icon button, so only a dialog's submit carries words.
@@ -160,20 +161,20 @@ const byText = (selector, text, scope = root) => [...scope.querySelectorAll(sele
 const filterButton = () => root.querySelector('[aria-label^="Filter runs"]');
 async function openFilters() {
   assert(filterButton(), "Runs exposes a Filter button");
-  if (!dialog()) { filterButton().click(); await pause(); }
+  if (!dialog()) { filterButton().click(); await settle(); }
   assert(dialog(), "the Filter button opens the filter popover");
 }
 // Buttons toggle directly; dropdown facets open their picker if needed and leave it open like a user mid-pick.
 async function pickFilter(group, name) {
   const row = dialog().querySelector(`[role="group"][aria-label="${group}"]`);
-  if (row) { [...row.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name).click(); await pause(); return; }
+  if (row) { [...row.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name).click(); await settle(); return; }
   const button = picker(group);
-  if (button.getAttribute("aria-expanded") !== "true") { button.click(); await pause(); }
+  if (button.getAttribute("aria-expanded") !== "true") { button.click(); await settle(); }
   byText('[role="option"]', name, document.getElementById(button.getAttribute("aria-controls"))).click();
-  await pause();
+  await settle();
 }
-async function closeFilters() { if (dialog()) { filterButton().click(); await pause(); } assert(!dialog(), "the filter popover closes"); }
-async function clearFilters() { byText("button", "Clear all filters", dialog()).click(); await pause(); }
+async function closeFilters() { if (dialog()) { filterButton().click(); await settle(); } assert(!dialog(), "the filter popover closes"); }
+async function clearFilters() { byText("button", "Clear all filters", dialog()).click(); await settle(); }
 // Project choices lead with this browser's recent picks, then the projects with the most rows. A pick never moves the open list.
 async function projectOrder() {
   const oldUrl = location.href;
@@ -224,7 +225,7 @@ async function runProjects() {
     await pickFilter("Tags", "web");
     assert(queueKeys() === "APP-1,APP-3", "tag OR matches either selected label");
     assert(await choicesOf("Project") === "Alpha,Beta", "project choices come from the chosen tags");
-    byText('[role="radio"]', "ALL", dialog()).click(); await pause();
+    byText('[role="radio"]', "ALL", dialog()).click(); await settle();
     assert(queueKeys() === "APP-1", "tag AND requires all selected labels");
     assert(await choicesOf("Project") === "Alpha", "project choices follow the tag match mode");
     await pickFilter("Difficulty", "Medium");
@@ -232,7 +233,7 @@ async function runProjects() {
     assert(queueKeys() === "APP-1" && heldKeys() === "APP-4", "categories combine for queue and held tickets");
     assert(picker("Tags").textContent === "bug +1", "the tag picker summarises its picks");
     assert(dialog().querySelectorAll('[aria-pressed="true"]').length === 2, "difficulty and priority buttons show their state");
-    byText("button", "Clear tags", dialog()).click(); await pause();
+    byText("button", "Clear tags", dialog()).click(); await settle();
     assert(picker("Tags").textContent === "Any" && dialog().querySelectorAll('[aria-pressed="true"]').length === 2, "the tag clear button empties only tags");
     assert(await choicesOf("Without") === "bug,web", "excluded tags offer the same catalog as tags");
     await pickFilter("Without", "web");
@@ -242,31 +243,31 @@ async function runProjects() {
     assert(queueKeys() === "" && heldKeys() === "", "any excluded tag hides a row");
     await pickFilter("Tags", "web");
     assert(queueKeys() === "" && picker("Tags").textContent === "web", "exclusion wins over an include match");
-    byText("button", "Clear tags", dialog()).click(); await pause();
+    byText("button", "Clear tags", dialog()).click(); await settle();
     assert(picker("Tags").textContent === "Any" && picker("Without").textContent === "None" && queueKeys() === "APP-1" && heldKeys() === "APP-4", "the tag clear button empties both tag pickers and nothing else");
     await pickFilter("Tags", "bug"); await pickFilter("Tags", "web");
-    byText('[role="radio"]', "ALL", dialog()).click(); await pause();
+    byText('[role="radio"]', "ALL", dialog()).click(); await settle();
     await closeFilters();
     assert(filterButton().textContent.trim() === "4", "button reports active categories");
     status.value = { ...status.value, upNext: { ...status.value.upNext, tickets: [...filterState.status.upNext.tickets, { ...filterState.status.upNext.tickets[0], id: "t6", key: "APP-6" }] } };
-    await pause();
+    await settle();
     assert(queueKeys() === "APP-1,APP-6", "live updates retain filters and order");
     const search = await openSearch();
-    search.value = "uploads"; search.dispatchEvent(new Event("input", { bubbles: true })); await pause();
+    search.value = "uploads"; search.dispatchEvent(new Event("input", { bubbles: true })); await settle();
     assert(queueKeys() === "APP-1,APP-6", "queue search matches titles");
-    search.value = "APP-6"; search.dispatchEvent(new Event("input", { bubbles: true })); await pause();
+    search.value = "APP-6"; search.dispatchEvent(new Event("input", { bubbles: true })); await settle();
     assert(queueKeys() === "APP-6", "queue search matches ticket keys");
-    button(6).click(); await pause();
+    button(6).click(); await settle();
     assert(JSON.stringify(dispatches[0]) === JSON.stringify({ ticket: "APP-6", model: "auto", overrideLimits: ["labels"] }), "filtered Run now captures header overrides");
-    search.value = "APP-4"; search.dispatchEvent(new Event("input", { bubbles: true })); await pause();
+    search.value = "APP-4"; search.dispatchEvent(new Event("input", { bubbles: true })); await settle();
     assert(queueKeys() === "" && heldKeys() === "APP-4", "search can match only a held ticket");
     assert(!root.textContent.includes("No tickets match."), "matching held tickets must not be described as no matches");
-    search.value = ""; search.dispatchEvent(new Event("input", { bubbles: true })); await pause();
+    search.value = ""; search.dispatchEvent(new Event("input", { bubbles: true })); await settle();
     // Run history is its own page with its own filters.
-    navigate("/runs", true); await pause();
+    navigate("/runs", true); await settle();
     await openFilters();
     await pickFilter("Tags", "bug"); await pickFilter("Tags", "web");
-    byText('[role="radio"]', "ALL", dialog()).click(); await pause();
+    byText('[role="radio"]', "ALL", dialog()).click(); await settle();
     await closeFilters();
     assert(root.querySelectorAll(".next").length === 1, "ordinary runs use the same metadata filters");
     assert([...root.querySelectorAll(".next .tag-label")].map(e => e.textContent).join() === "bug,web", "run rows show their tracker labels");
@@ -279,7 +280,7 @@ async function runProjects() {
     await pickFilter("Provider", "Claude");
     await closeFilters();
     assert(root.querySelectorAll(".next").length === 1, "provider filters actual recorded runs");
-    navigate("/queue", true); await pause();
+    navigate("/queue", true); await settle();
     await openFilters();
     await pickFilter("Project", "Empty");
     assert(queueKeys() === "" && heldKeys() === "" && root.textContent.includes("No tickets match."), "no matching project has an empty result");
@@ -291,7 +292,7 @@ async function runProjects() {
     const bounds = dialog().getBoundingClientRect();
     assert(bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight, "filter popover fits the viewport");
     status.value = { ...status.value, upNext: { ...status.value.upNext, tickets: [{ ...filterState.status.upNext.tickets[0], labels: Array.from({ length: 50 }, (_, i) => `scope-${i}`) }] } };
-    await pause();
+    await settle();
     await pickFilter("Tags", "scope-49");
     const menu = document.getElementById(picker("Tags").getAttribute("aria-controls")).getBoundingClientRect();
     assert(menu.right <= innerWidth && menu.bottom <= innerHeight, "a large tag catalog scrolls inside its menu");
@@ -308,7 +309,7 @@ async function progress() {
     { id: 'expired', input: { ticket: 'APP-3', model: 'auto' }, state: 'done', result: { data: { notLaunched: true, reason: 'manual-deadline-exceeded', message: 'Not launched: manual request deadline exceeded during kanvil.connect' } } },
     { id: 'old', input: { ticket: 'APP-4', model: 'auto' }, state: 'running' },
   ];
-  await pause();
+  await settle();
   const rows = [...root.querySelectorAll('.operation')];
   assert(rows[0].textContent.includes('Queued at scheduler'), 'accepted request identifies scheduler queue wait');
   assert(rows[1].textContent.includes('t3.rpc.provider, kanvil.get_task'), 'checking row names held integrations');
@@ -342,26 +343,26 @@ async function runsControls() {
   const model = () => root.querySelector('[role="combobox"][aria-label^="Start model"]');
   assert(!model(), "Auto offers no model choice");
   // Until T3's catalog arrives, a custom instance belongs to no provider rather than to Claude.
-  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Claude").click(); await pause();
+  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Claude").click(); await settle();
   assert(!model(), "an unmapped instance is not offered under Claude");
-  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Auto").click(); await pause();
-  button(1).click(); await pause();
+  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Auto").click(); await settle();
+  button(1).click(); await settle();
   assert(JSON.stringify(calls[0]) === JSON.stringify({ ticket: "APP-1", model: "auto", overrideLimits: ["labels"] }), "Auto captures selected overrides");
-  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Codex").click(); await pause();
-  root.querySelector('[aria-label="Run WEB-2 now"]').click(); await pause();
+  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Codex").click(); await settle();
+  root.querySelector('[aria-label="Run WEB-2 now"]').click(); await settle();
   assert(calls[1]?.provider === "codex" && calls[1]?.overrideLimits.join() === "labels", "provider and selected overrides reach queue dispatch");
   // A provider offers its own presets; a chosen preset is sent in place of the provider.
   assert(model()?.getAttribute("aria-label") === "Start model: Auto", "a provider offers a model choice, Auto by default");
   releaseCatalog();
-  await until(() => catalog.value.length, "choosing a provider loads the catalog"); await pause();
-  model().click(); await pause();
+  await until(() => catalog.value.length, "choosing a provider loads the catalog"); await settle();
+  model().click(); await settle();
   assert([...root.querySelectorAll('[role="option"]')].map(o => o.textContent.trim()).join() === "Auto,Sol,Work", "the model choice lists the provider's presets, custom instances included");
-  [...root.querySelectorAll('[role="option"]')].find(o => o.textContent.trim() === "Sol").click(); await pause();
-  root.querySelector('[aria-label="Run APP-3 now"]').click(); await pause();
+  [...root.querySelectorAll('[role="option"]')].find(o => o.textContent.trim() === "Sol").click(); await settle();
+  root.querySelector('[aria-label="Run APP-3 now"]').click(); await settle();
   assert(JSON.stringify(calls[2]) === JSON.stringify({ ticket: "APP-3", model: "preset-sol", overrideLimits: ["labels"] }), `the chosen model reaches dispatch: ${JSON.stringify(calls[2])}`);
-  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Claude").click(); await pause();
+  [...providers().querySelectorAll('button')].find(b => b.getAttribute("aria-label") === "Claude").click(); await settle();
   assert(!model(), "a provider without presets offers no model choice");
-  operations.value = [{ id: "pending", input: { ticket: "APP-1" }, state: "uncertain" }]; await pause();
+  operations.value = [{ id: "pending", input: { ticket: "APP-1" }, state: "uncertain" }]; await settle();
   assert(!button(1), "pending duplicate leaves the queue with header choices");
   assert(queueKeys() === "WEB-2,APP-3", "remaining tickets preserve scheduler order");
   assert(heldKeys() === "APP-4,WEB-5", "held rows remain visible");
@@ -371,7 +372,7 @@ async function runsControls() {
 }
 async function showRuns() {
   await showProjects();
-  navigate("/runs", true); await pause();
+  navigate("/runs", true); await settle();
 }
 async function runsHistory() {
   await showRuns();
@@ -385,9 +386,9 @@ async function runsHistory() {
   const old = { ...filterJobs[0], id: "archive", state: "complete", createdAt: "2020-01-01T00:00:00Z" };
   history.value = [old, ...filterJobs];
   status.value = { ...status.value, jobs: filterJobs.map((j, i) => ({ ...j, createdAt: `2026-01-0${i + 1}T00:00:00Z`, threadId: `thread-${j.id}`, thread: { title: `Work for ${j.label}` }, prUrls: i === 0 ? ['https://github.com/example/repo/pull/1'] : [] })) };
-  await pause();
+  await settle();
   assert(rows()[0].querySelector('.key').textContent === 'APP-old', "newest run starts first");
-  group.querySelector('[aria-label="Oldest first"]').click(); await pause();
+  group.querySelector('[aria-label="Oldest first"]').click(); await settle();
   assert(rows()[0].querySelector('.key').textContent === 'APP-1', "oldest order uses live timestamps over history");
   assert(rows()[0].textContent.includes('Work for APP-1'), "thread title identifies run work");
   assert(root.querySelector('[href="https://github.com/example/repo/pull/1"]'), "PR link is retained");
@@ -401,7 +402,7 @@ async function runsHistory() {
     await until(() => !document.querySelector(selector), "phone menu closes with Escape");
   }
   status.value = { ...status.value, jobs: Array.from({ length: 40 }, (_, i) => ({ ...filterJobs[0], id: `live-${i}`, label: `APP-${i + 10}`, state: i === 0 ? 'waiting' : 'running', reason: i === 0 ? 'Review the implementation result before continuing' : '', threadId: `thread-${i}`, thread: { title: 'A realistic run title with enough detail to wrap on a phone' } })) };
-  await pause();
+  await settle();
   assert(rows().length === 43 && root.textContent.includes('Review the implementation result before continuing'), "live additions and waiting reasons remain visible alongside history");
   assert(document.documentElement.scrollWidth <= innerWidth, "run history fits viewport");
   return { passed: true };
@@ -422,19 +423,19 @@ async function runsHeader() {
   });
   const initial = tabBoxes();
   for (const index of [1, 2, 3, 0]) {
-    tabs()[index].click(); await pause();
+    tabs()[index].click(); await settle();
     const strip = tabs()[0].parentElement;
     assert(strip.scrollWidth <= strip.clientWidth + 1 && strip.scrollLeft === 0, "all four Queue destinations stay visible");
     assert(JSON.stringify(tabBoxes()) === JSON.stringify(initial), `Queue tabs keep their geometry on ${tabs()[index].textContent}`);
     if (index < 2) assert(JSON.stringify(bounds()) === JSON.stringify(before), `Queue header stays in place on ${tabs()[index].textContent}`);
   }
-  navigate("/runs", true); await pause();
+  navigate("/runs", true); await settle();
   const runTabs = [...root.querySelector('[aria-label="State"]').querySelectorAll('button')], runsBefore = bounds();
   for (const tab of [...runTabs.slice(1), runTabs[0]]) {
-    tab.click(); await pause();
+    tab.click(); await settle();
     assert(JSON.stringify(bounds()) === JSON.stringify(runsBefore), `Runs header stays in place on ${tab.textContent}`);
   }
-  navigate("/queue", true); await pause();
+  navigate("/queue", true); await settle();
   assert(!root.querySelector('[aria-label="Start order"]'), "the queue is in scheduler order and offers no sort");
   assert(document.documentElement.scrollWidth <= innerWidth, "stable toolbar fits the viewport");
   return { passed: true };
@@ -443,26 +444,26 @@ async function queueTransitions() {
   await showProjects();
   const op = { id: 'transition', input: { ticket: 'app-1', model: 'auto' }, state: 'queued' };
   for (const state of ['queued', 'running', 'uncertain']) {
-    operations.value = [{ ...op, state }]; await pause();
+    operations.value = [{ ...op, state }]; await settle();
     assert(queueKeys() === 'WEB-2,APP-3', `${state} request replaces only its queue ticket`);
     assert(root.querySelectorAll('.operation').length === 1, `${state} request remains visible`);
     assert(root.querySelector('summary small').textContent === '2', 'visible queue count follows removed ticket');
   }
   for (const state of ['done', 'error']) {
-    operations.value = [{ ...op, state, result: { data: { reason: 'quota-exhausted' } } }]; await pause();
+    operations.value = [{ ...op, state, result: { data: { reason: 'quota-exhausted' } } }]; await settle();
     assert(button(1) && !button(1).disabled, `${state} refusal restores retry availability`);
     assert(root.querySelector('.operation').textContent.includes('quota-exhausted'), 'terminal feedback remains visible');
   }
   operations.value = [];
   for (const state of ['dispatching', 'running', 'waiting']) {
     status.value = { ...filterState.status, jobs: [{ taskId: 't1', ticketKey: 'APP-1', state }, { taskId: 'held-id', ticketKey: 'APP-4', state }, { kind: 'upstream', taskId: null, state }] };
-    await pause();
+    await settle();
     assert(queueKeys() === 'WEB-2,APP-3' && heldKeys() === 'WEB-5', `${state} job replaces stale ready and held rows without hiding unrelated tickets`);
   }
   const plan = { id: 'plan', tickets: [], target: { id: 'held-id', key: 'APP-4', title: 'Held upload', blockedBy: [] } };
-  status.value = { ...filterState.status, plans: [{ ...plan, state: 'active' }] }; await pause();
+  status.value = { ...filterState.status, plans: [{ ...plan, state: 'active' }] }; await settle();
   assert(heldKeys() === 'WEB-5', 'active target chain replaces a stale held row by ticket key');
-  status.value = { ...filterState.status, plans: [{ ...plan, state: 'cancelled' }] }; await pause();
+  status.value = { ...filterState.status, plans: [{ ...plan, state: 'cancelled' }] }; await settle();
   assert(queueKeys() === 'APP-1,WEB-2,APP-3' && heldKeys() === 'APP-4,WEB-5', 'settled jobs and cancelled chains restore queue snapshot');
   await showQueued();
   const queuedSections = () => [...root.querySelectorAll('.fold > summary')].filter(h => h.textContent.startsWith('Your queue'));
@@ -474,10 +475,10 @@ async function queueTransitions() {
   assert(!root.querySelector('.queued .next-secondary'), 'Your queue puts secondary actions under the three-dot menu at every width');
   assert(menus().length === 2 && root.querySelectorAll('.queued-run button[aria-label^="Start "]').length === 2, 'each queued run has its own start-now and three-dot menu actions');
   // Change provider and model from the three-dot menu. APP-1 starts pinned to Sol (a Codex preset).
-  menus()[0].click(); await pause();
+  menus()[0].click(); await settle();
   const firstMenu = root.querySelector('.next-menu:popover-open');
   assert(firstMenu && firstMenu.querySelector('button[aria-label="Change provider for APP-1"]') && firstMenu.querySelector('button[aria-label="Cancel queued run"]') && !firstMenu.querySelector('button[aria-label="Move APP-1 to the top"]'), 'the first row menu offers Change provider and Cancel without Move to the top');
-  firstMenu.querySelector('button[aria-label="Change provider for APP-1"]').click(); await pause();
+  firstMenu.querySelector('button[aria-label="Change provider for APP-1"]').click(); await settle();
   const providerDialog = () => [...document.querySelectorAll('dialog[open]')].find(d => d.textContent.includes('Change provider for APP-1'));
   assert(providerDialog(), 'Change provider opens its dialog');
   assert(providerDialog().querySelector('[role="radio"][aria-label="Codex"][aria-checked="true"]'), 'a plan pinned to Sol selects its provider');
@@ -485,9 +486,9 @@ async function queueTransitions() {
   assert(modelCombo()?.textContent.trim() === 'Sol', 'the Model picker appears once a provider is selected and shows the current model');
   const saveProvider = () => byText('button', 'Save', providerDialog());
   assert(saveProvider().disabled, 'Save stays disabled until provider or model changes');
-  providerDialog().querySelector('[role="radio"][aria-label="Auto"]').click(); await pause();
+  providerDialog().querySelector('[role="radio"][aria-label="Auto"]').click(); await settle();
   assert(!modelCombo() && !saveProvider().disabled, 'Auto hides the Model picker and enables Save');
-  providerDialog().querySelector('[role="radio"][aria-label="Codex"]').click(); await pause();
+  providerDialog().querySelector('[role="radio"][aria-label="Codex"]').click(); await settle();
   assert(modelCombo()?.textContent.trim() === 'Auto' && !saveProvider().disabled, 'selecting Codex reveals its Model picker defaulted to Auto');
   const oldFetch = window.fetch, cancelled = [], providerPosts = [];
   window.fetch = async (url, init) => {
@@ -503,37 +504,37 @@ async function queueTransitions() {
   };
   try {
     saveProvider().click();
-    for (let n = 0; n < 100 && !providerPosts.length; n++) await pause();
-    await pause();
+    await until(() => providerPosts.length);
+    await settle();
     assert(providerPosts.length === 1 && JSON.stringify(providerPosts[0]) === JSON.stringify({ model: 'auto', provider: 'codex' }), 'saving a provider posts auto model with that provider');
     assert(!document.querySelector('dialog[open]'), 'the provider dialog closes after saving');
     assert(root.querySelector('.queued-run .chain-row').textContent.includes('Codex'), 'the queued run shows its updated provider');
     // Reopen and switch to a specific model preset under the selected provider.
-    menus()[0].click(); await pause();
-    root.querySelector('.next-menu:popover-open button[aria-label="Change provider for APP-1"]').click(); await pause();
-    modelCombo().click(); await pause();
-    byText('[role="option"]', 'Sol', providerDialog()).click(); await pause();
+    menus()[0].click(); await settle();
+    root.querySelector('.next-menu:popover-open button[aria-label="Change provider for APP-1"]').click(); await settle();
+    modelCombo().click(); await settle();
+    byText('[role="option"]', 'Sol', providerDialog()).click(); await settle();
     assert(!saveProvider().disabled, 'picking a model enables Save');
     saveProvider().click();
-    for (let n = 0; n < 100 && providerPosts.length < 2; n++) await pause();
-    await pause();
+    await until(() => providerPosts.length === 2);
+    await settle();
     assert(JSON.stringify(providerPosts[1]) === JSON.stringify({ model: 'preset-sol' }), 'saving a specific model posts that model ID');
     assert(root.querySelector('.queued-run .chain-row').textContent.includes('Sol'), 'the queued run shows its updated model');
     // Second row's menu also includes Move to the top.
-    menus()[1].click(); await pause();
+    menus()[1].click(); await settle();
     const secondMenu = root.querySelector('.next-menu:popover-open');
     assert(secondMenu && secondMenu.querySelector('button[aria-label="Move WEB-2 to the top"]') && secondMenu.querySelector('button[aria-label="Change provider for WEB-2"]') && secondMenu.querySelector('button[aria-label="Cancel queued run"]'), 'later rows include Move to the top, Change provider and Cancel in their menu');
-    menus()[1].click(); await pause();
+    menus()[1].click(); await settle();
     // Cancel from the three-dot menu.
-    menus()[0].click(); await pause();
-    root.querySelector('.next-menu:popover-open button[aria-label="Cancel queued run"]').click(); await pause();
+    menus()[0].click(); await settle();
+    root.querySelector('.next-menu:popover-open button[aria-label="Cancel queued run"]').click(); await settle();
     assert(document.querySelector('dialog[open]')?.textContent.includes('Cancel the queued run for APP-1?'), 'cancellation identifies the saved request');
     window.fetch = async (url) => {
       if (url === '/api/plans/queued-run/cancel') { cancelled.push(url); return Response.json({ ok: true }); }
       return Response.json({ ...filterState, status: { ...filterState.status, plans: [] } });
     };
     [...document.querySelector('dialog[open]').querySelectorAll('button')].find(button => button.textContent === 'Cancel queued run').click();
-    for (let n = 0; n < 100 && !button(1); n++) await pause();
+    await until(() => button(1)); await settle();
     assert(cancelled.length === 1 && button(1), 'cancel posts the saved plan ID and restores the ticket row');
   } finally { window.fetch = oldFetch; }
   return { passed: true };
@@ -543,15 +544,15 @@ const filterChips = () => [...root.querySelectorAll(".filter-chips button")].map
 const sortChoice = () => dialog().querySelector('[role="radio"][aria-checked="true"][aria-label]')?.getAttribute("aria-label");
 async function queueViews() {
   const oldUrl = location.href;
-  const sortBy = (name) => { const choice = byText('[role="radio"]', name, dialog()); assert(choice, `the Queue offers the ${name} sort`); choice.click(); return pause(); };
+  const sortBy = (name) => { const choice = byText('[role="radio"]', name, dialog()); assert(choice, `the Queue offers the ${name} sort`); choice.click(); return settle(); };
   try {
     await showProjects();
     await openFilters();
     await pickFilter("Project", "Alpha");
     await closeFilters();
-    stateTab("Epics").click(); await pause();
+    stateTab("Epics").click(); await settle();
     assert(new URLSearchParams(location.search).getAll("projects").join() === "p" && filterChips() === "Alpha", `a filter carries to the next view: ${location.search}`);
-    stateTab("Up next").click(); await pause();
+    stateTab("Up next").click(); await settle();
     await openFilters();
     await sortBy("Priority");
     assert(queueKeys() === "APP-3,APP-1", `Priority sorts Up next, scheduler order breaking ties: ${queueKeys()}`);
@@ -560,7 +561,7 @@ async function queueViews() {
     await sortBy("Priority");
     await closeFilters();
     for (const view of ["Epics", "Sessions", "Reports", "Inbox", "Up next"]) {
-      stateTab(view).click(); await pause();
+      stateTab(view).click(); await settle();
       const params = new URLSearchParams(location.search);
       assert(params.getAll("projects").join() === "p" && params.get("order") === "priority", `${view} keeps the filter and sort in its address: ${location.search}`);
       assert(filterChips() === "Alpha", `${view} shows the carried filter: ${filterChips()}`);
@@ -569,9 +570,9 @@ async function queueViews() {
       await closeFilters();
     }
     assert(queueKeys() === "APP-3,APP-1", `Up next keeps its filter and sort after a round trip: ${queueKeys()}`);
-    stateTab("Sessions").click(); await pause();
+    stateTab("Sessions").click(); await settle();
     window.history.replaceState(null, "", `${location.pathname}${location.search}&sessions=thread-1`);
-    stateTab("Up next").click(); await pause();
+    stateTab("Up next").click(); await settle();
     assert(!new URLSearchParams(location.search).has("sessions"), "the Session facet stays with Sessions");
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { window.history.replaceState(null, "", oldUrl); }
@@ -592,7 +593,7 @@ async function showEpicMembers() {
   operations.value = []; history.value = [];
   applyState(epicState, true);
   navigate("/queue", true);
-  render(null, root); render(html`<${Views} />`, root); await pause();
+  render(null, root); render(html`<${Views} />`, root); await settle();
   return { epicState, sessionRow };
 }
 async function epicMembers() {
@@ -604,20 +605,20 @@ async function epicMembers() {
     await openFilters();
     assert(epicSwitch() && !epicSwitch().checked, "the filter offers Epic tickets, off");
     assert(!(await choicesOf("Tags")).includes("epic-only"), "a tag only hidden Epic members carry is not a choice");
-    epicSwitch().click(); await pause();
+    epicSwitch().click(); await settle();
     assert((await choicesOf("Tags")).includes("epic-only"), "once Epic members show, their tags are choices");
     assert(shown().includes("APP-6") && heldKeys().includes("APP-7"), `the switch shows ready and held Epic members: ${queueKeys()} / ${heldKeys()}`);
     assert(new URLSearchParams(location.search).get("epicTickets") === "show", `the choice is in the address: ${location.search}`);
     await closeFilters();
     assert(filterChips() === "Include Epic tickets" && filterButton().getAttribute("aria-label").endsWith("1 active"), `the choice is an active filter with a chip: ${filterChips()}`);
-    stateTab("Sessions").click(); await pause();
+    stateTab("Sessions").click(); await settle();
     assert(shown().includes("APP-8") && shown().includes("APP-9") && filterChips() === "Include Epic tickets", `Sessions keeps the choice: ${queueKeys()}`);
-    root.querySelector(".filter-chips button").click(); await pause();
+    root.querySelector(".filter-chips button").click(); await settle();
     assert(!shown().includes("APP-8") && shown().includes("APP-9") && !new URLSearchParams(location.search).has("epicTickets"), `removing the chip hides Epic members again: ${queueKeys()}`);
     epicState.status.sessionTickets = { ...epicState.status.sessionTickets, rows: [sessionRow("s8", "APP-8", "launch")] };
-    applyState(epicState, true); await pause();
+    applyState(epicState, true); await settle();
     assert(root.textContent.includes("No session tickets match."), "a list of only Epic members says nothing matches");
-    stateTab("Epics").click(); await pause();
+    stateTab("Epics").click(); await settle();
     await openFilters();
     assert(!epicSwitch(), "the Epics view does not offer the choice");
     await closeFilters();
@@ -641,19 +642,19 @@ async function countTabs() {
       triageReports: [inboxReport(1, "p"), inboxReport(2, "q")] });
     applyState(epicState, true);
     for (const [address, expected] of [["/queue", "3,2,2,1,2"], ["/queue?epicTickets=show", "4,2,3,2,2"], ["/queue?projects=p", "2,1,1,0,1"], ["/queue?q=APP-9", "0,0,1,0,0"]]) {
-      navigate(address, true); await pause();
+      navigate(address, true); await settle();
       assert(tabCounts() === expected, `${address} counts what each tab would show: ${tabCounts()}, not ${expected}`);
       for (const name of [...TAB_NAMES.slice(1), "Up next"]) {
-        stateTab(name).click(); await pause();
+        stateTab(name).click(); await settle();
         assert(tabCounts() === expected, `opening ${name} from ${address} changes no count: ${tabCounts()}, not ${expected}`);
       }
     }
-    navigate("/queue?origin=sessions&sessions=thread-s9", true); await pause();
+    navigate("/queue?origin=sessions&sessions=thread-s9", true); await settle();
     assert(tabCounts() === "3,2,1,1,2", `the Session facet narrows Sessions alone: ${tabCounts()}`);
-    stateTab("Up next").click(); await pause();
+    stateTab("Up next").click(); await settle();
     assert(tabCounts() === "3,2,1,1,2", `Sessions counts the facet its tab reopens with: ${tabCounts()}`);
     status.sessionTickets = { at, error: null, total: 3 };
-    applyState(epicState, true); await pause();
+    applyState(epicState, true); await settle();
     assert(tabCounts() === "3,2,–,1,2", `Sessions has no number until its rows arrive: ${tabCounts()}`);
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); }
@@ -668,8 +669,8 @@ async function keepViews() {
     await openFilters();
     await pickFilter("Project", "Alpha");
     await closeFilters();
-    visitTab("/runs"); await pause();
-    runsState().find(b => b.textContent.startsWith("Finished")).click(); await pause();
+    visitTab("/runs"); await settle();
+    runsState().find(b => b.textContent.startsWith("Finished")).click(); await settle();
     return { passed: true };
   } finally { window.history.replaceState(null, "", fixtureUrl); }
 }
@@ -680,10 +681,10 @@ async function keptViews() {
     applyState({ ...filterState, status: { ...filterState.status, jobs: filterJobs } }, true);
     navigate("/runs", true);
     render(html`<${Views} />`, root);
-    await pause();
+    await settle();
     const selected = runsState().find(b => b.getAttribute("aria-checked") === "true");
     assert(selected?.textContent.startsWith("Finished"), `Runs reopens on the state it was left on: ${selected?.textContent}`);
-    visitTab("/queue"); await pause();
+    visitTab("/queue"); await settle();
     assert(new URLSearchParams(location.search).getAll("projects").join() === "p" && filterChips() === "Alpha", `the Queue tab reopens with its filter: ${location.search}`);
     return { passed: true };
   } finally { window.history.replaceState(null, "", fixtureUrl); }
@@ -724,7 +725,7 @@ async function showEpics(extra) {
   navigate("/queue?view=epics", true);
   render(null, root);
   render(html`<${Views} /><${TicketPanel} /><${Confirmation} />`, root);
-  await pause();
+  await settle();
   window.fetch = oldFetch;
 }
 const epicTitleOf = (row) => row.querySelector(".next-wrap .row-body > span").firstChild.textContent;
@@ -738,12 +739,12 @@ const stateTab = (name) => [...root.querySelectorAll('[aria-label="Queue view"] 
 const runEpic = (title) => epicSection(title).querySelector('button.epic-run');
 const epicToggle = (title) => epicSection(title).querySelector("button.next-toggle");
 async function setEpicOpen(title, open) {
-  if ((epicToggle(title).getAttribute("aria-expanded") === "true") !== open) { epicToggle(title).click(); await pause(); }
+  if ((epicToggle(title).getAttribute("aria-expanded") === "true") !== open) { epicToggle(title).click(); await settle(); }
 }
 async function epicSearch(value) {
   const input = await openSearch();
-  input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); await pause();
-  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await pause();
+  input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); await settle();
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await settle();
 }
 // The Epic side panel: the title opens it, its controls act on that Epic, and its tickets open over it.
 async function epicPanelTest() {
@@ -771,7 +772,7 @@ async function epicPanelTest() {
     const chip = (name) => panel().querySelector(`[aria-label^="Override ${name}"]`);
     const fits = () => { const r = panel().getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && [...panel().querySelectorAll(".btn, .chips, .chain-row")].every((el) => el.getBoundingClientRect().right <= r.right + 0.5); };
     assert(!panel(), "no panel is open to start with");
-    title("Moving").click(); await pause(); await pause();
+    title("Moving").click(); await settle();
     assert(epicPanel.value === "moving" && panel()?.querySelector(".ticket-title").textContent === "Moving", "an Epic's title opens it in the side panel");
     assert(new URLSearchParams(location.search).get("epic") === "moving", "the panel is in the address");
     assert(panel().textContent.includes("Shared Epic outcome.") && panel().textContent.includes("Complete the whole outcome"), "the Epic panel reads its description and acceptance criteria");
@@ -782,21 +783,21 @@ async function epicPanelTest() {
     const beforeRefresh = epicReads, queueAt = status.value.upNext?.at;
     const publish = epicDetailsRevision => applyState({ delta: true, status: { epicDetailsRevision } });
     heldEpic = new Promise(resolve => { releaseEpic = resolve; });
-    publish(1); await pause(); await pause();
+    publish(1); await settle();
     assert(epicReads === beforeRefresh + 1, "a published status refresh rereads metadata while the queue is unchanged");
-    for (const tick of [2, 3, 4]) { publish(tick); await pause(); }
+    for (const tick of [2, 3, 4]) { publish(tick); await settle(); }
     assert(status.value.upNext?.at === queueAt, "queue-content timestamps stay stable through metadata refreshes");
     assert(epicReads === beforeRefresh + 1, "inventory bursts share an unfinished Epic read");
-    heldEpic = null; releaseEpic(); await pause(); await pause();
+    heldEpic = null; releaseEpic(); await settle();
     assert(epicReads === beforeRefresh + 2, "one follow-up settles the accumulated refreshes");
     assert(panel().textContent.includes(epicDescription), "an inventory refresh updates metadata on an active Epic");
     const assignee = panel().querySelector('[data-tip^="Assignee:"]');
     assert(assignee.getBoundingClientRect().right <= panel().getBoundingClientRect().right && assignee.scrollWidth <= assignee.clientWidth, "long workspace member names wrap inside the panel");
     epicFailure = true;
-    publish(5); await pause(); await pause();
+    publish(5); await settle();
     assert(panel().querySelector('[role="alert"]')?.textContent.includes("Could not read"), "failed metadata refreshes remain visible");
     epicFailure = false;
-    byText("button", "Retry", panel()).click(); await pause(); await pause();
+    byText("button", "Retry", panel()).click(); await settle();
     assert(!panel().querySelector('[role="alert"]') && panel().textContent.includes(epicDescription), "Retry settles the error and keeps the Epic available");
 
 
@@ -807,40 +808,40 @@ async function epicPanelTest() {
     assert(fits(), "the panel and its controls stay inside the viewport");
     const body = panel().querySelector(".dialog-body");
     assert(body.scrollWidth === body.clientWidth, "Epic member rows fit the scrolling detail body");
-    chip("quota reserve").click(); await pause(); await pause();
+    chip("quota reserve").click(); await settle();
     assert(JSON.stringify(posts) === JSON.stringify([["/api/plans/moving-plan/overrides", { overrideLimits: ["labels", "reserve"] }]]), `changing a chip saves the plan's overrides: ${JSON.stringify(posts)}`);
-    chip("label limits").click(); await pause(); await pause();
+    chip("label limits").click(); await settle();
     assert(JSON.stringify(posts[1][1]) === JSON.stringify({ overrideLimits: [] }), `the last override can be turned off: ${JSON.stringify(posts[1])}`);
     assert(byText("button", "Cancel Epic", panel()), "a running Epic can be cancelled from its panel");
     // A ticket opens over the Epic and closing it returns to the Epic.
-    panel().querySelector(".chain-row").click(); await pause(); await pause();
+    panel().querySelector(".chain-row").click(); await settle();
     assert(ticketPanel.value === "APP-7" && epicPanel.value === "moving", `a ticket in the panel opens over the Epic: ${ticketPanel.value}`);
     // Dismissed the way Done, Escape and the backdrop do it: the native dialog closes first.
-    panel().close(); await pause(); await pause();
+    panel().close(); await settle();
     assert(!ticketPanel.value && panel()?.querySelector(".ticket-title")?.textContent === "Moving", "closing the ticket returns to the Epic, open again");
-    closeEpic(); await pause(); await pause();
+    closeEpic(); await settle();
     assert(!epicPanel.value && !panel() && !new URLSearchParams(location.search).has("epic"), "closing the panel clears it from the address");
     // Beside the page the panel has no backdrop: a row behind it opens its own Epic, a tap on the page closes it.
-    title("Moving").click(); await pause(); await pause();
+    title("Moving").click(); await settle();
     if (!panel().matches(":modal")) {
-      title("Launch").click(); await pause(); await pause();
+      title("Launch").click(); await settle();
       assert(epicPanel.value === "launch" && panel()?.querySelector(".ticket-title").textContent === "Launch", "a row behind the docked panel opens its own Epic");
-      root.querySelector(".page-head h1").click(); await pause(); await pause();
+      root.querySelector(".page-head h1").click(); await settle();
       assert(!epicPanel.value && !panel() && !new URLSearchParams(location.search).has("epic"), "a tap on the page behind the docked panel closes it");
-    } else { closeEpic(); await pause(); await pause(); }
+    } else { closeEpic(); await settle(); }
     // An Epic that has not started: Run with the page's own start choices.
-    title("Launch").click(); await pause(); await pause();
+    title("Launch").click(); await settle();
     assert(panel().querySelector('[aria-label="Start provider"]') && chip("label limits").getAttribute("aria-pressed") === "true", "an Epic not yet started offers the page's start choices");
     assert(fits(), "the start controls stay inside the viewport");
-    panel().querySelector('button.btn-primary[aria-label^="Run Epic"]').click(); await pause(); await pause();
+    panel().querySelector('button.btn-primary[aria-label^="Run Epic"]').click(); await settle();
     assert(JSON.stringify(dispatches) === JSON.stringify([{ epic: "launch", model: "auto", overrideLimits: ["labels"] }]), `Run Epic dispatches the Epic: ${JSON.stringify(dispatches)}`);
     assert(posts.length === 2, "starting an Epic changes no plan");
-    closeEpic(); await pause(); await pause();
-    root.querySelector("details.epic-finished summary").click(); await pause();
+    closeEpic(); await settle();
+    root.querySelector("details.epic-finished summary").click(); await settle();
     epicDescription = "Fresh details for a finished Epic.";
-    title("Shipped").click(); await pause(); await pause();
+    title("Shipped").click(); await settle();
     assert(panel().textContent.includes(epicDescription) && panel().querySelector('[data-tip="Epic status"]')?.textContent === "In review" && panel().querySelector(".epic-state")?.textContent.includes("Done"), "finished plans read fresh metadata and keep canonical status apart from Factory state");
-    closeEpic(); await pause(); await pause();
+    closeEpic(); await settle();
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { releaseEpic?.(); if (ticketPanel.value) closeTicket(); if (epicPanel.value) closeEpic(); window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); operations.value = []; setSessionProvider("auto"); setSessionOverrides(["idle", "reserve", "labels"]); }
 }
@@ -866,14 +867,14 @@ async function epicProjects() {
     await showProjectEpics();
     assert(epicGroupList() === "Alpha:Tied+Ready alpha+Blocked alpha,Beta:Mostly beta,No project:Unreadable+Elsewhere", `Epics group by their main project by default: ${epicGroupList()}`);
     const projects = config.value.projects;
-    config.value = { ...config.value, projects: projects.toReversed() }; await pause();
+    config.value = { ...config.value, projects: projects.toReversed() }; await settle();
     assert(epicGroupList().split(",").map((g) => g.split(":")[0]).join() === "Beta,Alpha,No project", `groups follow config order, which Settings sets: ${epicGroupList()}`);
-    config.value = { ...config.value, projects }; await pause();
+    config.value = { ...config.value, projects }; await settle();
     await openFilters();
-    byText('[role="radio"]', "Queue order", dialog()).click(); await pause();
+    byText('[role="radio"]', "Queue order", dialog()).click(); await settle();
     await closeFilters();
     assert(epicGroupList() === "Ready:Mostly beta+Tied+Ready alpha+Unreadable+Elsewhere,Can't start:Blocked alpha", `Queue order groups Epics by state: ${epicGroupList()}`);
-    stateTab("Up next").click(); await pause();
+    stateTab("Up next").click(); await settle();
     await openFilters();
     assert(!byText('[role="radio"]', "By project", dialog()), "Up next does not offer By project");
     await closeFilters();
@@ -892,15 +893,15 @@ async function epicGroups() {
     const bar = group("Beta").querySelector("summary"), box = bar.getBoundingClientRect();
     assert(box.right >= group("Beta").getBoundingClientRect().right - 1, "the title bar spans the group");
     assert(!matchMedia("(pointer: coarse)").matches || box.height >= 44, `the title bar is a full touch target: ${box.height}`);
-    bar.click(); await pause();
+    bar.click(); await settle();
     assert(!group("Beta").open && JSON.stringify(stored()) === '["q"]', `a closed group is remembered: ${JSON.stringify(stored())}`);
-    config.value = { ...config.value, projects: config.value.projects.toReversed() }; await pause();
+    config.value = { ...config.value, projects: config.value.projects.toReversed() }; await settle();
     assert(groupTitle(root.querySelector(".epic-group")) === "Beta" && !group("Beta").open && group("Alpha").open, "a group keeps its open state when it moves");
-    group("Beta").querySelector("summary").click(); await pause();
+    group("Beta").querySelector("summary").click(); await settle();
     assert(group("Beta").open && JSON.stringify(stored()) === "[]", "an opened group is forgotten");
     // A link that names an Epic, as Now's rows do, opens the group that holds it.
-    group("Beta").querySelector("summary").click(); await pause();
-    navigate(`/queue?view=epics&open=${encodeURIComponent("Mostly beta")}`); await pause(); await pause();
+    group("Beta").querySelector("summary").click(); await settle();
+    navigate(`/queue?view=epics&open=${encodeURIComponent("Mostly beta")}`); await settle();
     assert(group("Beta").open && JSON.stringify(stored()) === "[]" && group("Beta").querySelector(".epic .chain-row"), "following an Epic's link opens its closed group and its tickets");
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { if (projects) config.value = { ...config.value, projects }; window.history.replaceState(null, "", oldUrl); }
@@ -921,7 +922,7 @@ async function epics() {
     if (url.startsWith?.("/api/tickets/")) return Response.json({ message: "Ticket not found" }, { status: 404 });
     return Response.json({ ...filterState, status: status.value });
   };
-  const settled = async () => { for (let n = 0; n < 100 && operations.value.some(op => ["queued", "running"].includes(op.state)); n++) await pause(); };
+  const settled = async () => { await until(() => !operations.value.some(op => ["queued", "running"].includes(op.state))); await settle(); };
   try {
     await showEpics();
     // The tab, its count, and the controls that stay put.
@@ -968,34 +969,34 @@ async function epics() {
     // Start: exact payload, duplicate protection, refusal feedback.
     // A ticket row opens the ticket in the panel; the panel's history entry is undone before the next step.
     const firstRow = launch.querySelector(".chain-row");
-    firstRow.click(); await pause();
+    firstRow.click(); await settle();
     assert(ticketPanel.value === "APP-1" && new URLSearchParams(location.search).get("ticket") === "APP-1", `a ticket row opens its ticket: ${ticketPanel.value}`);
-    closeTicket(); for (let n = 0; n < 50 && ticketPanel.value; n++) await pause();
+    closeTicket(); await until(() => !ticketPanel.value); await settle();
     assert(!ticketPanel.value && epicSection("Launch").querySelectorAll(".chain-row").length === 4, "closing the ticket returns to the open Epic");
     assert(runEpic("Launch").getAttribute("aria-label") === "Run Epic Launch" && !runEpic("Launch").textContent.trim() && runEpic("Launch").querySelector(".icon-play"), "Run is an icon-only button named for the Epic");
     let release; hold = new Promise(resolve => { release = resolve; });
     const run = runEpic("Launch");
-    run.click(); await pause();
+    run.click(); await settle();
     assert(JSON.stringify(dispatches[0]) === JSON.stringify({ epic: "launch", model: "auto", overrideLimits: ["labels"] }), `Run submits the page's choices with the automatic model: ${JSON.stringify(dispatches[0])}`);
     assert(root.querySelector(".operation")?.textContent.includes("Epic Launch"), "the request row names the Epic");
     assert(runEpic("Launch").disabled, "a pending start disables Run");
-    run.click(); await pause();
+    run.click(); await settle();
     assert(startRun({ epic: "launch", model: "auto" }) === null, "a pending start refuses a second submission");
     release(); hold = Promise.resolve(); await settled();
     assert(dispatches.length === 1, "one request reached the server");
     assert(root.querySelector(".operation")?.textContent.includes("OTHER-9"), "a refusal is ordinary request feedback");
     assert(epicSection("Launch") && !runEpic("Launch").disabled && epicTitles().startsWith("Moving,Launch"), "a refusal does not change the Epic");
-    operations.value = [{ id: "unknown", input: { epic: "launch" }, state: "uncertain" }]; await pause();
+    operations.value = [{ id: "unknown", input: { epic: "launch" }, state: "uncertain" }]; await settle();
     assert(runEpic("Launch").disabled, "an uncertain start disables Run");
     assert(startRun({ epic: "launch", model: "auto" }) === null, "an uncertain start cannot be resubmitted");
     assert(startRun({ epic: "paused", model: "auto" }) !== null, "another Epic stays available"); await settled();
     operations.value = []; dispatches.length = 0;
     // A provider means automatic model selection.
-    setSessionProvider("codex"); await pause();
-    runEpic("Launch").click(); await pause(); await settled();
+    setSessionProvider("codex"); await settle();
+    runEpic("Launch").click(); await settle(); await settled();
     assert(JSON.stringify(dispatches[0]) === JSON.stringify({ epic: "launch", model: "auto", provider: "codex", overrideLimits: ["labels"] }), `a provider is sent with the selected overrides: ${JSON.stringify(dispatches[0])}`);
     operations.value = [];
-    setSessionProvider("auto"); await pause();
+    setSessionProvider("auto"); await settle();
     // A start block is the scheduler's answer, and it lifts on a status update.
     const paused = () => epicSection("Paused");
     assert(runEpic("Paused").disabled && runEpic("Paused").getAttribute("aria-label").includes(notIncluded) && runEpic("Paused").dataset.tip.includes(notIncluded), "a blocked Run states the reason");
@@ -1003,42 +1004,42 @@ async function epics() {
     assert(paused().querySelectorAll(".chain-row")[0].textContent.includes("project not included") && paused().querySelector(".chain-row .meta-detail").dataset.tip.includes("Its project is not included in Forge"), "the affected row says so in a few words, with the scheduler's sentence as its tooltip");
     assert(!paused().querySelectorAll(".chain-row")[1].textContent.includes("not included"), "other rows do not");
     assert(epicSection("Hidden").querySelector(".epic-note")?.textContent === cannotRead && runEpic("Hidden").disabled, "unreadable tickets block too, with their number");
-    setSessionOverrides(["idle", "reserve", "labels", "providers"]); await pause();
+    setSessionOverrides(["idle", "reserve", "labels", "providers"]); await settle();
     assert(runEpic("Paused").disabled, "overrides do not enable a blocked Run");
-    setSessionProvider("codex"); await pause();
+    setSessionProvider("codex"); await settle();
     assert(runEpic("Paused").disabled, "a forced provider does not enable a blocked Run");
     setSessionProvider("auto"); setSessionOverrides(["labels"]);
-    status.value = { ...status.value, epics: status.value.epics.map(row => row.id === "paused" ? { ...row, startBlock: null, tickets: [epicTicket(6)] } : row) }; await pause();
+    status.value = { ...status.value, epics: status.value.epics.map(row => row.id === "paused" ? { ...row, startBlock: null, tickets: [epicTicket(6)] } : row) }; await settle();
     assert(!runEpic("Paused").disabled && runEpic("Paused").getAttribute("aria-label") === "Run Epic Paused" && !paused().querySelector(".epic-note") && !epicIssue("Paused"), "a cleared block enables Run and drops the symbol without a reload");
     // Running and finished.
     const moving = epicSection("Moving");
     assert(!runEpic("Moving"), "a running Epic has no Run");
     assert(epicCount("Moving") === "1 of 4 done", "a running Epic counts its plan's tickets");
-    status.value = { ...status.value, jobs: [{ id: "j1", taskId: "e8", state: "waiting" }, { id: "j2", taskId: "e9", state: "running" }] }; await pause();
+    status.value = { ...status.value, jobs: [{ id: "j1", taskId: "e8", state: "waiting" }, { id: "j2", taskId: "e9", state: "running" }] }; await settle();
     assert(epicTag("Moving") === "Needs you" && epicCount("Moving") === "1 of 4 done · 1 running · 1 waiting for you", `a running Epic says what its runs are doing: ${epicCount("Moving")}`);
-    status.value = { ...status.value, jobs: [] }; await pause();
+    status.value = { ...status.value, jobs: [] }; await settle();
     assert(moving.querySelector(".epic-choice")?.textContent === "Sol · Override label limits", `the recorded choices show: ${moving.querySelector(".epic-choice")?.textContent}`);
     assert(moving.querySelector(".epic-note")?.textContent.includes("2 tickets"), "hidden tickets keep a running Epic open");
     assert(moving.textContent.includes("no free Codex slot") && [...moving.querySelectorAll(".meta-detail[data-tip]")].some(e => e.dataset.tip.includes("Waiting for a free Codex slot")), "scheduler notes reach the row in a few words, whole in the tooltip");
     // A ticket its running Epic keeps waiting can be started by name with every limit overridden.
     assert(moving.querySelector('.chain-fix button[aria-label^="Start APP-"]'), "a waiting ticket of a running Epic offers Start now");
-    moving.querySelector('button[aria-label="Cancel Epic"]').click(); await pause();
+    moving.querySelector('button[aria-label="Cancel Epic"]').click(); await settle();
     assert(document.querySelector("dialog[open]")?.textContent.includes("Tickets already running finish on their own."), "cancelling asks through the shared confirmation");
-    byText("button", "Cancel Epic", document.querySelector("dialog[open]")).click(); await pause();
+    byText("button", "Cancel Epic", document.querySelector("dialog[open]")).click(); await settle();
     assert(cancels.join() === "/api/plans/moving-plan/cancel", `cancelling posts the plan: ${cancels.join()}`);
     assert(epicSection("Stopped").querySelectorAll(".chain-row")[1].textContent.includes("Not run"), "a cancelled plan does not promise its remaining tickets");
     assert(!epicCount("Hidden"), "an Epic with no readable tickets has nothing to count");
     assert([...root.querySelectorAll(".chain-row small")].every(s => s.scrollWidth <= s.clientWidth), "a row's reason is never clipped");
     // An open Epic stays open across live updates and leaving the tab, including when its start turns its row into a plan.
-    status.value = { ...status.value }; await pause();
+    status.value = { ...status.value }; await settle();
     assert(epicSection("Launch").querySelectorAll(".chain-row").length === 4, "a status update keeps an Epic open");
-    stateTab("Up next").click(); await pause();
-    stateTab("Epics").click(); await pause();
+    stateTab("Up next").click(); await settle();
+    stateTab("Epics").click(); await settle();
     assert(epicSection("Launch").querySelectorAll(".chain-row").length === 4, "leaving the tab keeps an Epic open");
     const launchRow = status.value.epics.find(row => row.id === "launch");
-    status.value = { ...status.value, epics: status.value.epics.filter(row => row !== launchRow), plans: [...status.value.plans, { ...launchRow, id: "launch-plan", state: "active", model: "auto", overrideLimits: true, epic: { id: "launch", title: "Launch", restrictedCount: 0 } }] }; await pause();
+    status.value = { ...status.value, epics: status.value.epics.filter(row => row !== launchRow), plans: [...status.value.plans, { ...launchRow, id: "launch-plan", state: "active", model: "auto", overrideLimits: true, epic: { id: "launch", title: "Launch", restrictedCount: 0 } }] }; await settle();
     assert(epicSection("Launch").querySelectorAll(".chain-row").length === 4, "starting an Epic keeps it open");
-    status.value = { ...status.value, epics: [launchRow, ...status.value.epics], plans: status.value.plans.filter(plan => plan.id !== "launch-plan") }; await pause();
+    status.value = { ...status.value, epics: [launchRow, ...status.value.epics], plans: status.value.plans.filter(plan => plan.id !== "launch-plan") }; await settle();
     for (const title of ["Launch", "Paused", "Hidden", "Moving", "Stopped"]) await setEpicOpen(title, false);
     assert(!root.querySelector(".epic .chain-row"), "the title closes an open Epic");
     // Search and filters. A title match keeps the choice to open; a narrowed Epic has to show why it matched.
@@ -1071,22 +1072,22 @@ async function epics() {
     assert(!finishedGroup().open, "clearing closes the finished group again");
     assert(!root.querySelector(".epic .chain-row") && !epicCount("Launch")?.includes("matching"), "clearing a search or filter leaves Epics closed and drops the match count");
     // Up next lists the running Epic with the chain, under Queued.
-    stateTab("Up next").click(); await pause();
+    stateTab("Up next").click(); await settle();
     assert(root.querySelector(".queued .epic")?.textContent.includes("Moving"), "a running Epic is listed under Queued on Up next");
     const chainMenu = root.querySelector('.queued button[aria-label="More actions for the chain to APP-15"]');
     assert(root.querySelector(".queued").textContent.includes("Chain to APP-15") && root.textContent.includes("Last") && chainMenu && !root.querySelector('.queued .next-secondary'), "a chain keeps its title, target row and three-dot menu");
-    chainMenu.click(); await pause();
+    chainMenu.click(); await settle();
     assert(root.querySelector('.next-menu:popover-open button[aria-label="Cancel chain"]') && root.querySelector('.next-menu:popover-open button[aria-label="Change provider for chain to APP-15"]') && root.querySelector('.next-menu:popover-open button[aria-label="Move chain to APP-15 to the top"]'), "the chain's three-dot menu holds Move to the top, Change provider and Cancel");
-    chainMenu.click(); await pause();
-    stateTab("Epics").click(); await pause();
+    chainMenu.click(); await settle();
+    stateTab("Epics").click(); await settle();
     // Nothing to show.
-    status.value = { ...status.value, epics: [], plans: [] }; await pause();
+    status.value = { ...status.value, epics: [], plans: [] }; await settle();
     assert(root.querySelector(".empty")?.textContent === "No open Epics." && stateTab("Epics").textContent === "Epics0", "no Epics reads as empty");
-    status.value = { ...status.value, plans: epicPlans().filter(p => p.id === "over-plan") }; await pause();
+    status.value = { ...status.value, plans: epicPlans().filter(p => p.id === "over-plan") }; await settle();
     assert(root.querySelector(".empty")?.textContent === "No open Epics." && epicTitles() === "Shipped", "finished plans stay listed below the empty line");
     // A long catalog with long names and three-digit counts.
     const long = "A realistic Epic title with enough detail to wrap on a folded phone display";
-    status.value = { ...status.value, plans: [], epics: Array.from({ length: 149 }, (_, i) => ({ id: `e-${i}`, title: `${long} ${i}`, restrictedCount: 0, planId: null, startBlock: null, tickets: Array.from({ length: i ? 2 : 149 }, (_, n) => epicTicket(1000 + n, { title: long, done: n < 12 })) })) }; await pause();
+    status.value = { ...status.value, plans: [], epics: Array.from({ length: 149 }, (_, i) => ({ id: `e-${i}`, title: `${long} ${i}`, restrictedCount: 0, planId: null, startBlock: null, tickets: Array.from({ length: i ? 2 : 149 }, (_, n) => epicTicket(1000 + n, { title: long, done: n < 12 })) })) }; await settle();
     assert(stateTab("Epics").textContent === "Epics149", "three-digit tab count");
     assert(root.querySelector(".epic-progress").textContent === "12 of 149 done", "three-digit Epic count");
     const inside = el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; };
@@ -1094,10 +1095,10 @@ async function epics() {
     assert(inside(first.querySelector(".next-actions")) && inside(first.querySelector(".next-toggle")), "title and start controls stay inside the viewport");
     assert(!coarse || (first.querySelector(".epic-run").offsetHeight >= 44 && first.querySelector(".epic-run").offsetWidth >= 44), "Run is a full touch target");
     assert(!coarse || first.querySelector(".next-toggle").offsetHeight >= 44, "the title is a full touch target");
-    first.querySelector(".next-toggle").click(); await pause();
+    first.querySelector(".next-toggle").click(); await settle();
     assert(first.querySelectorAll(".chain-row").length === 149, "a long Epic opens");
     assert(document.documentElement.scrollWidth <= innerWidth, "the Epics tab has no horizontal overflow");
-    first.querySelector(".next-toggle").click(); await pause();
+    first.querySelector(".next-toggle").click(); await settle();
     return { passed: true, viewport: [innerWidth, innerHeight], coarse };
   } finally { window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); operations.value = []; setSessionProvider("auto"); setSessionOverrides(["idle", "reserve", "labels"]); }
 }
@@ -1105,7 +1106,7 @@ async function showQueued() {
   await showProjects();
   const queued = (id, n) => ({ id, queued: true, state: 'active', model: 'preset-sol', overrideLimits: [], tickets: [], target: { ...filterState.status.upNext.tickets[n], blockedBy: [], runnable: true, note: 'Waiting for a free app slot' } });
   status.value = { ...filterState.status, plans: [queued('queued-run', 0), queued('queued-run-2', 1)] };
-  await pause();
+  await settle();
 }
 
 // The Queued section's hold switch: its state, the request it sends, and an empty held queue staying on the page.
@@ -1115,7 +1116,7 @@ async function hold() {
   const section = () => root.querySelector('section.queued'), toggle = () => root.querySelector('.page-actions [role="switch"][aria-label="Queued runs"]');
   const state = () => toggle().closest('.automation').querySelector('b').textContent;
   assert(toggle()?.checked && state() === 'Queue on', 'a queue that starts runs shows its switch on');
-  applyState(withQueue(false)); await pause();
+  applyState(withQueue(false)); await settle();
   assert(!toggle().checked && state() === 'Queue held', 'a held queue says so');
   const oldFetch = window.fetch, posts = [];
   let enabled = false;
@@ -1125,15 +1126,15 @@ async function hold() {
   };
   try {
     toggle().click();
-    for (let n = 0; n < 100 && !toggle()?.checked; n++) await pause();
+    await until(() => toggle()?.checked); await settle();
     assert(JSON.stringify(posts) === JSON.stringify([{ enabled: true }]) && toggle().checked, `the switch releases the queue: ${JSON.stringify(posts)}`);
   } finally { window.fetch = oldFetch; }
-  applyState(withQueue(false, [])); await pause();
+  applyState(withQueue(false, [])); await settle();
   assert(toggle() && !toggle().checked && !section(), 'an empty held queue keeps its switch without a section');
-  applyState(withQueue(true, [])); await pause();
+  applyState(withQueue(true, [])); await settle();
   assert(toggle()?.checked && !section(), 'an empty queue that starts runs keeps its switch without a section');
   for (const view of ["Epics", "Sessions", "Reports", "Inbox", "Up next"]) {
-    stateTab(view).click(); await pause();
+    stateTab(view).click(); await settle();
     assert(toggle(), `the ${view} view has the queue switch`);
     assert(document.documentElement.scrollWidth <= innerWidth, `the ${view} head fits the viewport`);
   }
@@ -1156,7 +1157,7 @@ async function showOrder() {
   await showEpics();
   const run = { id: 'queued-run', queued: true, state: 'active', model: 'auto', overrideLimits: [], tickets: [], target: epicTicket(30, { note: 'Waiting for a free Codex slot' }) };
   status.value = { ...status.value, plans: [...status.value.plans, run] };
-  navigate('/queue', true); await pause();
+  navigate('/queue', true); await settle();
 }
 async function reorder() {
   await showOrder();
@@ -1169,9 +1170,9 @@ async function reorder() {
   assert(!root.querySelector('.queued .next-secondary') && rows().every(row => row.querySelector('.next-more button')), 'every row in Your queue uses a three-dot menu');
   const epicMenu = rows()[0].querySelector('button[aria-label="More actions for Epic Moving"]');
   assert(epicMenu, 'a running Epic in Your queue has a named three-dot menu');
-  epicMenu.click(); await pause();
+  epicMenu.click(); await settle();
   assert(root.querySelector('.next-menu:popover-open button[aria-label="Change provider for Epic Moving"]') && root.querySelector('.next-menu:popover-open button[aria-label="Cancel Epic"]'), 'the running Epic menu offers Change provider and Cancel Epic');
-  epicMenu.click(); await pause();
+  epicMenu.click(); await settle();
   const oldFetch = window.fetch, sent = [];
   window.fetch = async (url, init) => {
     if (url === '/api/plans/order') { sent.push(JSON.parse(init.body).ids); return Response.json({ ok: true }); }
@@ -1179,15 +1180,15 @@ async function reorder() {
   };
   try {
     rows().at(-1).querySelector('.grip').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    for (let n = 0; n < 100 && !sent.length; n++) await pause();
-    await pause();
+    await until(() => sent.length);
+    await settle();
     const want = 'moving-plan,queued-run,chain';
     assert(sent.length === 1 && sent[0].join() === want, 'a move sends every active plan in its new order');
     assert(active().join() === want && rows()[1].textContent.includes('APP-30'), 'the list shows the new order');
-    rows()[1].querySelector('.next-more button').click(); await pause();
+    rows()[1].querySelector('.next-more button').click(); await settle();
     root.querySelector('.next-menu:popover-open button[aria-label="Move APP-30 to the top"]').click();
-    for (let n = 0; n < 100 && sent.length < 2; n++) await pause();
-    await pause();
+    await until(() => sent.length === 2);
+    await settle();
     assert(sent[1].join() === 'queued-run,moving-plan,chain' && rows()[0].textContent.includes('APP-30'), 'Move to the top from the three-dot menu moves the row to the top');
   } finally { window.fetch = oldFetch; }
   return { passed: true };
@@ -1217,7 +1218,7 @@ async function investigate() {
     applyState({ ...state, status: { ...state.status, upNext: { ...state.status.upNext, held } } }, true);
     render(null, root);
     render(html`<${Deck.Operations} /><${Deck.UpNext} limit=${Infinity} /><${TicketPanel} /><${Confirmation} />`, root);
-    await pause();
+    await settle();
     const [button] = buttons(root);
     assert(buttons(root).length === 1 && buttons(rowOf("APP-4")).length === 1 && !buttons(rowOf("APP-5")).length, "only the row held by earlier work offers Investigate and fix");
     assert(named(button), "Investigate and fix is an icon-only search button named by its tooltip");
@@ -1225,26 +1226,26 @@ async function investigate() {
     assert(b.left >= 0 && b.right <= innerWidth && b.height >= (matchMedia("(pointer: coarse)").matches ? 44 : 32), `the button fits the viewport with a usable target: ${b.width}x${b.height}`);
     assert(document.documentElement.scrollWidth <= innerWidth, "the held list has no horizontal overflow");
     openTicket("APP-4");
-    for (let n = 0; n < 50 && !document.querySelector("dialog.ticket-panel[open] .ticket-line"); n++) await pause();
+    await until(() => document.querySelector("dialog.ticket-panel[open] .ticket-line")); await settle();
     const panel = document.querySelector("dialog.ticket-panel[open]");
     // The panel says what holds the ticket and what was found; the same icon button is in its bar, with its other actions.
     const fix = () => [...panel.querySelectorAll(".panel-bar button.investigate")];
     assert(panel && fix().length === 1 && buttons(panel).length === 1 && panel.textContent.includes("Held back: Existing Git branch references this ticket") && panel.querySelector(".ticket-callout code")?.textContent === "feat/APP-4-old", "the ticket panel names the hold and the branch found, and offers Investigate and fix");
     const p = fix()[0].getBoundingClientRect();
     assert(p.left >= 0 && p.right <= innerWidth, "the panel's button fits the viewport");
-    fix()[0].click(); await pause();
+    fix()[0].click(); await settle();
     const confirm = [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Investigate APP-4 in T3?"));
     assert(confirm && !posts.length, "starting asks for confirmation before any request");
     byText("button", "Start run", confirm).click();
-    for (let n = 0; n < 50 && !posts.length; n++) await pause();
+    await until(() => posts.length); await settle();
     assert(posts.length === 1 && posts[0][0] === "/api/tickets/APP-4/reconcile", `the request names the ticket in its address: ${posts[0]?.[0]}`);
     assert(posts[0][1].reconcile === true && posts[0][1].ticket === "APP-4" && posts[0][1].model === "auto" && posts[0][1].overrideLimits === true, `the request is a reconcile start that waits on no limit: ${JSON.stringify(posts[0][1])}`);
-    for (let n = 0; n < 50 && rowOf("APP-4"); n++) await pause();
+    await until(() => !rowOf("APP-4")); await settle();
     assert(!rowOf("APP-4"), "a pending request replaces the held row");
     assert(!fix().length && panel.textContent.includes("A request for this ticket is already pending."), "a pending request takes the panel's button away with the reason");
     assert(root.querySelector(".operation")?.textContent.includes("Investigate APP-4"), "the request row names the investigation");
     release();
-    for (let n = 0; n < 50 && operations.value.some(op => op.state !== "done"); n++) await pause();
+    await until(() => operations.value.every(op => op.state === "done")); await settle();
     assert(root.querySelector(".operation")?.textContent.includes("already has an open run"), "a refusal is ordinary request feedback");
   } finally { release(); closeTicket(); window.fetch = oldFetch; operations.value = []; }
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
@@ -1256,7 +1257,7 @@ async function showManual() {
   const { upNext } = filterState.status;
   status.value = { ...status.value, jobs: [], upNext: { ...upNext, tickets: upNext.tickets.filter(t => t.projectId === "p"), held: upNext.held.filter(t => t.projectId === "p"),
     manual: { tickets: upNext.tickets.filter(t => t.projectId === "q"), held: upNext.held.filter(t => t.projectId === "q") } } };
-  await pause();
+  await settle();
 }
 // Tickets Kanvil holds sit under Held back in both lists: every hold in one group with its own words, cut to two lines.
 async function showHolds() {
@@ -1265,7 +1266,7 @@ async function showHolds() {
   status.value = { ...status.value, upNext: { ...upNext,
     onHold: [hold(6, { holdReason: "Waits for the owner's decision on the new layout." }), hold(7, { holdReason: `${"Needs a signed build before anyone can check this on a phone. ".repeat(30)}${"x".repeat(170)}` }), hold(8, { reason: "Agent work is not enabled" }), hold(9, { holdReason: "Its Epic is paused.", epicId: "launch" })],
     manual: { tickets: [], held: [], onHold: [hold(10, { key: "WEB-10", projectId: "q", labels: [], holdReason: "Waits for a credential." })] } } };
-  await pause();
+  await settle();
 }
 async function holds() {
   const oldFetch = window.fetch, oldUrl = location.href;
@@ -1284,7 +1285,7 @@ async function holds() {
     await openFilters(); await pickFilter("Project", "Beta"); await closeFilters();
     assert(heldKeys() === "WEB-10", `the project filter covers rows on hold: ${heldKeys()}`);
     window.fetch = async url => url === "/api/tickets/WEB-10" ? Response.json({ id: "t10", key: "WEB-10", projectId: "q", title: "Held ticket 10", description: "Body", acceptanceCriteria: "", status: "todo", priority: "high", difficulty: "med", labels: [], automationReady: false, holdReason: "Waits for a credential.", readiness: ["Ticket is on hold"], blockedBy: [], blocks: [], epicId: null, epic: null, url: null, createdAt: new Date().toISOString(), inbox: false }) : Response.json([]);
-    render(html`<${Views} /><${TicketPanel} />`, root); await pause();
+    render(html`<${Views} /><${TicketPanel} />`, root); await settle();
     row("WEB-10").querySelector(".held-ticket").click(); await until(() => document.querySelector(".ticket-panel .facts"));
     const facts = document.querySelector(".ticket-panel .facts").textContent;
     assert(facts.includes("Held back: On hold") && facts.split("Waits for a credential.").length === 2, `the panel gives the whole reason once: ${facts}`);
@@ -1295,8 +1296,8 @@ async function holds() {
 async function answerHolds() {
   const oldFetch = window.fetch, oldUrl = location.href, dispatches = [];
   const asked = () => [...document.querySelectorAll("dialog[open]:not(.ticket-panel):not(.closing)")].at(-1), submit = () => byText("button", "Answer and run", asked());
-  const type = async (text) => { const box = asked().querySelector("textarea"); box.value = text; box.dispatchEvent(new Event("input", { bubbles: true })); await pause(); };
-  const press = async (name, within = root) => { [...within.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === name).click(); await until(asked); await pause(300); };
+  const type = async (text) => { const box = asked().querySelector("textarea"); box.value = text; box.dispatchEvent(new Event("input", { bubbles: true })); await settle(); };
+  const press = async (name, within = root) => { [...within.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === name).click(); await until(asked); await settle(); };
   const fits = () => {
     const box = asked().getBoundingClientRect(), actions = [...asked().querySelectorAll(".dialog-actions button")].map((b) => b.getBoundingClientRect()), body = asked().querySelector(".dialog-body");
     assert(box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight && body.scrollWidth <= body.clientWidth, `the dialog fits ${innerWidth} by ${innerHeight}`);
@@ -1306,7 +1307,7 @@ async function answerHolds() {
   };
   try {
     await showHolds(); setSessionProvider("codex"); setSessionOverrides(["idle"]);
-    render(html`<${Views} /><${TicketPanel} /><${Confirmation} />`, root); await pause();
+    render(html`<${Views} /><${TicketPanel} /><${Confirmation} />`, root); await settle();
     window.fetch = async (url, init) => {
       if (url === "/api/dispatch") { const input = JSON.parse(init.body); dispatches.push(input); return Response.json({ id: init.headers["Idempotency-Key"], input, state: "done", result: { data: { reason: "hold-changed" } } }); }
       return url === "/api/tickets/WEB-10" ? Response.json({ id: "t10", key: "WEB-10", projectId: "q", title: "Held ticket 10", description: "Body", acceptanceCriteria: "", status: "todo", priority: "high", difficulty: "med", labels: [], automationReady: false, holdReason: "Waits for a credential.", readiness: ["Ticket is on hold"], blockedBy: [], blocks: [], epicId: null, epic: null, url: null, createdAt: new Date().toISOString(), inbox: false }) : Response.json([]);
@@ -1321,13 +1322,13 @@ async function answerHolds() {
     fits();
     await type("  "); assert(submit().disabled, "a hold needs an answer");
     await type("Use build 12."); assert(!submit().disabled, "an answer can be sent");
-    byText("button", "Cancel", asked()).click(); await until(() => !asked()); await pause(300);
+    byText("button", "Cancel", asked()).click(); await until(() => !asked()); await settle();
     assert(!dispatches.length, "cancelling sends nothing");
     await press("Run APP-7 now");
     assert(asked().querySelector("textarea").value === "Use build 12.", "a cancelled answer is kept");
-    submit().click(); await until(() => dispatches.length === 1); await pause(300);
+    submit().click(); await until(() => dispatches.length === 1); await settle();
     assert(JSON.stringify(dispatches[0]) === JSON.stringify({ ticket: "APP-7", model: "auto", overrideLimits: ["idle"], provider: "codex", answer: { text: "Use build 12.", holdReason: reason, automationReady: false } }), `the answer starts the ticket with the page's options: ${JSON.stringify(dispatches[0])}`);
-    setSessionOverrides(["idle", "reserve", "labels", "providers"]); await pause();
+    setSessionOverrides(["idle", "reserve", "labels", "providers"]); await settle();
     await press("Run APP-8 now");
     assert(!asked().querySelector("blockquote") && !submit().disabled, "a ticket that is only not enabled needs no answer");
     assert(asked().textContent.includes("without idle, quota reserve, label or provider limits"), "one dialog also covers overriding every limit");
@@ -1345,7 +1346,7 @@ async function answerHolds() {
 async function showLists() {
   await showManual();
   status.value = { ...status.value, plans: [{ id: "queued-run", queued: true, state: "active", model: "auto", overrideLimits: [], tickets: [], target: { ...ticket(8), blockedBy: [] } }] };
-  await pause();
+  await settle();
 }
 async function foldLists() {
   const oldUrl = location.href, lists = () => [...root.querySelectorAll(".queue-list > .fold")], stored = () => localStorage.getItem("factoryEpicGroups");
@@ -1356,14 +1357,14 @@ async function foldLists() {
     for (const list of lists()) {
       const bar = list.querySelector("summary"), box = bar.getBoundingClientRect();
       assert(box.height > 0 && (!matchMedia("(pointer: coarse)").matches || box.height >= 44), `the title bar shows at every width and is a full touch target: ${box.height}`);
-      bar.click(); await pause();
+      bar.click(); await settle();
     }
     assert(state() === "Your queue:false,Up next:false,Manual only:false" && queueKeys(), "each title bar closes its own list");
     assert(lists().every(l => l.querySelector("summary small").textContent), "a closed list still shows its count");
-    lists()[1].querySelector("summary").click(); await pause();
+    lists()[1].querySelector("summary").click(); await settle();
     await showLists();
     assert(state() === "Your queue:false,Up next:true,Manual only:false", `lists stay as the owner left them: ${state()}`);
-    for (const list of lists()) if (!list.open) { list.querySelector("summary").click(); await pause(); }
+    for (const list of lists()) if (!list.open) { list.querySelector("summary").click(); await settle(); }
     assert(stored() === "[]", `opened lists are forgotten: ${stored()}`);
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { window.history.replaceState(null, "", oldUrl); }
@@ -1404,14 +1405,14 @@ async function readiness() {
     { ...ticket(3), labels: ['sf'] },
   ];
   const update = rows => { status.value = { ...state.status, upNext: { ...state.status.upNext, tickets: rows } }; };
-  update(tickets); await pause();
+  update(tickets); await settle();
   const rows = () => [...root.querySelectorAll('.next')];
   const icon = row => row.querySelector('[role="img"][aria-label="Automation ready"]');
   assert(icon(rows()[0])?.closest('[data-tip="Automation ready"]'), 'native ready ticket has one named icon and tooltip');
   assert(!icon(rows()[1]) && !icon(rows()[2]), 'false or missing native readiness is not inferred from labels');
-  update(tickets.map(t => ({ ...t, automationReady: t.id !== 't1' }))); await pause();
+  update(tickets.map(t => ({ ...t, automationReady: t.id !== 't1' }))); await settle();
   assert(!icon(rows()[0]) && icon(rows()[1]) && icon(rows()[2]), 'live native updates replace readiness symbols');
   assert(document.documentElement.scrollWidth <= innerWidth, 'readiness symbols fit the viewport');
-  update(tickets); await pause();
+  update(tickets); await settle();
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }

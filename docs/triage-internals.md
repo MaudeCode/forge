@@ -38,7 +38,7 @@ Match comment tests cover the rendered comment, an interruption on either side o
 
 The admission owner test also proves outstanding quota headroom and completion freshness; the worker and promotion owner tests verify that settlement releases the corresponding reservation on every exit. The shared model quota evaluator applies triage headroom to base and model-specific windows, including retained readings.
 
-Serve the repository root, open `/test/browser/triage.html`, and run `await triageTests.run()`, `ready()`, `inbox()`, `matches()`, `triageNow()` and `phoneHeader()` at 360, 382, 385, 594, 669, 951 and 1280 px wide, with touch input at 951 and below. `ready()` checks that the outcome tags of the Reports view's promoted rows line up with each other and that each directly follows its row's ticket key.
+Serve the repository root, open `/test/browser/triage.html`, and run `await triageTests.run()`, `ready()`, `inbox()`, `matches()` and `triageNow()` at 360, 382, 385, 594, 669, 951 and 1280 px wide, with touch input at 951 and below, and `phoneHeader()` at the same widths up to 951. `ready()` checks that the outcome tags of the Reports view's promoted rows line up with each other and that each directly follows its row's ticket key.
 
 `matches()` (set up for screenshots by `showMatches()`) checks a report that waits for another one, a match the owner decides, one Forge still checks and one it did not confirm, and the Matched tickets section: every report link sits inside its row and opens its report, names who confirmed it and can be undone, and a search for a report finds its ticket.
 

@@ -1,44 +1,42 @@
-// Run against a static server for the repository's synthetic browser fixtures.
-import assert from "node:assert/strict";
-const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
-const origin = process.env.FIXTURE_ORIGIN ?? "http://127.0.0.1:8769";
-for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
+// Runs every fixture's own checks in Chromium and WebKit, at desktop and phone widths unless a fixture names its sizes.
+// FIXTURE_ORIGIN optionally names a server to load the fixtures from.
+import { engines, ready, runCases, serveFixtures } from "./fixtures.mjs";
+
+const sizes = [[1280, 844], [390, 844], [669, 844]];
+const suites = [
+  ["capacity", "capacityTests", ["run", "allowances", "labelModes", "manualModelStatus", "modelRemoval", "settingsLayout", "epicHold", "schedule", "scheduleStatus", "notificationsOff", "notificationChoices", "notificationTest", "milestoneStatus"]],
+  ["cleanup", "cleanupTests", ["run", "failedReady", "deleteUnused", "deckIsolation", "previousFailure", "maintainedInventory", "liveRefresh"]],
+  ["now", "nowTests", ["run", "load", "epicLink", "blockedTicket", "refusedStart"]],
+  ["projects", "projectsTests", ["run"]],
+  ["queue", "queueTests", ["runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicGroups", "epicMembers", "epicPanel", "queueViews", "countTabs", "manualOnly", "holds", "answerHolds", "foldLists", "hold", "reorder", "progress", "projectOrder", "clockTick"]],
+  ["runs", "runsTests", ["run", "reportReads"]],
+  ["select", "selectTests", ["run", "runProjects"]],
+  ["session-tickets", "sessionTests", ["run", "bulk", "overrides", "providerChoice", "unavailableProjects", "readiness", "compactRows", "overflowEdges"]],
+  ["settings", "settingsTests", ["run", "runRepair", "tokens"]],
+  ["sources", "sourcesTests", ["run"]],
+  ["start", "startTests", ["run", "remembers"]],
+  ["start", "startTests", ["duoLayout"], [[382, 580], [594, 368], [669, 867], [951, 585], [385, 571], [1280, 800]]],
+  ["ticket", "ticketTests", ["run"]],
+  ["toast", "toastTests", ["run"], [[390, 844], [320, 568], [568, 320], [1280, 800]]],
+  ["triage", "triageTests", ["run", "ready", "promotion", "inbox", "matches", "triageNow", "providers", "feedback"]],
+  ["upstream", "upstreamTests", ["run"]],
+];
+const cases = suites.flatMap(([fixture, api, tests, at = sizes]) => tests.flatMap(test => at.map(([width, height]) => ({
+  test: `${fixture}.${test}`, fixture, width, height, hasTouch: width <= 951,
+  // A check throws when it fails.
+  run: page => page.evaluate(([api, test]) => window[api][test]().then(() => {}), [api, test]),
+}))));
+// A reload between the two halves: only stored state can carry the lists across it.
+for (const [width, height] of sizes) cases.push({ test: "queue.keptViews", fixture: "queue", width, height, hasTouch: width <= 951, run: async page => {
+  await page.evaluate(() => queueTests.keepViews());
+  await page.reload();
+  await ready(page, "queue");
+  await page.evaluate(() => queueTests.keptViews());
+} });
+
+await using fixtures = await serveFixtures(process.env.FIXTURE_ORIGIN);
+await Promise.all(engines.map(async ([name, engine]) => {
   const browser = await engine.launch();
-  try {
-    for (const width of [1280, 390, 669]) {
-      const queue = ["runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicGroups", "epicPanel", "queueViews", "countTabs", "manualOnly", "holds", "answerHolds", "foldLists"].map(test => ["queue", "queueTests", test]);
-      for (const [fixture, api, test] of [...queue, ["triage", "triageTests", "run"], ["triage", "triageTests", "matches"]]) {
-        const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width <= 900 });
-        try {
-          await page.goto(`${origin}/test/browser/${fixture}.html`);
-          await page.waitForFunction(api => !!window[api], api);
-          if (process.env.SCREENSHOT_DIR && name === "chromium" && ["runsHistory", "runsHeader"].includes(test)) {
-            await page.evaluate(test => test === "runsHistory" ? queueTests.showRuns() : queueTests.showProjects(), test);
-            await page.evaluate(() => document.activeElement.blur());
-            await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/runs-${test}-${process.env.PROOF_STAGE}-${width}.png`, fullPage: true });
-          }
-          const result = await page.evaluate(([api, test]) => window[api][test](), [api, test]);
-          assert(result.passed);
-          console.log(JSON.stringify({ browser: name, width, fixture, test, passed: true }));
-        } catch (error) {
-          process.exitCode = 1;
-          console.log(JSON.stringify({ browser: name, width, fixture, test, passed: false, error: error.message }));
-        } finally { await page.close(); }
-      }
-      // A reload between the two halves: only stored state can carry the lists across it.
-      const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width <= 900 });
-      try {
-        await page.goto(`${origin}/test/browser/queue.html`);
-        await page.waitForFunction(() => !!window.queueTests);
-        assert((await page.evaluate(() => queueTests.keepViews())).passed);
-        await page.reload();
-        await page.waitForFunction(() => !!window.queueTests);
-        assert((await page.evaluate(() => queueTests.keptViews())).passed);
-        console.log(JSON.stringify({ browser: name, width, test: "keptViews", passed: true }));
-      } catch (error) {
-        process.exitCode = 1;
-        console.log(JSON.stringify({ browser: name, width, test: "keptViews", passed: false, error: error.message }));
-      } finally { await page.close(); }
-    }
-  } finally { await browser.close(); }
-}
+  try { await runCases(browser, name, fixtures.origin, cases); }
+  finally { await browser.close(); }
+}));

@@ -1,5 +1,5 @@
 // Real application views and saved operation queue; synthetic inventory and mutation boundaries only.
-import { openSearch, checkTimesFollowClock } from "./search.js";
+import { until, settle, openSearch, checkTimesFollowClock } from "./search.js";
 import { html, render } from '../../web/lib/h.js';
 import '../../web/lib/theme.js';
 import { applyState, operations } from '../../web/lib/store.js';
@@ -35,13 +35,11 @@ window.fetch = async (url, init = {}) => {
   }
   return Response.json(state);
 };
-const pause = (ms = 200) => new Promise(resolve => setTimeout(resolve, ms));
-const until = async predicate => { const end = Date.now() + 3000; while (!predicate()) { if (Date.now() > end) throw new Error("Fixture did not settle"); await pause(20); } };
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const click = text => { const el = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text || b.getAttribute('aria-label') === text); assert(el, 'button ' + text); el.click(); };
 async function show() {
   render(null, document.querySelector('#root')); operations.value = []; calls = []; reads = []; inspectFailure = false;
-  applyState(state, true); route.value = { page: '/cleanup', path: '/cleanup', param: null }; render(html`<${App} />`, document.querySelector('#root')); await until(() => document.querySelector('.cleanup-row')); await pause(30);
+  applyState(state, true); route.value = { page: '/cleanup', path: '/cleanup', param: null }; render(html`<${App} />`, document.querySelector('#root')); await until(() => document.querySelector('.cleanup-row')); await settle();
 }
 async function run() {
   await show();
@@ -59,7 +57,7 @@ async function run() {
   click('Delete selected worktrees'); await until(() => document.querySelector('dialog[open]'));
   assert(document.querySelector('dialog[open]')?.getAttribute('aria-label') === 'Delete 2 worktrees?', 'bulk removal has one bounded consequence confirmation');
   assert(document.querySelector('dialog[open]').textContent.includes('Ignored files are deleted'), 'bulk confirmation includes the approved ignored-file policy');
-  click('Cancel'); click('Done selecting worktrees'); await pause();
+  click('Cancel'); click('Done selecting worktrees'); await settle();
   const search = await openSearch(); search.value = 'FIX-1'; search.dispatchEvent(new Event('input', { bubbles: true })); await until(() => !document.querySelector('[aria-label="Details /workspace/worktrees/example-6"]'));
   assert(!document.querySelector('[aria-label="Details /workspace/worktrees/example-6"]'), 'search narrows worktrees');
   document.querySelector('[aria-label="Details /workspace/worktrees/fix-FIX-1"]').click(); await until(() => document.querySelector('.cleanup-inspector'));
@@ -87,11 +85,11 @@ async function failedReady() {
   await show();
   const path = '/workspace/worktrees/example-6';
   document.querySelector(`[aria-label="Details ${path}"]`).closest('.cleanup-row-group').querySelector('.cleanup-row-actions button').click();
-  await until(() => calls.includes('/api/cleanup/actions')); release();
+  await until(() => calls.includes('/api/cleanup/actions')); const before = reads.length; release();
   await until(() => document.querySelector('.cleanup-note [data-tip*="not verified merged"]'));
   assert(document.body.textContent.includes('0 deleted'), 'a completed request with failed outcomes must explicitly report zero removals');
   assert(!document.body.textContent.includes('Needs you'), 'a failed attempt does not create an operator triage queue');
-  await pause(400);
+  await until(() => reads.length > before); await settle();
   assert(document.querySelector(`[aria-label="Details ${path}"]`), 'failed worktrees remain visible with their result after refresh');
   document.querySelector(`[aria-label="Details ${path}"]`).closest('.cleanup-row-group').querySelector('.cleanup-row-actions button').click();
   await until(() => calls.length === 2 && document.querySelector('dialog[open]'));
@@ -115,11 +113,11 @@ async function deckIsolation() {
   await show();
   const cleanup = { id: 'cleanup-fixture', kind: 'cleanup', input: { type: 'remove', targets: [{ projectId: 'p', path: items[6].path }] }, state: 'failed', result: { data: { state: 'failed', outcomes: [{ path: items[6].path, state: 'failed', message: 'Cleanup-only failure' }] } } };
   operations.value = [cleanup, { id: 'dispatch-fixture', input: { ticket: 'FIX-999', model: 'auto' }, state: 'failed', result: { data: { message: 'Dispatch-only failure' } } }];
-  route.value = { page: '/', path: '/', param: null }; await until(() => document.querySelector('.now')); await pause(30);
+  route.value = { page: '/', path: '/', param: null }; await until(() => document.querySelector('.now')); await settle();
   assert(!document.querySelector('main').textContent.includes('Cleanup remove') && !document.querySelector('main').textContent.includes('Cleanup-only failure'), 'cleanup operations never render on the Deck');
   assert(document.querySelector('main').textContent.includes('Dispatch-only failure'), 'dispatch feedback remains on Now');
-  operations.value = [cleanup]; await pause(30);
-  route.value = { page: '/cleanup', path: '/cleanup', param: null }; await until(() => document.querySelector('.cleanup-row')); await pause(30);
+  operations.value = [cleanup]; await settle();
+  route.value = { page: '/cleanup', path: '/cleanup', param: null }; await until(() => document.querySelector('.cleanup-row')); await settle();
   assert(document.body.textContent.includes('0 deleted') && document.body.textContent.includes('1 failed'), 'cleanup results remain visible on Cleanup');
   assert(operations.value.length === 1 && operations.value[0].id === cleanup.id, 'hiding cleanup feedback never deletes operation recovery state');
   return { passed: true, viewport: [innerWidth, innerHeight] };
@@ -159,7 +157,7 @@ async function liveRefresh() {
   const original = items[7].next;
   try {
     await show();
-    const push = async () => { const before = reads.length; applyState({ ...state, status: { ...state.status, at: new Date().toISOString() } }, true); await until(() => reads.length > before); await pause(); };
+    const push = async () => { const before = reads.length; applyState({ ...state, status: { ...state.status, at: new Date().toISOString() } }, true); await until(() => reads.length > before); await settle(); };
     const box = item => document.querySelector(`[aria-label="Select ${item.path}"]`);
     click('Select worktrees'); await until(() => box(items[6]));
     box(items[6]).click(); box(items[7]).click(); await until(() => document.body.textContent.includes('2 selected'));

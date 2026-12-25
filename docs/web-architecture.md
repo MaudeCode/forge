@@ -2,7 +2,18 @@
 
 The browser app in `web/` and the web service in `src/web.ts`: how pages load, read state and lay out, and the browser fixtures that check them. [Web access](web-access.md) covers sign-in, tokens and proxies.
 
-To run a fixture, serve the repository root with a static HTTP server, open the page named below and run its command in the browser console. Fixtures use synthetic data and never dispatch real tickets.
+## Browser fixtures
+
+`npm run test:browser` runs every fixture in `test/browser` in Chromium and WebKit and fails when any check fails. Fixtures use synthetic data and never dispatch real tickets. It has two runners, which can also be started alone with `node`:
+
+- `test/browser/runs-regressions.mjs` runs each fixture's own checks at 1280, 390 and 669 px wide, or at the sizes its table names.
+- `test/browser/duo-regressions.mjs` drives the fixtures with real touch and keyboard input at the foldable widths, including native Enter handling.
+
+Both serve the repository root themselves on a free loopback port. `FIXTURE_ORIGIN` and `FACTORY_FIXTURE_URL` point the first and the second at another server instead, `PLAYWRIGHT_MODULE` names another Playwright installation, and `FIXTURE_TEST` runs only the cases whose name contains it, such as `FIXTURE_TEST=queue.reorder npm run test:browser`. Add a new check to the runner's table: exporting it from the fixture does not run it.
+
+A fixture never sleeps for a fixed time. `test/browser/search.js` has the two waits. `settle()` returns once no view is loading, no response is being read, no history move is under way and three frames in a row changed nothing. `until()` waits for a named state, such as a request a fixture holds or a product timer. Both fail after thirty seconds and say what they waited for. Notices stay on screen in a fixture, because their real timer would run out during a slow step; `toast.js` checks their lifetime. A fixture's module awaits its first page, because the runners start a check once the module has loaded.
+
+To look at one fixture by hand, serve the repository root with a static HTTP server, open the page named below and run its command in the browser console.
 
 ## Files and delivery
 
@@ -224,8 +235,6 @@ A run carries its ticket's `title` from dispatch on; `compact` in `src/main.ts` 
 
 Serve the repository root, open `/test/browser/runs.html`, and run `await runsTests.run()` at 1440, 951 and 382 px wide. It checks the tabs and Open's order, selecting a run in place with the list's scroll and order kept, Back, a run opened by its address, the action row, the track, the ticket panel, the Stop confirmation, the waiting and finished states, and an unknown run. With 500 finished runs in history it then checks the window of 100 rows, the counts of every row, the expand control (a 44 px target on touch), the return to 100 on a new tab, order, search or filter, a run beyond the window opened by its address, and that a clock tick renders only time components while a row's time and tooltip still move.
 
-Serve the repository root and run `FIXTURE_ORIGIN=http://127.0.0.1:8769 PLAYWRIGHT_MODULE=<playwright module path> node test/browser/runs-regressions.mjs` to check Runs controls, dispatch payloads, queue holds/order, filters, history order/live updates, metadata and viewport bounds, and the triage fixture's `run()`, in Chromium and WebKit at desktop and phone widths. The fixture uses synthetic data and never dispatches real tickets.
-
 ## Starting runs
 
 The start bar (`Composer`) opens from the navigation bar’s Start a run button on every page. `/start?ticket=APP-123` reuses Now and shows its own Composer with a required named ticket; the bar is a project-key dropdown, a number field (empty means the next eligible ticket; a typed or pasted key such as `APP-12` keeps its own number and selects its project when that project is configured, in the web and native bars alike), the model, a multi-pick of the limits to override (idle time, quota reserve, label limits, provider limits; all picked by default, submitted as `overrideLimits: true`, otherwise as the list) and the start button.
@@ -385,8 +394,6 @@ On a phone the page never scrolls sideways or rubber-bands. Help tips use the br
 Run `await startTests.duoLayout()` in `/test/browser/start.html` at 382x580, 594x368, 669x867, 951x585, 385x571, and 1280x800, including touch input. It uses the real app shell with synthetic state and checks the sidebar's groups and current-page marker, the collapse button and its stored choice, the default collapse rule, the phone top bar, tab bar and Controls page, Appearance, target sizes, provider layout, narrow save-bar wrapping, notification clearance and discard cleanup. Run the existing start, queue, session-ticket, capacity, select and toast fixture checks alongside it.
 
 The shell fixture also checks one current-page marker and readable connection live-region text at phone widths. Run `await capacityTests.settingsLayout()` in `/test/browser/capacity.html` to check the real Projects and Models editors with synthetic data. Verify and record `matchMedia("(pointer: coarse)").matches` when running touch checks, rather than assuming touch emulation activated the media query. Viewport checks do not prove native fold transitions, physical screen-reader announcements, or the physical device's safe-area values.
-
-For scripted Duo regressions, provide Playwright and serve the synthetic browser fixtures, then run `node test/browser/duo-regressions.mjs`. `FACTORY_FIXTURE_URL` selects the fixture server, defaulting to loopback port 3860; `PLAYWRIGHT_MODULE` can name a separate Playwright installation. The same command checks the baseline and fixed assets in Chromium and WebKit with touch explicitly enabled, including native Enter handling. `FIXTURE_TEST` runs only the cases whose name contains it. No production API is used.
 
 ### Layout, type and touch
 

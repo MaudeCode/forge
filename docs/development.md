@@ -6,6 +6,8 @@ Use Node.js 24.13 or later. TypeScript runs directly in Node; `npm run check` ch
 npm ci
 npm run check
 npm test
+npx playwright install chromium webkit
+npm run test:browser
 ```
 
 `package.json` keeps `private: true` to prevent accidental npm publication. This is a source-installed application.
@@ -22,13 +24,13 @@ npm test
 
 ## Testing
 
-GitHub Actions runs type checks and the suite on Linux for every PR head and every push to main. It also refuses a test that races its result against a timer: await the operation while the work it must not wait for stays held. CI uses fixture-owned temporary state and never deploys or reads production credentials.
+GitHub Actions runs type checks, the suite and the browser fixtures on Linux for every PR head and every push to main. It also refuses a test that races its result against a timer: await the operation while the work it must not wait for stays held. It refuses a browser fixture that sleeps for a fixed time. CI uses fixture-owned temporary state and never deploys or reads production credentials.
 
 Tests use fixtures and temporary state. They cover quota policy, provider routing, ownership, manual dispatch, monitoring, reopened tickets, merge approval, the journal, web authentication, the web app's live stream, and the Inbox triage sandbox. They do not require production credentials or prove compatibility with a live T3 build.
 
 - CI repair tests (`test/repair.test.ts`) put a fake `gh` on `PATH` that answers workflow-run lists, run jobs and pull request reads by workflow, run and number, and fails any other call; each rule that holds a failed run back has a test that fails without it.
 - Upstream review tests (`test/upstream.test.ts`) put `test/fixtures/upstream-gh.cjs` on `PATH` as `gh`; it lists releases and answers the GraphQL release comparison from a synthetic commit graph, including releases behind, identical to or diverged from the watermark, lists no open pull requests for the project, and fails any other call.
-- Browser fixtures under `test/browser` mount the real pages with synthetic data. [Web architecture](web-architecture.md) names the fixture and command for each page.
+- Browser fixtures under `test/browser` mount the real pages with synthetic data, and `npm run test:browser` runs them all. [Web architecture](web-architecture.md#browser-fixtures) covers the runners and names the fixture and checks for each page.
 - [Triage tests](triage-internals.md#triage-tests) never run a live model.
 - `npm test` runs test files side by side but the tests inside a file one after another, so give a slow area its own file. A fixture that needs a Git repository builds it once per file with `gitTemplate` (`test/git-template.ts`) and copies it for each test.
 - `test/docs.test.ts` checks every relative link and heading anchor in the root and `docs/` Markdown files, and that `config.example.jsonc` shows every setting and stays valid.

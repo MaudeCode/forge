@@ -4,10 +4,9 @@ import "../../web/lib/theme.js";
 import { applyState, operations, status, notice, blocked, serverNow, sessionOverrides, setSessionOverrides, sessionProvider, setSessionProvider } from "../../web/lib/store.js";
 import { App } from "../../web/views/App.js";
 import { navigate, route, match } from "../../web/lib/router.js";
-import { openSearch, checkPageHead, checkTimesFollowClock, swipeLeft } from "./search.js";
+import { until, settle, openSearch, checkPageHead, checkTimesFollowClock, swipeLeft } from "./search.js";
 
 const root = document.querySelector("#root");
-const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const at = new Date(Date.now() - 90_000).toISOString();
 const row = (taskId, key, priority, extra = {}) => ({ taskId, projectId: "p", project: "Example", key, number: Number(key.split("-")[1]), title: `Ticket ${key}`, priority, status: "todo", labels: ["feat", "web"], difficulty: "med", createdAt: at, refreshedAt: at, refreshError: null,
@@ -48,10 +47,10 @@ const folded = () => [...root.querySelectorAll('.next-more')].some(el => el.getC
 // The Queue's phone rows show Run alone and bring the others in on a left swipe.
 const phone = () => !folded() && ![...root.querySelectorAll('.next:not(.swiped) .next-secondary')].some(el => el.getClientRects().length);
 async function more(key) {
-  if (phone()) { swipeLeft(button(`Run ${key} now`).closest('.next').querySelector('.next-ticket')); await pause(); }
+  if (phone()) { swipeLeft(button(`Run ${key} now`).closest('.next').querySelector('.next-ticket')); await settle(); }
   if (folded() && !document.querySelector(`.popover[aria-label="More actions for ${key}"]`)) {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await pause();
-    button(`More actions for ${key}`).click(); await pause();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle();
+    button(`More actions for ${key}`).click(); await settle();
   }
 }
 async function show(patch = {}) {
@@ -64,7 +63,7 @@ async function show(patch = {}) {
   applyState(state, true);
   navigate("/session-tickets", true); // the old address lands on the Queue page's Sessions view
   render(html`<${App} />`, root);
-  await pause();
+  await settle();
 }
 async function run() {
   calls = [];
@@ -82,7 +81,7 @@ async function run() {
   assert(root.querySelectorAll(".next")[2].textContent.includes("tracker read failed"), "a failed refresh is not shown as fresh");
   await more('APP-2');
   assert(!button("Run APP-2 now").closest("a") && !button("Remove APP-2 from Session tickets").closest("a"), "actions sit beside the tracker link, not inside it");
-  if (folded()) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await pause(); }
+  if (folded()) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); }
   const many = [...root.querySelectorAll(".next")].find((r) => r.textContent.includes("APP-1"));
   assert(many.querySelectorAll('a[href^="/api/threads/"]').length === 1 && many.querySelector('a[href^="/api/threads/"]').dataset.tip.includes("2 more"), "several sources collapse into one session action");
   // A tick renders the times and the Open session link with its icon alone; the link's "reported … ago" tooltip still moves.
@@ -90,74 +89,74 @@ async function run() {
   assert(many.getBoundingClientRect().right <= innerWidth && many.textContent.includes("Third look"), "all sources are named without widening the row");
   const tray = () => document.querySelector('.popover[aria-label="Issues"]');
   button("Run APP-2 now").click();
-  await pause();
+  await settle();
   assert(button("Run APP-2 now").disabled, "a pending request disables its row");
   assert(!root.querySelector(".operation"), "starting a ticket adds no request row to the page");
   assert(keys().join() === "APP-2,WEB-9,APP-5,APP-1", "the ticket being started moves to the top and the others keep their order");
   assert(root.querySelector(".next .spinner") && /Queued|Waiting for scheduler progress|Checking/.test(root.querySelector(".next").textContent), "the started row shows its request progress inline");
   button("Run APP-2 now").click();
-  await pause();
+  await settle();
   assert(calls.filter((c) => c.url === "/api/dispatch").length === 1, "rapid clicks produce one request");
   release();
-  for (let n = 0; n < 100 && operations.value.some((op) => op.state !== "done"); n++) await pause();
+  await until(() => operations.value.every(op => op.state === "done")); await settle();
   assert(JSON.stringify(calls[0].input) === JSON.stringify({ ticket: "APP-2", model: "auto", overrideLimits: sessionOverrides.value }), "Run passes the captured key with automatic model selection and the page overrides");
   assert(!root.querySelector(".operation") && keys().join() === "WEB-9,APP-2,APP-5,APP-1" && !root.querySelector(".next .spinner"), "a refused start returns the row to its place without a request row");
   assert(root.querySelector("button.conn .badge")?.textContent === "1" && !tray(), "a refused start adds a notification without opening the list");
-  root.querySelector("button.conn").click(); await pause();
+  root.querySelector("button.conn").click(); await settle();
   assert(tray()?.querySelector(".issue-title")?.textContent === "Couldn't start APP-2" && tray().textContent.includes("quota-exhausted"), "the notification names the ticket and the refusal");
   assert(!button("Run APP-2 now").disabled, "a refused start can be tried again");
-  tray().querySelector('[aria-label="Dismiss APP-2"]').click(); await pause();
+  tray().querySelector('[aria-label="Dismiss APP-2"]').click(); await settle();
   assert(!operations.value.length && !root.querySelector("button.conn") && !tray(), "dismissing the notification clears the request");
   update({ jobs: [{ id: "j", taskId: "t2", state: "running" }] });
-  await pause();
+  await settle();
   assert(button("Run APP-2 now").disabled && button("Run APP-2 now").dataset.tip.includes("open run"), "an open run disables the row until the list consumes it");
   assert(keys()[0] === "APP-2", "a started ticket stays on top until the list consumes it");
   update({ jobs: [] });
-  await pause();
+  await settle();
   await more('APP-1');
   button("Remove APP-1 from Session tickets").click();
-  await pause();
+  await settle();
   const dialog = document.querySelector("dialog[open]");
   assert(dialog?.textContent.includes("Remove APP-1"), "removal asks first");
   [...dialog.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === "Cancel").click();
-  await pause();
+  await settle();
   assert(keys().includes("APP-1") && !calls.some((c) => c.url.startsWith("/api/session-tickets")), "cancel changes nothing");
   await more('APP-1');
   button("Remove APP-1 from Session tickets").click();
-  await pause();
+  await settle();
   [...document.querySelector("dialog[open]").querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === "Remove").click();
-  for (let n = 0; n < 50 && keys().includes("APP-1"); n++) await pause();
+  await until(() => !keys().includes("APP-1")); await settle();
   assert(calls.some((c) => c.url === "/api/session-tickets/t1/dismiss"), "removal posts the task identity");
   assert(keys().join() === "WEB-9,APP-2,APP-5", "the removed entry leaves the list");
   const search = await openSearch();
-  search.value = "app-5"; search.dispatchEvent(new Event("input", { bubbles: true })); await pause();
+  search.value = "app-5"; search.dispatchEvent(new Event("input", { bubbles: true })); await settle();
   assert(keys().join() === "APP-5", "search matches ticket keys");
-  search.value = ""; search.dispatchEvent(new Event("input", { bubbles: true })); await pause();
-  root.querySelector('[aria-label^="Filter runs"]').click(); await pause();
+  search.value = ""; search.dispatchEvent(new Event("input", { bubbles: true })); await settle();
+  root.querySelector('[aria-label^="Filter runs"]').click(); await settle();
   const popover = document.querySelector('.popover[aria-label="Filters"]');
   assert(popover && !popover.querySelector('[aria-label="Provider"]'), "filters open without a provider facet");
-  [...popover.querySelectorAll('[role="group"][aria-label="Priority"] button')].find((b) => b.getAttribute("aria-label") === "Urgent").click(); await pause();
+  [...popover.querySelectorAll('[role="group"][aria-label="Priority"] button')].find((b) => b.getAttribute("aria-label") === "Urgent").click(); await settle();
   assert(keys().join() === "WEB-9", "priority filters narrow the list");
-  [...popover.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Clear all filters").click(); await pause();
-  root.querySelector('[aria-label^="Filter runs"]').click(); await pause();
+  [...popover.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Clear all filters").click(); await settle();
+  root.querySelector('[aria-label^="Filter runs"]').click(); await settle();
   assert(keys().join() === "WEB-9,APP-2,APP-5", "clearing restores the list");
-  update({ sessionTickets: { ...state.status.sessionTickets, rows: [row("t7", "APP-7", "urgent"), ...state.status.sessionTickets.rows] } }); await pause();
+  update({ sessionTickets: { ...state.status.sessionTickets, rows: [row("t7", "APP-7", "urgent"), ...state.status.sessionTickets.rows] } }); await settle();
   assert(keys().join() === "APP-7,WEB-9,APP-2,APP-5", "live updates replace the list in place");
-  update({ sessionTickets: { ...state.status.sessionTickets, error: { at, message: "Couldn't confirm 2 reported tickets: Kanvil live updates are reconnecting", problems: [{ title: "Couldn't confirm 2 reported tickets", cause: "Kanvil live updates are reconnecting", raw: ["Kanvil project stream is not synchronized"], subjects: ["mo00pnjvld201d3etqq5ywzm", "APP-9"] }] } } }); await pause();
+  update({ sessionTickets: { ...state.status.sessionTickets, error: { at, message: "Couldn't confirm 2 reported tickets: Kanvil live updates are reconnecting", problems: [{ title: "Couldn't confirm 2 reported tickets", cause: "Kanvil live updates are reconnecting", raw: ["Kanvil project stream is not synchronized"], subjects: ["mo00pnjvld201d3etqq5ywzm", "APP-9"] }] } } }); await settle();
   const indicator = root.querySelector("button.conn");
   assert(indicator?.querySelector(".badge")?.textContent === "1" && !root.querySelector('[role="alert"]') && keys().length === 4, "a collection failure adds a count to the top bar, without a page alert or erasing the list");
   assert(root.querySelector(".stale-list").textContent.includes("Couldn't confirm 2 reported tickets: Kanvil live updates are reconnecting"), "the page identifies the failed operation instead of claiming the whole list is stale");
   assert(!tray(), "issues never open on their own");
-  root.querySelector(".stale-list button").click(); await pause();
+  root.querySelector(".stale-list button").click(); await settle();
   assert(tray()?.querySelector(".issue-title")?.textContent === "Couldn't confirm 2 reported tickets", "the page opens the issue list, problem first in plain words");
   assert(tray().textContent.includes("Last failure") && !tray().textContent.includes("first failed"), "the timestamp describes the recorded failure without claiming it was the first");
   assert(tray().querySelector("details:not([open]) .issue-subjects")?.textContent.includes("APP-9"), "affected tickets sit behind a closed disclosure");
-  indicator.click(); await pause();
+  indicator.click(); await settle();
   assert(!tray(), "the indicator closes the list");
-  update({ sessionTickets: { ...state.status.sessionTickets, error: { at, message: "T3 /api/orchestration/shell returned HTTP 503" } } }); await pause();
-  root.querySelector("button.conn").click(); await pause();
+  update({ sessionTickets: { ...state.status.sessionTickets, error: { at, message: "T3 /api/orchestration/shell returned HTTP 503" } } }); await settle();
+  root.querySelector("button.conn").click(); await settle();
   assert(tray()?.querySelector(".issue-title")?.textContent === "T3 /api/orchestration/shell returned HTTP 503", "a saved error without problems still shows its message");
-  update({ sessionTickets: { ...state.status.sessionTickets, error: null } }); await pause();
+  update({ sessionTickets: { ...state.status.sessionTickets, error: null } }); await settle();
   assert(!tray() && !root.querySelector("button.conn") && root.querySelector('.conn[role="status"]') && !root.querySelector(".stale-list"), "clearing the last issue closes the list and restores the plain indicator");
   for (const el of [root.querySelector(".next"), root.querySelector('button.list-filter')]) { const b = el.getBoundingClientRect(); assert(b.left >= 0 && b.right <= innerWidth, "content fits the viewport"); }
   assert(document.documentElement.scrollWidth <= innerWidth, "no horizontal overflow");
@@ -188,21 +187,21 @@ async function density() {
   assert(Math.abs(head.getBoundingClientRect().height - height) < 1, 'opening search does not expand the toolbar');
   const panel = document.querySelector('.popover[aria-label="Filters"]:popover-open').getBoundingClientRect();
   assert(panel.left >= 8 && panel.right <= innerWidth - 8 && panel.top >= 8 && panel.bottom <= innerHeight - 8, 'search fits the visible viewport');
-  input.value = 'APP-2'; input.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  input.value = 'APP-2'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   assert(keys().join() === 'APP-2' && root.querySelector('h1 small').textContent === '1', 'search filters rows and updates the visible count');
   const composing = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
-  input.dispatchEvent(composing); await pause();
+  input.dispatchEvent(composing); await settle();
   assert(!composing.defaultPrevented && document.activeElement === input && root.querySelector('input.search') === input, 'confirming IME input keeps search open and focused');
   const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-  input.dispatchEvent(enter); await pause();
+  input.dispatchEvent(enter); await settle();
   assert(enter.defaultPrevented, 'Enter cannot activate the Search button after focus returns to it');
   assert(!root.querySelector('input.search') && keys().join() === 'APP-2' && root.querySelector('button.list-filter').getAttribute('aria-pressed') === 'true', 'Enter collapses search while keeping its query and active indicator');
   assert(getComputedStyle(root.querySelector('button.list-filter')).backgroundColor !== inactiveBackground, 'the collapsed search button visibly marks an active query');
   assert((await openSearch()).value === 'APP-2', 'reopening search keeps the query');
-  button('Clear search').click(); await pause();
+  button('Clear search').click(); await settle();
   assert(keys().length === 4 && root.querySelector('h1 small').textContent === '4', 'Clear search restores all rows and the count');
   assert(getComputedStyle(root.querySelector('button.list-filter')).backgroundColor === inactiveBackground, 'clearing the query removes its visual indicator');
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await pause();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle();
   assert(!root.querySelector('input.search') && document.activeElement === root.querySelector('button.list-filter'), 'Escape collapses search and restores focus');
   assert(document.documentElement.scrollWidth <= innerWidth, 'the compact header and list fit the viewport');
   return { passed: true, viewport: [innerWidth, innerHeight] };
@@ -216,12 +215,12 @@ async function startNotices() {
     { id: "u", kind: "dispatch", origin: "session-tickets", state: "uncertain", notReceived: true, input: input("APP-2"), result: { data: { message: "The server has no record of this request." } } },
     { id: "d", kind: "dispatch", state: "done", input: input("APP-1"), result: { data: { reason: "quota-exhausted" } } },
   ];
-  await pause();
+  await settle();
   const tray = () => document.querySelector('.popover[aria-label="Issues"]');
   assert(root.querySelectorAll(".operation").length === 1 && root.querySelector(".operation").textContent.includes("APP-1"), "a request started elsewhere keeps its row");
   assert(keys().join() === "WEB-9,APP-2,APP-5,APP-1" && button("Run APP-2 now").disabled, "unfinished starts leave rows in place and keep an uncertain request held");
   assert(root.querySelector("button.conn .badge")?.textContent === "2" && !tray(), "each unfinished start from this page adds one notification");
-  root.querySelector("button.conn").click(); await pause();
+  root.querySelector("button.conn").click(); await settle();
   const titles = [...tray().querySelectorAll(".issue-title")].map((e) => e.textContent);
   assert(titles.join() === "APP-5 waits on other tickets,Couldn't confirm APP-2 started", "notifications name each ticket and outcome");
   assert(tray().textContent.includes("Session ticket starts") && tray().textContent.includes("Not started"), "start problems have their own source heading");
@@ -230,7 +229,7 @@ async function startNotices() {
   assert(actionsOf("APP-2").includes("Retry saved request") && actionsOf("APP-5").includes("Choose how to run it"), "notifications offer retry and chain choice");
   const b = tray().getBoundingClientRect();
   assert(b.left >= 0 && b.right <= innerWidth, "the notification list fits the viewport");
-  [...tray().querySelectorAll("button")].find((el) => (el.getAttribute("aria-label") ?? el.textContent.trim()) === "Choose how to run it").click(); await pause();
+  [...tray().querySelectorAll("button")].find((el) => (el.getAttribute("aria-label") ?? el.textContent.trim()) === "Choose how to run it").click(); await settle();
   assert(document.querySelector("dialog[open]")?.textContent.includes("APP-5 waits on") && !tray(), "the chain choice opens from the notification and replaces the list");
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
@@ -241,48 +240,48 @@ async function showControls() {
 async function choose(label, text) {
   const trigger = root.querySelector(`button[aria-label^="${label}"]`);
   assert(trigger, `${label} control exists`);
-  trigger.click(); await pause();
+  trigger.click(); await settle();
   const list = document.getElementById(trigger.getAttribute('aria-controls'));
   const option = [...list.querySelectorAll('[role="option"]')].find(o => o.textContent.trim() === text);
   assert(option, `${text} is an available ${label} choice`);
-  option.click(); await pause();
-  if (trigger.getAttribute('aria-expanded') === 'true') { trigger.click(); await pause(); }
+  option.click(); await settle();
+  if (trigger.getAttribute('aria-expanded') === 'true') { trigger.click(); await settle(); }
 }
 async function order(label, name) {
   const choice = root.querySelector(`[role="radiogroup"][aria-label="${label}"] [aria-label="${name}"]`);
   assert(choice, `${name} is an available ${label} choice`);
-  choice.click(); await pause();
+  choice.click(); await settle();
 }
 async function controls() {
   await showControls();
   assert(keys().join() === 'APP-2,APP-1,APP-5,WEB-9', 'default ordering follows ticket creation, not priority or report time');
   await order('Creation order', 'Oldest first');
   assert(keys().join() === 'WEB-9,APP-5,APP-1,APP-2', 'oldest-first reverses ticket creation order');
-  root.querySelector('[aria-label^="Filter runs"]').click(); await pause();
+  root.querySelector('[aria-label^="Filter runs"]').click(); await settle();
   await choose('Session', 'Second look');
   assert(keys().join() === 'APP-1', 'a secondary reporting session matches its ticket');
   await choose('Session', 'Plan APP-2');
   assert(keys().join() === 'APP-1,APP-2', 'selected sessions match any source and retain the chosen order');
   assert(root.querySelector('[aria-label^="Filter runs"]').getAttribute('aria-label').includes('1 active'), 'session picks count as one active facet');
   const search = await openSearch();
-  search.value = 'APP-2'; search.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  search.value = 'APP-2'; search.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   assert(keys().join() === 'APP-2', 'session filters combine with search');
-  search.value = 'absent'; search.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  search.value = 'absent'; search.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   assert(root.querySelector('.empty')?.textContent.includes('No session tickets match'), 'an unmatched session/search combination says so');
-  [...document.querySelector('.popover[aria-label="Filters"]').querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Clear all filters').click(); await pause();
+  [...document.querySelector('.popover[aria-label="Filters"]').querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Clear all filters').click(); await settle();
   assert(keys().join() === 'WEB-9,APP-5,APP-1,APP-2', 'Clear all resets session picks and search while preserving sort');
-  root.querySelector('[aria-label^="Filter runs"]').click(); await pause();
-  update({ sessionTickets: { ...state.status.sessionTickets, rows: [row('t7', 'APP-7', 'urgent', { createdAt: '2026-03-01T14:00:00Z' }), ...state.status.sessionTickets.rows] } }); await pause();
+  root.querySelector('[aria-label^="Filter runs"]').click(); await settle();
+  update({ sessionTickets: { ...state.status.sessionTickets, rows: [row('t7', 'APP-7', 'urgent', { createdAt: '2026-03-01T14:00:00Z' }), ...state.status.sessionTickets.rows] } }); await settle();
   assert(keys().join() === 'WEB-9,APP-5,APP-1,APP-2,APP-7', 'live additions respect oldest-first order');
   await order('Creation order', 'Newest first');
   assert(keys()[0] === 'APP-7', 'newest-first puts the live addition first');
-  root.querySelector('[aria-label^="Filter runs"]').click(); await pause();
+  root.querySelector('[aria-label^="Filter runs"]').click(); await settle();
   await choose('Session', 'Plan APP-2');
-  update({ sessionTickets: { ...state.status.sessionTickets, rows: state.status.sessionTickets.rows.filter(r => r.taskId !== 't2') } }); await pause();
+  update({ sessionTickets: { ...state.status.sessionTickets, rows: state.status.sessionTickets.rows.filter(r => r.taskId !== 't2') } }); await settle();
   assert(!keys().length && root.querySelector('button[aria-label="Session"]').textContent.includes('Session no longer listed'), 'a disappearing session retains an honest active constraint');
-  update({ sessionTickets: { ...state.status.sessionTickets, rows: [row('t8', 'APP-8', 'low', { sources: rows[1].sources }), ...state.status.sessionTickets.rows] } }); await pause();
+  update({ sessionTickets: { ...state.status.sessionTickets, rows: [row('t8', 'APP-8', 'low', { sources: rows[1].sources }), ...state.status.sessionTickets.rows] } }); await settle();
   assert(keys().join() === 'APP-8', 'new tickets from the selected source appear without widening the filter');
-  root.querySelector('[aria-label^="Filter runs"]').click(); await pause();
+  root.querySelector('[aria-label^="Filter runs"]').click(); await settle();
   assert(document.documentElement.scrollWidth <= innerWidth, 'sorting and filtering controls fit the viewport');
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
@@ -296,7 +295,7 @@ async function showLongTitles() {
   ] } });
   render(null, root); // a page reads its filters from the address as it mounts
   navigate('/queue?origin=sessions&projects=p', true);
-  render(html`<${App} />`, root); await pause();
+  render(html`<${App} />`, root); await settle();
 }
 async function showError() {
   const stream = "Kanvil project stream is not synchronized";
@@ -310,51 +309,51 @@ async function bulk() {
   calls = [];
   await show();
   const pick = key => button(`Select ${key}`);
-  const enter = async () => { button('Select tickets').click(); await pause(); };
+  const enter = async () => { button('Select tickets').click(); await settle(); };
   assert(!root.querySelector('.next input[type=checkbox]') && !root.querySelector('.selection-bar'), 'normal browsing hides selection checkboxes and bulk controls');
   assert(button('Select tickets')?.querySelector('svg') && !button('Select tickets').textContent.trim(), 'selection mode uses an icon-only library button');
   await enter();
   for (const name of ['Done selecting tickets', 'Run selected tickets', 'Remove selected tickets']) assert(button(name)?.querySelector('svg') && !button(name).textContent.trim() && button(name).dataset.tip, `${name} has an icon, accessible name and tooltip without button text`);
-  pick('APP-2').click(); await pause();
-  button('Done selecting tickets').click(); await pause();
+  pick('APP-2').click(); await settle();
+  button('Done selecting tickets').click(); await settle();
   assert(!root.querySelector('.next input[type=checkbox]') && !root.querySelector('.selection-bar'), 'Done restores the ordinary list');
   await enter();
   assert(!pick('APP-2').checked && root.textContent.includes('0 selected'), 'leaving selection mode clears its selection');
   assert(pick('APP-2')?.type === 'checkbox', 'tickets have accessible selection checkboxes');
-  pick('APP-2').click(); pick('APP-5').click(); await pause();
-  button('Run selected tickets').click(); await pause();
+  pick('APP-2').click(); pick('APP-5').click(); await settle();
+  button('Run selected tickets').click(); await settle();
   assert(operations.value.length === 2 && operations.value.every(op => ['APP-2', 'APP-5'].includes(op.input.ticket)), 'bulk Run queues only selected keys through ordinary operations');
   assert(!root.querySelector('.operation') && keys().slice(0, 2).join() === 'APP-2,APP-5', 'bulk Run moves the started tickets to the top without request rows');
   button('Run selected tickets').click(); release();
-  for (let n = 0; n < 100 && operations.value.some(op => op.state !== 'done'); n++) await pause();
+  await until(() => operations.value.every(op => op.state === 'done')); await settle();
   assert(calls.filter(c => c.url === '/api/dispatch').length === 2, 'bulk Run does not duplicate requests');
   assert(root.querySelector('button.conn .badge')?.textContent === '2' && keys().join() === 'WEB-9,APP-2,APP-5,APP-1', 'each refused bulk start returns to the list and adds its own notification');
   assert(calls.filter(c => c.url === '/api/dispatch').every(c => c.input.model === 'auto' && JSON.stringify(c.input.overrideLimits) === JSON.stringify(sessionOverrides.value)), 'bulk Run uses the single-row dispatch contract and page overrides');
   await show();
   await enter();
-  pick('WEB-9').click(); await pause();
+  pick('WEB-9').click(); await settle();
   assert(button('Run selected tickets').disabled, 'an unavailable selected ticket blocks bulk Run with its ordinary hold');
-  button('Select visible tickets').click(); await pause();
+  button('Select visible tickets').click(); await settle();
   assert([...root.querySelectorAll('.next input[type=checkbox]')].every(el => el.checked), 'Select visible selects the shown list');
   const search = await openSearch();
-  search.value = 'APP-5'; search.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  search.value = 'APP-5'; search.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   assert(keys().join() === 'APP-5' && pick('APP-5').checked && root.textContent.includes('1 selected'), 'filter changes drop hidden selections');
   calls = [];
-  button('Remove selected tickets').click(); await pause();
+  button('Remove selected tickets').click(); await settle();
   let dialog = document.querySelector('dialog[open]');
   assert(dialog?.textContent.includes('APP-5') && dialog.textContent.includes('unchanged'), 'bulk Remove reviews captured keys and preserves tracker tickets');
-  [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === 'Cancel').click(); await pause();
+  [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === 'Cancel').click(); await settle();
   assert(!calls.length && keys().includes('APP-5'), 'cancelled bulk Remove performs no writes');
-  button('Remove selected tickets').click(); await pause();
+  button('Remove selected tickets').click(); await settle();
   dialog = document.querySelector('dialog[open]');
   [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === 'Remove').click();
-  for (let n = 0; n < 100 && keys().length; n++) await pause();
+  await until(() => !keys().length); await settle();
   assert(calls.filter(c => c.url.includes('/dismiss')).map(c => c.url).join() === '/api/session-tickets/t5/dismiss', 'bulk Remove dismisses only the reviewed visible selection');
   assert(!root.querySelector('.selection-bar'), 'a live-empty list clears its bulk controls');
   await show();
   await enter();
-  button('Select visible tickets').click(); await pause();
-  button('Select visible tickets').click(); await pause();
+  button('Select visible tickets').click(); await settle();
+  button('Select visible tickets').click(); await settle();
   assert([...root.querySelectorAll('.next input[type=checkbox]')].every(el => !el.checked), 'Select visible also clears selection');
   assert(document.documentElement.scrollWidth <= innerWidth, 'selection controls fit the viewport');
   return { passed: true, viewport: [innerWidth, innerHeight] };
@@ -389,7 +388,7 @@ async function rowHeight() {
     const panel = document.querySelector('.popover[aria-label="More actions for APP-2"]');
     assert(panel && ['Open session', 'Remove'].every(label => panel.textContent.includes(label)) && !panel.querySelector('[aria-label="Run APP-2 now"]'), 'menu contains only secondary actions');
     assert(panel.querySelector('a').getAttribute('href') === '/api/threads/thread-t2/open', 'overflow preserves the source resolver');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await pause();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle();
     assert(!document.querySelector('.popover[aria-label="More actions for APP-2"]') && document.activeElement === button('More actions for APP-2'), 'Escape closes overflow and restores focus');
   }
   return { passed: true, viewport: [innerWidth, innerHeight], rowHeight: height };
@@ -402,7 +401,7 @@ async function overflowEdges() {
   await more('APP-6');
   const panel = document.querySelector('.popover[aria-label="More actions for APP-6"]'), rect = panel.getBoundingClientRect();
   assert(rect.top >= 8 && rect.bottom <= innerHeight - 8 && panel.scrollHeight <= panel.clientHeight + 2, 'overflow remains usable at the viewport bottom');
-  document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await pause();
+  document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await settle();
   assert(!document.querySelector('.popover[aria-label="More actions for APP-6"]'), 'outside click closes overflow');
   scrollTo(0, 0);
   return { passed: true, viewport: [innerWidth, innerHeight] };
@@ -411,7 +410,7 @@ async function overflowEdges() {
 async function startOptionsPanel() {
   const trigger = [...root.querySelectorAll('button')].find(b => b.getAttribute('aria-label')?.startsWith('Start options: '));
   assert(trigger?.querySelector('svg') && trigger.textContent.trim() === String(sessionOverrides.value.length || '') && trigger.dataset.tip === trigger.getAttribute('aria-label'), 'the start options are one icon button named by the current choices, counting the overridden limits');
-  if (trigger.getAttribute('aria-expanded') !== 'true') { trigger.click(); await pause(); }
+  if (trigger.getAttribute('aria-expanded') !== 'true') { trigger.click(); await settle(); }
 }
 const touchTarget = control => !matchMedia('(pointer: coarse)').matches || (control.getBoundingClientRect().width >= 44 && control.getBoundingClientRect().height >= 44);
 async function overrides() {
@@ -428,27 +427,27 @@ async function overrides() {
     assert(control.querySelector('svg') && control.textContent.trim() && control.dataset.tip === control.getAttribute('aria-label') && control.hasAttribute('aria-pressed'), 'each override has a glyph, its name, a tooltip and a pressed state');
     assert(touchTarget(control), 'override toggles have touch targets');
   }
-  toggle('quota reserve').click(); await pause();
-  button('Run APP-2 now').click(); await pause();
-  toggle('provider limits').click(); await pause();
+  toggle('quota reserve').click(); await settle();
+  button('Run APP-2 now').click(); await settle();
+  toggle('provider limits').click(); await settle();
   assert(JSON.stringify(calls[0].input.overrideLimits) === JSON.stringify(['idle', 'labels']), 'an individual start captures only the selected overrides');
-  button('Select tickets').click(); await pause();
-  button('Select APP-5').click(); button('Select APP-1').click(); await pause();
-  button('Run selected tickets').click(); await pause();
-  for (const control of [...group().querySelectorAll('button[aria-pressed="true"]')]) { control.click(); await pause(); }
-  await pause();
+  button('Select tickets').click(); await settle();
+  button('Select APP-5').click(); button('Select APP-1').click(); await settle();
+  button('Run selected tickets').click(); await settle();
+  for (const control of [...group().querySelectorAll('button[aria-pressed="true"]')]) { control.click(); await settle(); }
+  await settle();
   assert(operations.value.filter(op => ['APP-5', 'APP-1'].includes(op.input.ticket)).every(op => JSON.stringify(op.input.overrideLimits) === JSON.stringify(['idle', 'labels', 'providers'])), 'bulk starts capture the selections before later changes');
   release();
-  for (let n = 0; n < 100 && operations.value.some(op => op.state !== 'done'); n++) await pause();
+  await until(() => operations.value.every(op => op.state === 'done')); await settle();
   assert(calls.filter(c => c.url === '/api/dispatch').length === 3, 'single and bulk starts use the same serialized dispatch path');
   assert(calls.filter(c => ['APP-5', 'APP-1'].includes(c.input?.ticket)).every(c => JSON.stringify(c.input.overrideLimits) === JSON.stringify(['idle', 'labels', 'providers'])), 'queued dispatches keep their captured overrides');
   assert(localStorage.getItem('factorySessionOverrides') === '[]', 'respecting all limits is saved as an empty selection');
   await show();
   assert(!group().querySelector('button[aria-pressed="true"]'), 'the page retains choices when remounted');
   calls = [];
-  button('Run APP-5 now').click(); await pause();
+  button('Run APP-5 now').click(); await settle();
   assert(JSON.stringify(calls[0].input.overrideLimits) === '[]', 'an empty selection respects all limits');
-  for (let n = 0; n < 100 && operations.value.some(op => op.state !== 'done'); n++) await pause();
+  await until(() => operations.value.every(op => op.state === 'done')); await settle();
   assert(document.documentElement.scrollWidth <= innerWidth, 'header toggles fit the viewport');
   setSessionOverrides(['idle', 'reserve', 'labels']);
   setSessionProvider('auto');
@@ -466,30 +465,30 @@ async function providerChoice() {
   const radio = name => [...radios()].find(control => control.getAttribute('aria-label') === name);
   assert([...radios()].map(control => control.getAttribute('aria-label')).join() === 'Auto,Claude,Codex,Antigravity' && [...radios()].every(control => !control.textContent.trim() && control.querySelector('svg')), 'the panel shows icon-only Auto, Claude, Codex and Antigravity choices');
   for (const control of radios()) assert(touchTarget(control), 'provider choices have touch targets');
-  radio('Codex').click(); await pause();
+  radio('Codex').click(); await settle();
   assert(limits().every(control => !control.disabled), 'an explicit provider keeps limit overrides editable');
   assert(limits().filter(control => control.getAttribute('aria-pressed') === 'true').length === 1, 'selecting a provider preserves the selected overrides');
   for (const control of limits()) {
     const pressed = control.getAttribute('aria-pressed');
-    control.click(); await pause();
+    control.click(); await settle();
     assert(control.getAttribute('aria-pressed') !== pressed, 'each override can be toggled with a selected provider');
-    control.click(); await pause();
+    control.click(); await settle();
   }
-  limits()[0].click(); await pause();
+  limits()[0].click(); await settle();
   assert(JSON.parse(localStorage.getItem('factorySessionOverrides')).join() === 'labels,idle', 'editing overrides with a provider persists the selection');
-  button('Run APP-2 now').click(); await pause();
+  button('Run APP-2 now').click(); await settle();
   assert(calls[0].input.provider === 'codex' && calls[0].input.model === 'auto' && calls[0].input.overrideLimits.join() === 'labels,idle', 'Codex captures its provider choice and selected overrides');
-  radio('Claude').click(); await pause();
+  radio('Claude').click(); await settle();
   assert(limits().every(control => !control.disabled) && limits().filter(control => control.getAttribute('aria-pressed') === 'true').length === 2, 'switching providers preserves editable overrides');
-  for (const control of limits().filter(control => control.getAttribute('aria-pressed') === 'true')) { control.click(); await pause(); }
-  button('Select tickets').click(); await pause();
-  button('Select APP-5').click(); button('Select APP-1').click(); await pause();
-  button('Run selected tickets').click(); await pause();
-  radio('Auto').click(); await pause();
+  for (const control of limits().filter(control => control.getAttribute('aria-pressed') === 'true')) { control.click(); await settle(); }
+  button('Select tickets').click(); await settle();
+  button('Select APP-5').click(); button('Select APP-1').click(); await settle();
+  button('Run selected tickets').click(); await settle();
+  radio('Auto').click(); await settle();
   assert(limits().every(control => !control.disabled && control.getAttribute('aria-pressed') === 'false'), 'Auto keeps the empty override selection');
-  limits()[3].click(); await pause();
+  limits()[3].click(); await settle();
   release();
-  for (let n = 0; n < 100 && operations.value.some(op => op.state !== 'done'); n++) await pause();
+  await until(() => operations.value.every(op => op.state === 'done')); await settle();
   assert(calls.filter(c => ['APP-5', 'APP-1'].includes(c.input?.ticket)).length === 2 && calls.filter(c => ['APP-5', 'APP-1'].includes(c.input?.ticket)).every(c => c.input.provider === 'claudeAgent' && Array.isArray(c.input.overrideLimits) && c.input.overrideLimits.length === 0), 'bulk starts retain Claude and no overrides after later edits');
   setSessionProvider('antigravity'); await show();
   assert(radio('Antigravity').getAttribute('aria-checked') === 'true', 'provider choices survive remount');
@@ -519,9 +518,9 @@ async function unavailableProjects() {
   }
   const symbols = () => root.querySelectorAll('.next .icon-circleSlash');
   assert(symbols().length === 2, 'only unavailable projects show the symbol');
-  update({ sessionTickets: { at, error: null, rows: tickets.map(t => ({ ...t, unavailable: null, projectId: 'p' })) } }); await pause();
+  update({ sessionTickets: { at, error: null, rows: tickets.map(t => ({ ...t, unavailable: null, projectId: 'p' })) } }); await settle();
   assert(!symbols().length && tickets.every(t => !button(`Run ${t.key} now`).disabled), 'configuring and enabling projects removes their symbols and holds on live update');
-  update({ sessionTickets: { at, error: null, rows: tickets } }); await pause();
+  update({ sessionTickets: { at, error: null, rows: tickets } }); await settle();
   assert(symbols().length === 2 && button('Run APP-1 now').disabled && button('Run WEB-9 now').disabled, 'unavailable projects regain their symbols and holds on live update');
   assert(document.documentElement.scrollWidth <= innerWidth, 'unavailable project symbols fit the viewport');
   return { passed: true, viewport: [innerWidth, innerHeight] };
@@ -533,7 +532,7 @@ async function readiness() {
   await show({ sessionTickets: { at, error: null, rows: readyRows } });
   const icons = () => root.querySelectorAll('.next [role="img"][aria-label="Automation ready"]');
   assert(icons().length === 1 && icons()[0].closest('.next').querySelector('.key').textContent === 'APP-1', 'session tickets show native readiness only');
-  update({ sessionTickets: { at, error: null, rows: readyRows.map(t => ({ ...t, automationReady: t.taskId === 'held' })) } }); await pause();
+  update({ sessionTickets: { at, error: null, rows: readyRows.map(t => ({ ...t, automationReady: t.taskId === 'held' })) } }); await settle();
   assert(icons().length === 1 && icons()[0].closest('.next').querySelector('.key').textContent === 'APP-2', 'live session readiness moves the same shared symbol');
   assert(document.documentElement.scrollWidth <= innerWidth, 'session readiness symbols fit the viewport');
   return { passed: true, viewport: [innerWidth, innerHeight] };

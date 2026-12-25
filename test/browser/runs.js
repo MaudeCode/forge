@@ -5,10 +5,9 @@ import * as store from "../../web/lib/store.js";
 import { navigate } from "../../web/lib/router.js";
 import { confirmation, finishConfirmation } from "../../web/lib/confirmation.js";
 import { App } from "../../web/views/App.js";
-import { until, openSearch, tickRenders, checkTickRendersTimesOnly } from "./search.js";
+import { settle, until, openSearch, tickRenders, checkTickRendersTimesOnly } from "./search.js";
 
 const root = document.querySelector("#root");
-const pause = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 const job = (n, state, extra = {}) => ({ id: `run-${n}`, label: `APP-${n}`, taskId: `t${n}`, threadId: `th${n}`, projectId: "p", state, createdAt: ago(n * 3 + 5), lastExecutionAt: ago(1), providerDriver: "claudeAgent", difficulty: "med", thread: { title: `Synthetic ticket ${n}`, branch: `feat/APP-${n}-factory-x`, status: "running" }, ...extra });
@@ -50,7 +49,7 @@ async function show(path = "/runs", rows = jobs) {
   store.authenticated.value = true;
   navigate(path, true);
   render(html`<${App} />`, root);
-  await pause(200);
+  await settle();
 }
 const visible = (el) => !!el && el.getClientRects().length > 0;
 const list = () => root.querySelector(".runs-list"), detail = () => root.querySelector(".runs-detail");
@@ -70,21 +69,21 @@ async function run() {
     assert(visible(list()) && visible(detail()) && detail().textContent.includes("APP-40") && rowLink("APP-40").getAttribute("aria-current") === "true", "the first open run is shown beside the list and marked");
     assert(!visible(detail().querySelector(".crumb")), "beside the list the detail needs no way back");
     // Select a run far down the list: the address changes, the list stays where it was scrolled, filters stay.
-    root.querySelector('[aria-label="Start order"] [aria-label="Oldest first"]').click(); await pause();
+    root.querySelector('[aria-label="Start order"] [aria-label="Oldest first"]').click(); await settle();
     const target = rowLink("APP-3");
-    target.scrollIntoView({ block: "center" }); await pause();
+    target.scrollIntoView({ block: "center" }); await settle();
     const scrolled = scrollY;
     assert(scrolled > 0, "the fixture list is long enough to scroll");
-    target.click(); await pause(200);
+    target.click(); await settle();
     assert(location.pathname === "/runs/run-3" && Math.abs(scrollY - scrolled) < 2, `selecting a run keeps the list where it was scrolled: ${scrolled} -> ${scrollY}`);
     assert(rowLink("APP-3").getAttribute("aria-current") === "true" && [...list().querySelectorAll('[aria-current="true"]')].length === 1 && detail().textContent.includes("Synthetic ticket 3"), "the selected row is marked and its run is shown");
     assert(root.querySelector('[aria-label="Start order"] [aria-checked="true"]').getAttribute("aria-label") === "Oldest first", "selecting a run keeps the list's order and filters");
     // Another row opens the same way: in place, with the list where it was. The row is the only way in; it has no arrow.
     const before = scrollY;
     assert(!list().querySelector('a[aria-label^="Open run"]'), "a row offers no second link to its own run");
-    rowLink("APP-5").click(); await pause(200);
+    rowLink("APP-5").click(); await settle();
     assert(location.pathname === "/runs/run-5" && Math.abs(scrollY - before) < 2 && rowLink("APP-5").getAttribute("aria-current") === "true", `a second row keeps the list where it was scrolled: ${before} -> ${scrollY}`);
-    history.back(); await pause(200);
+    history.back(); await settle();
     assert(location.pathname === "/runs/run-3" && rowLink("APP-3").getAttribute("aria-current") === "true" && detail().textContent.includes("Synthetic ticket 3"), "Back returns to the previously selected run");
   } else {
     assert(visible(list()) && !visible(detail()), "below the breakpoint the list stands alone");
@@ -93,7 +92,7 @@ async function run() {
     target.scrollIntoView({ block: "center" });
     const rowTop = target.getBoundingClientRect().top;
     assert(scrollY > 0, "the selected run is below the first screen");
-    target.click(); await pause(200);
+    target.click(); await settle();
     assert(location.pathname === "/runs/run-24" && !visible(list()) && visible(detail()) && scrollY === 0, "a run replaces the list and starts at its top");
     const crumb = detail().querySelector(".crumb");
     assert(visible(crumb) && crumb.getAttribute("href") === "/runs?state=all", "the detail links to the originating list");
@@ -115,13 +114,13 @@ async function run() {
   assert(track.querySelector(".now").textContent === "Working" && track.querySelector('[aria-current="step"]').textContent === "Working" && [...track.children].map((li) => li.textContent).join() === "Queued,Working,Needs you,Done", "the track names the four stops and marks the current one in text");
   for (const part of ["Model", "Started", "Last activity", "Difficulty", "Branch", "feat/APP-1-factory-x", "Timeline", "Started APP-1"]) assert(d.textContent.includes(part), `the detail shows ${part}`);
   // Ticket opens the ticket panel instead of the tracker.
-  d.querySelector('.run-actions button[aria-label="Ticket"]').click(); await pause(200);
+  d.querySelector('.run-actions button[aria-label="Ticket"]').click(); await settle();
   assert(document.querySelector("dialog.ticket-panel[open]") && location.pathname === "/runs/run-1", "Ticket opens the ticket panel on the run");
-  document.querySelector("dialog.ticket-panel[open] .dialog-close").click(); await pause(200);
+  document.querySelector("dialog.ticket-panel[open] .dialog-close").click(); await settle();
   // Stop asks first.
-  detail().querySelector('button[aria-label="Stop run"]').click(); await pause();
+  detail().querySelector('button[aria-label="Stop run"]').click(); await settle();
   assert(confirmation.value?.title === "Stop APP-1?" && !posts.length, "Stop run asks before it posts");
-  finishConfirmation(false); await pause();
+  finishConfirmation(false); await settle();
   // A run that needs the owner says so; a finished one shows its report.
   await show("/runs/run-40");
   assert(detail().querySelector(".callout").textContent.includes("asked a question") && detail().querySelector(".run-track .now").textContent === "Needs you", "a waiting run shows what it waits for");
@@ -132,7 +131,7 @@ async function run() {
   // An unknown run reports the error where the detail goes and leaves the list usable.
   await show("/runs/missing");
   assert(detail().textContent.includes("Run not found") && (!wide || (visible(list()) && keys().length === 29)), "an unknown run is reported in the detail area");
-  if (wide) { rowLink("APP-2").click(); await pause(200); assert(detail().textContent.includes("Synthetic ticket 2") && !detail().textContent.includes("Run not found"), "the list still selects a run after an error"); }
+  if (wide) { rowLink("APP-2").click(); await settle(); assert(detail().textContent.includes("Synthetic ticket 2") && !detail().textContent.includes("Run not found"), "the list still selects a run after an error"); }
   assert(document.documentElement.scrollWidth <= innerWidth, "Runs fits the viewport");
   await windowed(wide);
   await reportReads();
@@ -175,20 +174,20 @@ async function windowed(wide) {
   store.clock.value = Date.now();
   // The control adds 100 rows and leaves the list where it was scrolled.
   {
-    more().scrollIntoView({ block: "center" }); await pause();
+    more().scrollIntoView({ block: "center" }); await settle();
     const before = scrollY;
-    more().click(); await pause();
+    more().click(); await settle();
     assert(keys().length === 200 && Math.abs(scrollY - before) < 2 && more().textContent.trim() === "Show 100 more of 330", `the control adds 100 rows in place: ${keys().length}, ${before} -> ${scrollY}`);
     // A new tab, order, search or filter starts again at 100.
-    const reset = async (change, what) => { more().click(); await pause(); assert(keys().length > 100, `expanded before changing the ${what}`); await change(); assert(keys().length === 100, `changing the ${what} returns to 100 rows: ${keys().length}`); };
-    const tab = async (name) => { [...root.querySelectorAll('[aria-label="State"] [role="radio"]')].find((t) => t.textContent.startsWith(name)).click(); await pause(); };
+    const reset = async (change, what) => { more().click(); await settle(); assert(keys().length > 100, `expanded before changing the ${what}`); await change(); assert(keys().length === 100, `changing the ${what} returns to 100 rows: ${keys().length}`); };
+    const tab = async (name) => { [...root.querySelectorAll('[aria-label="State"] [role="radio"]')].find((t) => t.textContent.startsWith(name)).click(); await settle(); };
     await reset(() => tab("Finished"), "tab");
     await reset(() => tab("All"), "tab");
     // Coming back to a view expanded earlier starts at 100 again, not at its old window.
     await reset(async () => { await tab("Finished"); await tab("All"); }, "tab and back");
-    await reset(async () => { root.querySelector('[aria-label="Start order"] [aria-label="Oldest first"]').click(); await pause(); }, "order");
-    await reset(async () => { const search = await openSearch(); search.value = "APP-1"; search.dispatchEvent(new Event("input", { bubbles: true })); await pause(); }, "search");
-    await reset(async () => { root.querySelector('[aria-label^="Filter runs"]').click(); await pause(); [...document.querySelectorAll('.popover [role="group"][aria-label="Difficulty"] button')].find((b) => b.getAttribute("aria-label") === "Medium").click(); await pause(); }, "filter");
+    await reset(async () => { root.querySelector('[aria-label="Start order"] [aria-label="Oldest first"]').click(); await settle(); }, "order");
+    await reset(async () => { const search = await openSearch(); search.value = "APP-1"; search.dispatchEvent(new Event("input", { bubbles: true })); await settle(); }, "search");
+    await reset(async () => { root.querySelector('[aria-label^="Filter runs"]').click(); await settle(); [...document.querySelectorAll('.popover [role="group"][aria-label="Difficulty"] button')].find((b) => b.getAttribute("aria-label") === "Medium").click(); await settle(); }, "filter");
   }
   // A run opened by its address beyond the window widens it: its row is shown and marked.
   await show("/runs/run-1400?state=all", longHistory);
