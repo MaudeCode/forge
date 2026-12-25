@@ -7,7 +7,7 @@ Control the queue from the command line or a web page. Automatic runs wait for p
 ## What it does
 
 - Ranks models and limits each one to a maximum ticket difficulty.
-- Sets independent simultaneous-run limits for Claude and Codex.
+- Sets independent simultaneous-run limits for Claude, Codex and Antigravity.
 - Reserves subscription quota according to the time remaining before reset.
 - Skips blocked, unclassified, or already-owned tickets.
 - Releases a provider's slot when a job needs human input, while preserving its task and worktree.
@@ -20,7 +20,7 @@ Ticket delivery follows a configured delivery skill. Merging requires verified c
 
 The supported deployment is macOS 14 or later with Node.js 24.13 or later, Git, and the GitHub CLI. You also need a compatible T3 Code server running locally, authenticated model providers, a Kanvil workspace, and local Git repositories registered in both applications.
 
-This is an early integration with T3's application APIs. Compatibility depends on the HTTP and RPC contracts in [the integration guide](docs/development.md#t3-compatibility), including orchestration protocol v2, provider usage reporting, and worktree launch. T3 builds from before orchestration protocol negotiation are not supported. It is not a standalone model runner or an official T3 Code product.
+This is an early integration with T3's application APIs. Compatibility depends on the HTTP and RPC contracts in [the integration guide](docs/t3-compatibility.md), including orchestration protocol v2, provider usage reporting, and worktree launch. T3 builds from before orchestration protocol negotiation are not supported. It is not a standalone model runner or an official T3 Code product.
 
 Delivery and discovery skills are supplied by the operator; they are not bundled in this repository. See [the workflow requirements](docs/configuration.md#workflow-skills).
 
@@ -43,7 +43,7 @@ Fill in your own project mappings, local paths, credentials, and models using th
 | [Configuration](docs/configuration.md) | Models, budgets, projects, and workflow skills |
 | [Running Forge](docs/operations.md) | CLI commands, queue behavior, pauses, and recovery |
 | [Web access](docs/web-access.md) | OIDC, pairing, HTTPS, and reverse proxies |
-| [Development](docs/development.md) | Tests, source layout, and T3 compatibility |
+| [Development](docs/development.md) | Tests, source layout, and guides to the web app, scheduler, T3 contract, triage and iPhone app |
 | [Security](SECURITY.md) | Trust boundaries, private files, and disclosure |
 
 Keep machine-specific deployment notes in `LOCAL.md`, which is ignored by Git. Deployment values belong in `.env`; scheduler settings belong in your private `config.jsonc`.

@@ -1,11 +1,17 @@
 {
   // Replace all placeholders before using live integrations. Start paused.
   "enabled": false,
+  // What you queued (runs waiting for a slot, chains, Epic runs) starts only while this is on.
+  // "queue": { "enabled": true },
+  // One-shot timers that set "enabled" and "queue.enabled" together. "offAtReset" names the provider whose weekly reset "offAt" is.
+  // "schedule": { "onAt": "2030-01-01T09:00:00Z", "offAt": "2030-01-05T09:00:00Z", "offAtReset": "claude" },
   "pollSeconds": 60,
   // Queue wait and read-only manual checks, ending at durable launch ownership.
   "manualPrelaunchSeconds": 60,
   "idleMinutes": 30,
   "maxWaitingPRs": null,
+  // Limit on jobs waiting only for a pull request's checks and review; null means unlimited.
+  // "maxValidating": 10,
   // Automatic scheduling skips a ticket in an Epic until that Epic starts. A running Epic always keeps its tickets.
   "holdEpicTicketsUntilStarted": false,
   // Free bytes required on the repository's filesystem before a run starts; 0 disables the check.
@@ -19,6 +25,8 @@
     "kind": "t3",
     "url": "http://127.0.0.1:3773",
     "credentialFile": "/absolute/path/to/t3-session.json",
+    // Session milestones are on unless this is false.
+    // "milestones": false,
     // Non-Forge autonomous workflows that should not block personal idle.
     "autonomousThreadIds": []
   },
@@ -30,7 +38,7 @@
   },
   // Optional phone notifications. Set together with COWTAIL_TOKEN in .env, or leave both out.
   // Each event type is "off", "whenever", "today" or "now"; omitted ones take the defaults shown.
-  // "cowtail": { "url": "https://cowtail.example.com", "events": { "needsYou": "today", "failed": "today", "quotaHold": "today", "noPr": "today", "finished": "whenever" } },
+  // "cowtail": { "url": "https://cowtail.example.com", "events": { "needsYou": "today", "failed": "today", "quotaHold": "today", "noPr": "today", "finished": "whenever", "intake": "whenever", "intakeProblems": "today", "intakePromoted": "whenever", "intakeHeld": "today", "intakeNeedsYou": "today" } },
   "models": [
     {
       "id": "default-model",
@@ -38,8 +46,12 @@
       "model": {
         "instanceId": "YOUR_T3_PROVIDER_INSTANCE_ID",
         "model": "YOUR_T3_MODEL_SLUG",
+        // Options the model advertises in `model-catalog`.
+        // "options": [{ "id": "reasoningEffort", "value": "high" }],
         "options": []
       },
+      // Only for a Claude model with its own allowance, which uses the quota.claude.fable budget.
+      // "quotaWindowId": "YOUR_T3_USAGE_WINDOW_ID",
       "automatic": false,
       "maxDifficulty": "med"
     }
@@ -90,6 +102,8 @@
     "cooldownMinutes": 60,
     "checkMinutes": 30
   },
+  // Optional: without it a run started from a ticket held back by earlier work uses the prompts/reconcile.md that ships with the code.
+  // "reconcile": { "promptFile": "/absolute/path/to/reconcile.md" },
   "factorySkill": "/absolute/path/to/software-factory/SKILL.md",
   "projects": [
     {
@@ -97,6 +111,8 @@
       "enabled": true,
       "key": "APP",
       "trackerProjectId": "YOUR_TRACKER_PROJECT_ID",
+      // Only when the project is outside the workspace in "tracker".
+      // "trackerWorkspaceId": "ANOTHER_WORKSPACE_ID",
       "runtimeProjectId": "YOUR_T3_PROJECT_ID",
       "repoPath": "/absolute/path/to/repository",
       "githubRepo": "OWNER/REPOSITORY",
@@ -105,6 +121,14 @@
       "doneStatuses": ["done"],
       // Ranks, highest first; labels listed together share a rank, e.g. [["user-report", "sec"], "agent-compat"].
       "priorityLabels": [],
+      // Most runs at once per label. "full" also counts runs waiting for you; "running" counts running ones only.
+      // "labelLimits": { "app": { "limit": 2, "mode": "full" }, "web": { "limit": 3, "mode": "running" } },
+      // Replaces discovery.promptFile for this project.
+      // "discoveryPromptFile": "/absolute/path/to/project-discovery.md",
+      // Automatic runs follow the delivery skill's phone and device validation, as manual runs do.
+      // "phoneValidation": true,
+      // Regular expressions for this project's own test and build commands in a run's time report.
+      // "timing": { "test": ["^make check$"], "build": ["^bazel build "] },
       // Optional: untrusted reports in another tracker project, triaged against this project and its repository.
       // "scopes": ["app", "web"],
       // "inbox": { "trackerProjectId": "YOUR_INBOX_TRACKER_PROJECT_ID", "label": "intake" },
@@ -112,6 +136,10 @@
       // "inbox": { "trackerProjectId": "YOUR_INBOX_TRACKER_PROJECT_ID", "label": "intake", "maxPromotionsPerDay": 5 },
       // When the intake holds every new report, name that hold so promotion can ignore it:
       // "inbox": { "trackerProjectId": "YOUR_INBOX_TRACKER_PROJECT_ID", "label": "intake", "intakeHold": "Untrusted intake: human triage required" },
+      // Let a checked reproduction URL reach the promoted ticket; the domain must be at least this old.
+      // "inbox": { "trackerProjectId": "YOUR_INBOX_TRACKER_PROJECT_ID", "label": "intake", "reproUrls": { "enabled": true, "minDomainAgeDays": 180 } },
+      // Tell a report's followers its confirmed outcome. Needs a quarantined inbox with a Kanvil feedback route to this project.
+      // "inbox": { "trackerProjectId": "YOUR_INBOX_TRACKER_PROJECT_ID", "label": "intake", "feedbackOutcomes": true },
       // Workflow files whose failed runs on baseBranch start a repair, e.g. main CI and the release workflow.
       // "repairPromptFile" overrides repair.promptFile for this project.
       "repairWorkflows": ["ci.yml", "release.yml"],

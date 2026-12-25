@@ -73,7 +73,7 @@ A new token can do nothing until it is granted permissions. Every token can list
 | `dispatch` | `dispatch`, `mark_phase` |
 | `stop` | `stop_run` |
 | `dismiss` | `dismiss_run` |
-| `plans` | `cancel_plan`, `order_plans` |
+| `plans` | `cancel_plan`, `dismiss_plan_ticket`, `order_plans` |
 
 Edit, Regenerate and Revoke are on each token's row. An edit applies on the token's next request. Regenerate keeps the token's ID, name and permissions and stops the old secret at once. Revoke stops the token at once; its name can be used again.
 
