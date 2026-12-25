@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { availableParallelism } from "node:os";
 import { extname } from "node:path";
 
 // PLAYWRIGHT_MODULE optionally names another Playwright installation.
@@ -31,11 +32,13 @@ export async function serveFixtures(external) {
 // A fixture names its checks before it draws its first page, so wait for the whole module, not for the name.
 export const ready = (page, fixture) => page.evaluate(path => import(path).then(() => {}), `/test/browser/${fixture}.js`);
 
+// Pages open at once in each browser. Two browsers run together, and a page without a core to itself stalls for seconds.
+const PAGES = Math.min(4, Math.ceil(availableParallelism() / 2));
 // Runs the cases a few pages at a time and prints each result. A failure fails the process and leaves the rest running.
 // FIXTURE_TEST runs only the cases whose name contains it, to rerun one failure.
 export async function runCases(browser, name, origin, cases) {
   const queue = cases.filter(({ test }) => test.includes(process.env.FIXTURE_TEST ?? ""));
-  await Promise.all(Array.from({ length: 4 }, async () => {
+  await Promise.all(Array.from({ length: PAGES }, async () => {
     for (let next; (next = queue.shift());) {
       const { test, fixture, width, height, hasTouch, run } = next;
       const page = await browser.newPage({ viewport: { width, height }, hasTouch });

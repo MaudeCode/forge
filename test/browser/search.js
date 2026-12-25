@@ -2,7 +2,7 @@ import { options } from "../../web/vendor/preact.js";
 import { clock } from "../../web/lib/store.js";
 
 // How long a wait may take before it fails. No passing check depends on it.
-const LIMIT = 10_000;
+const LIMIT = 30_000;
 // Wait for the browser or component to publish the state the next interaction needs.
 export async function until(predicate, message = `Never became true: ${predicate}`) {
   const end = Date.now() + LIMIT;
@@ -11,6 +11,10 @@ export async function until(predicate, message = `Never became true: ${predicate
     await new Promise(resolve => setTimeout(resolve, 20));
   }
 }
+// A notice leaves on a real four-second timer, which a step on a starved runner outlasts. Fixtures read notices, so here
+// they stay until the page replaces or dismisses them. toast.js owns their lifetime and drives it with its own timers.
+const timeout = window.setTimeout;
+window.setTimeout = (fn, delay, ...args) => delay >= 4000 ? 0 : timeout(fn, delay, ...args);
 // Responses whose body the page is still reading. A request a fixture holds open has no response yet and is not one.
 let reading = 0;
 const json = Response.prototype.json;

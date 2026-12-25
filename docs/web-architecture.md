@@ -11,7 +11,7 @@ The browser app in `web/` and the web service in `src/web.ts`: how pages load, r
 
 Both serve the repository root themselves on a free loopback port. `FIXTURE_ORIGIN` and `FACTORY_FIXTURE_URL` point the first and the second at another server instead, `PLAYWRIGHT_MODULE` names another Playwright installation, and `FIXTURE_TEST` runs only the cases whose name contains it, such as `FIXTURE_TEST=queue.reorder npm run test:browser`. Add a new check to the runner's table: exporting it from the fixture does not run it.
 
-A fixture never sleeps for a fixed time. `test/browser/search.js` has the two waits. `settle()` returns once no view is loading, no response is being read, no history move is under way and three frames in a row changed nothing. `until()` waits for a named state, such as a request a fixture holds or a product timer. Both fail after ten seconds and say what they waited for. A fixture's module awaits its first page, because the runners start a check once the module has loaded.
+A fixture never sleeps for a fixed time. `test/browser/search.js` has the two waits. `settle()` returns once no view is loading, no response is being read, no history move is under way and three frames in a row changed nothing. `until()` waits for a named state, such as a request a fixture holds or a product timer. Both fail after thirty seconds and say what they waited for. Notices stay on screen in a fixture, because their real timer would run out during a slow step; `toast.js` checks their lifetime. A fixture's module awaits its first page, because the runners start a check once the module has loaded.
 
 To look at one fixture by hand, serve the repository root with a static HTTP server, open the page named below and run its command in the browser console.
 
