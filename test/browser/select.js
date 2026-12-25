@@ -5,10 +5,10 @@ import { Select, Button, Field } from "../../web/ui/controls.js";
 import { Dialog } from "../../web/ui/overlay.js";
 import { Projects } from "../../web/views/Projects.js";
 import { applyState, config, sources, actions } from "../../web/lib/store.js";
+import { settle } from "./search.js";
 
 const choices = Array.from({ length: 50 }, (_, i) => [`p${i + 1}`, `Project ${i + 1}`]);
 const root = document.querySelector("#root");
-const pause = () => new Promise((resolve) => setTimeout(resolve, 80));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const key = (el, name) => el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
 let changes = [];
@@ -30,16 +30,16 @@ function Fixture() {
 
 async function reset() {
   render(null, root);
-  await pause();
+  await settle();
   changes = [];
   render(html`<${Fixture} />`, root);
-  await pause();
+  await settle();
 }
 
 const trigger = (label) => [...root.querySelectorAll(".select > button")].find((b) => b.getAttribute("aria-label").startsWith(`${label}:`));
 const popup = () => root.querySelector('[role="listbox"]');
-const openDialog = async () => { root.querySelector("main > button").click(); await pause(); };
-const openPicker = async (label) => { trigger(label).click(); await pause(); return popup(); };
+const openDialog = async () => { root.querySelector("main > button").click(); await settle(); };
+const openPicker = async (label) => { trigger(label).click(); await settle(); return popup(); };
 
 function geometry(list, button, dialog) {
   const p = list.getBoundingClientRect(), t = button.getBoundingClientRect(), d = dialog?.getBoundingClientRect();
@@ -63,12 +63,12 @@ async function run() {
     assert(dialog.scrollHeight === before.height, "opening popup must not increase dialog scroll extent");
     geometry(list, trigger(label), dialog);
     list.scrollTop = list.scrollHeight;
-    await pause();
+    await settle();
     const last = list.lastElementChild, r = last.getBoundingClientRect(), p = list.getBoundingClientRect();
     assert(r.top >= p.top && r.bottom <= p.bottom, "popup scrolling reaches final choice");
     assert(last.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), "final choice can receive pointer input");
     last.click();
-    await pause();
+    await settle();
     assert(!popup() && trigger(label).textContent.trim() === "Project 50", "last choice updates picker and closes popup");
     assert(dialog.scrollTop === before.top, "menu scrolling does not scroll dialog");
     assert(changes.length === (label === "T3 project" ? 1 : 2), "each selection changes only its own picker once");
@@ -76,36 +76,36 @@ async function run() {
     const selected = reopened.querySelector('[aria-selected="true"]').getBoundingClientRect();
     assert(selected.top >= reopened.getBoundingClientRect().top && selected.bottom <= reopened.getBoundingClientRect().bottom, "opening reveals selected choice");
     key(trigger(label), "Escape");
-    await pause();
+    await settle();
     assert(!popup() && dialog.open, "Escape closes popup before dialog");
   }
   await openPicker("T3 project");
   key(trigger("T3 project"), "End");
-  await pause();
+  await settle();
   const active = popup().querySelector('[data-active="true"]').getBoundingClientRect();
   assert(active.bottom <= popup().getBoundingClientRect().bottom && changes.length === 2, "keyboard navigation reveals active choice without committing");
   key(trigger("T3 project"), "Home");
-  await pause();
+  await settle();
   key(trigger("T3 project"), "ArrowDown");
-  await pause();
+  await settle();
   key(trigger("T3 project"), "Enter");
-  await pause();
+  await settle();
   assert(trigger("T3 project").textContent.trim() === "Project 2" && changes.length === 3, "keyboard navigation commits exactly once");
   await openPicker("T3 project");
   dialog.querySelector("h2").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-  await pause();
+  await settle();
   assert(!popup(), "outside pointer closes popup");
   await openPicker("T3 project");
   dialog.querySelector(".dialog-actions button").click();
-  await pause();
+  await settle();
   assert(!document.querySelector(":popover-open"), "Cancel removes top-layer popup");
 
   const outside = await openPicker("Outside");
   geometry(outside, trigger("Outside"));
   key(trigger("Outside"), "Home");
-  await pause();
+  await settle();
   key(trigger("Outside"), "Enter");
-  await pause();
+  await settle();
   assert(trigger("Outside").textContent.trim() === "Project 1", "outside-dialog Select retains selection behavior");
 
   // Place an outside-dialog trigger near the bottom, then move and resize it.
@@ -116,21 +116,21 @@ async function run() {
   assert(bottom.getBoundingClientRect().bottom < trigger("Outside").getBoundingClientRect().top, "bottom trigger opens upward");
   wrapper.style.bottom = "40px";
   window.dispatchEvent(new Event("scroll"));
-  await pause();
+  await settle();
   geometry(bottom, trigger("Outside"));
   wrapper.style.width = "180px";
   window.dispatchEvent(new Event("resize"));
-  await pause();
+  await settle();
   geometry(bottom, trigger("Outside"));
   assert(Math.abs(bottom.getBoundingClientRect().width - 180) <= 1, "resize updates popup width");
   render(null, root);
-  await pause();
+  await settle();
   assert(!document.querySelector(":popover-open"), "unmount removes top-layer popup");
   await reset();
   await openDialog();
   await openPicker("T3 project");
   root.querySelector("dialog").close();
-  await pause();
+  await settle();
   assert(!document.querySelector(":popover-open"), "native dialog close removes popup");
   return { passed: true, viewport: [innerWidth, innerHeight], changes };
 }
@@ -138,16 +138,16 @@ async function run() {
 // The actual Projects view validates catalog exclusion and Add project's local config semantics.
 async function projects() {
   render(null, root);
-  await pause();
+  await settle();
   applyState({ config: { tracker: { kind: "kanvil", url: "https://tracker.example", workspaceId: "fixture" }, projects: [{ name: "Existing", runtimeProjectId: "taken-t3", trackerProjectId: "taken-kanvil", readyStatuses: [], doneStatuses: [], priorityLabels: [] }], discovery: {} }, status: { jobs: [] } }, true);
   sources.value = {
     runtime: [{ id: "taken-t3", title: "Existing", workspaceRoot: "/example/existing" }, ...choices.map(([id, title]) => ({ id, title, workspaceRoot: `/example/${id}` }))],
     tracker: { name: "Kanvil", projects: [{ id: "taken-kanvil", name: "Existing", slug: "OLD" }, ...choices.map(([id, name]) => ({ id: `k-${id}`, name, slug: id.toUpperCase() }))], columns: {}, labels: [] },
   };
   render(html`<${Projects} />`, root);
-  await pause();
+  await settle();
   root.querySelector('button[aria-label="Add project"]').click();
-  await pause();
+  await settle();
 }
 
 async function runProjects() {
@@ -157,18 +157,18 @@ async function runProjects() {
     const before = dialog.scrollHeight;
     const button = [...dialog.querySelectorAll(".select > button")].find((b) => b.getAttribute("aria-label").startsWith(`${label}:`));
     button.click();
-    await pause();
+    await settle();
     const list = popup();
     assert(list.children.length === 51 && !list.textContent.includes("Existing"), "already configured project stays excluded");
     assert(dialog.scrollHeight === before, "real Add project stays compact");
     geometry(list, button, dialog);
     list.scrollTop = list.scrollHeight;
     list.lastElementChild.click();
-    await pause();
+    await settle();
     assert(button.textContent.includes("Project 50"), "real picker retains final choice");
   }
   dialog.querySelector(".btn-primary").click();
-  await pause();
+  await settle();
   assert(config.value.projects.length === 2, "Add project appends exactly once");
   const added = config.value.projects[1];
   assert(added.runtimeProjectId === "p50" && added.trackerProjectId === "k-p50" && added.repoPath === "/example/p50", "Add project keeps both selected catalog values");

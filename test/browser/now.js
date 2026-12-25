@@ -5,10 +5,9 @@ import * as store from "../../web/lib/store.js";
 import { navigate, openTicket, closeTicket } from "../../web/lib/router.js";
 import { confirmation, finishConfirmation } from "../../web/lib/confirmation.js";
 import { App } from "../../web/views/App.js";
-import { tickRenders, checkTickRendersTimesOnly } from "./search.js";
+import { until, settle, tickRenders, checkTickRendersTimesOnly } from "./search.js";
 
 const root = document.querySelector("#root");
-const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 const job = (n, state, extra = {}) => ({ id: `j${n}`, label: `APP-${n}`, taskId: `t${n}`, threadId: `th${n}`, projectId: "p", state, createdAt: ago(n + 5), lastExecutionAt: ago(1), providerDriver: n % 5 ? "claudeAgent" : "codex", thread: { title: `Synthetic ticket ${n}` }, ...extra });
@@ -50,7 +49,7 @@ async function show(jobs = light()) {
   store.authenticated.value = true;
   navigate("/", true);
   render(html`<${App} />`, root);
-  await pause();
+  await settle();
 }
 const sections = () => Object.fromEntries([...root.querySelectorAll(".now-section")].map((s) => [s.querySelector("h2").firstChild.textContent, s]));
 const visible = (el) => el.getClientRects().length > 0;
@@ -101,26 +100,26 @@ async function run() {
   assert(codex.querySelector(".reason").textContent.includes("waiting for budget"), "a held provider shows its reason beside its name");
   codex.querySelector("header .btn").click();
   assert(confirmation.value && !store.operations.value.length, "an all-limit start asks before enqueueing");
-  finishConfirmation(true); await pause();
+  finishConfirmation(true); await settle();
   const dispatch = posts.find((p) => p.url === "/api/dispatch")?.body;
   assert(dispatch && dispatch.provider === "codex" && dispatch.overrideLimits === true && dispatch.model === "auto" && !dispatch.ticket, `Start anyway dispatches on that provider with limits overridden: ${JSON.stringify(dispatch)}`);
   assert(rows(sections()["Your queue"]).some((r) => r.textContent.includes("Next eligible ticket")), "the pending request joins Your queue");
   // A ticket run opens its ticket in the panel on this page; its link still names the run's page.
   await show();
   const working = rows(sections()["Working"])[0].querySelector("a.now-main"), key = working.querySelector(".key").textContent;
-  working.click(); await pause(); await pause();
+  working.click(); await settle();
   assert(document.querySelector("dialog.ticket-panel[open]") && location.pathname === "/" && new URLSearchParams(location.search).get("ticket") === key && /^\/runs\/j\d+$/.test(working.getAttribute("href")), `a ticket run opens the ticket panel: ${location.pathname}${location.search}`);
-  history.back(); await pause(); await pause();
+  history.back(); await settle();
   // Report decisions behave as on Triage.
   await show();
   if (width() > 700) {
     const failed = rows(sections()["Needs you"]).find((r) => r.textContent.includes("PIN-2"));
-    failed.querySelector('button[aria-label="Triage PIN-2 again"]').click(); await pause();
+    failed.querySelector('button[aria-label="Triage PIN-2 again"]').click(); await settle();
     assert(posts.some((p) => p.url === "/api/triage/reports/r-PIN-2/retry"), "Triage again posts the retry decision");
     const owner = rows(sections()["Needs you"]).find((r) => r.textContent.includes("PIN-6"));
-    owner.querySelector('button[aria-label="Make a ticket of PIN-6"]').click(); await pause();
+    owner.querySelector('button[aria-label="Make a ticket of PIN-6"]').click(); await settle();
     assert(confirmation.value && !posts.some((p) => p.url.endsWith("/promote")), "making a ticket asks before it posts");
-    finishConfirmation(true); await pause();
+    finishConfirmation(true); await settle();
     assert(posts.some((p) => p.url === "/api/triage/reports/r-PIN-6/promote"), "confirming posts the decision");
   }
   noOverflow();
@@ -139,10 +138,10 @@ async function load() {
   }
   // Every counted item stays reachable here: the section expands in place, reports and their actions included.
   const needs = s["Needs you"], expand = () => [...needs.querySelectorAll(".now-more")].find(visible);
-  expand().click(); await pause();
+  expand().click(); await settle();
   assert(rows(needs).length === 13 && expand().getAttribute("aria-expanded") === "true", `expanding Needs you shows every item: ${rows(needs).length}`);
   assert(needs.querySelector('button[aria-label="Triage PIN-2 again"]') && needs.querySelector('button[aria-label="Make a ticket of PIN-6"]'), "reports hidden behind the limit keep their action once expanded");
-  expand().click(); await pause();
+  expand().click(); await settle();
   assert(rows(needs).length === limit, "the section collapses again");
   assert([...root.querySelectorAll(".now-counts a")].map((el) => el.textContent).join() === "16running,13need you,3in your queue", "header counts include rows behind N more");
   const grid = root.querySelector(".now-grid"), tops = new Set([...grid.children].map((el) => Math.round(el.getBoundingClientRect().top)));
@@ -155,17 +154,16 @@ async function load() {
 async function showEpics() {
   await show();
   state = { ...state, status: { ...state.status, plans: [...state.status.plans, { id: "e2", state: "active", epic: { id: "ep2", title: "Search" }, tickets: [{ id: "x8", key: "APP-707", done: false, blockedBy: [] }] }] } };
-  store.applyState(state); await pause();
+  store.applyState(state); await settle();
 }
 // A running Epic's row opens the Queue's Epics view with that Epic's tickets showing, and no other Epic's.
 async function epicLink() {
   await showEpics();
   const title = (epic) => epic.querySelector(".row-body > span").textContent;
   const open = () => [...root.querySelectorAll(".epic")].filter((epic) => epic.querySelector(".epic-tickets")).map(title).join();
-  const until = async (ok) => { for (let n = 0; n < 100 && !ok(); n++) await pause(); };
   const follow = async (name) => {
     const more = [...sections()["Your queue"].querySelectorAll('.now-more[aria-expanded="false"]')].find(visible);
-    if (more) { more.click(); await pause(); }
+    if (more) { more.click(); await settle(); }
     rows(sections()["Your queue"]).find((r) => r.querySelector(".now-title").textContent === name).querySelector("a.now-main").click();
   };
   await follow("Search"); await until(() => open() === "Search");
@@ -185,7 +183,7 @@ async function showBlockedTicket() {
   state.status.plans = [epic];
   state.status.triageReports = [];
   store.applyState(state, true);
-  await pause();
+  await settle();
 }
 async function blockedTicket() {
   await showBlockedTicket();
@@ -207,10 +205,10 @@ async function blockedTicket() {
     return oldFetch(url, init);
   };
   try {
-    dismiss.click(); await pause();
+    dismiss.click(); await settle();
     assert(confirmation.value?.title === `Dismiss ${refusal.key} from this plan?` && dismissed.length === 0, "Dismiss asks before posting");
     finishConfirmation(true);
-    for (let n = 0; n < 50 && (!dismissed.length || rows(sections()["Needs you"]).length); n++) await pause();
+    await until(() => dismissed.length && !rows(sections()["Needs you"]).length); await settle();
     assert(dismissed.length === 1 && dismissed[0].body.taskId === refusal.id && rows(sections()["Needs you"]).length === 0, "confirming posts the plan dismissal and clears the row from Needs you");
   } finally { window.fetch = oldFetch; }
   noOverflow();
@@ -235,17 +233,17 @@ async function refusedStart() {
     store.startRun({ ticket: refusal.key, model: "auto" });
     const investigate = 'button[aria-label="Investigate and fix in T3"]';
     const requestButton = () => sections()["Needs you"].querySelector(investigate);
-    for (let n = 0; n < 50 && !requestButton(); n++) await pause();
+    await until(() => requestButton()); await settle();
     assert(requestButton() && !requestButton().disabled, "the named status refusal offers Investigate on Now");
     openTicket(refusal.key);
     const panel = () => root.querySelector("dialog.ticket-panel[open]");
-    for (let n = 0; n < 50 && !panel()?.querySelector(investigate); n++) await pause();
+    await until(() => panel()?.querySelector(investigate)); await settle();
     const panelButton = panel()?.querySelector(investigate);
     assert(panelButton && !panelButton.disabled && panel().querySelector(".ticket-callout").textContent.includes(refusal.reason), "the ticket panel offers Investigate beside the launch refusal");
-    panelButton.click(); await pause();
+    panelButton.click(); await settle();
     assert(confirmation.value?.title === `Investigate ${refusal.key} in T3?` && posts.length === 1, "Investigation asks before sending");
     finishConfirmation(true);
-    for (let n = 0; n < 50 && (posts.length < 2 || store.operations.value.length); n++) await pause();
+    await until(() => posts.length === 2 && !store.operations.value.length); await settle();
     assert(posts.length === 2 && posts[1].url === `/api/tickets/${refusal.key}/reconcile` && posts[1].body.reconcile, "confirmation sends a reconcile for this ticket");
   } finally { closeTicket(); window.fetch = oldFetch; store.operations.value = []; }
   return { passed: true };

@@ -4,7 +4,7 @@ import '../../web/lib/theme.js';
 import * as store from '../../web/lib/store.js';
 import { navigate } from '../../web/lib/router.js';
 import { App } from '../../web/views/App.js';
-import { checkTimesFollowClock } from './search.js';
+import { until, settle, checkTimesFollowClock } from './search.js';
 const budget = { reservePercent: 10, minRemainingPercent: 5 };
 const initial = {
   enabled: false, concurrency: { claude: 2, codex: 6, antigravity: 1 }, models: [], projects: [], pollSeconds: 60, idleMinutes: 30, monitoringTimeoutMinutes: 30, maxWaitingPRs: null,
@@ -20,10 +20,9 @@ window.fetch = async (url, init) => {
   return Response.json(state());
 };
 const root = document.querySelector('#root');
-const pause = () => new Promise(resolve => setTimeout(resolve, 60));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 async function mount(route = '/capacity') {
-  render(null, root); store.history.value = null; store.applyState(state(), true); navigate(route, true); render(html`<${App} />`, root); await pause();
+  render(null, root); store.history.value = null; store.applyState(state(), true); navigate(route, true); render(html`<${App} />`, root); await settle();
 }
 async function show() { saved = structuredClone(initial); writes = []; fixtureJobs = []; quotaStatus = {}; await mount(); }
 const allowance = (fiveHour, capturedAt) => ({ driver: 'claudeAgent', capturedAt, windows: [...fiveHour ? [{ name: 'fiveHour', remaining: 88 }] : [], { name: 'weekly', remaining: 55 }], factoryRouting: { fableRemainingPercent: 74 } });
@@ -46,12 +45,12 @@ async function allowances() {
   await mount('/');
   assert(!claudeMachine().textContent.includes('Five-hour'), 'the dashboard also uses the newer weekly-only snapshot');
   quotaStatus.streams[0].quota = allowance(true, '2026-10-31T13:00:00Z');
-  store.applyState(state()); await pause();
+  store.applyState(state()); await settle();
   assert(claudeMachine().textContent.includes('Five-hour'), 'a newly reported window appears on the dashboard');
   await mount();
   assert(claudeSection().textContent.includes('Five-hour'), 'a reported five-hour window retains its controls');
   quotaStatus.decision.quota = allowance(false, '2026-10-31T14:00:00Z');
-  store.applyState(state()); await pause();
+  store.applyState(state()); await settle();
   assert(!claudeSection().textContent.includes('Five-hour'), 'a newer decision can remove an older stream window');
   assert(JSON.stringify(store.config.value) === configBefore && !store.dirty.value, 'live window switching never changes stored reserve settings');
   assert(document.documentElement.scrollWidth <= innerWidth, 'allowance controls fit the viewport');
@@ -63,38 +62,38 @@ const more = provider => group(provider).lastElementChild;
 const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
 // Opens the last slot's box, types, and presses Enter.
 async function enter(provider, text) {
-  more(provider).click(); await pause();
-  const el = field(provider); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); key(el, 'Enter'); await pause();
+  more(provider).click(); await settle();
+  const el = field(provider); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); key(el, 'Enter'); await settle();
   return el;
 }
 async function liveEdit() {
   await show();
   for (const provider of ['Claude', 'Codex', 'Antigravity']) {
-    more(provider).click(); await pause();
+    more(provider).click(); await settle();
     const el = field(provider);
     for (const text of ['', '1', '12']) {
-      el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); await pause();
-      store.clock.value += 1000; await pause();
-      store.applyState(state()); await pause();
+      el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+      store.clock.value += 1000; await settle();
+      store.applyState(state()); await settle();
       assert(field(provider) === el && document.activeElement === el, `${provider} keeps the same focused custom input during live refresh`);
       assert(el.value === text, `${provider} custom draft survives live refresh: expected ${JSON.stringify(text)}, got ${JSON.stringify(el.value)}`);
       assert(!store.dirty.value, 'typing alone does not commit the custom limit');
     }
-    key(el, 'Enter'); await pause();
+    key(el, 'Enter'); await settle();
     assert(more(provider).textContent === '12', `${provider} commits the retained draft`);
     await store.actions.save(); await mount();
     assert(more(provider).textContent === '12', `${provider} retained draft survives Save and reload`);
-    more(provider).click(); await pause();
+    more(provider).click(); await settle();
     const reopened = field(provider);
     assert(reopened.value === '12', 'reopening starts with the saved limit');
-    reopened.value = '30'; reopened.dispatchEvent(new Event('input', { bubbles: true })); await pause();
-    key(reopened, 'Escape'); await pause();
+    reopened.value = '30'; reopened.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+    key(reopened, 'Escape'); await settle();
     assert(more(provider).textContent === '12', 'Escape discards the retained draft');
-    more(provider).click(); await pause();
+    more(provider).click(); await settle();
     const blurred = field(provider);
     assert(blurred.value === '12', 'reopening discards the cancelled draft');
-    blurred.value = '14'; blurred.dispatchEvent(new Event('input', { bubbles: true })); await pause();
-    store.clock.value += 1000; await pause(); blurred.blur(); await pause();
+    blurred.value = '14'; blurred.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+    store.clock.value += 1000; await settle(); blurred.blur(); await settle();
     assert(more(provider).textContent === '14', 'leaving a valid draft commits it after a refresh');
     await store.actions.save(); await mount();
   }
@@ -109,28 +108,28 @@ async function run() {
   assert(!field('Claude') && more('Claude').textContent === '12' && more('Claude').getAttribute('aria-checked') === 'true', 'a custom limit shows as the checked last slot');
   assert(store.dirty.value && root.querySelector('[aria-label="Unsaved changes"]'), 'the existing save flow tracks custom edits');
   root.querySelector('[aria-label="Unsaved changes"] button:last-child').click();
-  for (let n = 0; n < 100 && (store.busy.value || store.dirty.value); n++) await pause();
+  await until(() => !store.busy.value && !store.dirty.value); await settle();
   assert(writes.length === 1 && saved.concurrency.claude === 12 && saved.concurrency.codex === 7 && !store.dirty.value, 'Save persists integer capacities');
   await mount(); assert(more('Claude').textContent === '12' && more('Codex').textContent === '7', 'saved custom limits survive reload');
   for (const text of ['', '-1', '1.5', '1e999', '9007199254740992']) {
     const el = await enter('Claude', text);
     assert(store.config.value.concurrency.claude === 12, `invalid input ${text} never enters the config`);
     assert(field('Claude'), 'Enter on invalid input keeps the box open');
-    el.dispatchEvent(new FocusEvent('blur')); await pause();
+    el.dispatchEvent(new FocusEvent('blur')); await settle();
     assert(!field('Claude') && more('Claude').textContent === '12', 'leaving invalid input restores the accepted limit');
   }
-  more('Claude').click(); await pause();
+  more('Claude').click(); await settle();
   const box = field('Claude'); assert(box.value === '12' && document.activeElement === box, 'the box opens focused on the current limit');
-  box.value = '40'; key(box, 'Escape'); await pause();
+  box.value = '40'; key(box, 'Escape'); await settle();
   assert(!field('Claude') && store.config.value.concurrency.claude === 12, 'Escape discards the edit');
   await enter('Claude', '1000000');
   assert(store.config.value.concurrency.claude === 1000000, 'large integers are accepted');
-  store.status.value = { ...store.status.value, jobs: Array.from({ length: 8 }, (_, i) => ({ id: String(i), state: 'running', providerDriver: 'codex' })) }; await pause();
+  store.status.value = { ...store.status.value, jobs: Array.from({ length: 8 }, (_, i) => ({ id: String(i), state: 'running', providerDriver: 'codex' })) }; await settle();
   assert(root.textContent.includes('8 running'), 'the actual running count remains visible');
   assert(root.querySelectorAll('.slots button').length === 24, 'custom limits and running counts never generate a button for each run');
   await enter('Codex', '0');
   assert(store.config.value.concurrency.codex === 0 && group('Codex').querySelector('[aria-checked="true"]').textContent === 'Off', 'zero means Off');
-  group('Claude').querySelector('[aria-label="3 at once"]').click(); await pause();
+  group('Claude').querySelector('[aria-label="3 at once"]').click(); await settle();
   assert(store.config.value.concurrency.claude === 3 && more('Claude').textContent === '7+', 'quick picks clear the custom slot');
   assert(document.documentElement.scrollWidth <= innerWidth, 'capacity controls stay within the viewport');
   return { passed: true, viewport: [innerWidth, innerHeight], writes: writes.length };
@@ -149,14 +148,14 @@ async function showLabels() {
 // Label limits live in the project's Scheduling view.
 async function openLimits() {
   await mount('/projects');
-  root.querySelector('[role="radiogroup"][aria-label="Project settings"] [role="radio"]:nth-child(2)').click(); await pause();
-  root.querySelector('.label-limits').scrollIntoView({ block: 'center' }); await pause();
+  root.querySelector('[role="radiogroup"][aria-label="Project settings"] [role="radio"]:nth-child(2)').click(); await settle();
+  root.querySelector('.label-limits').scrollIntoView({ block: 'center' }); await settle();
 }
 const mode = label => root.querySelector(`[role="radiogroup"][aria-label="${label} block mode"]`);
 const chosenMode = label => mode(label)?.querySelector('[aria-checked="true"]')?.getAttribute('aria-label');
 async function choose(label, text) {
   const option = mode(label).querySelector(`[aria-label="${text}"]`);
-  assert(option, `${text} is available`); option.click(); await pause();
+  assert(option, `${text} is available`); option.click(); await settle();
 }
 async function labelModes() {
   await showLabels();
@@ -167,19 +166,19 @@ async function labelModes() {
   assert(root.querySelector('.label-limit').textContent.includes('2 open'), 'full mode counts waiting jobs, excluding completed and other-project runs');
   assert(chosenMode('web') === 'Running block', 'each label chooses its mode independently');
   const appSlots = () => root.querySelector('[aria-label="app runs at once"]');
-  appSlots().querySelector('[aria-label="3 at once"]').click(); await pause();
+  appSlots().querySelector('[aria-label="3 at once"]').click(); await settle();
   assert(store.config.value.projects[0].labelLimits.app.limit === 3 && store.config.value.projects[0].labelLimits.app.mode === 'full', 'editing capacity preserves full mode');
   await store.actions.save(); await openLimits();
   assert(chosenMode('app') === 'Full block' && store.config.value.projects[0].labelLimits.app.limit === 3, 'mode and count survive Save/reload');
   await choose('app', 'Running block');
   assert(root.querySelector('.label-limit').textContent.includes('0 running'), 'changing back releases waiting reservations in the display');
-  appSlots().querySelector('.slot-off').click(); await pause();
+  appSlots().querySelector('.slot-off').click(); await settle();
   await store.actions.save(); await openLimits();
   assert(store.config.value.projects[0].labelLimits.app.limit === 0 && chosenMode('app') === 'Running block', 'Off and running mode survive Save/reload');
-  root.querySelector('[aria-label="Remove the app limit"]').click(); await pause();
+  root.querySelector('[aria-label="Remove the app limit"]').click(); await settle();
   assert(!mode('app') && mode('web'), 'removing a label removes its mode without affecting another label');
-  const add = root.querySelector('[role="combobox"][aria-label^="Limit a label:"]'); add.click(); await pause();
-  [...document.querySelectorAll('[role="option"]')].find(el => el.textContent.trim() === 'app').click(); await pause();
+  const add = root.querySelector('[role="combobox"][aria-label^="Limit a label:"]'); add.click(); await settle();
+  [...document.querySelectorAll('[role="option"]')].find(el => el.textContent.trim() === 'app').click(); await settle();
   assert(chosenMode('app') === 'Running block', 're-added labels start with running semantics');
   for (const el of root.querySelectorAll('.label-limit, .label-limit .slots')) assert(el.getBoundingClientRect().right <= innerWidth, 'label controls stay within the viewport');
   assert(document.documentElement.scrollWidth <= innerWidth, 'Projects has no horizontal overflow');
@@ -229,13 +228,13 @@ async function settingsLayout() {
       }
     }
   };
-  await showLabels(); scrollTo(0, 0); await pause();
+  await showLabels(); scrollTo(0, 0); await settle();
   check('Projects');
   // The name is on the Setup sub-tab; the label fixture opens on Scheduling.
-  [...root.querySelectorAll('[aria-label="Project settings"] button')].find(b => b.textContent.startsWith('Setup')).click(); await pause();
+  [...root.querySelectorAll('[aria-label="Project settings"] button')].find(b => b.textContent.startsWith('Setup')).click(); await settle();
   check('Projects');
   const projectName = root.querySelector('.detail input[type="text"]');
-  projectName.value = 'Updated project'; projectName.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  projectName.value = 'Updated project'; projectName.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   assert(store.config.value.projects[0].name === 'Updated project', 'Projects keeps its ordinary edit binding on touch screens');
   await store.actions.revert();
   saved = { ...saved, models: [{ id: 'example-model', name: 'Example model', automatic: true, maxDifficulty: 'high', model: { instanceId: 'codex', model: 'example' } }] };
@@ -243,9 +242,9 @@ async function settingsLayout() {
   await mount('/models');
   check('Models');
   const modelName = root.querySelector('.detail input[type="text"]');
-  modelName.value = 'Updated model'; modelName.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  modelName.value = 'Updated model'; modelName.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   assert(store.config.value.models[0].name === 'Updated model', 'Models keeps its ordinary edit binding on touch screens');
-  root.querySelector('[role="radiogroup"][aria-label="Hardest ticket"] button').click(); await pause();
+  root.querySelector('[role="radiogroup"][aria-label="Hardest ticket"] button').click(); await settle();
   assert(store.config.value.models[0].maxDifficulty === 'low', 'Models difficulty choices still change the selected model');
   await store.actions.revert();
   return { passed: true, views: ['Projects', 'Models'], viewport: [innerWidth, innerHeight] };
@@ -256,7 +255,7 @@ async function epicHold() {
   const toggle = () => root.querySelector('[aria-label="Hold Epic tickets until the Epic starts"]') ?? [...root.querySelectorAll('label.toggle')].find(el => el.textContent.includes('Hold Epic tickets')).querySelector('input, button');
   const on = () => toggle().checked ?? toggle().getAttribute('aria-checked') === 'true';
   assert(toggle() && !on(), 'the hold starts off without a saved value');
-  toggle().click(); await pause();
+  toggle().click(); await settle();
   assert(store.config.value.holdEpicTicketsUntilStarted === true && store.dirty.value, 'the toggle edits the config draft');
   await store.actions.save(); await mount();
   assert(writes.at(-1).config.holdEpicTicketsUntilStarted === true && on(), 'the setting survives Save and reload');
@@ -279,14 +278,14 @@ async function showSchedule(schedule = {}, enabled = false) {
 }
 const timer = name => root.querySelector(`[role="radiogroup"][aria-label="Turn ${name}"]`);
 const timerBox = name => root.querySelector(`input[aria-label="Turn ${name} at"]`);
-async function pick(name, text) { [...timer(name).querySelectorAll('button')].find(b => b.textContent.trim() === text).click(); await pause(); }
+async function pick(name, text) { [...timer(name).querySelectorAll('button')].find(b => b.textContent.trim() === text).click(); await settle(); }
 // The schedule's choices through the real controls, Save and reload.
 async function schedule() {
   await showSchedule();
   assert([...timer('off').querySelectorAll('button')].map(b => b.textContent.trim()).join() === 'By hand,Weekly reset,At a time', 'a weekly reading offers its reset');
   await pick('off', 'Weekly reset');
   assert(JSON.stringify(store.config.value.schedule) === JSON.stringify({ onAt: null, offAt: RESETS.claudeAgent, offAtReset: 'claude' }), 'Weekly reset starts on the provider that resets first');
-  [...root.querySelectorAll('[role="radiogroup"][aria-label="Weekly reset of"] button')].find(b => b.textContent.trim() === 'Codex').click(); await pause();
+  [...root.querySelectorAll('[role="radiogroup"][aria-label="Weekly reset of"] button')].find(b => b.textContent.trim() === 'Codex').click(); await settle();
   assert(JSON.stringify(store.config.value.schedule) === JSON.stringify({ onAt: null, offAt: RESETS.codex, offAtReset: 'codex' }), 'a reset choice stores that provider and its reset time');
   assert(!timerBox('off'), 'a reset shows its time without a box to edit');
   await checkTimesFollowClock('Limits', () => root.querySelector('.timer small').textContent);
@@ -294,9 +293,9 @@ async function schedule() {
   assert(store.config.value.schedule.offAtReset === 'codex', 'choosing Weekly reset again keeps the picked provider');
   await pick('off', 'At a time'); await pick('on', 'At a time');
   assert(store.config.value.schedule.offAtReset === null && timerBox('off') && timerBox('on'), 'a chosen time shows its box and drops the reset');
-  const box = timerBox('off'); box.value = '2026-12-01T07:30'; box.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  const box = timerBox('off'); box.value = '2026-12-01T07:30'; box.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   assert(store.config.value.schedule.offAt === new Date(2026, 11, 1, 7, 30).toISOString(), 'the box stores the local time as an ISO time');
-  box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); await pause();
+  box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   assert(timerBox('off') && store.config.value.schedule.offAt === new Date(2026, 11, 1, 7, 30).toISOString(), 'a date being retyped keeps the stored time');
   await pick('on', 'By hand');
   assert(store.config.value.schedule.onAt === null && !timerBox('on'), 'By hand clears the timer');
@@ -336,7 +335,7 @@ async function notificationChoices() {
   assert(groups.map(g => g.getAttribute('aria-label')).join() === 'Run needs you,Failures,Quota holds,Finished without a PR,Finished runs,New intake,Intake problems,Intake promoted,Intake held,Intake needs you', 'one group per event type');
   assert(groups.every(g => [...g.querySelectorAll('[role="radio"]')].map(b => b.textContent.trim()).join() === 'Off,Whenever,Today,Now'), 'each group offers Off, Whenever, Today and Now');
   assert(chosenDelivery('Finished runs') === 'Whenever' && chosenDelivery('Quota holds') === 'Today', 'the saved choices are selected');
-  [...notificationSection().querySelectorAll('[role="radiogroup"][aria-label="Quota holds"] [role="radio"]')].find(b => b.textContent.trim() === 'Now').click(); await pause();
+  [...notificationSection().querySelectorAll('[role="radiogroup"][aria-label="Quota holds"] [role="radio"]')].find(b => b.textContent.trim() === 'Now').click(); await settle();
   await store.actions.save(); await mount(NOTIFICATIONS);
   assert(writes.at(-1).config.cowtail.events.quotaHold === 'now' && chosenDelivery('Quota holds') === 'Now', 'a choice survives Save and reload');
   assert(document.documentElement.scrollWidth <= innerWidth, 'the section fits the viewport');
@@ -350,7 +349,7 @@ async function notificationTest() {
   const bell = () => notificationSection().querySelector('button[aria-label="Send a test notification"]');
   testReplies = [[200, { ok: true }], [200, { ok: false, reason: 'not-configured' }], [502, { ok: false, status: 503, message: 'Cowtail item post returned HTTP 503' }]];
   for (const [text, error] of [['Test notification sent', false], ['Phone notifications are off', false], ['Cowtail item post returned HTTP 503', true]]) {
-    bell().click(); await pause();
+    bell().click(); await settle();
     assert(store.notice.value?.text === text && store.notice.value.error === error && !bell().disabled, `the test button reports: ${text}`);
   }
   assert(testReplies.length === 0, 'each press posts once');
@@ -366,7 +365,7 @@ async function milestoneStatus() {
   const milestones = { feeds: { ...feeds, 'thread.needs_input': { mode: 'streaming', checkedAt: at }, 'thread.run_settled': { mode: 'retrying', error: 'T3 returned HTTP 403' }, 'pr.watch_wake': { mode: 'polling', checkedAt: at } },
     lastEvent: { name: 'pr.watch_wake', label: 'APP-1', jobId: 'run-1', transport: 'polling', receivedAt: at } };
   store.applyState({ delta: true, status: { milestones } });
-  await pause();
+  await settle();
   assert(root.textContent.includes('3 of 4 healthy') && root.textContent.includes('T3 returned HTTP 403') && root.textContent.includes('Polling') && root.textContent.includes('Streaming'), 'partial failures and fallback have distinct states');
   assert(root.querySelector('a[href="/runs/run-1"]')?.textContent === 'APP-1', 'the receipt opens the run');
   assert(store.issues.value.some(issue => issue.href === '/settings/sources'), 'feed failure reaches the issue indicator');

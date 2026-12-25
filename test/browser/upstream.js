@@ -5,9 +5,8 @@ import '../../web/lib/theme.js';
 import { applyState, operations } from '../../web/lib/store.js';
 import { Upstream } from '../../web/views/Upstream.js';
 import { operationText } from '../../web/lib/format.js';
-import { checkTimesFollowClock } from './search.js';
+import { settle, checkTimesFollowClock } from './search.js';
 const root = document.querySelector('#root');
-const pause = () => new Promise(resolve => setTimeout(resolve, 60));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const state = {
   config: { enabled: false, upstream: { enabled: false, checkMinutes: 360, promptFile: '/reviews.md' }, models: [], projects: [{ enabled: true, trackerProjectId: 'p', name: 'Example', upstreams: [{ name: 'Example upstream', repo: 'example/project', firstBase: 'v1.0' }, { name: 'Current upstream', repo: 'example/current', firstBase: 'v3.0' }] }] },
@@ -23,7 +22,7 @@ window.fetch = async (url, init) => {
 };
 async function show() {
   render(null, root); operations.value = []; calls = [];
-  applyState(state, true); render(html`<${Upstream} />`, root); await pause();
+  applyState(state, true); render(html`<${Upstream} />`, root); await settle();
 }
 async function run() {
   await show();
@@ -32,20 +31,20 @@ async function run() {
   const button = root.querySelector('[aria-label="Review Example upstream now"]');
   assert(button && button.textContent.trim() === '' && button.querySelector('.icon-play'), 'a due release has an icon-only review action');
   assert(!root.querySelector('[aria-label="Review Current upstream now"]'), 'current releases have no launch action');
-  button.click(); finishConfirmation(true); await pause();
+  button.click(); finishConfirmation(true); await settle();
   assert(calls.length === 1 && calls[0].id, 'one durable request is submitted');
   assert(JSON.stringify(calls[0].input) === JSON.stringify({ upstream: 'example/project', model: 'auto', overrideLimits: true }), 'the repository target uses automatic models');
   assert(button.disabled, 'the same repository is disabled while pending');
-  button.click(); await pause(); assert(calls.length === 1, 'repeated clicks cannot send another review');
+  button.click(); await settle(); assert(calls.length === 1, 'repeated clicks cannot send another review');
   assert(!document.querySelector('dialog[open]'), 'Review now does not open watch settings');
   const pending = operations.value.find(op => op.input.upstream === 'example/project');
   assert(pending && pending.state === 'running', 'the review request is pending');
   const row = [...root.querySelectorAll('.operation')].find(el => el.textContent.includes(operationText(pending)));
   assert(row && row.textContent.includes('example/project'), 'pending feedback identifies the review');
-  release(); await pause();
+  release(); await settle();
   assert(root.textContent.includes('This repository has no review due.'), 'refusal remains visible');
   assert(document.documentElement.scrollWidth <= innerWidth, 'page stays within viewport');
-  root.querySelector('[aria-label="Edit Example upstream watch"]').click(); await pause();
+  root.querySelector('[aria-label="Edit Example upstream watch"]').click(); await settle();
   assert(document.querySelector('dialog[open]'), 'watch settings remain accessible');
   return { passed: true, viewport: [innerWidth, innerHeight], requests: calls.length };
 }

@@ -40,4 +40,26 @@ jobs:
             echo '::error::Await the operation itself while the held work stays blocked. A timer in the race fails a correct test on a loaded runner.'
             exit 1
           fi
+      - name: No browser fixture sleeps for a fixed time
+        run: |
+          if grep -nE 'setTimeout\((resolve|r|done)\b|waitForTimeout\(' test/browser/*.js test/browser/*.mjs | grep -v '^test/browser/search\.js:'; then
+            echo '::error::Wait for the state the next step needs with until() or settle() from test/browser/search.js. A fixed sleep fails a correct check on a loaded runner.'
+            exit 1
+          fi
       - run: npm test
+
+  browser:
+    name: Browser (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium webkit
+      - run: npm run test:browser

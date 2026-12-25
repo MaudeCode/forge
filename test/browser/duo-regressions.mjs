@@ -1,10 +1,9 @@
-// Run against a static server for the repository's synthetic browser fixtures.
-// PLAYWRIGHT_MODULE optionally names an installed Playwright module outside this repo.
-// FIXTURE_TEST runs only the cases whose name contains it, to rerun one failure.
+// Drives the fixtures with real touch and keyboard input at the foldable widths, in Chromium and WebKit.
+// FACTORY_FIXTURE_URL optionally names a server to load the fixtures from.
 import assert from "node:assert/strict";
+import { engines, runCases, serveFixtures } from "./fixtures.mjs";
 
-const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
-const origin = process.env.FACTORY_FIXTURE_URL ?? "http://127.0.0.1:3860";
+await using fixtures = await serveFixtures(process.env.FACTORY_FIXTURE_URL);
 async function installRail(page) {
   // The production bridge imports /lib/ while the fixtures serve the same modules under /web/lib/.
   await page.addScriptTag({ type: "importmap", content: JSON.stringify({ imports: { "/lib/": "/web/lib/" } }) });
@@ -19,8 +18,7 @@ async function tapRail(page, name) {
   await page.evaluate(({ path }) => factoryRail.openAction(path), action);
 }
 const swipeLeft = target => target.evaluate(async row => (await import("/test/browser/search.js")).swipeLeft(row));
-const results = [];
-for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
+for (const [name, engine] of engines) {
   const browser = await engine.launch();
   try {
     const cases = [
@@ -44,7 +42,8 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         const held = Promise.withResolvers();
         await page.route("**/views/Settings.js", route => held.resolve(route), { times: 1 });
         const request = page.waitForRequest("**/views/Settings.js");
-        await page.evaluate(() => startTests.show("/settings/sources"));
+        // The page cannot settle while its view is held, so only navigate.
+        await page.evaluate(async () => (await import("/web/lib/router.js")).navigate("/settings/sources"));
         await request;
         await page.evaluate(() => startTests.show("/activity"));
         await log.waitFor();
@@ -402,8 +401,8 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
         await page.getByRole("button", { name: /^Filter runs/ }).click();
         await page.getByRole("textbox", { name: "Find a ticket", exact: true }).fill("APP-2");
         await page.keyboard.press("Enter");
-        // Match the fixture's normal effect-settlement pause, without waiting for the fix's outcome.
-        await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 60)));
+        // A second toggle would come from the page's own effects, so read once they have run.
+        await page.evaluate(async () => (await import("/test/browser/search.js")).settle());
         assert.equal(await page.locator("input.search").count(), 0, "Enter closes Search once without reopening it");
       }],
     ];
@@ -488,24 +487,7 @@ for (const [name, engine] of [["Chromium", chromium], ["WebKit", webkit]]) {
     for (const [width, height] of [[382, 580], [594, 368], [385, 571], [669, 867], [951, 585]]) cases.push([
       "workspace project selection", "projects", "projectsTests", width, page => page.evaluate(() => projectsTests.workspaces()), height,
     ]);
-    for (const [test, fixture, api, width, run, height = 800] of cases.filter(([test]) => test.includes(process.env.FIXTURE_TEST ?? ""))) {
-      const context = await browser.newContext({ viewport: { width, height }, hasTouch: true });
-      const page = await context.newPage();
-      try {
-        await page.goto(`${origin}/test/browser/${fixture}.html`);
-        await page.waitForFunction(api => !!window[api], api);
-        const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
-        assert(coarse, "touch emulation must activate pointer: coarse");
-        await run(page);
-        results.push({ browser: name, test, width, coarse, passed: true });
-      } catch (error) {
-        results.push({ browser: name, test, width, passed: false, error: error.message });
-        process.exitCode = 1;
-      } finally {
-        await context.close();
-      }
-      console.log(JSON.stringify(results.at(-1)));
-    }
+    await runCases(browser, name, fixtures.origin, cases.map(([test, fixture, , width, run, height = 800]) => ({ test, fixture, width, height, hasTouch: true, run })));
   } finally {
     await browser.close();
   }

@@ -3,9 +3,9 @@ import { html, render } from "../../web/lib/h.js";
 import "../../web/lib/theme.js";
 import { Toast } from "../../web/ui/overlay.js";
 import { Button } from "../../web/ui/controls.js";
+import { settle } from "./search.js";
 
 const root = document.querySelector("#root");
-const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const texts = {
   short: "Could not stop the run. Please try again.",
@@ -20,7 +20,7 @@ async function show(kind = "long", save = false, error = true, ttl) {
   render(html`${save && html`<div class="save-bar" role="region" aria-label="Unsaved changes">
     <span>1 unsaved change</span><${Button}>Discard<//><${Button} variant="primary">Save changes<//>
   </div>`}<${Toast} notice=${notice} ttl=${ttl} onDone=${() => { dismissed++; render(null, root); }} />`, root);
-  await pause();
+  await settle();
   return notice;
 }
 
@@ -53,7 +53,7 @@ async function runGeometry() {
       if (kind === "long") {
         assert(content.scrollHeight > content.clientHeight, "long text scrolls internally");
         content.scrollTop = content.scrollHeight;
-        await pause();
+        await settle();
         const end = document.createRange();
         end.setStart(content.firstChild, content.textContent.length - 12);
         end.setEnd(content.firstChild, content.textContent.length);
@@ -68,11 +68,11 @@ async function runGeometry() {
       content.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
       content.dispatchEvent(new Event("scroll", { bubbles: true }));
       content.click();
-      await pause();
+      await settle();
       assert(toast() && dismissed === before, "touch, selection and text click do not dismiss error");
       selection.removeAllRanges();
       toast().querySelector("button").click();
-      await pause();
+      await settle();
       assert(!toast() && dismissed === before + 1, "explicit dismissal fires once");
     }
   }
@@ -85,8 +85,8 @@ async function runGeometry() {
 
 async function runLifetime() {
   render(null, root);
-  await pause();
-  // Capture only notice lifetimes; Preact scheduling and fixture pauses keep real timers.
+  await settle();
+  // Capture only notice lifetimes; Preact scheduling and fixture waits keep real timers.
   const nativeSet = window.setTimeout, nativeClear = window.clearTimeout;
   const timers = new Map();
   let id = -1;
@@ -99,7 +99,7 @@ async function runLifetime() {
       timer.delay -= ms;
       if (timer.delay <= 0) { timers.delete(key); timer.fn(); }
     }
-    await pause();
+    await settle();
   };
   try {
     await show("short");
@@ -123,12 +123,12 @@ async function runLifetime() {
     assert(!toast(), "custom success lifetime expires");
     await show("Saved", false, false);
     render(null, root);
-    await pause();
+    await settle();
     assert(timers.size === 0, "unmount clears pending expiry");
     return { passed: true };
   } finally {
     render(null, root);
-    await pause();
+    await settle();
     window.setTimeout = nativeSet; window.clearTimeout = nativeClear;
   }
 }
