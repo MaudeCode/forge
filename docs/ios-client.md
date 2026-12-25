@@ -40,6 +40,8 @@ If the private site cannot load, the native shell offers Retry connection and at
 
 Run `python3 ios/test-rail.py` to test cold-launch recovery, system-browser sign-in, the return to a cookie-authenticated page, and Queue → ticket → related ticket → Back on the latest available iPhone Duo runtime with synthetic data. Set `FACTORY_SIMULATOR="platform=iOS Simulator,id=<simulator UUID>"` to select a particular local device. Arguments go to `xcodebuild`, so `-only-testing:FactoryUITests/RailNavigationTests/<test>` reruns one failure. The iOS workflow compiles the app and its UI test bundle without booting a simulator. It runs on demand, and on pull requests and pushes to main that change `ios/`, the app icon, `web/lib/` (which `FactoryRail.js` imports), the ticket fixture, or that workflow. Run the interaction test locally.
 
+Every test resets the fixture through `POST /__reset` before it runs, so tests can run alone, in any order, or repeatedly with `-test-iterations 2`. Reset any new fixture state in `SignInFixture.reset`.
+
 ## Conditional iOS publication
 
 A Forge release runs its normal server checks. On Linux, preflight compares the selected commit with the newest stable version tag behind it; prerelease tags do not count. `ios/release-inputs` reads the Git trees for `ios/Factory`, `ios/Factory.xcodeproj`, and `design/Factory.icon`. This compares the final packaged sources across the entire release range, including deletions. A first release with the client publishes it. Edits confined to the server, the remotely served website, CI, or UI test sources skip the macOS publish job. When adding a new packaged resource outside these directories, include it in the input list.

@@ -45,11 +45,12 @@ class SignInFixture(SimpleHTTPRequestHandler):
             with SignInFixture.held_count:
                 SignInFixture.held_loads += 1
                 attempt = SignInFixture.held_loads
+                release = SignInFixture.release
             if attempt == 1:
                 return self.reply(404)
             if attempt == 2:
                 # A load on a route that has gone hangs. Only a retry that replaces it reaches the page.
-                SignInFixture.release.wait()
+                release.wait()
                 return
         if url.path.startswith("/runs/link-"):
             # A unique page and query show which URL the scene actually loaded.
@@ -73,7 +74,21 @@ class SignInFixture(SimpleHTTPRequestHandler):
                               **{"Content-Type": "text/html"})
         super().do_GET()
 
+    @classmethod
+    def reset(cls):
+        """Start the next test from a fresh fixture: nothing served, held or signed in."""
+        with cls.held_count:
+            cls.release.set()
+            cls.release = Event()
+            cls.first_page = cls.first_run = True
+            cls.held_loads = 0
+            cls.grants.clear()
+            cls.cookie = "fixture=" + secrets.token_urlsafe()
+
     def do_POST(self):
+        if self.path == "/__reset":
+            SignInFixture.reset()
+            return self.reply(204)
         if self.path != "/api/auth/native/exchange":
             return self.reply(404)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -99,12 +114,13 @@ with tempfile.TemporaryDirectory() as directory:
     handler = functools.partial(SignInFixture, directory=site)
     with ThreadingHTTPServer(("localhost", 0), handler) as server:
         Thread(target=server.serve_forever, daemon=True).start()
+        host = "localhost:" + str(server.server_port)
         try:
             subprocess.run([
                 "xcodebuild", "-quiet", "-project", str(ios / "Factory.xcodeproj"),
                 "-scheme", "Factory", "-configuration", "Debug", "-parallel-testing-enabled", "NO",
                 "-destination", os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=latest"),
-                "FACTORY_HOST=localhost:" + str(server.server_port), "test", *sys.argv[1:],
-            ], check=True)
+                "FACTORY_HOST=" + host, "test", *sys.argv[1:],
+            ], check=True, env={**os.environ, "TEST_RUNNER_FACTORY_HOST": host})
         finally:
             SignInFixture.release.set()

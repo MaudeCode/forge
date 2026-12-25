@@ -2,48 +2,66 @@ import UIKit
 import XCTest
 
 final class RailNavigationTests: XCTestCase {
+    // A first launch on a freshly booted simulator can take longer than a warm one.
+    private static let waitTimeout: TimeInterval = 30
+
+    @MainActor
+    override func setUp() async throws {
+        // An app left running could spend the fresh fixture's first responses.
+        XCUIApplication().terminate()
+        let host = try XCTUnwrap(ProcessInfo.processInfo.environment["FACTORY_HOST"], "Run these tests with ios/test-rail.py")
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://\(host)/__reset")))
+        request.httpMethod = "POST"
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "The fixture did not reset")
+    }
+
+    @MainActor
+    private func waitUntil(_ state: String, condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(Self.waitTimeout)
+        while !condition() {
+            guard Date() < deadline else { return XCTFail("Timed out waiting for \(state)") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
     @MainActor
     func testColdLaunchReopensTheLastPageWithItsQuery() {
-        // A first launch on a freshly booted simulator can take longer than a warm one.
-        let timeout: TimeInterval = 30
         let app = XCUIApplication()
-        app.terminate()
         let page = "runs/link-last?projects=p&q=upload"
         app.open(URL(string: "factory://" + page)!)
-        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: Self.waitTimeout))
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: Self.waitTimeout))
     }
 
     @MainActor
     func testRunLinksReachTheRequestedPageOnLaunchAndWhileRunning() {
         let app = XCUIApplication()
-        app.terminate()
         let first = "runs/link-first?ticket=APP-12"
         app.open(URL(string: "factory://" + first)!)
         let retry = app.buttons["Retry connection"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertTrue(retry.waitForExistence(timeout: Self.waitTimeout))
         retry.tap()
-        XCTAssertTrue(app.webViews.staticTexts["/" + first].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["/" + first].firstMatch.waitForExistence(timeout: Self.waitTimeout))
         let next = "runs/link-second?ticket=APP-13"
         XCUIDevice.shared.system.open(URL(string: "factory://" + next)!)
-        XCTAssertTrue(app.webViews.staticTexts["/" + next].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["/" + next].firstMatch.waitForExistence(timeout: Self.waitTimeout))
     }
 
     @MainActor
     func testRetryReplacesALoadThatHangs() {
         let app = XCUIApplication()
-        app.terminate()
         let page = "runs/link-held"
         app.open(URL(string: "factory://" + page)!)
         let retry = app.buttons["Retry connection"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertTrue(retry.waitForExistence(timeout: Self.waitTimeout))
         retry.tap()
-        // The fixture holds this attempt until the run ends.
-        XCTAssertTrue(app.staticTexts["Reconnecting"].waitForExistence(timeout: 10))
+        // The fixture holds this attempt until the next reset.
+        XCTAssertTrue(app.staticTexts["Reconnecting"].waitForExistence(timeout: Self.waitTimeout))
         retry.tap()
-        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: Self.waitTimeout))
     }
 
     @MainActor
@@ -78,67 +96,64 @@ final class RailNavigationTests: XCTestCase {
     @MainActor
     func testSystemSignInThenBackRetracesRelatedTicketToQueue() throws {
         continueAfterFailure = false
-        let timeout: TimeInterval = 30
         let app = XCUIApplication()
         // Start from Now, whatever page an earlier test left saved.
         app.launchArguments = ["-factoryLastPage", ""]
         app.launch()
         let queue = app.buttons["Queue"]
         func tap(_ element: XCUIElement) {
-            XCTAssertTrue(element.waitForExistence(timeout: timeout), "Missing \(element)")
+            XCTAssertTrue(element.waitForExistence(timeout: Self.waitTimeout), "Missing \(element)")
             element.tap()
         }
-        XCTAssertTrue(app.staticTexts["Forge is unreachable"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts["Forge is unreachable"].waitForExistence(timeout: Self.waitTimeout))
         tap(app.buttons["Retry connection"].firstMatch)
         tap(app.buttons["Sign in with SSO"])
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let consent = system.alerts.buttons["Continue"]
         let appConsent = app.alerts.buttons["Continue"]
-        let ready = NSPredicate { _, _ in queue.exists || consent.exists || appConsent.exists }
-        expectation(for: ready, evaluatedWith: nil)
-        waitForExpectations(timeout: timeout)
+        waitUntil("the sign-in consent or the Queue tab") { queue.exists || consent.exists || appConsent.exists }
         if consent.exists { consent.tap() }
         else if appConsent.exists { appConsent.tap() }
         let start = app.buttons["Start a run"].firstMatch
         tap(start)
-        XCTAssertTrue(app.webViews.textFields["Ticket number"].firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.webViews.textFields["Ticket number"].firstMatch.waitForExistence(timeout: Self.waitTimeout))
         XCTAssertTrue(app.webViews.buttons["Start next eligible ticket"].firstMatch.isEnabled)
         tap(app.buttons["Back"].firstMatch)
-        XCTAssertTrue(start.waitForExistence(timeout: timeout))
+        XCTAssertTrue(start.waitForExistence(timeout: Self.waitTimeout))
         tap(queue)
         let options = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options")).firstMatch
         // The page owns its start options; the app's toolbar draws no button for them.
         tap(options)
         tap(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Codex")).firstMatch)
-        XCTAssertTrue(app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options: Codex")).firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options: Codex")).firstMatch.waitForExistence(timeout: Self.waitTimeout))
         tap(options)
         // The page runs under the floating toolbar and tab bar instead of stopping above them.
         XCTAssertEqual(app.webViews.firstMatch.frame.maxY, app.windows.firstMatch.frame.maxY, accuracy: 0.5)
         tap(app.buttons["Filter"].firstMatch)
         let search = app.textFields["Find a ticket"].firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: timeout))
+        XCTAssertTrue(search.waitForExistence(timeout: Self.waitTimeout))
         XCTAssertFalse(app.webViews.textFields["Find a ticket"].exists)
         try auditContrast(in: app, title: "Filters")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project")).firstMatch)
         let example = app.buttons["Example"].firstMatch
-        XCTAssertTrue(example.waitForExistence(timeout: timeout))
+        XCTAssertTrue(example.waitForExistence(timeout: Self.waitTimeout))
         try auditContrast(in: app, title: "Project")
         example.tap()
         tap(app.buttons["BackButton"].firstMatch)
         tap(app.buttons["Apply filters"].firstMatch)
         tap(app.buttons["Filter"].firstMatch)
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Project", "Example")).firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Project", "Example")).firstMatch.waitForExistence(timeout: Self.waitTimeout))
         tap(app.buttons["Cancel"].firstMatch)
         let ticket = app.links.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic ticket APP-1")).firstMatch
         tap(ticket)
         tap(app.staticTexts["A finished blocker"].firstMatch)
 
         let back = app.buttons["Back"].firstMatch
-        XCTAssertTrue(app.webViews.staticTexts["Synthetic ticket APP-90"].firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.webViews.staticTexts["Synthetic ticket APP-90"].firstMatch.waitForExistence(timeout: Self.waitTimeout))
         tap(back)
-        XCTAssertTrue(app.webViews.staticTexts["Synthetic ticket APP-1"].firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.webViews.staticTexts["Synthetic ticket APP-1"].firstMatch.waitForExistence(timeout: Self.waitTimeout))
         tap(back)
-        XCTAssertTrue(ticket.waitForExistence(timeout: timeout))
+        XCTAssertTrue(ticket.waitForExistence(timeout: Self.waitTimeout))
         XCTAssertTrue(queue.isSelected)
     }
 }
