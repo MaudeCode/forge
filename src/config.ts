@@ -1,9 +1,8 @@
-import { githubRepoPattern } from '../web/lib/format.js';
+import { COWTAIL_DELIVERY, DIFFICULTIES, githubRepoPattern, optionValues, OVERRIDES, PROVIDERS, TICKET_STATUSES } from '../web/lib/format.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
 import { z } from 'zod';
-import { ticketStatuses } from './policy.ts';
 import { DEFAULT_MONITORING_TIMEOUT_MINUTES } from './runtime.ts';
 import { migrateConfigKeys } from './migration.ts';
 import { configPath } from './names.ts';
@@ -21,7 +20,7 @@ const model = z.object({
 export type ModelSelection = z.infer<typeof model>;
 const preset = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/), name: z.string().min(1), model,
-  automatic: z.boolean().default(false), maxDifficulty: z.enum(['low', 'med', 'high']).default('high'), quotaWindowId: z.string().min(1).optional(),
+  automatic: z.boolean().default(false), maxDifficulty: z.enum(optionValues(DIFFICULTIES)).default('high'), quotaWindowId: z.string().min(1).optional(),
 }).strict();
 
 function migrateLegacy(value: unknown): unknown {
@@ -43,21 +42,14 @@ function migrateLegacy(value: unknown): unknown {
     discoveryModel: 'opus', fallbackAtRemainingPercent: preferred?.minRemainingPercent ?? 15,
   } };
 }
-export const SUPPORTED_PROVIDERS = [
-  { driver: 'claudeAgent', key: 'claude', name: 'Claude' },
-  { driver: 'codex', key: 'codex', name: 'Codex' },
-  { driver: 'antigravity', key: 'antigravity', name: 'Antigravity' },
-] as const;
-export type ProviderDriver = typeof SUPPORTED_PROVIDERS[number]['driver'];
-export type ProviderConfigKey = typeof SUPPORTED_PROVIDERS[number]['key'];
-export const SUPPORTED_DRIVERS = ['claudeAgent', 'codex', 'antigravity'] as const;
-export const PROVIDER_CONFIG_KEYS = ['claude', 'codex', 'antigravity'] as const;
-export function providerMeta(driver: string) { return SUPPORTED_PROVIDERS.find(p => p.driver === driver); }
-export function providerKey(driver: string): ProviderConfigKey { return providerMeta(driver)?.key ?? 'claude'; }
+export type ProviderDriver = typeof PROVIDERS[number]['driver'];
+export type ProviderConfigKey = typeof PROVIDERS[number]['concurrency'];
+export const SUPPORTED_DRIVERS = PROVIDERS.map(p => p.driver);
+export function providerMeta(driver: string) { return PROVIDERS.find(p => p.driver === driver); }
+export function providerKey(driver: string): ProviderConfigKey { return providerMeta(driver)?.concurrency ?? 'claude'; }
 export function providerDisplayName(driver: string): string { return providerMeta(driver)?.name ?? driver; }
 
-// A Cowtail urgency for one event type; off posts nothing.
-const delivery = (urgency: 'whenever' | 'today') => z.enum(['off', 'whenever', 'today', 'now']).default(urgency);
+const delivery = (urgency: 'whenever' | 'today') => z.enum(optionValues(COWTAIL_DELIVERY)).default(urgency);
 const budget = z.object({ reservePercent: z.number().min(0).max(100), minRemainingPercent: z.number().min(0).max(100).default(0) }).strict();
 const antigravityBudget = z.object({ reservePercent: z.number().min(0).max(100).default(50), minRemainingPercent: z.number().min(0).max(100).default(10) }).strict().prefault({});
 export const configSchema = z.preprocess(input => {
@@ -66,7 +58,7 @@ export const configSchema = z.preprocess(input => {
   const { routing, models, quota, ...rest } = value as Record<string, unknown>;
   const oldRouting = z.object({ automaticModel: z.string(), fallbackModel: z.string().nullable(), discoveryModel: z.string(), fallbackAtRemainingPercent: z.number().min(0).max(100) }).strict().parse(routing);
   const oldQuota = z.object({ maxAgeSeconds: positive, fiveHourReservePercent: z.number().min(0).max(100), weeklyReservePercent: z.number().min(0).max(100) }).strict().parse(quota);
-  const oldModels = z.array(z.object({ id: z.string(), name: z.string(), model, preferHard: z.boolean().optional(), quotaWindowId: z.string().optional(), automatic: z.boolean().optional(), maxDifficulty: z.enum(['low', 'med', 'high']).optional() }).strict()).parse(models);
+  const oldModels = z.array(z.object({ id: z.string(), name: z.string(), model, preferHard: z.boolean().optional(), quotaWindowId: z.string().optional(), automatic: z.boolean().optional(), maxDifficulty: z.enum(optionValues(DIFFICULTIES)).optional() }).strict()).parse(models);
   return { ...rest, models: oldModels.map(({ preferHard, ...p }) => ({ ...p, automatic: p.automatic ?? true, maxDifficulty: p.maxDifficulty ?? 'high' })), quota: {
     maxAgeSeconds: oldQuota.maxAgeSeconds,
     claude: {
@@ -84,7 +76,7 @@ export const configSchema = z.preprocess(input => {
   // `offAtReset` names the provider whose weekly reset `offAt` was taken from, so a reset that comes early also turns them off.
   schedule: z.object({
     onAt: z.iso.datetime({ offset: true }).nullable().default(null), offAt: z.iso.datetime({ offset: true }).nullable().default(null),
-    offAtReset: z.enum(PROVIDER_CONFIG_KEYS).nullable().default(null),
+    offAtReset: z.enum(PROVIDERS.map(p => p.concurrency)).nullable().default(null),
   }).strict().prefault({}),
   manualPrelaunchSeconds: positive.max(2_147_483).default(60),
   maxWaitingPRs: z.number().int().positive().nullable(),
@@ -132,7 +124,7 @@ export const configSchema = z.preprocess(input => {
     name: z.string().min(1), enabled: z.boolean(), key: z.string().regex(/^[A-Z0-9]+$/),
     trackerProjectId: z.string().min(1), trackerWorkspaceId: z.string().min(1).optional(), runtimeProjectId: z.string().min(1), repoPath: absolute,
     githubRepo: z.string().regex(githubRepoPattern), baseBranch: z.string().min(1),
-    readyStatuses: z.array(z.enum(ticketStatuses).transform((value): string => value)).min(1), doneStatuses: z.array(z.enum(ticketStatuses).transform((value): string => value)).min(1),
+    readyStatuses: z.array(z.enum(optionValues(TICKET_STATUSES)).transform((value): string => value)).min(1), doneStatuses: z.array(z.enum(optionValues(TICKET_STATUSES)).transform((value): string => value)).min(1),
     // Priority tiers, highest first. A bare label is a tier of one; labels in one tier share a rank and urgency orders them.
     priorityLabels: z.array(z.union([z.string().trim().min(1).transform(label => [label]), z.array(z.string().trim().min(1)).min(1)]))
       .transform((tiers): string[][] => tiers).refine(tiers => { const labels = tiers.flat(); return new Set(labels).size === labels.length; }, 'Priority labels must be unique').default([]),
@@ -220,7 +212,7 @@ export function parseJsonc(text: string): unknown {
 export const loadConfig = (path = configPath()): Config => configSchema.parse(parseJsonc(readFileSync(path, 'utf8')));
 
 // Thresholds a manual start may skip. `true` skips all of them; a list skips only those named.
-export const overridableLimits = ['idle', 'reserve', 'labels', 'providers'] as const;
+export const overridableLimits = optionValues(OVERRIDES);
 export type OverridableLimit = typeof overridableLimits[number];
 export const overrideLimitsSchema = z.union([z.boolean(), z.array(z.enum(overridableLimits))]);
 export type OverrideLimits = z.infer<typeof overrideLimitsSchema>;

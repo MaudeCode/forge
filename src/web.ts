@@ -1,4 +1,4 @@
-import { cleanupOperationState, githubRepoPattern } from '../web/lib/format.js';
+import { boundedTicketKeyPattern, cleanupOperationState, githubRepoPattern, ticketKey } from '../web/lib/format.js';
 import { holdAnswerSchema } from "./hold-answer.ts";
 import { readOperation, saveOperation, savedOperations, type Operation } from './operations.ts';
 import { cleanupRequestSchema } from './cleanup.ts';
@@ -22,7 +22,7 @@ import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
 import { overrideLimitsSchema, dispatchProviderSchema, type Config } from "./config.ts";
 import { spawn } from "node:child_process";
 import { z } from "zod";
-import { CLOSE_REASONS } from "./tracker.ts";
+import { closeReasons } from "./tracker.ts";
 
 const privateAddress = (host: string) =>
   /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) &&
@@ -61,7 +61,7 @@ const dispatchSchema = z
     ticket: z
       .string()
       .trim()
-      .regex(/^(?:[A-Za-z0-9]+-\d+)?$/)
+      .refine((value) => !value || ticketKey(value), "Enter a ticket key such as APP-123")
       .default(""),
     model: z
       .string()
@@ -581,7 +581,7 @@ export function createFactoryWeb(options: {
         }
         // The scheduler owns workspace/project allowlists; this boundary shapes record IDs and errors.
         const record = path.match(/^\/api\/(tickets|epics)\/(\w[\w-]{0,63})$/);
-        if (record && req.method === "GET" && (record[1] === "epics" || /^[A-Za-z0-9]{1,32}-\d{1,9}$/.test(record[2]))) {
+        if (record && req.method === "GET" && (record[1] === "epics" || boundedTicketKeyPattern.test(record[2]))) {
           const epic = record[1] === "epics", noun = epic ? "Epic" : "Ticket";
           const result = await run([epic ? "epic" : "ticket", epic ? record[2] : record[2].toUpperCase()]);
           const data = result.data as { notFound?: boolean } | undefined;
@@ -591,7 +591,7 @@ export function createFactoryWeb(options: {
         const report = path.match(/^\/api\/triage\/reports\/([\w-]{1,64})\/(retry|close|promote|run)$/);
         if (report && req.method === "POST") {
           const { override, confirmation, reason } = z.object({
-            override: z.boolean().optional(), reason: z.enum(CLOSE_REASONS).optional(),
+            override: z.boolean().optional(), reason: z.enum(closeReasons).optional(),
             confirmation: z.object({ targetId: z.string().regex(/^\w[\w-]{0,63}$/), version: z.number().int().positive() }).optional(),
           }).parse(await body(req));
           const result = await run([`triage-${report[2]}`, report[1],
@@ -694,7 +694,8 @@ export function createFactoryWeb(options: {
           const result = await run(["cleanup"], input);
           return json(res, result.code ? 409 : 200, result.data);
         }
-        const reconcileKey = path.match(/^\/api\/tickets\/([A-Za-z0-9]{1,32}-\d{1,9})\/reconcile$/)?.[1];
+        const reconcilePath = path.match(/^\/api\/tickets\/([^/]+)\/reconcile$/)?.[1] ?? "";
+        const reconcileKey = boundedTicketKeyPattern.test(reconcilePath) ? reconcilePath : undefined;
         if ((path === "/api/dispatch" || reconcileKey || path === "/api/cleanup/actions") && req.method === "POST") {
           const cleanup = path === "/api/cleanup/actions", id = requestId.parse(req.headers["idempotency-key"]),
             input = cleanup ? cleanupRequestSchema.parse({ ...z.record(z.string(), z.unknown()).parse(await body(req)), id })

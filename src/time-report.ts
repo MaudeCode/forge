@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { span } from '../web/lib/format.js';
 import type { Config } from './config.ts';
+import { jobPhases } from './control.ts';
 import type { GitHub } from './github-client.ts';
 import type { Runtime } from './runtime.ts';
 import { log, safeError } from './scheduler.ts';
@@ -10,7 +11,7 @@ import { collectHosted, collectTimeline, type Interval } from './timeline.ts';
 import type { Tracker } from './tracker.ts';
 
 // Wall-clock priority: a slice of time where intervals overlap goes to the first bucket here. `dispatch` and `idle` take what nothing covers.
-const PHASES = ['implement', 'local-review', 'address-review', 'fix-ci', 'merge', 'unmarked'];
+const PHASES = [...jobPhases, 'unmarked'];
 const BUCKETS = ['local-test', 'local-build', 'git', 'github-cli', 'command', 'tool', ...PHASES.map(phase => `agent:${phase}`),
   'awaiting-human', 'hosted-ci', 'hosted-ci-queue', 'hosted-review', 'dispatch', 'idle'];
 const NAMES: Record<string, string> = {

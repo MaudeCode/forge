@@ -1,4 +1,4 @@
-import { githubRepoPattern } from '../web/lib/format.js';
+import { githubRepoPattern, ticketKeyPattern } from '../web/lib/format.js';
 import type { CleanupRequest } from './cleanup.ts';
 import { overridableLimits, dispatchProviderSchema, type DispatchProvider, type OverrideLimits } from './config.ts';
 // The running scheduler answers commands over a Unix socket in its state directory, so the CLI and
@@ -9,7 +9,7 @@ import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { z } from 'zod';
 import type { Confirmation } from './triage-feedback.ts';
-import { CLOSE_REASONS, type CloseReason } from './tracker.ts';
+import { closeReasons, type CloseReason } from './tracker.ts';
 import type { Job } from './store.ts';
 import { holdAnswerSchema, type HoldAnswer } from './hold-answer.ts';
 import { canonicalPath } from './workspace.ts';
@@ -118,7 +118,7 @@ export function commandFor(args: string[]): ControlCommand | undefined {
   }
   if (owner && args[1] && args.includes('--reason')) {
     const reason = args[args.indexOf('--reason') + 1];
-    if (owner[1] !== 'close' || !CLOSE_REASONS.includes(reason as CloseReason)) return undefined;
+    if (owner[1] !== 'close' || !closeReasons.includes(reason as CloseReason)) return undefined;
     return { type: 'triage-report', ticketId: args[1], action: 'close', reason: reason as CloseReason };
   }
   if (owner && args[1]) return { type: 'triage-report', ticketId: args[1], action: owner[1] as 'retry' | 'close' | 'promote', ...args.includes('--override-limits') ? { override: true as const } : {} };
@@ -132,7 +132,7 @@ export function dispatchOptions(args: string[]): { manual: true; requestId?: str
     if (args[i] === '--ticket') { options.ticket = args[++i]; if (!options.ticket) throw new Error('--ticket requires a ticket key'); }
     else if (args[i] === '--answer-file') { options.answerFile = args[++i]; if (!options.answerFile) throw new Error('--answer-file requires a path'); }
     else if (args[i] === '--request-id') options.requestId = z.uuid().parse(args[++i]);
-    else if (args[i] === '--reconcile') { options.reconcile = args[++i]?.toUpperCase(); if (!/^[A-Z0-9]+-\d+$/.test(options.reconcile ?? '')) throw new Error('--reconcile requires a ticket key'); }
+    else if (args[i] === '--reconcile') { options.reconcile = args[++i]?.toUpperCase(); if (!ticketKeyPattern.test(options.reconcile ?? '')) throw new Error('--reconcile requires a ticket key'); }
     else if (args[i] === '--upstream') {
       const value = args[++i];
       if (!githubRepoPattern.test(value ?? '')) throw new Error('--upstream requires owner/repo');

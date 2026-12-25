@@ -3,7 +3,7 @@
 import { html } from "../lib/h.js";
 import { config, statusSection, milestoneFeeds, runtimeShortName } from "../lib/store.js";
 import { navigate, follow } from "../lib/router.js";
-import { span, moment } from "../lib/format.js";
+import { minutesSpan, moment } from "../lib/format.js";
 import { Segmented, Field, Input, Range, Page, Section, Empty, Facts, Tag } from "../ui/index.js";
 import { Projects } from "./Projects.js";
 import { Models } from "./Models.js";
@@ -14,7 +14,6 @@ import { Repair } from "./Repair.js";
 import { Tokens } from "./Tokens.js";
 
 const TABS = [["projects", "Projects"], ["models", "Models"], ["limits", "Limits"], ["notifications", "Notifications"], ["sources", "Sources"], ["repair", "Repair"], ["tokens", "Tokens"]];
-const minutes = (m) => span(m * 60);
 
 // What each source reads and how often: the prompt files, intervals and promotion limits, in one place.
 function SourceSettings({ lead }) {
@@ -44,7 +43,7 @@ function SourceSettings({ lead }) {
     <${Section} title="Upstream releases">
       ${c.upstream
         ? html`<${Field} label="Prompt file on your Mac" hint="Read for each review run."><${Input} mono path=${["upstream", "promptFile"]} /><//>
-            <${Field} label="Check for releases every" hint="A repository can set its own interval."><${Range} label="Check interval" path=${["upstream", "checkMinutes"]} min="15" max="1440" step="15" format=${minutes} /><//>`
+            <${Field} label="Check for releases every" hint="A repository can set its own interval."><${Range} label="Check interval" path=${["upstream", "checkMinutes"]} min="15" max="1440" step="15" format=${minutesSpan} /><//>`
         : html`<${Empty}>No watched repositories. Add <code>upstream</code> with a prompt file to the config file to turn reviews on.<//>`}
     <//>
   <//>`;

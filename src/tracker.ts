@@ -1,3 +1,4 @@
+import { CLOSE_REASONS, DIFFICULTIES, optionValues, PRIORITIES } from '../web/lib/format.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { backgroundRead } from './read-context.ts';
@@ -10,9 +11,9 @@ const readinessSchema = z.object({ ready: z.boolean(), reasons: z.array(z.object
 /** A ticket as scheduling decides on it. A tracker without native readiness, claims or versions leaves those fields out. */
 export const ticketSchema = z.object({
   id: z.string(), projectId: z.string(), title: z.string(), number: z.number(), key: z.string().optional(),
-  description: z.string().nullable().optional(), priority: z.enum(['urgent', 'high', 'medium', 'low', 'none']),
+  description: z.string().nullable().optional(), priority: z.enum(optionValues(PRIORITIES)),
   status: z.string(), createdAt: z.string(), labels: z.array(z.object({ name: z.string() }).passthrough()).optional(),
-  difficulty: z.enum(['low', 'med', 'high']).nullable().optional(), automationReady: z.boolean().optional(),
+  difficulty: z.enum(optionValues(DIFFICULTIES)).nullable().optional(), automationReady: z.boolean().optional(),
   holdReason: z.string().nullable().optional(), archived: z.boolean().optional(), parentId: z.string().nullable().optional(),
   readiness: readinessSchema.optional(),
   version: z.number().int().positive().optional(),
@@ -73,9 +74,8 @@ export interface Epics {
   epic(epicId: string): Promise<{ epic: Epic; comments: { id: string; actorId: string; body: string; createdAt: string }[]; members: { userId: string; name: string }[] }>;
   epicTickets(epicId: string, fresh?: boolean): Promise<{ tickets: Ticket[]; restrictedCount: number }>;
 }
-// Why the owner closed a report, as its followers are told: can't reproduce, out of scope, won't change.
-export const CLOSE_REASONS = ['cannot_reproduce', 'out_of_scope', 'no_action'] as const;
-export type CloseReason = typeof CLOSE_REASONS[number];
+export const closeReasons = optionValues(CLOSE_REASONS);
+export type CloseReason = typeof closeReasons[number];
 // The only facts the optional feedback writer accepts. A null decision clears the association.
 export type FeedbackOutcome = { disposition: 'promoted' | 'confirmed_duplicate'; targetId: string }
   | { disposition: 'closed'; reason: CloseReason } | null;

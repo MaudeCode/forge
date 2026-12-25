@@ -10,6 +10,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { parse as parseHost } from 'tldts';
 import { z } from 'zod';
+import { DIFFICULTIES, optionValues } from '../web/lib/format.js';
 import { SUPPORTED_DRIVERS, providerDisplayName, type Config, type Project, type ProviderDriver } from './config.ts';
 import type { Runtime } from './runtime.ts';
 import type { Release } from './github-client.ts';
@@ -43,7 +44,7 @@ export const triageOutputSchema = (scopes: string[], ownerApproved = false) => z
   validation: z.enum(['confirmed-in-code', 'plausible', 'not-supported-by-code', 'not-applicable']),
   kind: z.enum(['bug', 'feature', 'research']),
   workType: z.enum(['bug', 'feat', 'ux', 'perf', 'sec']),
-  difficulty: z.enum(['low', 'med', 'high']),
+  difficulty: z.enum(optionValues(DIFFICULTIES)),
   scopes: z.array(z.enum(scopes as [string, ...string[]])).max(scopes.length),
   priority: z.enum(['low', 'medium', 'high']),
   duplicateOf: z.string().max(40).nullable(),

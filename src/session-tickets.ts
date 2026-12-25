@@ -7,12 +7,11 @@ import { backgroundCheckpoint, backgroundRead } from './read-context.ts';
 import type { Runtime, RuntimeSession } from './runtime.ts';
 import { TicketNotFound, ticketSchema, type Ticket, type Tracker } from './tracker.ts';
 import { Store, type Job, type SessionRef, type SessionSource, type SessionThread, type SessionTicket } from './store.ts';
-import { ticketDifficulty } from './policy.ts';
+import { compareTicketPriority, ticketDifficulty } from './policy.ts';
 import { log, safeError } from './scheduler.ts';
 import type { Config, Project } from './config.ts';
 import { importedTickets, importedTicketSource } from './imported-tickets.ts';
 
-const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'];
 const CATALOG_MS = 10 * 60_000; // tracker projects and columns rarely change
 const REFRESH_MS = 5 * 60_000; // a listed ticket's status, priority, title and labels are re-read at most this often
 const CLOCK_SKEW_MS = 5 * 60_000; // T3 and the tracker keep separate clocks
@@ -516,7 +515,7 @@ export function sessionTicketStatus(c: Config, store: Store) {
     return [{ taskId: r.taskId, projectId: r.projectId, project: name, key: r.key, number: r.number, title: r.title, priority: r.priority, status: r.status, labels: r.labels, difficulty, automationReady: r.automationReady, epicId: r.epicId ?? null, createdAt: r.createdAt, refreshedAt: r.refreshedAt, refreshError: r.refreshError ?? null,
       sources: sources.map(s => ({ threadId: s.threadId, messageId: s.messageId, title: s.title, at: s.at })),
       unavailable: projectUnavailable(project) }];
-  }).toSorted((a, b) => (PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority)) || a.key.replace(/-\d+$/, '').localeCompare(b.key.replace(/-\d+$/, '')) || a.number - b.number);
+  }).toSorted((a, b) => compareTicketPriority(a, b) || a.key.replace(/-\d+$/, '').localeCompare(b.key.replace(/-\d+$/, '')) || a.number - b.number);
   return { ...sessionTicketMetadata(store), rows };
 }
 

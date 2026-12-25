@@ -1,6 +1,6 @@
 import { html, useEffect, useState } from "../lib/h.js";
 import { config, statusSection, needSection, jobs, history, sources, trackerName, selectedProject, actions, set, update, runtimeShortName } from "../lib/store.js";
-import { isOpen, isActive, ago, until, projectLink, repoLink, span } from "../lib/format.js";
+import { isOpen, isActive, ago, until, projectLink, repoLink, minutesSpan } from "../lib/format.js";
 import { Button, Field, Input, Select, Segmented, Chips, Slots, Toggle, Range, Tag, Icon, Link, Facts, Dialog, Empty, Section, Page, RowBody, SortableList, RelativeTime } from "../ui/index.js";
 import { follow } from "../lib/router.js";
 
@@ -161,7 +161,7 @@ const Scheduling = ({ index, project }) => html`<${Section} title="Priority" hin
 
 const Releases = ({ project }) => html`<${Section} title="Watched releases" hint="Each new release of these repositories gets a review run.">
     ${project.upstreams?.length
-      ? project.upstreams.map((u) => html`<div class="row" key=${u.repo}><span><b>${u.name}</b> <small class="muted mono">${u.repo}</small></span><small class="muted">${u.prereleases ? "including pre-releases" : "releases only"}${u.checkMinutes ? `, every ${span(u.checkMinutes * 60)}` : ""}</small></div>`)
+      ? project.upstreams.map((u) => html`<div class="row" key=${u.repo}><span><b>${u.name}</b> <small class="muted mono">${u.repo}</small></span><small class="muted">${u.prereleases ? "including pre-releases" : "releases only"}${u.checkMinutes ? `, every ${minutesSpan(u.checkMinutes)}` : ""}</small></div>`)
       : html`<${Empty}>None yet.<//>`}
     <p class="small"><a href="/upstream" onClick=${follow}>Manage watched releases</a></p>
   <//>`;

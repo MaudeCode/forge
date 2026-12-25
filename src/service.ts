@@ -2,9 +2,10 @@ import { manageCleanup, cleanupRequestSchema, readCleanupCatalog, refreshCleanup
 // One ledger owner, independent operation lifecycles. Only work on the same resource is ordered.
 import { watch, type FSWatcher } from 'node:fs';
 import { basename, dirname } from 'node:path';
+import { PROVIDERS } from '../web/lib/format.js';
 import type { Server } from 'node:http';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { loadConfig, providerKey, SUPPORTED_DRIVERS, SUPPORTED_PROVIDERS, type Config } from './config.ts';
+import { loadConfig, providerKey, SUPPORTED_DRIVERS, type Config } from './config.ts';
 import { Store } from './store.ts';
 import { openRuntime, type Runtime } from './runtime.ts';
 import type { Tracker } from './tracker.ts';
@@ -256,7 +257,7 @@ export class FactoryService {
         const plans = this.store.plans('active');
         if (!plans.length) return;
         // One lane still observes completion when all capacities are zero. Only a chain that overrides provider limits launches on a provider set to Off.
-        const allOff = SUPPORTED_PROVIDERS.every(p => c.concurrency[p.key] === 0);
+        const allOff = PROVIDERS.every(p => c.concurrency[p.concurrency] === 0);
         if (limit === 0 && !(allOff && driver === 'codex') && !plans.some(plan => skips({ manual: true, overrideLimits: plan.overrideLimits }).has('providers'))) return;
       } else {
         if (limit === 0) return;

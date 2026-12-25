@@ -2,8 +2,8 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 import type { Tracker } from './tracker.ts';
 import type { Runtime } from './runtime.ts';
-import { repoFromDescription } from '../web/lib/format.js';
-import { configSchema, SUPPORTED_DRIVERS, loadConfig, SUPPORTED_PROVIDERS, type Config, type ProviderConfigKey } from './config.ts';
+import { PROVIDERS, repoFromDescription } from '../web/lib/format.js';
+import { configSchema, SUPPORTED_DRIVERS, loadConfig, type Config, type ProviderConfigKey } from './config.ts';
 import { legacyConfigKeys } from './migration.ts';
 import { configPath } from './names.ts';
 
@@ -31,7 +31,7 @@ export function applySchedule(file: string, c: Pick<Config, 'schedule'>, resets:
   const last = fired.at(-1);
   if (!last) return;
   editConfig(file, [[['enabled'], last.enabled], [['queue', 'enabled'], last.enabled], ...fired.map(f => [['schedule', f.key], null] as [string[], null]), ...fired.some(f => !f.enabled) ? [[['schedule', 'offAtReset'], null] as [string[], null]] : []]);
-  const reset = offAtReset && SUPPORTED_PROVIDERS.find(p => p.key === offAtReset)?.name;
+  const reset = offAtReset && PROVIDERS.find(p => p.concurrency === offAtReset)?.name;
   return { enabled: last.enabled, text: `Automation and queued runs turned ${last.enabled ? 'on by the schedule' : reset ? `off at the ${reset} weekly reset` : 'off by the schedule'}` };
 }
 

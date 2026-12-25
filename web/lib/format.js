@@ -32,9 +32,12 @@ export function projectsByUse(projects, used = {}, rows = []) {
 // Whether any filter a queue row can fail is on.
 export const hasRunFilters = (filters = {}) => ["projects", "tags", "tagsNot", "difficulties", "priorities"].some(key => filters[key]?.length);
 
+// A ticket key as Forge stores it, and the bounded form accepted from outside in either case.
+export const ticketKeyPattern = /^[A-Z0-9]+-\d+$/;
+export const boundedTicketKeyPattern = /^[A-Za-z0-9]{1,32}-\d{1,9}$/;
 export function ticketKey(value) {
   const key = value?.trim().toUpperCase() ?? "";
-  return /^[A-Z0-9]+-\d+$/.test(key) ? key : "";
+  return ticketKeyPattern.test(key) ? key : "";
 }
 
 // Text typed or pasted into a ticket-number field: a key such as FORGE-48 gives its own number and, when it names one of `keys`, that project; anything else keeps its digits.
@@ -67,6 +70,7 @@ export const span = (seconds, compact = false) => {
 // Dates arrive as ISO strings from the server or as millisecond numbers computed here.
 const ms = (date) => (typeof date === "number" ? date : Date.parse(date));
 // An age in one unit, for a place with room for a few characters: "36m", "2h", "4d".
+export const minutesSpan = (m) => span(m * 60);
 export const brief = (seconds) => span(Math.max(0, seconds), true).split(" ")[0];
 export const ago = (date, now = Date.now(), compact = false) => (date ? `${span(Math.max(0, (now - ms(date)) / 1000), compact)} ago` : "never");
 // One inbox queue row from status, in pipeline order: waiting and the oldest report's age, the running report, queued, promoted.
@@ -158,24 +162,40 @@ export function decisionSentence(decision) {
   return d.eligible ? `${d.eligible} ticket${d.eligible === 1 ? "" : "s"} eligible.` : "Nothing eligible to start.";
 }
 
-export const PROVIDERS = [
+// The tables below are the only copies: the scheduler validates against their first columns and the web app shows the rest.
+// `@type {const}` gives `src/` their literal types.
+/**
+ * The values of an option table, without their labels.
+ * @template {string} T
+ * @param {readonly (readonly [T, ...string[]])[]} options
+ */
+export const optionValues = (options) => options.map(([value]) => value);
+// `concurrency` is the provider's key in the config, for its slots, quota and weekly reset.
+export const PROVIDERS = /** @type {const} */ ([
   { driver: "claudeAgent", name: "Claude", concurrency: "claude", icon: "claude" },
   { driver: "codex", name: "Codex", concurrency: "codex", icon: "openai" },
   { driver: "antigravity", name: "Antigravity", concurrency: "antigravity", icon: "antigravity" },
-];
+]);
 export const providerName = (driver) => PROVIDERS.find((p) => p.driver === driver)?.name ?? driver;
 export const providerIcon = (driver) => PROVIDERS.find((p) => p.driver === driver)?.icon ?? "claude";
 export const providerOf = (job) =>
   job.providerDriver || (PROVIDERS.find((p) => p.driver === job.modelSelection?.instanceId)?.driver ?? "claudeAgent");
 
 export const WINDOW_NAMES = { fiveHour: "Five-hour", weekly: "Weekly", fable: "Fable" };
-export const DIFFICULTIES = [
+// Easiest first.
+export const DIFFICULTIES = /** @type {const} */ ([
   ["low", "Low"],
   ["med", "Medium"],
   ["high", "High"],
-];
+]);
+// Most urgent first: [value, name, icon].
+export const PRIORITIES = /** @type {const} */ ([["urgent", "Urgent", "alert"], ["high", "High", "arrowUp"], ["medium", "Medium", "dash"], ["low", "Low", "arrowDown"], ["none", "No priority", "circleSlash"]]);
+// Why the owner closed a report; with confirmed feedback, the people following it are told.
+export const CLOSE_REASONS = /** @type {const} */ ([["cannot_reproduce", "Can't reproduce"], ["out_of_scope", "Out of scope"], ["no_action", "Won't change"]]);
+// A Cowtail urgency for one event type; off posts nothing.
+export const COWTAIL_DELIVERY = /** @type {const} */ ([["off", "Off"], ["whenever", "Whenever"], ["today", "Today"], ["now", "Now"]]);
 // Thresholds a manual start may override; `true` (and older saved requests) means all of them.
-export const OVERRIDES = [["idle", "Idle time", "clock"], ["reserve", "Quota reserve", "meter"], ["labels", "Label limits", "tag"], ["providers", "Provider limits", "versions"]];
+export const OVERRIDES = /** @type {const} */ ([["idle", "Idle time", "clock"], ["reserve", "Quota reserve", "meter"], ["labels", "Label limits", "tag"], ["providers", "Provider limits", "versions"]]);
 // What a dispatch request is doing, or why it ended without starting.
 export function operationText(op) {
   const d = op.result?.data, p = op.progress;
@@ -209,8 +229,8 @@ export const STATE_LABELS = { dispatching: "Starting", running: "Running", waiti
 export const finishedAt = (job) => job.completedAt ?? job.dismissedAt ?? job.createdAt;
 export const byFinished = (a, b) => String(finishedAt(b)).localeCompare(String(finishedAt(a)));
 export const stateLabel = (state) => STATE_LABELS[state] ?? state;
-const TICKET_LABELS = { backlog: "Backlog", todo: "To do", in_progress: "In progress", in_review: "In review", done: "Done", cancelled: "Cancelled" };
-export const ticketStatusLabel = (status) => TICKET_LABELS[status] ?? status;
+export const TICKET_STATUSES = /** @type {const} */ ([["backlog", "Backlog"], ["todo", "To do"], ["in_progress", "In progress"], ["in_review", "In review"], ["done", "Done"], ["cancelled", "Cancelled"]]);
+export const ticketStatusLabel = (status) => TICKET_STATUSES.find(([value]) => value === status)?.[1] ?? status;
 // The four stops on a run's track, in order; a settled run also reaches the last stop.
 export const STOPS = ["Queued", "Working", "Needs you", "Done"];
 export const stopOf = (state) => ({ dispatching: 1, running: 2, waiting: 3, complete: 4, dismissed: 4 })[state] ?? 1;
@@ -223,6 +243,7 @@ export const QUOTA_HOLDS = ["quota-exhausted", "quota-budget", "quota-reserve"];
 // What the Now page lists, by section. Needs you: waiting runs, inbox reports only the owner can move, background
 // problems, requests that ended without starting, and tickets a running plan cannot launch. Working and CI: active runs, split on whether a pull request
 // exists yet. Your queue: what the owner started that has not finished starting. Nothing else belongs on the page.
+/** @param {{ jobs?: any[], plans?: any[], operations?: any[], reports?: any[], issues?: any[] }} sources */
 export function nowSections({ jobs = [], plans = [], operations = [], reports = [], issues = [] }) {
   const listed = new Set(), problem = (source, href, p) => ({ kind: "problem", id: `problem-${source}-${p.op?.id ?? p.title}`, source, href, problem: p });
   const activePlans = plans.filter((p) => p.state === "active");
@@ -301,7 +322,7 @@ export const RUN_KINDS = { upstream: ["review", "Upstream review"], discovery: [
 export const byNewest = (a, b) => String(b.createdAt).localeCompare(String(a.createdAt));
 // The sorts a ticket list offers: [name, icon]. `queue` is the list's own order, which every other sort keeps for ties.
 export const ORDERS = { queue: ["Queue order", "checklist"], priority: ["Priority", "alert"], newest: ["Newest first", "arrowDown"], oldest: ["Oldest first", "arrowUp"], project: ["By project", "repo"] };
-const PRIORITY_RANK = ["urgent", "high", "medium", "low", "none"];
+const PRIORITY_RANK = optionValues(PRIORITIES);
 const priorityRank = (priority) => { const rank = PRIORITY_RANK.indexOf(priority); return rank < 0 ? PRIORITY_RANK.length : rank; };
 // A comparator for `order`; `of` maps a row to the ticket fields it sorts by (priority, createdAt).
 export function orderBy(order, of = (row) => row) {
@@ -316,6 +337,7 @@ export function runsList(history, jobs, { state = "open", filters = {}, query = 
   const byId = new Map((history ?? []).map((j) => [j.id, j]));
   for (const j of jobs) byId.set(j.id, j);
   const all = [...byId.values()];
+  /** @type {Record<string, number>} */
   const counts = { open: 0, all: all.length, ...Object.fromEntries(STATES.map((s) => [s, 0])) };
   // A run archived while it waited no longer needs the owner: it counts as waiting only while it is open, as on Now.
   const inState = (j, s) => j.state === s && (s !== "waiting" || isOpen(j));

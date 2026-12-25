@@ -57,7 +57,7 @@ test('deployment recovery retries quietly and resumes live state without losing 
   assert.equal(store.connection.value, 'live');
   assert.equal(store.unavailable.value, false);
   assert.equal(store.config.value.enabled, true, 'unsaved edits survive reconnect');
-  assert.match(store.notice.value.text, /Save rejected/, 'recovery preserves an unrelated action error');
+  assert.match(store.notice.value!.text, /Save rejected/, 'recovery preserves an unrelated action error');
   assert.equal(h.streams.filter(s => !s.closed).length, 1);
 });
 

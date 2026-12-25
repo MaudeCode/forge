@@ -4,7 +4,7 @@ import { inboxes, triageDoctor, type TriageRow } from './triage.ts';
 import { inspectWorkspace, removeWorkspace, processWorkspaces, reapOrphans, dirtyEntries, canonicalPath, worktrees, availableBytes } from './workspace.ts';
 // Cleanup builds on this module; the cycle is safe because neither module calls the other while loading.
 import { reclaimUnusedWorkspace } from './cleanup.ts';
-import { formatBytes, githubRepoPattern } from '../web/lib/format.js';
+import { DIFFICULTIES, formatBytes, githubRepoPattern, optionValues, PROVIDERS, QUOTA_HOLDS, ticketKeyPattern } from '../web/lib/format.js';
 import { readFileSync, existsSync, writeFileSync, renameSync, statSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join, sep } from 'node:path';
@@ -21,7 +21,7 @@ import { Store, UNCONFIRMED_LAUNCH, assignedBranch, jobLabel, planTickets, clean
 import { feedbackTarget } from './triage-feedback.ts';
 import { promptFor } from './prompts.ts';
 import { jobPhases, type ControlCommand, type ControlResult } from './control.ts';
-import { loadConfig, overridableLimits, providerDisplayName, providerKey, providerMeta, SUPPORTED_DRIVERS, SUPPORTED_PROVIDERS, type Config, type OverridableLimit, type OverrideLimits, type Project, type ProviderConfigKey, type DispatchProvider } from './config.ts';
+import { loadConfig, overridableLimits, providerDisplayName, providerKey, providerMeta, SUPPORTED_DRIVERS, type Config, type OverridableLimit, type OverrideLimits, type Project, type ProviderConfigKey, type DispatchProvider } from './config.ts';
 
 import { modelQuota, liveModelQuota, readModelQuota, readModelQuotas } from './models.ts';
 import { startedTickets, projectUnavailable, sessionTicketMetadata, sessionTicketStatus } from './session-tickets.ts';
@@ -52,7 +52,7 @@ function projectFor(c: Config, job: Job): Project {
 export const verboseLog = () => process.env.FORGE_LOG_VERBOSE === '1';
 // Outcomes that start, change and fail nothing; known holds and reasons a quiet pass reports per stream, model and dispatch.
 const QUIET = new Set(['disabled', 'plans-checked', 'watching-streams', 'autonomous-job-running', 'no-eligible-ticket', 'no-eligible-model', 'label-limit', 'difficulty-limit', 'needs-classification',
-  'waiting-for-idle', 'provider-running', 'provider-disabled', 'quota-exhausted', 'quota-budget', 'quota-reserve', 'personal-provider-running', 'personal-provider-recently-active']);
+  'waiting-for-idle', 'provider-running', 'provider-disabled', ...QUOTA_HOLDS, 'personal-provider-running', 'personal-provider-recently-active']);
 type Outcome = { reason?: unknown; streams?: unknown; dispatches?: unknown };
 /** A pass that ends here decides the same again until its inputs change or a time policy's deadline passes. Any error or unknown reason is not quiet. */
 export function quietDecision(d: Outcome): boolean {
@@ -1301,8 +1301,9 @@ function streamUpdate(store: Store, key: string, drivers: readonly string[] = SU
   };
 }
 
-// Temporary policy holds retain manual intent; invalid requests and uncertain launches never retry.
-const limitHold = (reason: string) => ['label-limit', 'provider-disabled', 'provider-running', 'quota-reserve', 'quota-budget', 'waiting-for-idle', 'personal-provider-running', 'personal-provider-recently-active', 'gate-changed-before-dispatch', 'job-resumed-before-dispatch'].includes(reason);
+// Temporary policy holds retain manual intent; a spent allowance, invalid requests and uncertain launches never retry.
+const LIMIT_HOLDS = new Set(['label-limit', 'provider-disabled', 'provider-running', ...QUOTA_HOLDS.filter(reason => reason !== 'quota-exhausted'), 'waiting-for-idle', 'personal-provider-running', 'personal-provider-recently-active', 'gate-changed-before-dispatch', 'job-resumed-before-dispatch']);
+const limitHold = (reason: string) => LIMIT_HOLDS.has(reason);
 const queuedPlan = (store: Store, key: string) => store.plans('active').find(plan => plan.queued && plan.target?.key === key);
 
 const returnDecision = (result: Decision) => result;
@@ -1455,9 +1456,9 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
     }
     const jobs = store.jobs();
     const busy = busyProviders(jobs, shell.runs, instances, c.monitoringTimeoutMinutes, c.concurrency, undefined, options);
-    const streams: ProviderStream[] = SUPPORTED_PROVIDERS.map(({ driver, key, name }) => ({
+    const streams: ProviderStream[] = PROVIDERS.map(({ driver, concurrency, name }) => ({
       driver, provider: name,
-      reason: busy.has(driver) ? c.concurrency[key] === 0 ? 'provider-disabled' : 'provider-running' : 'no-eligible-model',
+      reason: busy.has(driver) ? c.concurrency[concurrency] === 0 ? 'provider-disabled' : 'provider-running' : 'no-eligible-model',
       active: jobs.filter(j => ['running', 'dispatching'].includes(j.state) && (j.providerDriver ?? instances.get(j.modelSelection?.instanceId ?? 'claudeAgent')) === driver).map(jobLabel),
       planned: [], models: [],
     }));
@@ -1626,7 +1627,7 @@ function discoveryAvailable(project: Project, jobs: Job[], store: Store, skipPro
 // A reconcile starts only for an identified ticket the queue refuses, and never beside another open run for it.
 async function pendingReconcile(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Pick<Job, 'state' | 'ticketKey'>[], key: string, persist: boolean): Promise<PendingReview | { reason: string; message: string }> {
   const ticketKey = key.trim().toUpperCase(), project = c.projects.find(p => ticketKey.startsWith(`${p.key}-`));
-  if (!/^[A-Z0-9]+-\d+$/.test(ticketKey) || !project) throw new Error('Ticket project is not configured in the Forge settings');
+  if (!ticketKeyPattern.test(ticketKey) || !project) throw new Error('Ticket project is not configured in the Forge settings');
   if (jobs.some(job => job.ticketKey === ticketKey && !['complete', 'dismissed'].includes(job.state))) return { reason: 'reconcile-running', message: `${ticketKey} already has an open run.` };
   const held = (await inventory(c, tracker, threads, store.jobs(), store, ticketKey, { persist })).skipped.find(s => s.key === ticketKey);
   if (!held?.id) return { reason: 'reconcile-not-needed', message: held?.reason ?? `${ticketKey} can start normally.` };
@@ -1643,7 +1644,7 @@ function preparedInventory(c: Config, store: Store): Queue | undefined {
   try { value = JSON.parse(store.get('upNext') ?? 'null'); } catch { return; }
   const rows = z.object({ tickets: z.array(z.unknown()), held: z.array(z.object({ key: z.string(), reason: z.string() })) }).safeParse(value);
   if (!rows.success) return;
-  const rowSchema = z.object({ id: z.string(), key: z.string(), projectId: z.string(), title: z.string(), priority: z.string(), createdAt: z.string(), difficulty: z.enum(['low', 'med', 'high']), automationReady: z.literal(true), labelRank: z.number().nullable().optional(), labels: z.array(z.string()), after: z.array(z.string()) });
+  const rowSchema = z.object({ id: z.string(), key: z.string(), projectId: z.string(), title: z.string(), priority: z.string(), createdAt: z.string(), difficulty: z.enum(optionValues(DIFFICULTIES)), automationReady: z.literal(true), labelRank: z.number().nullable().optional(), labels: z.array(z.string()), after: z.array(z.string()) });
   const ready: Candidate[] = [], owned = taskOwners(store.activeJobs()), running = runningPlanHold(store);
   for (const row of rows.data.tickets) {
     const parsed = rowSchema.safeParse(row);
@@ -1672,7 +1673,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
   if (!options.manual && !plan) throw new Error('Automatic work requires a provider plan');
   const skip = skips(options);
   const ticketKey = options.ticket?.trim().toUpperCase();
-  if (ticketKey && ((!options.manual && !plan) || !/^[A-Z0-9]+-\d+$/.test(ticketKey))) throw new Error('Enter a ticket key such as APP-123');
+  if (ticketKey && ((!options.manual && !plan) || !ticketKeyPattern.test(ticketKey))) throw new Error('Enter a ticket key such as APP-123');
   if (ticketKey && !c.projects.some(p => ticketKey.startsWith(`${p.key}-`))) throw new Error('Ticket project is not configured in the Forge settings');
   const decision = (reason: string, extra: Record<string, unknown> = {}) => {
     const result = { reason, at: new Date().toISOString(), ...extra };
@@ -2466,7 +2467,7 @@ export async function refreshQuota(c: Config, store: Store, runtime: Runtime, cu
   const present = new Set(stored.map(stream => stream.driver));
   const streams: ProviderStream[] = [
     ...stored,
-    ...SUPPORTED_PROVIDERS.filter(p => !present.has(p.driver)).map((p): ProviderStream => ({
+    ...PROVIDERS.filter(p => !present.has(p.driver)).map((p): ProviderStream => ({
       driver: p.driver, provider: p.name, reason: c.enabled ? 'no-eligible-ticket' : 'disabled',
       active: [], planned: [], models: [],
     })),
