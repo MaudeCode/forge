@@ -4,50 +4,63 @@ import { isBackdropClick, selectPosition } from "../lib/format.js";
 import { Button, Input, Segmented } from "./controls.js";
 import { chooseConfirmation, confirmation, confirmationUnanswered, finishConfirmation } from "../lib/confirmation.js";
 
-// Small panel anchored under `anchor` (a ref to the trigger); follows it while the page scrolls or resizes,
-// and closes on an outside pointer or Escape.
+// The open life of a top-layer panel anchored to a trigger: it shows, follows the trigger while the page scrolls or
+// either of them resizes, and closes when a pointer or the focus lands outside both, on Escape, or with its dialog.
+// Escape belongs to a popover open inside the panel first, and returns the focus to the trigger.
+export function useAnchoredPopover({ open, onClose, anchorRef, panelRef, position }) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const panel = panelRef.current, trigger = anchorRef.current, dialog = panel.closest("dialog"), viewport = window.visualViewport;
+    const events = new AbortController();
+    const listen = (target, names, handler, capture = false) => names.forEach((name) => target?.addEventListener(name, handler, { capture, signal: events.signal }));
+    panel.showPopover();
+    position();
+    // Positioning can resize the panel itself; run after observer delivery to avoid a feedback loop.
+    let frame;
+    const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(position); });
+    observer.observe(trigger);
+    observer.observe(panel);
+    listen(document, ["pointerdown", "focusin"], (e) => { if (!panel.contains(e.target) && !trigger.contains(e.target)) onClose(); });
+    listen(document, ["keydown"], (e) => {
+      if (e.key !== "Escape" || panel.querySelector(":popover-open")) return;
+      e.preventDefault();
+      onClose();
+      (trigger.querySelector("button") ?? trigger).focus({ preventScroll: true });
+    });
+    listen(dialog, ["close"], onClose);
+    listen(panel, ["toggle"], position, true); // an opened <details> grows the content of a panel already at its height limit
+    listen(window, ["scroll"], position, true);
+    listen(window, ["resize"], position);
+    listen(viewport, ["resize", "scroll"], position);
+    return () => {
+      events.abort();
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      panel.hidePopover();
+    };
+  }, [open]);
+}
+
+// Small panel anchored under `anchor` (a ref to the trigger), opened and closed by `useAnchoredPopover`.
 // `beside` opens the panel to the right of a trigger that sits in the sidebar, so it never covers the navigation.
 // A `mounted` panel keeps its content in the page while closed, for controls other parts of the page read.
 export function Popover({ open, onClose, anchor, label, width = 300, children, class: extra = "", beside, mounted }) {
   const ref = useRef();
-  useLayoutEffect(() => {
-    if (!open) return;
+  const position = () => {
     const panel = ref.current, trigger = anchor.current;
-    const position = () => {
-      if (!trigger.getClientRects().length) { onClose(); return; }
-      const t = trigger.getBoundingClientRect(), viewport = window.visualViewport ?? { width: innerWidth, height: innerHeight };
-      const w = Math.min(width, viewport.width - 16);
-      panel.style.width = `${w}px`;
-      if (beside && t.right + 8 + w <= viewport.width - 8) {
-        const height = Math.min(panel.scrollHeight + 2, viewport.height - 16);
-        Object.assign(panel.style, { left: `${t.right + 8}px`, top: `${Math.max(8, Math.min(t.top, viewport.height - 8 - height))}px`, maxHeight: `${height}px` });
-        return;
-      }
-      const p = selectPosition({ left: t.right - w, top: t.top, bottom: t.bottom, width: w }, viewport, panel.scrollHeight + 2, Infinity);
-      Object.assign(panel.style, { left: `${p.left}px`, top: `${p.top}px`, maxHeight: `${p.height}px` });
-    };
-    const outside = (e) => !panel.contains(e.target) && !trigger.contains(e.target) && onClose();
-    const escape = (e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); (trigger.querySelector("button") ?? trigger).focus({ preventScroll: true }); } };
-    panel.showPopover();
-    position();
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    panel.addEventListener("toggle", position, true); // an opened <details> grows the panel
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
-    window.visualViewport?.addEventListener("resize", position);
-    window.visualViewport?.addEventListener("scroll", position);
-    return () => {
-      panel.hidePopover();
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-      panel.removeEventListener("toggle", position, true);
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
-      window.visualViewport?.removeEventListener("resize", position);
-      window.visualViewport?.removeEventListener("scroll", position);
-    };
-  }, [open]);
+    if (!trigger.getClientRects().length) { onClose(); return; }
+    const t = trigger.getBoundingClientRect(), viewport = window.visualViewport ?? { width: innerWidth, height: innerHeight };
+    const w = Math.min(width, viewport.width - 16);
+    panel.style.width = `${w}px`;
+    if (beside && t.right + 8 + w <= viewport.width - 8) {
+      const height = Math.min(panel.scrollHeight + 2, viewport.height - 16);
+      Object.assign(panel.style, { left: `${t.right + 8}px`, top: `${Math.max(8, Math.min(t.top, viewport.height - 8 - height))}px`, maxHeight: `${height}px` });
+      return;
+    }
+    const p = selectPosition({ left: t.right - w, top: t.top, bottom: t.bottom, width: w }, viewport, panel.scrollHeight + 2, Infinity);
+    Object.assign(panel.style, { left: `${p.left}px`, top: `${p.top}px`, maxHeight: `${p.height}px` });
+  };
+  useAnchoredPopover({ open, onClose, anchorRef: anchor, panelRef: ref, position });
   return (open || mounted) && html`<div ref=${ref} class=${`popover ${extra}`} popover="manual" role="group" aria-label=${label}>${children}</div>`;
 }
 

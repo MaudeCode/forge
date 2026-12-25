@@ -3,6 +3,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState, useId } from "../li
 import { at, set } from "../lib/store.js";
 import { coerce, localInput, selectPosition } from "../lib/format.js";
 import { Icon } from "./data.js";
+import { useAnchoredPopover } from "./overlay.js";
 
 const cls = (...parts) => parts.filter(Boolean).join(" ");
 
@@ -190,7 +191,7 @@ export function Budget({ label, remaining, reserved, note, reservePath, floorPat
 export function Select({ path, value, options, onChange, label, size, multiple, placeholder, disabled, summary, class: extra }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const ref = useRef(), menu = useRef(), button = useRef();
+  const menu = useRef(), button = useRef();
   const id = useId();
   const current = path ? at(path) : value;
   const picked = multiple ? current ?? [] : [];
@@ -206,54 +207,14 @@ export function Select({ path, value, options, onChange, label, size, multiple, 
     button.current.focus({ preventScroll: true });
     if (v !== current) change(v);
   };
-  useLayoutEffect(() => {
-    if (!open) return;
-    const list = menu.current, trigger = button.current, wrapper = ref.current;
-    const dialog = wrapper.closest("dialog"), viewport = window.visualViewport;
-    const close = () => setOpen(false);
-    const position = () => {
-      // Measure the list unconstrained so its natural width does not depend on the width set last time.
-      list.style.width = "auto";
-      const p = selectPosition(trigger.getBoundingClientRect(), viewport ?? { width: innerWidth, height: innerHeight }, list.scrollHeight + 2, 280, list.offsetWidth);
-      Object.assign(list.style, { left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, maxHeight: `${p.height}px` });
-    };
-    const outside = (e) => !wrapper.contains(e.target) && close();
-    const escape = (e) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-      trigger.focus({ preventScroll: true });
-    };
-    list.showPopover();
-    position();
-    // Positioning can resize the list itself; run after observer delivery to avoid a feedback loop.
-    let frame;
-    const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(position); });
-    observer.observe(trigger);
-    observer.observe(list);
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape, true);
-    window.addEventListener("scroll", position, true);
-    window.addEventListener("resize", position);
-    viewport?.addEventListener("resize", position);
-    viewport?.addEventListener("scroll", position);
-    dialog?.addEventListener("close", close);
-    return () => {
-      list.hidePopover();
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape, true);
-      window.removeEventListener("scroll", position, true);
-      window.removeEventListener("resize", position);
-      viewport?.removeEventListener("resize", position);
-      viewport?.removeEventListener("scroll", position);
-      dialog?.removeEventListener("close", close);
-    };
-  }, [open]);
+  const position = () => {
+    const list = menu.current;
+    // Measure the list unconstrained so its natural width does not depend on the width set last time.
+    list.style.width = "auto";
+    const p = selectPosition(button.current.getBoundingClientRect(), window.visualViewport ?? { width: innerWidth, height: innerHeight }, list.scrollHeight + 2, 280, list.offsetWidth);
+    Object.assign(list.style, { left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, maxHeight: `${p.height}px` });
+  };
+  useAnchoredPopover({ open, onClose: () => setOpen(false), anchorRef: button, panelRef: menu, position });
   useLayoutEffect(() => {
     if (!open) return;
     const list = menu.current, item = list.children[active];
@@ -272,7 +233,7 @@ export function Select({ path, value, options, onChange, label, size, multiple, 
       if (options[active]) choose(options[active][0]);
     } else if (e.key === "Tab") setOpen(false);
   };
-  return html`<div class=${cls("select", size && `select-${size}`, open && "open", extra)} ref=${ref}>
+  return html`<div class=${cls("select", size && `select-${size}`, open && "open", extra)}>
     <button
       ref=${button}
       type="button"

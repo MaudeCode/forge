@@ -1,11 +1,10 @@
 // Every run Forge has made, and one run in full.
 import { html, useEffect, useMemo, useRef, useState } from "../lib/h.js";
-import { config, projectUse, noteProjectUse, status, jobs, journal, history, busy, loadHistory, loadRun, actions, message, runtimeName, runtimeShortName } from "../lib/store.js";
+import { config, projectUse, noteProjectUse, status, jobs, journal, history, busy, loadHistory, loadRun, message, runtimeName, runtimeShortName } from "../lib/store.js";
 import { useViewState, search, route, nativeFiltersEnabled, useRailCommand, backFromRun, follow, openTicket, runParentHref } from "../lib/router.js";
-import { confirmAction } from "../lib/confirmation.js";
-import { duration, clockTime, PROVIDERS, DIFFICULTIES, PRIORITIES, stateLabel, toneOf, providerOf, providerName, providerIcon, isOpen, ticketLink, factoryTicket, projectLink, safeLink, prLabel, threadLink, modelName, projectOf, difficultyLabel, PENDING_KINDS, matchesRunFilters, projectsByUse, runsList, STOPS, stopOf, RUN_KINDS, runTitle } from "../lib/format.js";
+import { duration, clockTime, PROVIDERS, DIFFICULTIES, PRIORITIES, stateLabel, toneOf, providerOf, providerName, providerIcon, isOpen, ticketLink, factoryTicket, projectLink, safeLink, prLabel, threadLink, modelName, projectOf, difficultyLabel, waitingReason, matchesRunFilters, projectsByUse, runsList, STOPS, stopOf, RUN_KINDS, runTitle } from "../lib/format.js";
 import { Button, Select, Segmented, Field, Toggle, Dialog, Popover, Chips, Tag, Icon, Bars, Empty, Facts, Timeline, Page, Section, RelativeTime } from "../ui/index.js";
-import { RunList, OrderChoice, orderOptions } from "./Deck.js";
+import { RunList, StopRunButton, OrderChoice, orderOptions } from "./Deck.js";
 
 // Shared by ticket, session, report and run lists. Keep only filter fields and the sort in the
 // address. Never carry panel parameters or view choices across destinations.
@@ -185,10 +184,10 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
     <//>`;
 }
 
-// Reports and Sessions share selection mode. Bulk actions stay next to the selected rows.
-export function TicketSelection({ selecting, onChange }) {
-  const name = selecting ? "Done selecting tickets" : "Select tickets";
-  const disabled = busy.value;
+// The button that enters and leaves a list's selection mode (`useSelection`); `what` names its rows. The Queue page's
+// button moves to the app's rail. Bulk actions stay next to the selected rows, in `SelectionBar`.
+export function TicketSelection({ selection: { selecting, toggleMode: onChange }, what = "tickets", disabled = busy.value }) {
+  const name = selecting ? `Done selecting ${what}` : `Select ${what}`;
   const inRail = useRailCommand(route.value.path === "/queue", selecting ? "done" : "select", name,
     selecting ? "checkmark" : "checklist", onChange, { disabled });
   return !inRail && html`<${Button} size="sm" icon=${selecting ? "check" : "checklist"} label=${name} aria-pressed=${selecting} disabled=${disabled} onClick=${onChange} />`;
@@ -299,7 +298,7 @@ export function RunDetail({ id, embedded }) {
     answered = detail.resolvedInputId && detail.resolvedInputId === job.thread?.pendingId && job.reason === `${runtimeShortName()} is awaiting human input`;
   return html`<${Page} class="run-detail" title=${html`${crumb} ${job.label} <${Tag} tone=${toneOf(job.state)}>${stateLabel(job.state)}<//>`}
     lead=${runTitle(job) || kind}
-    actions=${isOpen(job) && html`<${Button} variant="danger" size="sm" icon="circleSlash" label="Stop run" disabled=${busy.value} onClick=${() => confirmAction({ title: `Stop ${job.label}?`, message: `${runtimeShortName()} ends the run; the worktree and any open PR stay as they are.`, label: "Stop run" }, () => actions.stopJob(job.id))} />`}>
+    actions=${isOpen(job) && html`<${StopRunButton} job=${job} />`}>
     <div class="run-actions">
       ${job.threadId && html`<${ThreadAction} job=${job} embedded=${embedded} />`}
       ${prs.map((href) => html`<a key=${href} class="btn btn-sm" href=${href} target="_blank" rel="noopener noreferrer" title=${prLabel(href)}><${Icon} name="pullRequest" /><span>${prLabel(href).replace(/^PR /, "")}</span></a>`)}
@@ -309,7 +308,7 @@ export function RunDetail({ id, embedded }) {
     <ol class="run-track" aria-label="Progress">${STOPS.map((name, i) => html`<li key=${name} class=${i + 1 === stop ? "now" : i + 1 < stop ? "past" : ""} aria-current=${i + 1 === stop ? "step" : undefined}>${name}</li>`)}</ol>
     <div class="run-grid">
     <div>
-    ${waiting && !answered && html`<p class="callout">${job.thread?.pending ? `${runtimeShortName()} ${PENDING_KINDS[job.thread.pending] ?? `is waiting: ${job.thread.pending}`}. ` : ""}${job.reason}</p>`}
+    ${waiting && !answered && html`<p class="callout">${job.thread?.pending ? `${runtimeShortName()} ${waitingReason(job)}. ` : ""}${job.reason}</p>`}
     <${Facts}
       items=${[
         ["Run", project ? html`${kind.replace(` in ${project.name}`, "")} in <a href=${projectLink(c, project.trackerProjectId)} target="_blank" rel="noopener noreferrer">${project.name}</a>` : kind],

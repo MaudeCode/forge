@@ -1,10 +1,10 @@
 // Tickets that T3 sessions reported creating: start one through the ordinary checks, or take it off the list.
-import { html, useEffect, useState } from "../lib/h.js";
-import { config, sessionTicketList, busy, serverNow, actions, issuesOpen, launchOperations, SESSION_ORIGIN, TRIAGE_ORIGIN, runtimeName, runtimeShortName } from "../lib/store.js";
+import { html } from "../lib/h.js";
+import { config, sessionTicketList, busy, serverNow, actions, issuesOpen, launchOperations, startingRun, SESSION_ORIGIN, TRIAGE_ORIGIN, runtimeName, runtimeShortName } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { ago, orderBy, matchesRunFilters, threadLink, ticketKey, operationText, overrideText } from "../lib/format.js";
-import { Button, Check, Icon, Empty, Section, RelativeTime } from "../ui/index.js";
-import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, Operations, startOptions } from "./Deck.js";
+import { ago, orderBy, matchesRunFilters, threadLink, operationText, overrideText } from "../lib/format.js";
+import { Button, Icon, Empty, Section, RelativeTime } from "../ui/index.js";
+import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, Operations, startOptions, useSelection, SelectionBar, SelectionCheck } from "./Deck.js";
 import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
 
 const sessionHint = () => `Tickets that ${runtimeShortName()} sessions reported creating, confirmed against the tracker. Forge discovery and upstream release-review sessions are excluded. A ticket here still needs its readiness checks to start, and nothing starts on its own.`;
@@ -28,42 +28,32 @@ export const sessionNames = (t) => [...new Set(t.sources.map((src) => src.title 
 export function SessionTickets({ lead } = {}) {
   const [filters, setFilters, query, setQuery] = useListFilters();
   const [order, setOrder] = useListOrder(TICKET_ORDERS, "newest"), sorted = orderBy(order);
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState([]);
   const start = startOptions(), { overrideLimits } = start;
   const c = config.value,
     s = sessionTicketList();
   // A ticket being started moves to the top and shows its progress in place; failures go to the notification area.
-  const requests = launchOperations.value;
-  const progress = (t) => requests.find((op) => ["queued", "running"].includes(op.state) && ticketKey(op.input.ticket) === ticketKey(t.key));
-  const starting = (t) => !!progress(t) || openRun({ ...t, id: t.taskId });
+  const starting = (t) => !!startingRun(t.key) || openRun({ ...t, id: t.taskId });
   const rows = (s?.rows ?? []).filter((t) => matchesRunFilters(t, filters, query)).toSorted((a, b) => starting(b) - starting(a) || sorted(a, b));
-  const visibleIds = JSON.stringify(rows.map(t => t.taskId).toSorted());
-  useEffect(() => {
-    const visible = new Set(JSON.parse(visibleIds));
-    setSelected(previous => previous.every(id => visible.has(id)) ? previous : previous.filter(id => visible.has(id)));
-  }, [visibleIds]);
-  const picked = rows.filter(t => selected.includes(t.taskId));
+  const selection = useSelection(rows.map(t => t.taskId));
+  const picked = rows.filter(t => selection.picked.includes(t.taskId));
   const held = picked.map(t => startHold({ ...t, id: t.taskId }) ?? t.unavailable).find(Boolean);
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
-  return html`<${QueuePage} class="queue" tabs=${lead} count=${s ? rows.length : null} hint=${sessionHint()} filter=${html`<${RunFilters} rows=${s?.rows ?? []} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} sessions epics order=${{ label: "Creation order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
+  return html`<${QueuePage} class="queue" tabs=${lead} count=${s ? rows.length : null} hint=${sessionHint()} filter=${html`<${RunFilters} rows=${s?.rows ?? []} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} sessions epics order=${{ label: "Creation order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selection=${selection} />`}>
     ${s?.error && html`<p class="hint tone-attention stale-list"><${Icon} name="alert" />${s.error.message} <${Button} variant="ghost" size="sm" icon="alert" label="See issues" onClick=${() => (issuesOpen.value = true)} /></p>`}
-    <${Operations} list=${requests.filter((op) => op.origin !== SESSION_ORIGIN && op.origin !== TRIAGE_ORIGIN)} />
+    <${Operations} list=${launchOperations.value.filter((op) => op.origin !== SESSION_ORIGIN && op.origin !== TRIAGE_ORIGIN)} />
     <${Section} class="list">
-      ${selecting && !!rows.length && html`<div class="selection-bar">
-        <${Check} label="Select visible" aria-label="Select visible tickets" checked=${picked.length === rows.length} indeterminate=${picked.length > 0 && picked.length < rows.length} disabled=${busy.value} onChange=${() => setSelected(picked.length === rows.length ? [] : rows.map(t => t.taskId))} />
-        <span class="muted">${picked.length} selected</span>
-        <${Button} size="sm" icon="play" label="Run selected tickets" disabled=${!picked.length || !!held} title=${held ?? `${overrideText(overrideLimits)} and start selected tickets.`} onClick=${() => runSelected(picked, SESSION_ORIGIN, start, () => setSelected([]))} />
+      ${selection.selecting && !!rows.length && html`<${SelectionBar} selection=${selection} what="tickets" disabled=${busy.value}>
+        <${Button} size="sm" icon="play" label="Run selected tickets" disabled=${!picked.length || !!held} title=${held ?? `${overrideText(overrideLimits)} and start selected tickets.`} onClick=${() => runSelected(picked, SESSION_ORIGIN, start, selection.clear)} />
         <${Button} size="sm" icon="dash" label="Remove selected tickets" disabled=${!picked.length || busy.value} onClick=${() => dismiss(picked)} />
-      </div>`}
+      <//>`}
       ${!s
         ? html`<${Empty}>Sessions have not been read yet.<//>`
         : rows.length
           ? rows.map((t) => {
               // One session action per row, for the latest report; the facet line names every session.
-              const ticket = { ...t, id: t.taskId }, hold = startHold(ticket) ?? t.unavailable, op = progress(t);
+              const ticket = { ...t, id: t.taskId }, hold = startHold(ticket) ?? t.unavailable, op = startingRun(t.key);
               return html`<${TicketRow} key=${t.taskId} ticket=${ticket} project=${project(t.projectId)}
-                selection=${selecting && html`<${Check} aria-label=${`Select ${t.key}`} checked=${selected.includes(t.taskId)} disabled=${busy.value} onChange=${e => setSelected(previous => e.target.checked ? [...previous, t.taskId] : previous.filter(id => id !== t.taskId))} />`}
+                selection=${html`<${SelectionCheck} selection=${selection} id=${t.taskId} name=${t.key} disabled=${busy.value} />`}
                 actions=${html`<${RunNow} ticket=${ticket} hold=${hold} origin=${SESSION_ORIGIN} ...${start} />`}
                 secondaryActions=${html`<${SessionActions} ticket=${t} />`}>
                 ${op && html`<span class="row-progress" role="status"><i class="spinner"></i>${operationText(op)}</span>`}

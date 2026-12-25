@@ -1,9 +1,9 @@
-import { html, useEffect, useState } from "../lib/h.js";
-import { config, statusSection, live, busy, actions, launchOperations, TRIAGE_ORIGIN as ORIGIN } from "../lib/store.js";
+import { html, useState } from "../lib/h.js";
+import { config, statusSection, live, busy, actions, startingRun, TRIAGE_ORIGIN as ORIGIN } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { CLOSE_REASONS, orderBy, trackerLink, matchesRunFilters, operationText, overrideText, projectLink, promotionLimit, providerName, queueTickets, streamReason, ticketKey, triageSummary } from "../lib/format.js";
-import { Button, Field, Input, Slots, Check, Tag, Icon, Empty, Link, Section, Page, RelativeTime } from "../ui/index.js";
-import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, StartOptions, startOptions, SectionSwitch } from "./Deck.js";
+import { Button, Field, Input, Slots, Tag, Icon, Empty, Link, Section, Page, RelativeTime } from "../ui/index.js";
+import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, StartOptions, startOptions, SectionSwitch, useSelection, SelectionBar, SelectionCheck } from "./Deck.js";
 import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
 import { useViewState, follow, ticketClick } from "../lib/router.js";
 
@@ -137,7 +137,6 @@ export function reportTickets(c = config.value) {
   }
   return [...rows.values()].map((t) => ({ ...t, reportTicket: true, project: c.projects.find((p) => p.trackerProjectId === t.projectId) }));
 }
-const pendingFor = (t) => launchOperations.value.find((op) => ["queued", "running"].includes(op.state) && ticketKey(op.input.ticket) === ticketKey(t.key));
 const narrowedBy = (filters, query) => query.trim() || Object.values(filters).some((value) => Array.isArray(value) && value.length);
 
 // Why a report waiting for triage, promotion or the check of its match has not started, from the last pass. That pass stops at the first report
@@ -182,29 +181,21 @@ export function InboxReports({ lead }) {
 export function ReadyReports({ lead }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
   const [order, setOrder] = useListOrder(TICKET_ORDERS, "newest"), sorted = orderBy(order);
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState([]);
   const start = startOptions(), tickets = reportTickets(config.value);
-  const starting = (row) => !!pendingFor(row) || openRun(row);
+  const starting = (row) => !!startingRun(row.key) || openRun(row);
   const rows = tickets.filter((row) => matchesRunFilters(row, filters, query)).toSorted((a, b) => starting(b) - starting(a) || sorted(a, b));
-  const visibleIds = JSON.stringify(rows.map((r) => r.id).toSorted());
-  useEffect(() => {
-    const visible = new Set(JSON.parse(visibleIds));
-    setSelected((previous) => previous.every((id) => visible.has(id)) ? previous : previous.filter((id) => visible.has(id)));
-  }, [visibleIds]);
-  const picked = rows.filter((r) => selected.includes(r.id));
+  const selection = useSelection(rows.map((r) => r.id));
+  const picked = rows.filter((r) => selection.picked.includes(r.id));
   const held = picked.map((r) => startHold(r) ?? r.unavailable).find(Boolean);
   return html`<${QueuePage} class="queue" tabs=${lead} count=${rows.length}
-    filter=${html`<${RunFilters} rows=${tickets} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} epics order=${{ label: "Report order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selecting=${selecting} onChange=${() => { setSelecting(!selecting); setSelected([]); }} />`}>
+    filter=${html`<${RunFilters} rows=${tickets} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} epics order=${{ label: "Report order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selection=${selection} />`}>
     <${Section} class="list">
-      ${selecting && !!rows.length && html`<div class="selection-bar">
-        <${Check} label="Select visible" aria-label="Select visible report tickets" checked=${picked.length === rows.length} indeterminate=${picked.length > 0 && picked.length < rows.length} disabled=${busy.value} onChange=${() => setSelected(picked.length === rows.length ? [] : rows.map((r) => r.id))} />
-        <span class="muted">${picked.length} selected</span>
-        <${Button} size="sm" icon="play" label="Run selected tickets" disabled=${!picked.length || !!held} title=${held ?? `${overrideText(start.overrideLimits)} and start selected tickets.`} onClick=${() => runSelected(picked, ORIGIN, start, () => setSelected([]))} />
-      </div>`}
+      ${selection.selecting && !!rows.length && html`<${SelectionBar} selection=${selection} what="report tickets" disabled=${busy.value}>
+        <${Button} size="sm" icon="play" label="Run selected tickets" disabled=${!picked.length || !!held} title=${held ?? `${overrideText(start.overrideLimits)} and start selected tickets.`} onClick=${() => runSelected(picked, ORIGIN, start, selection.clear)} />
+      <//>`}
       ${rows.length
-        ? rows.map((row) => html`<${Result} key=${row.id} row=${row} start=${start} progress=${pendingFor(row)}
-            selection=${selecting && html`<${Check} aria-label=${`Select ${row.key}`} checked=${selected.includes(row.id)} disabled=${busy.value} onChange=${(e) => setSelected((previous) => e.target.checked ? [...previous, row.id] : previous.filter((id) => id !== row.id))} />`} />`)
+        ? rows.map((row) => html`<${Result} key=${row.id} row=${row} start=${start} progress=${startingRun(row.key)}
+            selection=${html`<${SelectionCheck} selection=${selection} id=${row.id} name=${row.key} disabled=${busy.value} />`} />`)
         : html`<${Empty}>${tickets.length ? "No tickets match." : "No report tickets waiting to start."}<//>`}
     <//>
   <//>`;

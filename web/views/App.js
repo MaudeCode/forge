@@ -1,6 +1,6 @@
 import { html, signal, useState, useEffect, useRef } from "../lib/h.js";
 import { authenticated, auth, version, connection, unavailable, retryConnection, reconnecting, config, statusSection, live, waitingCount, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issueCount, issuesOpen } from "../lib/store.js";
-import { route, search, NAV, PAGES, TABS, MORE_PAGES, CONTROLS, tabBadge, follow, visitTab, forgetViews } from "../lib/router.js";
+import { route, search, NAV, PAGES, TABS, MORE_PAGES, CONTROLS, tabBadge, follow, isModifiedClick, visitTab, forgetViews } from "../lib/router.js";
 import { Page as PageFrame, Contain, useTooltips, Button, Dialog, Confirmation, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
 import { ago, brief, until, moment, issueProblems } from "../lib/format.js";
 import { confirmAction } from "../lib/confirmation.js";
@@ -222,7 +222,7 @@ function Shell() {
   const leave = () => dirty.value ? confirmAction({ title: "Discard unsaved changes?", message: "Your unsaved settings will be lost.", label: auth.value.mode === "oidc" ? "Discard and sign out" : "Discard and disconnect" }, () => actions.logout()) : actions.logout();
   const versionTag = version.value && html`<${Tag} tone="label" class="version" title="Version">${version.value}<//>`;
   const wordmark = html`<a class="wordmark" href="/" onClick=${follow} aria-label="Forge: Now"><svg viewBox="0 0 28 26" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M1 24V9h3v2h3v2h2V9h3v2h3v2h3V3h7v21zm3-4h4v-3H4zm7 0h4v-3h-4zm7 0h4v-3h-4zM17 0h9v2h-9z"/></svg><span>Forge</span></a>`;
-  const link = ([path, name, icon], groupCurrent = false) => html`<a key=${path} href=${path} title=${name} onClick=${(e) => { if (TABS.some(([key]) => key === path) && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button)) { e.preventDefault(); visitTab(path); } else follow(e); }} aria-current=${current(path) ? "page" : groupCurrent === true ? "location" : undefined}>
+  const link = ([path, name, icon], groupCurrent = false) => html`<a key=${path} href=${path} title=${name} onClick=${(e) => { if (TABS.some(([key]) => key === path) && !isModifiedClick(e)) { e.preventDefault(); visitTab(path); } else follow(e); }} aria-current=${current(path) ? "page" : groupCurrent === true ? "location" : undefined}>
     <${Icon} name=${icon} /><span>${name}</span>${badge(path)}
   </a>`;
   const account = html`<${Button} variant="ghost" icon="paintbrush" label="Appearance" onClick=${() => setPicking(true)} />

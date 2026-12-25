@@ -3,7 +3,7 @@ import { Skyline } from "../ui/skyline.js";
 import { html } from "../lib/h.js";
 import { config, statusSection, dashboard, connection, busy, runtimeName } from "../lib/store.js";
 import { follow, ticketClick, useViewState, ticketPanel } from "../lib/router.js";
-import { ago, duration, PROVIDERS, PENDING_KINDS, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, prLabel, ticketKey } from "../lib/format.js";
+import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, prLabel, ticketKey } from "../lib/format.js";
 import { Icon, RelativeTime } from "../ui/index.js";
 import { Machine, Composer, OperationActions, CancelPlan, DismissPlanTicket, planProgress, requestName, Investigate } from "./Deck.js";
 import { decide, reportRow } from "./Triage.js";
@@ -27,7 +27,7 @@ const runIcon = (job) => ({ icon: providerIcon(providerOf(job)), iconLabel: prov
 function Run({ job, needs }) {
   const waited = job.lastExecutionAt ?? job.createdAt;
   // A waiting run says what it waits for; an active one, only how long it has run.
-  const note = needs && (job.thread?.pending ? PENDING_KINDS[job.thread.pending] ?? `waiting: ${job.thread.pending}` : job.reason);
+  const note = needs && waitingReason(job);
   // The run's newest pull request, one tap from the row.
   const pr = (job.prUrls ?? []).map(safeLink).filter(Boolean).at(-1);
   return html`<${Row} ...${runIcon(job)} tone=${needs ? "attention" : "ok"} id=${job.label} title=${runTitle(job)} note=${note} href=${`/runs/${job.id}`} onClick=${ticketClick(factoryTicket(config.value, job)) ?? follow}
