@@ -17,12 +17,13 @@ export function readOperation(stateDir: string, id: string): Operation | undefin
   const path = operationPath(stateDir, id);
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined;
 }
-// A new inode is unindexed before publication, so a crash can only add a recovery read.
-function publish(path: string, data: unknown, exclusive = false) {
+// Readers see the old file or the whole new one, and writers of the same path never share a temporary file.
+// `exclusive` fails when the path already exists. A new inode is unindexed before publication, so a crash can only add a recovery read.
+export function writeAtomic(path: string, text: string, { mode = 0o600, exclusive = false }: { mode?: number; exclusive?: boolean } = {}) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   let moved = false;
   try {
-    writeFileSync(temporary, JSON.stringify(data), { mode: 0o600, flag: 'wx' });
+    writeFileSync(temporary, text, { mode, flag: 'wx' });
     if (exclusive) linkSync(temporary, path);
     else { renameSync(temporary, path); moved = true; }
   } finally { if (!moved) rmSync(temporary, { force: true }); }
@@ -31,7 +32,7 @@ function publish(path: string, data: unknown, exclusive = false) {
 export function saveOperation(stateDir: string, operation: Operation, exclusive = false) {
   const path = operationPath(stateDir, operation.id);
   mkdirSync(join(stateDir, 'web-requests'), { recursive: true, mode: 0o700 });
-  publish(path, operation, exclusive);
+  writeAtomic(path, JSON.stringify(operation), { exclusive });
 }
 
 // Keep the complement of the recovery set. Unknown files, replacements and older writers are
@@ -61,7 +62,7 @@ export function savedOperations(stateDir: string, recoveryOnly = false): Operati
     else result.push(record);
   }
   if (recoveryOnly && (next.size !== known.size || [...next].some(([name, stamp]) => known.get(name) !== stamp))) {
-    try { publish(index, [...next]); }
+    try { writeAtomic(index, JSON.stringify([...next])); }
     catch { /* The next opener checks any unindexed records again. */ }
   }
   return result;

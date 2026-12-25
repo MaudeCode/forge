@@ -1,8 +1,9 @@
 import { githubRepoPattern } from '../web/lib/format.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFileSync, existsSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { z } from 'zod';
+import { writeAtomic } from './operations.ts';
 
 const exec = promisify(execFile);
 const proofSchema = z.object({ repository: z.string(), number: z.number().int().positive(), head: z.string(), observedAt: z.iso.datetime(), existingReactionIds: z.array(z.number()) });
@@ -46,6 +47,6 @@ export async function codexApprovalCommand(mode: 'approval-record' | 'approval-c
   if (await headFor(repository, number) !== head) throw new Error('PR head changed while collecting approval evidence');
   if (mode === 'approval-check') return codexReactionApproval(previous!, head, reactions);
   const proof: ReviewProof = { repository, number, head, observedAt, existingReactionIds: reactions.map(r => r.id) };
-  writeFileSync(`${file}.tmp`, JSON.stringify(proof) + '\n', { mode: 0o600 }); renameSync(`${file}.tmp`, file);
+  writeAtomic(file, JSON.stringify(proof) + '\n');
   return { recorded: true, head, observedAt };
 }

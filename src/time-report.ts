@@ -1,14 +1,14 @@
-import { createHash } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { span } from '../web/lib/format.js';
 import type { Config } from './config.ts';
 import { jobPhases } from './control.ts';
 import type { GitHub } from './github-client.ts';
+import { writeAtomic } from './operations.ts';
 import type { Runtime } from './runtime.ts';
 import { log, safeError } from './scheduler.ts';
 import { jobLabel, type Job, type Store } from './store.ts';
 import { collectHosted, collectTimeline, type Interval } from './timeline.ts';
-import type { Tracker } from './tracker.ts';
+import { stableRequestId, type Tracker } from './tracker.ts';
 
 // Wall-clock priority: a slice of time where intervals overlap goes to the first bucket here. `dispatch` and `idle` take what nothing covers.
 // Built when ranking, not on load: control.ts loads this module through the scheduler before `jobPhases` exists.
@@ -112,11 +112,8 @@ export function timeReportComment(report: TimeReport) {
     ...report.errors.length ? ['', `Partial: ${report.errors.length} source${report.errors.length === 1 ? '' : 's'} could not be read.`] : []].join('\n');
 }
 
-// A UUID from the run and its completion, so a retry or rebuild repeats the same comment request instead of posting again.
-export function commentRequestId(job: Pick<Job, 'id' | 'completedAt'>) {
-  const hex = createHash('sha256').update(`time-report:${job.id}:${job.completedAt}`).digest('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${(8 | parseInt(hex[16], 16) & 3).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+// From the run and its completion, so a retry or rebuild repeats the same comment request instead of posting again.
+export const commentRequestId = (job: Pick<Job, 'id' | 'completedAt'>) => stableRequestId(`time-report:${job.id}:${job.completedAt}`);
 
 export type TimingFile = TimeReport & { commentPostedAt?: string };
 /** `reports/<id>.timing.json`, beside the completion report. */
@@ -130,11 +127,7 @@ export function timingDetail(job: Pick<Job, 'reportPath' | 'completedAt'>) {
   if (!timing || timing.completedAt !== job.completedAt) return null;
   return { ...timing, rows: formatTimeReport(timing) };
 }
-function writeTiming(job: Pick<Job, 'reportPath'>, timing: TimingFile) {
-  const path = timingPath(job);
-  writeFileSync(`${path}.tmp`, JSON.stringify(timing) + '\n', { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
-}
+const writeTiming = (job: Pick<Job, 'reportPath'>, timing: TimingFile) => writeAtomic(timingPath(job), JSON.stringify(timing) + '\n');
 
 const MAX_ATTEMPTS = 3;
 // No GitHub client (a GitHub Enterprise host): every PR the run names becomes an `errors` entry.
