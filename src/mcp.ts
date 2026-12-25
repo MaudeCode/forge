@@ -12,7 +12,7 @@ import { callControl, dispatchOptions, jobPhases, type ControlCommand } from './
 import { dispatchProviderSchema, overridableLimits, type Config } from './config.ts';
 import { readStatus } from './scheduler.ts';
 import { Store } from './store.ts';
-import type { Permission } from './tokens.ts';
+import { PERMISSIONS, type Permission } from './tokens.ts';
 
 const id = z.string().regex(/^[\w-]{1,64}$/);
 type Tool = { permission: Permission; description: string; input: z.ZodObject; command?: (input: any) => ControlCommand; read?: (c: Config) => unknown };
@@ -99,6 +99,12 @@ export const tools: Record<string, Tool> = {
     command: ({ planIds }) => ({ type: 'plan-order', planIds }),
   },
 };
+
+const permissionLabels: Record<Permission, string> = { read: 'Read', dispatch: 'Dispatch', stop: 'Stop runs', dismiss: 'Dismiss runs', plans: 'Epic plans' };
+// What Settings → Tokens shows for each permission: its name and the tools it grants.
+export const permissionCatalog = () => PERMISSIONS.map(id => ({
+  id, label: permissionLabels[id], tools: Object.keys(tools).filter(name => tools[name].permission === id),
+}));
 
 // An HTTP request cannot prove the caller's worktree. Share the command without the server's working directory, and admit only agent dispatch arguments.
 const httpDispatch = (input: z.infer<typeof agentDispatchInput>): ControlCommand => {

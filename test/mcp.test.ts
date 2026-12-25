@@ -237,6 +237,9 @@ test('a token lists every tool and calls only the tools its permissions grant', 
   assert.deepEqual(listed.result.tools.map((tool: { name: string }) => tool.name), toolNames);
   const grants: Record<string, string[]> = { read: ['forge_status', 'get_ticket'], dispatch: ['dispatch', 'mark_phase'], stop: ['stop_run'], dismiss: ['dismiss_run'], plans: ['cancel_plan', 'dismiss_plan_ticket', 'order_plans'] };
   assert.deepEqual(Object.keys(grants), [...PERMISSIONS]);
+  const labels: Record<string, string> = { read: 'Read', dispatch: 'Dispatch', stop: 'Stop runs', dismiss: 'Dismiss runs', plans: 'Epic plans' };
+  const { permissions } = await (await (await f.owner())('/api/tokens')).json();
+  assert.deepEqual(permissions, Object.entries(grants).map(([id, granted]) => ({ id, label: labels[id], tools: granted })), 'the owner is shown the tools each permission grants');
   const unknown = await callAs(f, f.full.secret, 'factory_status');
   assert.equal(unknown.isError, true);
   assert.match(unknown.content[0].text, /Unknown tool: factory_status/);
@@ -291,7 +294,7 @@ test('the token API is the owner\'s: it returns a secret once and never a hash, 
   assert.ok(Object.values(rows[0]).every(value => value !== created.secret && !String(value).includes(created.secret.slice('forge_'.length))), 'the row holds no secret');
   assert.equal(rows[0].hash, createHash('sha256').update(created.secret).digest('hex'));
   const listed = await (await call('/api/tokens')).json();
-  assert.deepEqual(listed.map((token: object) => Object.keys(token).sort()), [['createdAt', 'id', 'lastUsedAt', 'name', 'permissions'], ['createdAt', 'id', 'lastUsedAt', 'name', 'permissions']]);
+  assert.deepEqual(listed.tokens.map((token: object) => Object.keys(token).sort()), [['createdAt', 'id', 'lastUsedAt', 'name', 'permissions'], ['createdAt', 'id', 'lastUsedAt', 'name', 'permissions']]);
   assert.ok(!JSON.stringify(listed).includes(created.secret) && !JSON.stringify(listed).includes(rows[0].hash as string));
   const admin = await f.send('/api/tokens', 'GET', undefined, { Authorization: `Bearer ${f.webSecret}` });
   assert.equal(admin.status, 200, 'the admin bearer manages tokens in pairing mode');
