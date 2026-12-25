@@ -1,4 +1,4 @@
-import { projectRuns, mockT3, v2Thread, v2Projection } from './v2-fixture.ts';
+import { autoSettleCommand, projectRuns, mockT3, settleFailures, v2Thread, v2Projection } from './v2-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
@@ -69,9 +69,12 @@ for (const scenario of [...Object.keys(accepted), ...Object.keys(rejected)] as (
     if (scenario !== 'settled-no-report') writeFileSync(job.reportPath, JSON.stringify(report));
     const status = scenario in accepted ? accepted[scenario as keyof typeof accepted] : scenario === 'backlog' ? 'backlog' : ['still-ready', 'unlabeled', 'automation-disabled', 'held', 'held-complete', 'held-settled', 'archived', 'superseded-open-ticket'].includes(scenario) ? 'todo' : 'done';
     const kanvil = { config: c.tracker, task: async () => ({ id: 'task', projectId: 'project', number: 1, title: 'Fixture', createdAt: job.createdAt, priority: 'low', status, automationReady: scenario !== 'automation-disabled', holdReason: scenario.startsWith('held') ? 'Decision pending' : null, archived: scenario === 'archived', labels: [{ name: 'med' }, ...(scenario === 'unlabeled' ? [] : [{ name: 'sf' }])] }) } as unknown as Tracker;
-    const threads = [thread];
+    const threads = [thread], refused = settleFailures(t);
     const t3 = mockT3({ shell: async () => ({ threads }), request: async () => ({ projection: v2Projection(thread) }), terminals: async () => [],
-      dispatch: async (command: any) => { thread.worktreePath = null; thread.branch = null; assert.equal(command.type, 'thread.metadata.update'); } });
+      dispatch: async (command: any) => {
+        if (command.type === 'thread.auto-settle') { autoSettleCommand.parse(command); return; }
+        assert.equal(command.type, 'thread.metadata.update'); thread.worktreePath = null; thread.branch = null;
+      } });
     try {
       const originalPath = process.env.PATH;
       if (superseded) {
@@ -145,6 +148,7 @@ esac
         assert.equal(saved.completedAt, null);
         if (!scenario.startsWith('missing-worktree')) assert.equal(existsSync(tree), true);
       }
+      assert.deepEqual(refused, [], 'no settle command was refused');
     } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 }

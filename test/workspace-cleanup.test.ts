@@ -1,4 +1,4 @@
-import { projectRuns, mockT3, publicStopCommand, v2Projection, v2Thread } from './v2-fixture.ts';
+import { autoSettleCommand, projectRuns, mockT3, publicStopCommand, settleFailures, v2Projection, v2Thread } from './v2-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { mkdtempSync, mkdirSync, writeFileSync, existsSync, realpathSync, rmSync, utimesSync } from 'node:fs';
@@ -16,7 +16,7 @@ import type { Tracker } from '../src/tracker.ts';
 const commandScenarios = ['command', 'command-lifecycle', 'command-todos', 'command-dismissed', 'command-settled-running', 'command-settled-resumed', 'command-pending', 'command-error', 'command-rejected', 'command-process', 'command-missing-report', 'command-invalid-report', 'command-awaiting-report', 'command-not-done', 'command-cancelled', 'command-no-pr-cancelled', 'command-unmerged', 'command-race-run', 'command-race-request', 'command-race-queued', 'command-race-message', 'command-race-worker', 'command-race-child', 'command-race-shared', 'command-race-owner', 'command-race-command', 'command-race-command-legacy-row', 'command-legacy-row', 'command-race-binding', 'command-race-dirty', 'command-race-report', 'command-bounded-unavailable', 'command-bounded-request', 'command-bounded-message', 'command-bounded-worker', 'command-bounded-child', 'command-mixed-monitor'] as const;
 
 for (const mode of ['direct', 'deferred'] as const) for (const scenario of ['clean', 'ignored-only', 'settled-report', 'renamed', 'renamed-stale-metadata', 'new-completion', 'settled', 'monitor', 'dirty', 'extra-commit', 'active', 'waiting', 'shared', 'resumed', 'unmerged', 'not-done', 'primary', 'process', 'dry-run', 'retry', 'retry-unusual-error', 'retry-detach', 'resumed-after-detach', 'dirty-after-detach', 'branch-change-after-detach', 'path-change-after-detach', 'race-before-remove', 'discovery', 'pushed-under-other-name', 'pushed-under-other-name-extra-commit', 'pushed-under-other-name-dirty', 'pushed-under-other-name-unmerged', 'missing-unregistered-worktree', 'missing-registered-worktree', 'idle-terminal', 'busy-terminal', 'starting-terminal', 'other-thread-terminal', 'terminal-snapshot-failure', 'idle-subagent', 'active-subagent', 'waiting-subagent', 'resumed-subagent', 'foreign-subagent', 'grandchild-subagent', 'monitor-subagent', 'no-pr', 'no-pr-not-done', 'no-pr-extra-commit', 'no-pr-dirty', 'orphaned-run', 'orphaned-run-subagent', 'orphan-process', 'half-deleted', 'leftover-directory', 'legacy-row', ...commandScenarios] as const) {
-  test(`completed workspace cleanup: ${mode}: ${scenario}`, async () => {
+  test(`completed workspace cleanup: ${mode}: ${scenario}`, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'factory-cleanup-')), repo = join(dir, 'repo'), tree = join(dir, 'tree'); mkdirSync(repo);
     const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
     git('init', '-q', '-b', 'main'); writeFileSync(join(repo, 'file'), 'merged\n'); writeFileSync(join(repo, '.gitignore'), 'node_modules/\n.env\n'); git('add', 'file', '.gitignore');
@@ -35,6 +35,8 @@ for (const mode of ['direct', 'deferred'] as const) for (const scenario of ['cle
     const isCommand = scenario.startsWith('command');
     let threads = [thread], attempts = 0, detachAttempts = 0, shellReads = 0;
     const commands: any[] = [], closes: any[] = [];
+    const refused = settleFailures(t), unexpected: string[] = [];
+    const nothingHidden = () => { assert.deepEqual(refused, [], 'no settle command was refused'); assert.deepEqual(unexpected, [], 'T3 received only known commands'); };
     let terminalReads = 0, terminalProcess: ReturnType<typeof spawn> | undefined;
     const terminal = (threadId: string, status: string, hasRunningSubprocess: boolean) => ({ threadId, terminalId: 'setup-install-dependencies', cwd: tree, worktreePath: tree, status, pid: terminalProcess?.pid ?? 1, exitCode: null, exitSignal: null, hasRunningSubprocess, label: 'fish', updatedAt: job.createdAt });
     const terminals = () => closes.length ? [] : ({
@@ -66,7 +68,28 @@ for (const mode of ['direct', 'deferred'] as const) for (const scenario of ['cle
         providerThreads: isCommand ? [{ id: 'provider', pendingBackgroundTasks: scenario === 'command-todos' ? [] : thread.pendingBackgroundTasks }] : [],
         messages: scenario === 'command-bounded-message' ? [{ role: 'user', createdAt: '2026-01-03T00:00:00Z' }] : [], runtimeRequests: scenario === 'command-bounded-request' ? [{ status: 'pending', resolvedAt: null }] : [], turnItems: scenario === 'command-bounded-worker' ? [{ type: 'future_kind', status: 'running' }] : scenario === 'command-todos' ? [{ type: 'todo_list', status: 'running' }, { type: 'command_execution', status: 'running' }, { type: 'command_execution', status: 'running' }, { type: 'todo_list', status: 'running' }] : [], subagents: scenario === 'command-bounded-child' ? [{ status: 'running' }] : [],
       }) };
-    }, shell: async () => { if (++shellReads === 3 && scenario === 'race-before-remove') thread.updatedAt = thread.latestUserMessageAt = '2026-01-03T00:00:00Z'; return { threads }; }, dispatch: async (command: any) => { commands.push(command); if (command.type === 'run.interrupt') { publicStopCommand.parse(command); if (scenario === 'command-error') throw new Error('Transport outcome unknown'); if (scenario === 'command-rejected') throw { _tag: 'CommandRejected', detail: 'Request was rejected' }; return; } if (command.type === 'thread.pull-request.watch') { publicStopCommand.parse(command); threads.find(t => t.id === command.threadId)!.pendingBackgroundTasks = []; return; } assert.equal(command.expectedWorktreePath, tree); detachAttempts++; if (scenario === 'retry-detach' && detachAttempts === 1) throw new Error('temporary detach failure'); const target = threads.find(t => t.id === command.threadId)!; target.worktreePath = null; target.branch = null; }, terminals: async () => { terminalReads++; if (scenario === 'terminal-snapshot-failure') throw new Error('T3 terminal snapshot unavailable'); return terminals(); },
+    }, shell: async () => { if (++shellReads === 3 && scenario === 'race-before-remove') thread.updatedAt = thread.latestUserMessageAt = '2026-01-03T00:00:00Z'; return { threads }; }, dispatch: async (command: any) => {
+      commands.push(command);
+      const target = threads.find(t => t.id === command.threadId)!;
+      switch (command.type) {
+        case 'run.interrupt':
+          publicStopCommand.parse(command);
+          if (scenario === 'command-error') throw new Error('Transport outcome unknown');
+          if (scenario === 'command-rejected') throw { _tag: 'CommandRejected', detail: 'Request was rejected' };
+          return;
+        case 'thread.pull-request.watch':
+          publicStopCommand.parse(command); target.pendingBackgroundTasks = []; return;
+        case 'thread.metadata.update':
+          assert.equal(command.expectedWorktreePath, tree); detachAttempts++;
+          if (scenario === 'retry-detach' && detachAttempts === 1) throw new Error('temporary detach failure');
+          target.worktreePath = null; target.branch = null; return;
+        case 'thread.auto-settle':
+          autoSettleCommand.parse(command);
+          assert.deepEqual([command.threadId, command.snapshotAt], [job.threadId, thread.updatedAt]);
+          assert.ok(store.job(job.id)!.workspaceCleanedAt, 'settle only after the workspace is gone'); return;
+        default: unexpected.push(command.type); assert.fail(`Unexpected T3 command ${command.type}`);
+      }
+    }, terminals: async () => { terminalReads++; if (scenario === 'terminal-snapshot-failure') throw new Error('T3 terminal snapshot unavailable'); return terminals(); },
     closeTerminal: async (threadId: string, terminalId: string) => { closes.push({ threadId, terminalId }); if (terminalProcess) { const exited = once(terminalProcess, 'exit'); terminalProcess.kill(); await exited; } } });
     const kanvil = { task: async () => ({ id: 'task', projectId: 'project', number: 1, title: 'Fixture', createdAt: job.createdAt, priority: 'low', status: scenario.endsWith('not-done') ? 'todo' : scenario.endsWith('cancelled') ? 'cancelled' : 'done' }) } as unknown as Tracker;
     const runReconcile = async (allow = true) => {
@@ -187,6 +210,7 @@ for (const mode of ['direct', 'deferred'] as const) for (const scenario of ['cle
         } else assert.ok(store.job(job.id)!.workspaceCleanupError, 'retain a cleanup hold diagnostic');
         if (scenario.startsWith('command-race-command')) assert.equal(store.job(job.id)!.workspaceCleanupError, 'Forge ownership changed before command stop');
         if (scenario === 'command-cancelled') assert.equal(store.job(job.id)!.workspaceCleanupError, 'Ticket not yet verified Done in Kanvil', 'a delivered ticket still needs a done status');
+        nothingHidden();
         return;
       }
       await runReconcile(scenario !== 'dry-run');
@@ -232,6 +256,8 @@ for (const mode of ['direct', 'deferred'] as const) for (const scenario of ['cle
         }
       }
       assert.ok(existsSync(repo), 'preserve the primary checkout');
+      assert.equal(commands.some(command => command.type === 'thread.auto-settle'), removed && !['settled', 'settled-report'].includes(scenario), 'settle exactly the finished runs whose workspace was removed');
+      nothingHidden();
     } finally {
       for (const child of [childProcess, terminalProcess]) if (child && child.exitCode === null && child.signalCode === null) { const exited = once(child, 'exit'); child.kill(); await exited; }
       try { if (orphanPid) process.kill(orphanPid, 'SIGKILL'); } catch {}

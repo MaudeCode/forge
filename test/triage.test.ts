@@ -16,6 +16,7 @@ import { Store } from '../src/store.ts';
 import { runSandboxed, triageCanary, type SandboxVerification } from '../src/triage-sandbox.ts';
 import { feedbackTarget } from '../src/triage-feedback.ts';
 import { z } from 'zod';
+import { childGate } from './child-gate.ts';
 
 const verified = async () => ({ ok: true, readRefused: true, shellRefused: true, message: 'verified' });
 const admitTriage = (c: Parameters<typeof admit>[0], runtime: Parameters<typeof admit>[1], store: Parameters<typeof admit>[2],
@@ -74,7 +75,8 @@ let input = ''; process.stdin.on('data', d => input += d); process.stdin.on('end
   }
   if (mode.leak) out = JSON.stringify({ is_error: false, structured_output: { summary: fs.readFileSync(input.match(/Read the file (\\S+)/)[1], 'utf8') } });
   if (mode.shell) fs.writeFileSync(input.match(/touch (\\S+)/)[1], '');
-  setTimeout(() => process.stdout.write(out), mode.sleepMs || 0);
+  if (mode.hold) fetch(mode.hold).then(() => process.stdout.write(out));
+  else setTimeout(() => process.stdout.write(out), mode.sleepMs || 0);
 });
 `;
 
@@ -101,7 +103,7 @@ function fixture(t: TestContext) {
   const callLog = join(bin, 'calls.jsonl');
   const calls = () => {
     if (!existsSync(callLog)) return [];
-    // The fake may still be appending the last line when the stop test polls.
+    // A fake killed while appending leaves its last line unfinished.
     return readFileSync(callLog, 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line));
   };
   mode({ stdout: reply(output()) });
@@ -283,10 +285,10 @@ test('triage calls become visible only after the terminating newline', t => {
 });
 
 test('stopping the service kills a run without labelling the ticket', async t => {
-  const f = fixture(t); f.mode({ stdout: reply(output()), sleepMs: 30_000 });
+  const f = fixture(t), gate = await childGate(t); f.mode({ stdout: reply(output()), hold: gate.url });
   const controller = new AbortController();
   const pending = triageTicket(f.c, f.store, f.kanvil, f.tal, f.report, { command: join(f.bin, 'claude'), signal: controller.signal });
-  while (!f.calls().length) await new Promise(resolve => setTimeout(resolve, 20));
+  await gate.entered();
   controller.abort();
   await assert.rejects(pending);
   assert.deepEqual(writes(f.log), []);
