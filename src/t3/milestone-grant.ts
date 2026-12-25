@@ -1,9 +1,10 @@
-import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as oauth from 'openid-client';
 import { z } from 'zod';
 import type { Config } from '../config.ts';
+import { writeAtomic } from '../operations.ts';
 import { T3 } from './clients.ts';
 
 const grant = z.object({ origin: z.url(), token: z.string().min(1), secret: z.string().regex(/^whsec_[A-Za-z0-9+/]{43}=$/), expiresAt: z.number().optional() });
@@ -47,8 +48,6 @@ export async function provisionGrant(config: Config, signal: AbortSignal, previo
   if (tokens.scope !== 'orchestration:read' || !tokens.expires_in) throw new Error('T3 did not return an expiring read-only grant');
   signal.throwIfAborted();
   const saved = { origin: issuer.origin, token: tokens.access_token, secret: previousSecret ?? ('whsec_' + randomBytes(32).toString('base64')), expiresAt: Date.now() + tokens.expires_in * 1000 };
-  const tmp = file(config) + '.' + randomUUID();
-  writeFileSync(tmp, JSON.stringify(saved), { mode: 0o600, flag: 'wx' });
-  renameSync(tmp, file(config));
+  writeAtomic(file(config), JSON.stringify(saved));
   return saved;
 }

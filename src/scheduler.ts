@@ -5,7 +5,7 @@ import { cleanupCodeOf, cleanupError, inspectWorkspace, removeWorkspace, process
 // Cleanup builds on this module; the cycle is safe because neither module calls the other while loading.
 import { reclaimUnusedWorkspace } from './cleanup.ts';
 import { DIFFICULTIES, formatBytes, isHoldCode, githubRepoPattern, optionValues, PROVIDERS, QUOTA_HOLDS, ticketKeyPattern, type HoldCode } from '../web/lib/format.js';
-import { readFileSync, existsSync, writeFileSync, renameSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join, sep } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -16,6 +16,7 @@ import { answerFor, clearHold, dropAnswer, dropAnswersHeldAgain, answerByRequest
 import { openRuntime, DEFAULT_MONITORING_TIMEOUT_MINUTES, type Runtime, type RuntimeRun, type RuntimeSnapshot, type RuntimeProvider } from './runtime.ts';
 import { TicketNotFound, epicCatalog, listTickets, relationsSchema, stableRequestId, type Ticket, type Epic, type Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
+import { writeAtomic } from './operations.ts';
 import { subagentDescendants, ticketDifficulty, ticketLabelRank, branchKind, compareTicketPriority, mentionsTicket, threadsReferencingTicket, selectTicket, queueOrder, acceptsDifficulty, selectAssignment, type Candidate, type TicketPriority } from './policy.ts';
 import { Store, UNCONFIRMED_LAUNCH, assignedBranch, jobLabel, planTickets, cleanupActionPending, type Job, type Plan, type PlanTicket, type Decision, type TicketLaunchBlock } from './store.ts';
 import { feedbackTarget } from './triage-feedback.ts';
@@ -500,8 +501,7 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
         await runtime.stop(job.threadId);
         job.state = 'running'; job.reason = 'Stopping stalled background monitor; awaiting T3 confirmation';
         if (!existsSync(job.reportPath)) {
-          writeFileSync(`${job.reportPath}.tmp`, JSON.stringify({ jobId: job.id, status: 'awaiting-human', reason: `Background monitor made no turn progress for ${c.monitoringTimeoutMinutes} minutes. Session stopped; inspect review results and resume this thread. Merge authorization and required human validation still apply.`, prUrls: job.prUrls, createdTaskIds: [] }) + '\n', { mode: 0o600 });
-          renameSync(`${job.reportPath}.tmp`, job.reportPath);
+          writeAtomic(job.reportPath, JSON.stringify({ jobId: job.id, status: 'awaiting-human', reason: `Background monitor made no turn progress for ${c.monitoringTimeoutMinutes} minutes. Session stopped; inspect review results and resume this thread. Merge authorization and required human validation still apply.`, prUrls: job.prUrls, createdTaskIds: [] }) + '\n');
         }
         log('stalled-monitor-stop-requested', { jobId: job.id, threadId: job.threadId });
       }

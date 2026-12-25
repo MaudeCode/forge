@@ -1,12 +1,13 @@
 import { projectRuns, v2Thread } from './v2-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configSchema, loadConfig } from '../src/config.ts';
 import { saveSettings } from '../src/settings.ts';
+import { writeAtomic } from '../src/operations.ts';
 import { busyProviders, fullLabel } from '../src/scheduler.ts';
 import type { Job } from '../src/store.ts';
 
@@ -164,4 +165,18 @@ test('Kanvil permits HTTPS and loopback-only HTTP development origins', () => {
   for (const url of ['https://kanvil.example.test', 'http://localhost:3774', 'http://127.0.0.1:3774', 'http://[::1]:3774']) {
     assert.equal(configSchema.safeParse({ ...base, tracker: { ...base.tracker, url } }).success, true, `supported secure or local origin: ${url}`);
   }
+});
+
+test("a settings save never takes over another writer's temporary file, and a failed write leaves none behind", t => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-atomic-')), file = join(dir, 'config.jsonc');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(file, readFileSync(new URL('../config.example.jsonc', import.meta.url)));
+  writeFileSync(`${file}.tmp`, 'another writer');
+  const base = loadConfig(file);
+  saveSettings({ base, config: { ...base, maxValidating: 7 } }, file);
+  assert.equal(loadConfig(file).maxValidating, 7);
+  assert.equal(readFileSync(`${file}.tmp`, 'utf8'), 'another writer');
+  mkdirSync(join(dir, 'taken'));
+  assert.throws(() => writeAtomic(join(dir, 'taken'), 'text'), { code: 'EISDIR' });
+  assert.deepEqual(readdirSync(dir).sort(), ['config.jsonc', 'config.jsonc.tmp', 'taken']);
 });

@@ -1,6 +1,6 @@
 import { githubRepoPattern, ticketKeyPattern } from '../web/lib/format.js';
 import type { CleanupRequest } from './cleanup.ts';
-import { overridableLimits, dispatchProviderSchema, type DispatchProvider, type OverrideLimits } from './config.ts';
+import { overridableLimits, overrideLimitsSchema, dispatchProviderSchema, type DispatchProvider, type OverrideLimits } from './config.ts';
 // The running scheduler answers commands over a Unix socket in its state directory, so the CLI and
 // the web server hand work to the process that already holds the clients and the store instead of
 // racing it for the SQLite claim. Without a running scheduler, callers fall back to doing the work.
@@ -11,7 +11,7 @@ import { z } from 'zod';
 import type { Confirmation } from './triage-feedback.ts';
 import { closeReasons, type CloseReason } from './tracker.ts';
 import type { Job } from './store.ts';
-import { holdAnswerSchema, type HoldAnswer } from './hold-answer.ts';
+import { holdAnswerSchema } from './hold-answer.ts';
 import { canonicalPath } from './workspace.ts';
 
 export type ControlCommand =
@@ -84,7 +84,8 @@ export function callControl(stateDir: string, command: ControlCommand, timeoutMs
 }
 
 // Translate a CLI argument list into a control command, or undefined for commands the scheduler does not take.
-export function commandFor(args: string[]): ControlCommand | undefined {
+// `input` is the JSON the web app passes beside its arguments, for a command whose options are `-`.
+export function commandFor(args: string[], input?: unknown): ControlCommand | undefined {
   // Older schedulers fall through to dispatch for unknown commands. They safely ignore extra health fields.
   if (args[0] === 'sources' || args[0] === 'model-catalog') return { type: 'health', catalog: args[0] };
   if (args[0] === 'once' || args[0] === 'doctor') return { type: 'once', options: { dryRun: args.includes('--dry-run'), doctor: args[0] === 'doctor' } };
@@ -98,10 +99,10 @@ export function commandFor(args: string[]): ControlCommand | undefined {
   if (args[0] === 'phase' && args[1] && args[2] && args[3]) return { type: 'job-phase', jobId: args[1], phaseKey: args[2], phase: args[3] as JobPhase };
   if (args[0] === 'plan-cancel' && args[1]) return { type: 'plan-cancel', planId: args[1] };
   if (args[0] === 'plan-dismiss' && args[1] && args[2]) return { type: 'plan-dismiss', planId: args[1], taskId: args[2] };
-  if (args[0] === 'plan-override' && args[1]) return { type: 'plan-override', planId: args[1], overrideLimits: dispatchOptions(args.slice(2)).overrideLimits ?? [] };
+  if (args[0] === 'plan-override' && args[1]) return { type: 'plan-override', planId: args[1], overrideLimits: dispatchOptions(args.slice(2), input).overrideLimits ?? [] };
   if (args[0] === 'plan-provider' && args[1]) {
-    const parsed = dispatchOptions(args.slice(2));
-    if (parsed.ticket || parsed.reconcile || parsed.upstream || parsed.epic || parsed.chain || parsed.overrideLimits !== undefined || parsed.dryRun || parsed.agent || parsed.answerFile || parsed.requestId)
+    const parsed = dispatchOptions(args.slice(2), input);
+    if (Object.keys(parsed).some(name => !['manual', 'provider', 'model'].includes(name)))
       throw new Error('plan-provider only accepts --provider and --model');
     return { type: 'plan-provider', planId: args[1], ...(parsed.provider ? { provider: parsed.provider } : {}), ...(parsed.model ? { model: parsed.model } : {}) };
   }
@@ -123,55 +124,64 @@ export function commandFor(args: string[]): ControlCommand | undefined {
   }
   if (owner && args[1]) return { type: 'triage-report', ticketId: args[1], action: owner[1] as 'retry' | 'close' | 'promote', ...args.includes('--override-limits') ? { override: true as const } : {} };
   if (args[0] !== 'dispatch') return undefined;
-  return { type: 'dispatch', options: dispatchOptions(args.slice(1)) };
+  return { type: 'dispatch', options: dispatchOptions(args.slice(1), input) };
 }
-// The one parser for dispatch arguments, shared by the CLI and the socket.
-export function dispatchOptions(args: string[]): { manual: true; requestId?: string; ticket?: string; reconcile?: string; upstream?: string; epic?: string; model?: string; provider?: DispatchProvider; overrideLimits?: OverrideLimits; dryRun?: boolean; chain?: 'first' | 'all'; agent?: true; answerFile?: string } {
-  const options: ReturnType<typeof dispatchOptions> = { manual: true };
+// What a dispatch may ask for, and the one set of rules for it: the CLI's flags, the web app and MCP all build their command here.
+// Built when called, not on load: config.ts and hold-answer.ts can still be loading when a cycle reaches this module.
+const dispatchInput = () => z.object({
+  manual: z.literal(true).default(true),
+  requestId: z.uuid().optional(),
+  ticket: z.string().min(1, '--ticket requires a ticket key').optional(),
+  reconcile: z.string().toUpperCase().regex(ticketKeyPattern, '--reconcile requires a ticket key').optional(),
+  upstream: z.string().toLowerCase().regex(githubRepoPattern, '--upstream requires owner/repo').optional(),
+  epic: z.string().regex(/^[\w-]{1,64}$/, '--epic requires an Epic ID').optional(),
+  model: z.string().regex(/^[a-z][a-z0-9-]*$/, '--model requires auto or a configured model ID').optional(),
+  provider: dispatchProviderSchema.optional(),
+  chain: z.enum(['first', 'all'], '--chain requires first or all').optional(),
+  // No limits named means every limit applies, the same as leaving it out.
+  overrideLimits: overrideLimitsSchema.transform(limits => limits === true || limits && limits.length ? limits : undefined).optional(),
+  dryRun: z.boolean().transform(dryRun => dryRun || undefined).optional(),
+  agent: z.literal(true).optional(),
+  answerFile: z.string().min(1, '--answer-file requires a path').optional(),
+  answer: holdAnswerSchema.optional(),
+}).strict()
+  .refine(o => !(o.answerFile || o.answer) || o.ticket && !o.chain && !o.agent && !o.dryRun, '--answer-file answers the hold of one ticket: it needs --ticket and starts it')
+  .refine(o => !o.upstream || !o.ticket && !o.chain, '--upstream cannot be combined with ticket options')
+  .refine(o => !o.epic || !o.ticket && !o.chain && !o.upstream, '--epic cannot be combined with ticket, chain or upstream options')
+  .refine(o => !o.reconcile || !o.ticket && !o.chain && !o.upstream && !o.epic, '--reconcile names its own ticket and cannot be combined with ticket, chain, upstream or Epic options')
+  .refine(o => !o.provider || !o.model || o.model === 'auto', '--provider requires automatic model selection');
+export type DispatchInput = z.input<ReturnType<typeof dispatchInput>>;
+export type DispatchOptions = z.output<ReturnType<typeof dispatchInput>>;
+export function buildDispatchCommand(input: DispatchInput, callerCwd?: string) {
+  const parsed = dispatchInput().safeParse(input);
+  if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+  const options = Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== undefined)) as DispatchOptions;
+  return { type: 'dispatch' as const, options, ...callerCwd === undefined ? {} : { callerCwd } };
+}
+// The CLI's spelling of a dispatch. `-` instead of flags takes the options as JSON: `input` from the web app, or standard input when it
+// starts the CLI because no scheduler is running.
+export function dispatchOptions(args: string[], input?: unknown): DispatchOptions {
+  if (args.length === 1 && args[0] === '-') return buildDispatchCommand((input ?? JSON.parse(readFileSync(0, 'utf8'))) as DispatchInput).options;
+  const flags: Record<string, keyof DispatchInput> = { '--ticket': 'ticket', '--answer-file': 'answerFile', '--request-id': 'requestId', '--reconcile': 'reconcile', '--upstream': 'upstream', '--epic': 'epic', '--model': 'model', '--provider': 'provider', '--chain': 'chain' };
+  const options: Record<string, unknown> = {};
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--ticket') { options.ticket = args[++i]; if (!options.ticket) throw new Error('--ticket requires a ticket key'); }
-    else if (args[i] === '--answer-file') { options.answerFile = args[++i]; if (!options.answerFile) throw new Error('--answer-file requires a path'); }
-    else if (args[i] === '--request-id') options.requestId = z.uuid().parse(args[++i]);
-    else if (args[i] === '--reconcile') { options.reconcile = args[++i]?.toUpperCase(); if (!ticketKeyPattern.test(options.reconcile ?? '')) throw new Error('--reconcile requires a ticket key'); }
-    else if (args[i] === '--upstream') {
-      const value = args[++i];
-      if (!githubRepoPattern.test(value ?? '')) throw new Error('--upstream requires owner/repo');
-      options.upstream = value.toLowerCase();
-    } else if (args[i] === '--epic') {
-      const value = args[++i];
-      if (!/^[\w-]{1,64}$/.test(value ?? '')) throw new Error('--epic requires an Epic ID');
-      options.epic = value;
-    } else if (args[i] === '--model') {
-      const value = args[++i];
-      if (!/^[a-z][a-z0-9-]*$/.test(value ?? '')) throw new Error('--model requires auto or a configured model ID');
-      options.model = value;
-    } else if (args[i] === '--provider') {
-      options.provider = dispatchProviderSchema.parse(args[++i]);
-    } else if (args[i] === '--chain') {
-      const value = args[++i];
-      if (value !== 'first' && value !== 'all') throw new Error('--chain requires first or all');
-      options.chain = value;
-    } else if (args[i] === '--override-limits') options.overrideLimits = true;
+    if (Object.hasOwn(flags, args[i])) options[flags[args[i]]] = args[++i] ?? '';
+    else if (args[i] === '--override-limits') options.overrideLimits = true;
     else if (args[i] === '--override') {
       const value = (args[++i] ?? '').split(',').filter(Boolean);
       if (!value.length || value.some(l => !(overridableLimits as readonly string[]).includes(l))) throw new Error(`--override requires a comma-separated list of ${overridableLimits.join(', ')}`);
-      options.overrideLimits = value as OverrideLimits;
+      options.overrideLimits = value;
     }
     else if (args[i] === '--dry-run') options.dryRun = true;
     else if (args[i] === '--agent') options.agent = true;
     else throw new Error(`Unknown dispatch argument: ${args[i]}`);
   }
-  if (options.answerFile && (!options.ticket || options.chain || options.agent || options.dryRun)) throw new Error('--answer-file answers the hold of one ticket: it needs --ticket and starts it');
-  if (options.upstream && (options.ticket || options.chain)) throw new Error('--upstream cannot be combined with ticket options');
-  if (options.epic && (options.ticket || options.chain || options.upstream)) throw new Error('--epic cannot be combined with ticket, chain or upstream options');
-  if (options.reconcile && (options.ticket || options.chain || options.upstream || options.epic)) throw new Error('--reconcile names its own ticket and cannot be combined with ticket, chain, upstream or Epic options');
-  if (options.provider && options.model && options.model !== 'auto') throw new Error('--provider requires automatic model selection');
-  return options;
+  return buildDispatchCommand(options as DispatchInput).options;
 }
 
-// The answer a dispatch carries: a text file from the CLI, or `-` for the JSON the web app passes beside its arguments.
-export function readAnswer<T extends { answerFile?: string }>({ answerFile, ...options }: T, input?: unknown): Omit<T, 'answerFile'> & { answer?: HoldAnswer } {
-  return answerFile === undefined ? options : { ...options, answer: holdAnswerSchema.parse(answerFile !== '-' ? { text: readFileSync(answerFile, 'utf8') } : input ?? JSON.parse(readFileSync(0, 'utf8'))) };
+// The answer in the text file a CLI dispatch names.
+export function readAnswer({ answerFile, ...options }: DispatchOptions): Omit<DispatchOptions, 'answerFile'> {
+  return answerFile === undefined ? options : { ...options, answer: holdAnswerSchema.parse({ text: readFileSync(answerFile, 'utf8') }) };
 }
 
 // Forge runs start their sessions in their worktree, so a dispatch sent from inside an unfinished run's worktree

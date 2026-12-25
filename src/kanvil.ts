@@ -177,13 +177,18 @@ export class Kanvil implements Tracker {
     const rows = await readAll((projects ?? await this.projects()).map(p => this.request(`/projects/${encodeURIComponent(p.id)}/labels/catalog`)));
     return [...new Set(rows.flatMap(r => z.array(z.object({ name: z.string() })).parse(r).map(l => l.name)))].sort();
   }
-  private async allPages<T>(path: string, row: z.ZodType<T>) {
-    const items: T[] = [], separator = path.includes('?') ? '&' : '?';
+  // Every row of a list, or an error when the list moved while it was read. `check` sees each row as its page arrives, before
+  // the next request, so it can refuse a row or register it; `name` says which list failed.
+  private async allPages<T>(path: string, row: z.ZodType<T>, { query = {}, check, name = 'list' }: { query?: Record<string, string>; check?: (item: T) => void; name?: string } = {}) {
+    const items: T[] = [];
     let total: number | undefined, restrictedCount: number | undefined;
     do {
-      const page = z.object({ items: z.array(row), total: z.number().int().nonnegative(), restrictedCount: z.number().int().nonnegative().optional() }).parse(await this.request(`${path}${separator}limit=100&offset=${items.length}`));
-      if ((total !== undefined && total !== page.total) || (!page.items.length && items.length < page.total)) throw new Error('Kanvil list changed during pagination');
+      const page = z.object({ items: z.array(row), total: z.number().int().nonnegative(), restrictedCount: z.number().int().nonnegative().optional() })
+        .parse(await this.request(`${path}?${new URLSearchParams({ ...query, limit: '100', offset: String(items.length) })}`));
+      if ((total !== undefined && total !== page.total) || (!page.items.length && items.length < page.total)) throw new Error(`Kanvil ${name} changed during pagination`);
+      if (check) page.items.forEach(item => check(item));
       total = page.total; restrictedCount = page.restrictedCount; items.push(...page.items);
+      if (items.length > total) throw new Error(`Kanvil ${name} count mismatch`);
     } while (items.length < total);
     return { items, restrictedCount };
   }
@@ -191,7 +196,7 @@ export class Kanvil implements Tracker {
   async epics(fresh = false): Promise<KanvilEpic[]> {
     return this.epicRead('epics', fresh, async () => (await readAll(this.workspaceIds().map(async workspaceId => {
       try {
-        const { items } = await this.allPages(`/workspaces/${encodeURIComponent(workspaceId)}/epics?archived=include`, epicSchema);
+        const { items } = await this.allPages(`/workspaces/${encodeURIComponent(workspaceId)}/epics`, epicSchema, { query: { archived: 'include' } });
         if (items.some(epic => epic.workspaceId !== workspaceId)) throw new Error('Kanvil Epic workspace mismatch');
         return items;
       } catch (error) { if (error instanceof TicketNotFound || error instanceof KanvilError && error.status === 404) return []; throw error; }
@@ -278,19 +283,16 @@ export class Kanvil implements Tracker {
     if (!this.eligibility.has(projectId)) {
       const generation = this.generations();
       const pending = new ReadContext().run(async () => {
-        const tasks: Ticket[] = [], ids = new Set<string>();
-        let total: number | undefined;
-        do {
-          const page = z.object({ items: z.array(z.object({ ticket: nativeTicket, readiness: readinessSchema })), total: z.number().int().nonnegative() }).parse(await this.request(`/projects/${encodeURIComponent(projectId)}/eligibility?limit=100&offset=${tasks.length}&view=full`));
-          if ((total !== undefined && total !== page.total) || (!page.items.length && tasks.length < page.total)) throw new Error('Kanvil eligibility changed during pagination');
-          total = page.total;
-          for (const { ticket, readiness } of page.items) {
+        const ids = new Set<string>();
+        const { items } = await this.allPages(`/projects/${encodeURIComponent(projectId)}/eligibility`, z.object({ ticket: nativeTicket, readiness: readinessSchema }), {
+          name: 'eligibility', query: { view: 'full' }, check: ({ ticket, readiness }) => {
             if (ids.has(ticket.id) || ticket.projectId !== projectId || ticket.archived) throw new Error('Kanvil eligibility ownership mismatch');
-            ids.add(ticket.id); tasks.push({ ...normalized(ticket), readiness });
+            ids.add(ticket.id);
+            // Registered page by page: a blocker that changes while a later page is read must fail the check below.
             for (const reason of readiness.reasons) if (reason.ticketId) this.dependent(reason.ticketId, projectId);
-          }
-          if (tasks.length > total) throw new Error('Kanvil eligibility count mismatch');
-        } while (tasks.length < total);
+          },
+        });
+        const tasks: Ticket[] = items.map(({ ticket, readiness }) => ({ ...normalized(ticket), readiness }));
         if (!this.unchanged(generation, [projectId])) throw new Error('Kanvil eligibility changed during read');
         for (const task of tasks) this.tasksById.set(task.id, task);
         return tasks;
@@ -376,23 +378,15 @@ export class Kanvil implements Tracker {
     if (task.id !== id && task.key !== id) throw new Error('Kanvil relation identity mismatch');
     const path = `/projects/${encodeURIComponent(projectId)}/tickets`;
     const readChildren = async () => {
-      const relations: TicketRelation[] = [];
-      if (!includeChildren) return relations;
-      let offset = 0, total: number | undefined;
+      if (!includeChildren) return [];
       const children = new Set<string>();
-      do {
-        const page = z.object({ items: z.array(nativeTicket), total: z.number().int().nonnegative() }).parse(await this.request(`${path}?parentId=${encodeURIComponent(id)}&archived=include&sort=number&order=asc&limit=100&offset=${offset}`));
-        if ((total !== undefined && total !== page.total) || (!page.items.length && offset < page.total)) throw new Error('Kanvil children changed during pagination');
-        total = page.total;
-        for (const child of page.items) {
+      const { items } = await this.allPages(path, nativeTicket, {
+        name: 'children', query: { parentId: id, archived: 'include', sort: 'number', order: 'asc' }, check: child => {
           if (children.has(child.id) || child.parentId !== task.id || child.projectId !== projectId) throw new Error('Kanvil child ownership mismatch');
           children.add(child.id);
-          relations.push({ sourceTaskId: id, targetTaskId: child.id, relationType: 'subtask' });
-        }
-        offset += page.items.length;
-        if (offset > total) throw new Error('Kanvil child count mismatch');
-      } while (offset < total);
-      return relations;
+        },
+      });
+      return items.map((child): TicketRelation => ({ sourceTaskId: id, targetTaskId: child.id, relationType: 'subtask' }));
     };
     const [rows, children] = await readAll([
       this.request(`${path}/${encodeURIComponent(id)}/relations`).then(value => z.array(z.object({ sourceId: z.string(), targetId: z.string(), type: z.string() })).parse(value)),

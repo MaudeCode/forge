@@ -103,7 +103,7 @@ test('the sweep writes a partial report, completes it on a later pass, and comme
     '**Time report**', '', '| Bucket | Time | Share |', '| --- | ---: | ---: |',
     '| Local tests | 3 min | 10% |', '| Agent: unmarked | 7 min | 23% |', '| Dispatch | 2 min | 7% |', '| Idle | 18 min | 60% |',
     '| **Total** | **30 min** | 100% |'].join('\n') });
-  assert.match(f.comments[0].requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.match(f.comments[0].requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
   const detail = timingDetail(job)!;
   assert.deepEqual([detail.errors, !!detail.commentPostedAt, detail.rows.map(row => row.label)], [[], true, ['Local tests', 'Agent: unmarked', 'Dispatch', 'Idle']]);
   assert.equal(JSON.stringify(f.store.job(job.id)), saved, 'the sweep never writes the job');

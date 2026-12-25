@@ -1,9 +1,10 @@
 import * as client from "openid-client";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { writeAtomic } from "./operations.ts";
 
 export const oidcSchema = z.object({
   issuer: z
@@ -115,15 +116,10 @@ export async function createOidc(
   const persist = () => {
     if (!sessionFile) return;
     mkdirSync(dirname(sessionFile), { recursive: true, mode: 0o700 });
-    const tmp = `${sessionFile}.${randomUUID()}.tmp`;
     const saved = [...sessions]
       .filter(([, s]) => s.expires > now())
       .map(([id, { checking, ...session }]) => [id, session]);
-    writeFileSync(tmp, JSON.stringify({ scope, sessions: saved }), {
-      mode: 0o600,
-      flag: "wx",
-    });
-    renameSync(tmp, sessionFile);
+    writeAtomic(sessionFile, JSON.stringify({ scope, sessions: saved }));
   };
   const remove = (id: string) => {
     sessions.delete(id);

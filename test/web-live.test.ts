@@ -63,9 +63,9 @@ test('web restart preserves scheduler-owned queued, checking, expired and uncert
   }));
   operations.forEach(operation => saveOperation(dir, operation));
   let sends = 0;
-  const server = createFactoryWeb({ config: webConfigSchema.parse({ publicOrigin: url }), secret, dataDir: dir, readState: () => ({}), run: async args => {
+  const server = createFactoryWeb({ config: webConfigSchema.parse({ publicOrigin: url }), secret, dataDir: dir, readState: () => ({}), run: async (_args, dispatch) => {
     sends++;
-    const id = args[args.indexOf('--request-id') + 1];
+    const id = (dispatch as { requestId: string }).requestId;
     saveOperation(dir, { ...operations[1], id });
     return { code: 1, data: { uncertain: true, message: 'The scheduler stopped answering after taking the request.' } };
   } });

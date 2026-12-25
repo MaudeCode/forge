@@ -248,20 +248,20 @@ test("a triage decision names its report and its action, and refuses another ori
 test("a plan's overrides, provider, order and dismissals reach the scheduler only when well formed", async (t) => {
   const { calls, request, cookie } = await signedIn(t);
   assert.equal((await request("/api/plans/p-1/overrides", { method: "POST", headers: { Cookie: cookie }, body: '{"overrideLimits":["reserve","labels"]}' })).status, 200);
-  assert.deepEqual(calls.at(-1)?.args, ["plan-override", "p-1", "--override", "reserve,labels"], "a running plan's overrides go to the scheduler by plan");
+  assert.deepEqual(calls.at(-1), { args: ["plan-override", "p-1", "-"], input: { overrideLimits: ["reserve", "labels"] } }, "a running plan's overrides go to the scheduler by plan");
   assert.equal((await request("/api/plans/p-1/overrides", { method: "POST", headers: { Cookie: cookie }, body: '{"overrideLimits":[]}' })).status, 200);
-  assert.deepEqual(calls.at(-1)?.args, ["plan-override", "p-1"], "an empty list respects every limit");
+  assert.deepEqual(calls.at(-1), { args: ["plan-override", "p-1", "-"], input: { overrideLimits: [] } }, "an empty list respects every limit");
   assert.notEqual((await request("/api/plans/p-1/overrides", { method: "POST", headers: { Cookie: cookie }, body: '{"overrideLimits":["everything"]}' })).status, 200, "an unknown limit is refused");
-  assert.equal(calls.at(-1)?.args.length, 2, "and never reaches the scheduler");
+  assert.deepEqual(calls.at(-1)?.input, { overrideLimits: [] }, "and never reaches the scheduler");
   assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"codex"}' })).status, 200);
-  assert.deepEqual(calls.at(-1)?.args, ["plan-provider", "p-1", "--provider", "codex"], "a plan's provider change goes to the scheduler by plan");
+  assert.deepEqual(calls.at(-1), { args: ["plan-provider", "p-1", "-"], input: { provider: "codex" } }, "a plan's provider change goes to the scheduler by plan");
   assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"model":"sol"}' })).status, 200);
-  assert.deepEqual(calls.at(-1)?.args, ["plan-provider", "p-1", "--model", "sol"], "a plan's model change goes to the scheduler by plan");
+  assert.deepEqual(calls.at(-1), { args: ["plan-provider", "p-1", "-"], input: { model: "sol" } }, "a plan's model change goes to the scheduler by plan");
   assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"model":"auto"}' })).status, 200);
-  assert.deepEqual(calls.at(-1)?.args, ["plan-provider", "p-1"], "auto clears the provider and model");
+  assert.deepEqual(calls.at(-1), { args: ["plan-provider", "p-1", "-"], input: {} }, "auto clears the provider and model");
   assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"codex","model":"sol"}' })).status, 400, "provider plus explicit model is refused");
   assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"other"}' })).status, 400, "an unknown provider is refused");
-  assert.deepEqual(calls.at(-1)?.args, ["plan-provider", "p-1"], "and never reaches the scheduler");
+  assert.deepEqual(calls.at(-1), { args: ["plan-provider", "p-1", "-"], input: {} }, "and never reaches the scheduler");
   assert.equal((await request("/api/plans/order", { method: "POST", headers: { Cookie: cookie }, body: '{"ids":["p-2","p-1"]}' })).status, 200);
   assert.deepEqual(calls.at(-1)?.args, ["plan-order", "p-2", "p-1"], "the owner's queue order goes to the scheduler as plan IDs");
   assert.notEqual((await request("/api/plans/order", { method: "POST", headers: { Cookie: cookie }, body: '{"ids":["--model"]}' })).status, 200, "an ID that could read as a flag is refused");
@@ -315,15 +315,7 @@ test("a repeated dispatch request starts one run, and a changed or malformed one
   assert.equal((await dispatch()).status, 202);
   assert.equal((await dispatch()).status, 200);
   assert.equal(calls.filter((c) => c.args[0] === "dispatch").length, 1);
-  assert.deepEqual(calls.at(-1)?.args, [
-    "dispatch",
-    "--request-id", id,
-    "--model",
-    "astra",
-    "--ticket",
-    "APP-8",
-    "--override-limits",
-  ]);
+  assert.deepEqual(calls.at(-1), { args: ["dispatch", "-"], input: { manual: true, requestId: id, model: "astra", ticket: "APP-8", overrideLimits: true } });
   assert.equal(
     (
       await request("/api/dispatch", {
@@ -366,7 +358,7 @@ test("two dispatches deduplicate and settle independently", async (t) => {
   assert.equal((await second()).status, 202);
   assert.equal((await second()).status, 200, "each request ID deduplicates independently");
   assert.equal(calls.filter(c => c.args[0] === "dispatch").length, 2);
-  assert.deepEqual(calls.at(-1)!.args.slice(-2), ["--override", "labels,providers"], "a partial override names each limit, including provider capacity");
+  assert.deepEqual((calls.at(-1)!.input as { overrideLimits: unknown }).overrideLimits, ["labels", "providers"], "a partial override names each limit, including provider capacity");
   f.finish({ code: 1, data: { reason: "quota-exhausted", ticket: "APP-9" } });
   const operation = async (requestId: string) => (await request(`/api/operations/${requestId}`, { headers: { Cookie: cookie } })).json();
   assert.equal((await operation(secondId)).result.data.ticket, "APP-9");
@@ -384,7 +376,7 @@ test("the owner's answer to a hold travels beside the dispatch arguments", async
   const answerId = randomUUID(), answer = { text: " Ship CSV first. ", holdReason: "Choose a format.", automationReady: false };
   const answered = (body: unknown, requestId = randomUUID()) => request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": requestId }, body: JSON.stringify(body) });
   assert.equal((await answered({ ticket: "APP-1", model: "auto", overrideLimits: ["idle"], answer }, answerId)).status, 202);
-  assert.deepEqual(calls.at(-1), { args: ["dispatch", "--request-id", answerId, "--model", "auto", "--ticket", "APP-1", "--override", "idle", "--answer-file", "-"], input: { ...answer, text: "Ship CSV first." } }, "the answer travels beside the arguments, never in them");
+  assert.deepEqual(calls.at(-1), { args: ["dispatch", "-"], input: { manual: true, requestId: answerId, model: "auto", ticket: "APP-1", overrideLimits: ["idle"], answer: { ...answer, text: "Ship CSV first." } } }, "the answer travels beside the arguments, never in them");
   f.finish({ code: 0, data: { reason: "dispatched" } });
   for (const bad of [{ answer }, { ticket: "APP-1", chain: "all", answer }, { ticket: "APP-1", answer: { ...answer, text: "x".repeat(4001) } }, { ticket: "APP-1", answer: { text: "No shown hold" } }]) assert.equal((await answered(bad)).status, 400);
 });
@@ -393,7 +385,7 @@ test("an Epic start uses the dispatch flow and stands alone", async (t) => {
   const f = await signedIn(t), { calls, request, cookie } = f;
   const epicId = randomUUID();
   assert.equal((await request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": epicId }, body: JSON.stringify({ epic: "epic-1", model: "opus", overrideLimits: ["idle"] }) })).status, 202);
-  assert.deepEqual(calls.at(-1)!.args, ["dispatch", "--request-id", epicId, "--model", "opus", "--epic", "epic-1", "--override", "idle"], "an Epic start uses the existing request flow and options");
+  assert.deepEqual(calls.at(-1)!.input, { manual: true, requestId: epicId, model: "opus", epic: "epic-1", overrideLimits: ["idle"] }, "an Epic start uses the existing request flow and options");
   f.finish({ code: 0, data: { reason: "plan-started" } });
   for (const other of [{ ticket: "APP-1" }, { chain: "all" }, { upstream: "up/stable" }]) assert.equal((await request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": randomUUID() }, body: JSON.stringify({ epic: "epic-1", model: "auto", ...other }) })).status, 400, "an Epic start stands alone");
 });
@@ -403,7 +395,7 @@ test("an upstream review request deduplicates and names one target", async (t) =
   const reviewId = randomUUID(), reviewInput = { upstream: "UP/Stable", model: "auto", overrideLimits: true };
   const review = (input = reviewInput) => request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": reviewId }, body: JSON.stringify(input) });
   assert.equal((await review()).status, 202);
-  assert.deepEqual(calls.at(-1)!.args, ["dispatch", "--request-id", reviewId, "--model", "auto", "--upstream", "up/stable", "--override-limits"]);
+  assert.deepEqual(calls.at(-1)!.input, { manual: true, requestId: reviewId, model: "auto", upstream: "up/stable", overrideLimits: true });
   assert.equal((await review()).status, 200, "review request IDs deduplicate");
   assert.equal((await request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": randomUUID() }, body: JSON.stringify({ ...reviewInput, ticket: "APP-1" }) })).status, 400, "review cannot include a ticket");
   assert.equal((await review({ ...reviewInput, upstream: "up/other" })).status, 409, "one ID cannot change review target");
@@ -416,7 +408,7 @@ test("a reconcile request names its ticket from the address and is an operation 
     method: "POST", headers: { Cookie: cookie, "Idempotency-Key": reconcileId }, body: JSON.stringify(body),
   });
   assert.equal((await reconcile("app-8", { model: "auto", overrideLimits: ["idle"] })).status, 202);
-  assert.deepEqual(calls.at(-1)?.args, ["dispatch", "--request-id", reconcileId, "--model", "auto", "--reconcile", "APP-8", "--override", "idle"], "a reconcile request names its ticket from the address");
+  assert.deepEqual(calls.at(-1)?.input, { manual: true, requestId: reconcileId, model: "auto", reconcile: "APP-8", overrideLimits: ["idle"] }, "a reconcile request names its ticket from the address");
   assert.equal((await request(`/api/operations/${reconcileId}`, { headers: { Cookie: cookie } })).status, 200, "a reconcile request is an operation like any start");
   assert.equal((await reconcile("app-8", { model: "auto", overrideLimits: ["idle"], chain: "all" })).status, 400, "a reconcile run takes no chain");
   f.finish({ code: 1, data: { reason: "reconcile-not-needed" } });
