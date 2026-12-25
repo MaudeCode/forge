@@ -1,8 +1,8 @@
 import { html, signal, useState, useEffect, useRef } from "../lib/h.js";
-import { authenticated, auth, version, connection, unavailable, retryConnection, reconnecting, config, statusSection, live, jobs, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issuesOpen } from "../lib/store.js";
-import { route, search, NAV, PAGES, TABS, CONTROLS, follow, visitTab, forgetViews } from "../lib/router.js";
+import { authenticated, auth, version, connection, unavailable, retryConnection, reconnecting, config, statusSection, live, waitingCount, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issueCount, issuesOpen } from "../lib/store.js";
+import { route, search, NAV, PAGES, TABS, MORE_PAGES, CONTROLS, tabBadge, follow, visitTab, forgetViews } from "../lib/router.js";
 import { Page as PageFrame, Contain, useTooltips, Button, Dialog, Confirmation, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
-import { ago, brief, until, moment } from "../lib/format.js";
+import { ago, brief, until, moment, issueProblems } from "../lib/format.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { THEMES, APPEARANCES, theme, choose, appearance } from "../lib/theme.js";
 import { display } from "../lib/display.js";
@@ -63,9 +63,7 @@ function ThemePicker({ open, onClose }) {
 // starting add a count; their list opens from here or from an affected page. Problems never pop up on their own:
 // a reconnecting stream would flicker.
 function Updates() {
-  const anchor = useRef(), list = issues.value, state = CONNECTION[connection.value];
-  const problems = (error) => error.problems ?? [{ title: error.message, raw: [], subjects: [] }];
-  const count = list.reduce((n, i) => n + problems(i.error).length, 0);
+  const anchor = useRef(), list = issues.value, count = issueCount.value, state = CONNECTION[connection.value];
   useEffect(() => { if (!count) issuesOpen.value = false; }, [count]);
   // A chain choice opened from the list replaces it.
   useEffect(() => { if (blocked.value) issuesOpen.value = false; }, [blocked.value]);
@@ -78,7 +76,7 @@ function Updates() {
     <${Popover} class="issues" open=${issuesOpen.value} onClose=${close} anchor=${anchor} label="Issues" width=${400}>
       ${list.map((i) => html`<section key=${i.source} class="issue-source">
         <header><a href=${i.href} onClick=${(e) => { close(); follow(e); }}>${i.source}</a><span>${i.note ?? html`Last failure <${RelativeTime} at=${i.error.at} />`}</span></header>
-        ${problems(i.error).map((p) => html`<div class="issue">
+        ${issueProblems(i.error).map((p) => html`<div class="issue">
           <p class="issue-title">${p.title}</p>
           ${p.cause && html`<p>${p.cause}</p>`}
           ${p.op && html`<div class="issue-actions"><${OperationActions} op=${p.op} /></div>`}
@@ -214,10 +212,10 @@ function Shell() {
   const composerParent = page === "/start/new" && history.state?.railParent;
   const underlying = composerParent || page;
   const Page = pages[underlying];
-  const waiting = jobs.value.filter((j) => j.state === "waiting").length;
   const current = (path) => page === path || (path === "/" && page === "/start") || (path === "/runs" && page === "/runs/:id");
+  // The web shows the issue count on Updates, so it gives Controls none. The app hides Updates outside Controls.
   const badge = (path) => {
-    const count = path === "/" ? dashboard.value.needs.length : path === "/runs" ? waiting : 0;
+    const count = tabBadge(path, { needsCount: dashboard.value.needs.length, waitingCount: waitingCount.value });
     return count > 0 && html`<b class="badge" title=${path === "/" ? "Needs you" : "Runs that need you"}>${count}</b>`;
   };
   const signOut = auth.value.mode === "oidc" ? "Sign out" : "Disconnect";
@@ -227,8 +225,6 @@ function Shell() {
   const link = ([path, name, icon], groupCurrent = false) => html`<a key=${path} href=${path} title=${name} onClick=${(e) => { if (TABS.some(([key]) => key === path) && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button)) { e.preventDefault(); visitTab(path); } else follow(e); }} aria-current=${current(path) ? "page" : groupCurrent === true ? "location" : undefined}>
     <${Icon} name=${icon} /><span>${name}</span>${badge(path)}
   </a>`;
-  const tabbed = new Set(TABS.map(([path]) => path));
-  const inMore = NAV.flatMap(([, list]) => list).filter(([path]) => !tabbed.has(path));
   const account = html`<${Button} variant="ghost" icon="paintbrush" label="Appearance" onClick=${() => setPicking(true)} />
     <${Button} variant="ghost" icon="signOut" label=${signOut} onClick=${leave} />`;
   return html`<div data-page=${page} class=${`shell${phone ? " phone" : rail.value ? " rail" : ""}`}>
@@ -244,7 +240,7 @@ function Shell() {
       <div ref=${ptr} class="ptr" aria-live="polite"></div>
       <main hidden=${!!composerParent} key=${underlying.startsWith("/runs") ? "/runs" : underlying === "/settings" ? underlying : underlying + (param ?? "")}>${controls ? html`<${PageFrame} title="Controls" tools=${account}>
         <div class="factory-control-row"><${Automation} named /><${Updates} /><${Start} /></div>
-        <nav class="more-list" aria-label="Forge controls">${inMore.map(item => link(item))}</nav>
+        <nav class="more-list" aria-label="Forge controls">${MORE_PAGES.map(item => link(item))}</nav>
         ${version.value && html`<p class="more-version">Version ${version.value}</p>`}
       <//>` : html`<${Contain} at=${route.value.path + search.value} fallback=${html`<${LoadFailed} title=${PAGES.findLast(([path]) => underlying.startsWith(path))[1]} />`}>
         <${Page} id=${param} initialTicket=${page === "/start" ? param : undefined} />
@@ -252,7 +248,7 @@ function Shell() {
       ${composerParent && html`<main><${NewRun} /></main>`}
     </div>
     ${phone && html`<nav class="tabbar" aria-label="Pages">
-      ${TABS.map(item => link(item, item === CONTROLS && inMore.some(([path]) => current(path))))}
+      ${TABS.map(item => link(item, item === CONTROLS && MORE_PAGES.some(([path]) => current(path))))}
     </nav>`}
   </div>
   <${ThemePicker} open=${picking} onClose=${() => setPicking(false)} />`;

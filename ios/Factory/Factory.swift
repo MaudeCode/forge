@@ -73,16 +73,12 @@ private struct Destination: Decodable, Equatable {
     let nativeFilters: Bool?
     let value: String?
 
-    var icon: String {
-        if let symbol { return symbol }
-        return switch path {
-        case "/": "house"
-        case "/queue": "checklist"
-        case "/runs": "play.circle"
-        case "/sources": "tray"
-        case "/controls": "slider.horizontal.3"
-        default: "ellipsis.circle"
-        }
+    // An older server names no symbols for its tabs.
+    var icon: String { symbol ?? "ellipsis.circle" }
+
+    // The same tab, whatever it counts now.
+    func isSameTab(as other: Destination) -> Bool {
+        path == other.path && name == other.name && symbol == other.symbol
     }
 }
 
@@ -95,9 +91,6 @@ private struct RailState: Decodable, Equatable {
     let title: String
     let appearance: String
     let hasOptions: Bool
-    let attention: Int?
-    let waiting: Int
-    let issues: Int
     let back: Bool
 }
 
@@ -140,9 +133,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private var launchURL: URL?
 
-    // Only dashboard pages can be opened through a link. Auth, API and static files have other owners.
+    // Only dashboard pages can be opened through a link: the ones `match` in web/lib/router.js resolves and the old
+    // addresses its `moved` redirects. A test compares the two. Auth, API and static files have other owners.
     private static func isPagePath(_ path: String) -> Bool {
-        path.wholeMatch(of: #//(?:runs(?:/[A-Za-z0-9_-]+)?|settings(?:/[A-Za-z0-9_-]+)?|start(?:/new)?|queue|sources|activity|cleanup|controls)?/#) != nil
+        path.wholeMatch(of: #//(?:runs(?:/[A-Za-z0-9_-]+)?|settings(?:/(?:projects|models|limits|notifications|sources|repair|tokens))?|start(?:/new)?|queue|sources|activity|cleanup|controls|session-tickets|triage|upstream|projects|models|capacity)?/#) != nil
     }
 
     func openLink(_ url: URL) {
@@ -359,18 +353,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             return
         }
         guard rail != next else { return }
-        if rail?.tabs != next.tabs {
+        // A changed count updates its tab in place. Rebuilding the tabs would move the web view.
+        if rail?.tabs.elementsEqual(next.tabs, by: { $0.isSameTab(as: $1) }) != true {
             setViewControllers(next.tabs.map { page($0) }, animated: false)
             setTabBarHidden(false, animated: false)
         }
         for (tab, controller) in zip(next.tabs, viewControllers ?? []) {
-            let count = switch tab.path {
-            case "/": next.attention ?? 0
-            case "/runs": next.waiting
-            case "/controls": next.issues
-            default: 0
-            }
-            controller.tabBarItem.badgeValue = count > 0 ? String(count) : nil
+            controller.tabBarItem.badgeValue = tab.badge.flatMap { $0 > 0 ? String($0) : nil }
         }
         rail = next
         let index = next.tabs.firstIndex { $0.path == next.tab } ?? 0

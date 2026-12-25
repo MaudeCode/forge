@@ -3,7 +3,7 @@
 // event stream, the poll fallback, and every action that reloads all feed the same path.
 import { signal, computed, batch } from "./h.js";
 import { api, post } from "./api.js";
-import { clone, uuid, moveItem, repoFromPath, ticketKey, cleanupOperationState, operationText, nowSections, OVERRIDES, PROVIDERS, providerName } from "./format.js";
+import { clone, uuid, moveItem, repoFromPath, ticketKey, cleanupOperationState, operationText, nowSections, issueProblems, OVERRIDES, PROVIDERS, providerName } from "./format.js";
 
 // State -----------------------------------------------------------------
 export const auth = signal({ mode: "pairing", loginUrl: "" });
@@ -128,6 +128,7 @@ export const issues = computed(() => {
     { source: "Triage starts", href: "/queue?origin=reports", note: "Not started", error: failed(TRIAGE_ORIGIN) },
   ].filter((i) => i.error);
 });
+export const issueCount = computed(() => issues.value.reduce((n, i) => n + issueProblems(i.error).length, 0));
 export const issuesOpen = signal(false);
 export const selectedModel = signal(0);
 export const selectedProject = signal(0);
@@ -141,6 +142,7 @@ export const dirty = computed(
   () => !!config.value && JSON.stringify(config.value) !== JSON.stringify(base.value),
 );
 export const jobs = computed(() => statusSection("jobs").value || []);
+export const waitingCount = computed(() => jobs.value.filter((j) => j.state === "waiting").length);
 export const dashboard = computed(() => nowSections({
   jobs: jobs.value, plans: statusSection("plans").value ?? [], operations: launchOperations.value,
   reports: statusSection("triageReports").value ?? [], issues: issues.value,

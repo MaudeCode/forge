@@ -7,7 +7,7 @@ await using fixtures = await serveFixtures(process.env.FACTORY_FIXTURE_URL);
 async function installRail(page) {
   // The production bridge imports /lib/ while the fixtures serve the same modules under /web/lib/.
   await page.addScriptTag({ type: "importmap", content: JSON.stringify({ imports: { "/lib/": "/web/lib/" } }) });
-  await page.evaluate(() => { window.webkit = { messageHandlers: { factoryRail: { postMessage(state) { window.railItems = state.actions; window.railAttention = state.attention; } } } }; });
+  await page.evaluate(() => { window.webkit = { messageHandlers: { factoryRail: { postMessage(state) { window.railItems = state.actions; window.railTabs = state.tabs; } } } }; });
   await page.addScriptTag({ url: "/ios/Factory/FactoryRail.js" });
   await page.waitForFunction(() => !!window.factoryRail);
 }
@@ -98,13 +98,23 @@ for (const [name, engine] of engines) {
         assert(await page.getByRole("switch", { name: "Automation" }).isVisible());
         assert(await page.getByRole("button", { name: "Start a run" }).isVisible());
       }],
-      ["the native attention badge includes the owner inbox", "now", "nowTests", 382, async page => {
+      ["the native tabs carry their icons, the owner inbox and each background problem", "now", "nowTests", 382, async page => {
         await page.evaluate(() => nowTests.show());
         await installRail(page);
-        await page.waitForFunction(() => window.railAttention === 4);
-        await page.evaluate(() => factoryRail.navigate("/queue"));
-        await page.getByRole("heading", { name: /^Queue/ }).first().waitFor();
-        assert.equal(await page.evaluate(() => window.railAttention), 4);
+        await page.waitForFunction(() => window.railTabs);
+        const badges = () => page.evaluate(() => window.railTabs.map(tab => tab.badge ?? "none").join());
+        assert.equal(await badges(), "4,0,2,0,0");
+        assert.deepEqual(await page.evaluate(() => window.railTabs.map(tab => tab.symbol)), ["house", "checklist", "play.circle", "tray", "slider.horizontal.3"]);
+        // One source can report several problems, and the web counts each.
+        await page.evaluate(async () => {
+          (await import("/web/lib/store.js")).applyState({ delta: true, status: { milestones: { feeds: { "thread.needs_input": { error: "Closed" }, "pr.watch_wake": { error: "Closed" } } } } });
+          // The change has already asked for the frame that sends it.
+          await new Promise(requestAnimationFrame);
+        });
+        assert.equal(await badges(), "6,0,2,0,2");
+        await page.evaluate(() => factoryRail.navigate("/controls"));
+        await page.getByRole("button", { name: /^Updates: .* 2 issues$/ }).waitFor();
+        assert.equal(await badges(), "6,0,2,0,2");
       }],
       ["the app leaves start options to the page", "session-tickets", "sessionTests", 382, async page => {
         await page.evaluate(() => sessionTests.show());

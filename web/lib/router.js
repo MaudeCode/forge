@@ -2,15 +2,19 @@
 import { signal, useState, useLayoutEffect, useRef } from "./h.js";
 import { ticketKey } from "./format.js";
 
-// The sidebar's groups: [path, name, icon]. PAGES is the same list flat, for route matching.
+// The sidebar's groups: [path, name, icon, SF Symbol for the iPhone app]. PAGES is the same list flat, for route matching.
 export const NAV = [
-  ["Work", [["/", "Now", "home"], ["/queue", "Queue", "checklist"], ["/runs", "Runs", "play"], ["/sources", "Sources", "inbox"]]],
-  ["Upkeep", [["/activity", "Log", "pulse"], ["/cleanup", "Storage", "trash"], ["/settings", "Settings", "gear"]]],
+  ["Work", [["/", "Now", "home", "house"], ["/queue", "Queue", "checklist", "checklist"], ["/runs", "Runs", "play", "play.circle"], ["/sources", "Sources", "inbox", "tray"]]],
+  ["Upkeep", [["/activity", "Log", "pulse", "waveform.path.ecg"], ["/cleanup", "Storage", "trash", "trash"], ["/settings", "Settings", "gear", "gearshape"]]],
 ];
 // Controls is the fifth compact destination. Desktop already lists its destinations individually.
-export const CONTROLS = ["/controls", "Controls", "kebab"];
+export const CONTROLS = ["/controls", "Controls", "kebab", "slider.horizontal.3"];
 export const PAGES = [...NAV.flatMap(([, pages]) => pages), CONTROLS];
 export const TABS = [...NAV[0][1], CONTROLS];
+// The pages Controls lists because no tab opens them.
+export const MORE_PAGES = PAGES.filter(page => !TABS.includes(page));
+// The count a tab carries, on the web and in the iPhone app.
+export const tabBadge = (path, { needsCount = 0, waitingCount = 0, issueCount = 0 }) => ({ "/": needsCount, "/runs": waitingCount, "/controls": issueCount })[path] ?? 0;
 
 // Page actions open existing web routes. The native rail renders the current list beside its stable tabs.
 const startRun = { path: "/start/new", name: "Start a run", symbol: "play.fill" };

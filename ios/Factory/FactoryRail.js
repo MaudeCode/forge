@@ -2,12 +2,12 @@
 // router and store so switching native tabs keeps one page and one event stream.
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);
-  const { authenticated, dashboard, jobs, issues, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
+  const { authenticated, dashboard, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
   const { theme } = await import(new URL("/lib/theme.js", location.origin).href);
-  const tabs = router.TABS.map(([path, name]) => ({ path, name }));
-  const more = router.NAV.flatMap(([, rows]) => rows)
-    .filter(([path]) => !tabs.some(tab => tab.path === path))
-    .map(([path, name]) => ({ path, name }));
+  const destination = ([path, name, , symbol]) => ({ path, name, symbol });
+  const tabs = router.TABS.map(destination);
+  // An older server has no MORE_PAGES, tabBadge or counts: its tabs work without them.
+  const more = (router.MORE_PAGES ?? []).map(destination);
   const controls = tabs.find(tab => tab.path === "/controls");
   if (controls) document.documentElement.classList.add("factory-rail");
   const send = window.webkit.messageHandlers.factoryRail;
@@ -39,10 +39,12 @@
       const path = router.route.value.path;
       const selected = tabs.find(tab => tab.path === path || (tab.path !== "/" && path.startsWith(tab.path + "/")));
       const ticket = router.ticketPanel.value, epic = router.epicPanel.value;
-      send.postMessage({ signedIn: authenticated.value === true, tabs, more,
+      const counts = { needsCount: dashboard?.value.needs.length, waitingCount: waitingCount?.value, issueCount: issueCount?.value };
+      send.postMessage({ signedIn: authenticated.value === true, more,
+        tabs: tabs.map(tab => ({ ...tab, badge: router.tabBadge?.(tab.path, counts) ?? 0 })),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
-        attention: dashboard?.value.needs.length, waiting: jobs.value.filter(job => job.state === "waiting").length, issues: issues.value.length, title: ticket || (epic ? "Epic" : ""),
+        title: ticket || (epic ? "Epic" : ""),
         appearance: theme.value.appearance, hasOptions: Boolean(accountButton()),
         back: Boolean(ticket || epic || router.route.value.page === "/runs/:id" || (!selected && path !== "/")),
       });
@@ -89,5 +91,5 @@
   document.addEventListener("toggle", refresh, true);
   const root = document.getElementById("root");
   if (root) new MutationObserver(refresh).observe(root, { childList: true });
-  for (const signal of [theme, authenticated, dashboard, jobs, issues, unavailable, router.railCommands, router.route, router.ticketPanel, router.epicPanel]) signal?.subscribe(refresh);
+  for (const signal of [theme, authenticated, dashboard, waitingCount, issueCount, unavailable, router.railCommands, router.route, router.ticketPanel, router.epicPanel]) signal?.subscribe(refresh);
 })();

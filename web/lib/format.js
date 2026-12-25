@@ -220,6 +220,8 @@ export const isOpen = (job) => !job.historyOnly && !["complete", "dismissed"].in
 export const isFinished = (job) => !isOpen(job);
 // A provider held back by its allowance: nothing starts on it until the window resets or the owner overrides.
 export const QUOTA_HOLDS = ["quota-exhausted", "quota-budget", "quota-reserve"];
+// The problems one source reports; an error saved without a list is one problem.
+export const issueProblems = (error) => error.problems ?? [{ title: error.message, raw: [], subjects: [] }];
 // What the Now page lists, by section. Needs you: waiting runs, inbox reports only the owner can move, background
 // problems, requests that ended without starting, and tickets a running plan cannot launch. Working and CI: active runs, split on whether a pull request
 // exists yet. Your queue: what the owner started that has not finished starting. Nothing else belongs on the page.
@@ -240,7 +242,7 @@ export function nowSections({ jobs = [], plans = [], operations = [], reports = 
     ...jobs.filter((j) => !j.historyOnly && j.state === "waiting").map((job) => ({ kind: "run", id: job.id, job })),
     ...blocked.values(),
     ...reports.filter((event) => event.data.stage === "owner").map((event) => ({ kind: "report", id: `report-${event.data.ticketId}`, event })),
-    ...issues.flatMap((i) => (i.error.problems ?? [{ title: i.error.message }]).map((p) => { if (p.op) listed.add(p.op.id); return problem(i.source, i.href, p); })),
+    ...issues.flatMap((i) => issueProblems(i.error).map((p) => { if (p.op) listed.add(p.op.id); return problem(i.source, i.href, p); })),
   ];
   const pending = (op) => ["queued", "running"].includes(op.state);
   for (const op of operations) if (!pending(op) && !listed.has(op.id)) needs.push({ kind: "request", id: op.id, op });
