@@ -125,12 +125,18 @@ test('a store opened while another connection holds the migration lock for over 
   const holder = new DatabaseSync(join(dir, 'state.sqlite'));
   t.after(() => holder.close());
   holder.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE');
+  // SQLite waits in real time, so the worker runs every busy timeout at a twentieth: the ordinary 1 s becomes 50 ms.
   const source = `const { parentPort, workerData } = require('node:worker_threads');
+    const { DatabaseSync } = require('node:sqlite'), { exec } = DatabaseSync.prototype;
+    DatabaseSync.prototype.exec = function (sql) { return exec.call(this, sql.replace(/busy_timeout=(\\d+)/g, (_, ms) => 'busy_timeout=' + ms / 20)); };
     import(workerData.store).then(({ Store }) => { parentPort.postMessage('opening'); new Store(workerData.dir).close(); });`;
   const worker = new Worker(source, { eval: true, workerData: { store: new URL('../src/store.ts', import.meta.url).href, dir } });
   const exit = new Promise((resolve, reject) => { worker.once('error', reject); worker.once('exit', resolve); });
   await new Promise(resolve => worker.once('message', resolve));
-  await new Promise(resolve => setTimeout(resolve, 1500));
+  // The lock is released only once writers with the ordinary timeout have given up on it.
+  const writer = new DatabaseSync(join(dir, 'state.sqlite'), { timeout: 50 });
+  t.after(() => writer.close());
+  for (let n = 0; n < 4; n++) assert.throws(() => writer.exec('BEGIN IMMEDIATE'), /database is locked/);
   holder.exec('COMMIT');
   assert.equal(await exit, 0);
 });

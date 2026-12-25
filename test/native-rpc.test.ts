@@ -13,7 +13,7 @@ async function nativeRpc(t: TestContext, first: 'reject' | 'timeout') {
   const dir = mkdtempSync(join(tmpdir(), 'factory-native-rpc-'));
   const credentialFile = join(dir, 'credential.json'); writeFileSync(credentialFile, JSON.stringify({ token: 'fixture' }));
   let tickets = 0, commands = 0;
-  const upgrades: string[] = [], sockets = new Set<Socket>();
+  const upgrades: string[] = [], held = Promise.withResolvers<void>(), sockets = new Set<Socket>();
   const provider = { instanceId: 'codex', driver: 'codex', status: 'ready', installed: true, enabled: true, models: [{ slug: 'fixture' }] };
   const server = createServer((req, res) => {
     assert.equal(req.url, '/api/auth/websocket-ticket');
@@ -28,7 +28,7 @@ async function nativeRpc(t: TestContext, first: 'reject' | 'timeout') {
   server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
   server.on('upgrade', (req, socket) => {
     const url = new URL(req.url!, 'http://localhost'); upgrades.push(url.searchParams.get('wsTicket')!);
-    if (upgrades.length === 1) { if (first === 'reject') socket.destroy(); return; }
+    if (upgrades.length === 1) { if (first === 'reject') socket.destroy(); held.resolve(); return; }
     const accept = createHash('sha1').update(req.headers['sec-websocket-key']! + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
     let pending = Buffer.alloc(0);
@@ -57,15 +57,21 @@ async function nativeRpc(t: TestContext, first: 'reject' | 'timeout') {
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const client = new T3({ url: `http://127.0.0.1:${address.port}`, credentialFile }, { persistent: true });
   t.after(async () => { await client.close(); for (const socket of sockets) socket.destroy(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(dir, { recursive: true, force: true }); });
-  return { client, tickets: () => tickets, upgrades, commands: () => commands };
+  return { client, tickets: () => tickets, upgrades, held: held.promise, commands: () => commands };
 }
 
 for (const failure of ['reject', 'timeout'] as const) test(`native RPC recovers a ${failure} before open with a fresh ticket and never replays a mutation`, { timeout: 20000 }, async t => {
   const f = await nativeRpc(t, failure);
-  await assert.doesNotReject(() => f.client.providers(), 'a pre-open failure must recover before any mutating command');
+  // The client's timers are held, so its open timeout and any reconnect backoff pass only when the test says so.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const recovered = f.client.providers();
+  await f.held;
+  if (failure === 'timeout') t.mock.timers.tick(10_000);
+  await assert.doesNotReject(recovered, 'a pre-open failure must recover before any mutating command');
   assert.equal(f.tickets(), 2); assert.deepEqual(f.upgrades, ['ticket-1', 'ticket-2']);
   await assert.rejects(f.client.dispatch({ commandId: 'one-submission' }));
-  await new Promise(resolve => setTimeout(resolve, 600));
+  t.mock.timers.tick(5000); // The longest backoff a transport that reconnects itself would wait.
+  await f.client.providers('codex'); // A refresh always asks T3.
+  assert.deepEqual(f.upgrades, ['ticket-1', 'ticket-2', 'ticket-3'], 'only the next caller reconnects, never the transport with its consumed or expired URL');
   assert.equal(f.commands(), 1, 'a possibly submitted mutation must never be replayed');
-  assert.equal(f.upgrades.length, 2, 'the transport must not reconnect itself with the consumed or expired URL');
 });

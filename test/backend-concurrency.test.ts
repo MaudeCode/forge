@@ -363,7 +363,7 @@ test('an owned automatic launch cannot make another checking assignment survive 
   const stopping = f.service.stop();
   try {
     releaseRead.resolve();
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await f.store.exclusive(['ticket:second'], async () => {}); // The assignment holds its ticket's lock until it settles.
     assert.equal(f.launches.length, 1, 'shutdown must cancel unowned assignments even while a sibling owns a launch');
   } finally { releaseRead.resolve(); releaseOwned.resolve(); await run; await stopping; }
   assert.equal(f.launches.length, 1);

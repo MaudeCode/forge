@@ -228,9 +228,13 @@ for (const failedDispatch of [false, true]) test(`maintenance survives ${failedD
     assert.equal(decision.reason, failedDispatch ? 'error' : 'no-eligible-ticket', 'cleanup cannot overwrite the dispatch outcome');
     await service.stop();
     service = new FactoryService(f.path); internal = service as any;
+    const swept = Promise.withResolvers<unknown>(), enqueue = internal.enqueue;
+    t.mock.method(internal, 'enqueue', function (this: unknown, ...args: any[]) {
+      const done = enqueue.apply(this, args); if (args[2]?.reason === 'workspace-cleanup') void done.then(swept.resolve, swept.reject); return done;
+    });
     await service.start();
     await internal.handle({ type: 'once', options: { dryRun: true } });
-    await new Promise(resolve => setTimeout(resolve, 20)); await internal.idle;
+    await swept.promise;
     assert.equal(blocks, 1, 'restart retains cleanup backoff');
     assert.equal(internal.store.job(f.job.id).workspaceCleanupBlockedAt, saved.workspaceCleanupBlockedAt);
     // Expire the durable retry boundary, then an ordinary paused pass resumes maintenance.
@@ -239,7 +243,7 @@ for (const failedDispatch of [false, true]) test(`maintenance survives ${failedD
       const result = original.call(this, job); if (job.workspaceCleanedAt) retried.resolve(); return result;
     });
     Object.assign(f.thread, { orphanedRun: false });
-    t.mock.method(Date, 'now', () => Date.parse(saved.workspaceCleanupBlockedAt) + 16 * 60_000);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(saved.workspaceCleanupBlockedAt) + 16 * 60_000 });
     await internal.handle({ type: 'once', options: {} }); await retried.promise;
     assert.ok(internal.store.job(f.job.id).workspaceCleanedAt);
   } finally { await service.stop(); rmSync(f.dir, { recursive: true, force: true }); }

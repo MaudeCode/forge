@@ -494,11 +494,13 @@ test('an accepted RPC mutation drains after caller cancellation without replay',
 test('closing the RPC owner drains a submitted mutation before disposing its socket', async t => {
   const entered = Promise.withResolvers<void>(); let heldId = '', settled = false, closed = false, failed: unknown;
   const f = fixtureRpc(t, request => { if ((request.payload as any)?.held) { heldId = request.id; entered.resolve(); return []; } return [success(request)]; }, true);
+  const idle = fixtureT3(t, {}, true).t3; t.mock.method(idle, 'socketUrl', async () => 'ws://fixture');
+  await idle.dispatch({});
   const mutation = f.t3.dispatch({ held: true }).then(value => { settled = true; return value; }, error => { failed = error; });
   await entered.promise;
   const closing = f.t3.close().then(() => { closed = true; });
   try {
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await idle.close(); // The same shutdown, started later with nothing in flight, runs to its end while this one holds.
     assert.equal(closed, false, 'closing must retain ownership until the submitted write settles');
     assert.equal(settled, false);
   } finally { f.respond(heldId, null); await Promise.allSettled([mutation, closing]); }

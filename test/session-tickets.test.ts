@@ -2,6 +2,7 @@ import { mockTracker } from './tracker-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { EventEmitter, once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configSchema } from '../src/config.ts';
@@ -60,8 +61,20 @@ function serviceFixture(t: test.TestContext) {
   let reader: Store | undefined;
   t.after(() => reader?.close());
   const status = (): any => readStatus(c, reader ??= new Store(c.stateDir));
-  const until = async (ready: (s: any) => boolean, ms = 8000) => { for (let n = 0; n < ms / 25 && !ready(status()); n++) await new Promise(resolve => setTimeout(resolve, 25)); return status(); };
-  return { dir, c, path, thread, tasks, turnItems, status, until };
+  // The collector publishes through these two writes; each is committed when it returns.
+  const changes = new EventEmitter(), { set, saveSessionTicket } = Store.prototype;
+  t.mock.method(Store.prototype, 'set', function (this: Store, ...args: Parameters<Store['set']>) { set.apply(this, args); changes.emit('change'); });
+  t.mock.method(Store.prototype, 'saveSessionTicket', function (this: Store, ...args: Parameters<Store['saveSessionTicket']>) { const row = saveSessionTicket.apply(this, args); changes.emit('change'); return row; });
+  const until = async (ready: (s: any) => boolean, ms = 8000) => {
+    const signal = AbortSignal.timeout(ms);
+    let current = status();
+    while (!ready(current)) {
+      await once(changes, 'change', { signal }).catch(cause => { throw new Error(`Status was still not ready after ${ms} ms`, { cause }); });
+      current = status();
+    }
+    return current;
+  };
+  return { dir, c, path, thread, tasks, turnItems, changes, until };
 }
 
 test('Kanvil reconnects invalidate only recoverable session tickets in scope', async t => {
@@ -99,7 +112,7 @@ test('Kanvil reconnects invalidate only recoverable session tickets in scope', a
 
 test('settings reload replaces the Kanvil client when a project workspace changes', async t => {
   const f = serviceFixture(t), workspaces: string[] = [];
-  t.mock.method(Kanvil.prototype, 'connect', async function(this: Kanvil) { workspaces.push(this.workspaceId('FIX')); });
+  t.mock.method(Kanvil.prototype, 'connect', async function(this: Kanvil) { workspaces.push(this.workspaceId('FIX')); f.changes.emit('change'); });
   const service = new FactoryService(f.path);
   try {
     await service.start();
