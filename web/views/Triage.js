@@ -125,7 +125,7 @@ const MatchedTicket = ({ row }) => html`<${TicketRow} ticket=${{ ...row, id: row
 
 // Reports also arrive directly in the delivery project. A journal entry supplies provenance
 // when available, and its listing decision wins over a stale Up next snapshot.
-function reportTickets(c) {
+export function reportTickets(c = config.value) {
   const rows = new Map();
   for (const t of queueTickets(statusSection("upNext").value)) {
     if (t.automationReady && t.labels?.includes("from-user-report") && !openRun(t)) rows.set(t.id, t);
@@ -155,7 +155,7 @@ function heldReason(row) {
 }
 const triagingNow = (row) => row.event.data.outcome === "triaging";
 // Open reports that Forge will still act on.
-const workingReports = (c = config.value) => (statusSection("triageReports").value || []).filter((event) => event.data.stage === "working").map((event) => ({ ...reportRow(event, `open-${event.data.ticketId}`, c), stage: "working" }));
+export const workingReports = (c = config.value) => (statusSection("triageReports").value || []).filter((event) => event.data.stage === "working").map((event) => ({ ...reportRow(event, `open-${event.data.ticketId}`, c), stage: "working" }));
 
 // Starts one report's triage or promotion now, past the triage switch, the quota reserve and the daily limit.
 const RunReport = ({ row }) => {
@@ -178,7 +178,6 @@ export function InboxReports({ lead }) {
     <//>
   <//>`;
 }
-export const inboxReportCount = () => workingReports().length;
 
 // User reports that have not started: the Queue page's Reports view. Each stays until a run
 // launches or it leaves the ready statuses. `lead` is the Queue's view switch.
@@ -214,7 +213,6 @@ export function ReadyReports({ lead }) {
 }
 // The inbox report a promoted ticket came from, while the recent results still name it: its key.
 export const reportOf = (ticketId) => (statusSection("triageResults").value ?? []).find((e) => e.promotedTicket?.taskId === ticketId)?.data.ticket;
-export const readyReportCount = () => reportTickets(config.value).length;
 
 // The Sources page's Inbox triage view; `lead` is its view switch.
 export function Triage({ lead } = {}) {
