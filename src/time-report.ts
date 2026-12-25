@@ -11,15 +11,18 @@ import { collectHosted, collectTimeline, type Interval } from './timeline.ts';
 import type { Tracker } from './tracker.ts';
 
 // Wall-clock priority: a slice of time where intervals overlap goes to the first bucket here. `dispatch` and `idle` take what nothing covers.
-const PHASES = [...jobPhases, 'unmarked'];
-const BUCKETS = ['local-test', 'local-build', 'git', 'github-cli', 'command', 'tool', ...PHASES.map(phase => `agent:${phase}`),
+// Built when ranking, not on load: control.ts loads this module through the scheduler before `jobPhases` exists.
+const buckets = () => ['local-test', 'local-build', 'git', 'github-cli', 'command', 'tool', ...[...jobPhases, 'unmarked'].map(phase => `agent:${phase}`),
   'awaiting-human', 'hosted-ci', 'hosted-ci-queue', 'hosted-review', 'dispatch', 'idle'];
 const NAMES: Record<string, string> = {
   'local-test': 'Local tests', 'local-build': 'Local builds', git: 'Git', 'github-cli': 'GitHub CLI', command: 'Other commands', tool: 'Tools',
   'awaiting-human': 'Awaiting human', 'hosted-ci': 'Hosted CI', 'hosted-ci-queue': 'Hosted CI queue', 'hosted-review': 'Hosted review', dispatch: 'Dispatch', idle: 'Idle',
 };
 // An agent phase the table does not know ranks after the known ones and before the waits.
-const rank = (bucket: string) => BUCKETS.includes(bucket) ? BUCKETS.indexOf(bucket) : BUCKETS.indexOf('awaiting-human') - 0.5;
+const rank = (bucket: string) => {
+  const order = buckets(), at = order.indexOf(bucket);
+  return at < 0 ? order.indexOf('awaiting-human') - 0.5 : at;
+};
 const bucketOf = (interval: Interval) => interval.kind === 'agent' ? `agent:${interval.phase}` : interval.kind;
 const FAILED = /^(failure|timed_out|startup_failure)$/i;
 

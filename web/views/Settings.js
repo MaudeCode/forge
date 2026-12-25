@@ -3,7 +3,7 @@
 import { html } from "../lib/h.js";
 import { config, statusSection, milestoneFeeds, runtimeShortName } from "../lib/store.js";
 import { navigate, follow } from "../lib/router.js";
-import { minutesSpan, moment } from "../lib/format.js";
+import { span, minutesSpan, moment } from "../lib/format.js";
 import { Segmented, Field, Input, Range, Page, Section, Empty, Facts, Tag } from "../ui/index.js";
 import { Projects } from "./Projects.js";
 import { Models } from "./Models.js";
