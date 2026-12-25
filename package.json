@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node --test test/*.test.ts",
     "test:browser": "node --test test/browser/*-regressions.mjs",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && node scripts/check-hygiene.ts && node scripts/vendor-web.ts --check",
     "status": "node src/main.ts status",
     "doctor": "node src/main.ts doctor",
     "dry-run": "node src/main.ts once --dry-run",

@@ -36,7 +36,7 @@ jobs:
       ios_changed: ${{ steps.client.outputs.changed }}
     steps:
       - id: check
-        uses: MaudeCode/.github/actions/release-preflight@20b180ba0237e316fcc65d83ed4e8f19ac5e16a7
+        uses: MaudeCode/.github/actions/release-preflight@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with:
           tag: ${{ inputs.tag }}
           sha: ${{ inputs.sha }}
@@ -52,26 +52,31 @@ jobs:
         id: client
         run: |
           set -euo pipefail
-          previous=$(git describe --first-parent --tags --always --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD)
+          # The newest stable release behind this commit; a prerelease tag such as v1.2.3-rc.1 does not count.
+          previous=$(git tag --merged HEAD --sort=-v:refname | awk '!found && /^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; found = 1 }')
           released=''
-          if [[ "$previous" == v* ]]; then released=$(ios/release-inputs "$previous"); fi
+          if [[ -n "$previous" ]]; then released=$(ios/release-inputs "$previous"); fi
           candidate=$(ios/release-inputs HEAD)
           if [[ "$candidate" == "$released" ]]; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
             echo "Forge client matches $previous." >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
-            echo "Forge client changed since $previous." >> "$GITHUB_STEP_SUMMARY"
+            echo "Forge client changed since ${previous:-the start}." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   freeze:
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: { statuses: write, pull-requests: read, actions: read }
+    permissions: { contents: read, statuses: write, pull-requests: read, actions: read }
     steps:
-      - uses: MaudeCode/.github/actions/release-freeze@20b180ba0237e316fcc65d83ed4e8f19ac5e16a7
+      - uses: MaudeCode/.github/actions/release-freeze@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with: { mode: start }
+      # A freeze that failed part way stops the release before thaw, so it takes back what it froze.
+      - if: failure() || cancelled()
+        uses: MaudeCode/.github/actions/release-freeze@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
+        with: { mode: end }
 
   # Runs only when the commit's push run has not already passed CI.
   verify:
@@ -108,7 +113,7 @@ jobs:
           echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
           echo "version=${RELEASE_VERSION%%-*}" >> "$GITHUB_OUTPUT"
       - id: number
-        uses: MaudeCode/.github/actions/ios-build-number@4bbc93c8a0c4d2775fb9cbc614ad877a3c7ad3a9
+        uses: MaudeCode/.github/actions/ios-build-number@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with:
           bundle-id: ${{ steps.app.outputs.bundle }}
           version: ${{ steps.app.outputs.version }}
@@ -117,7 +122,7 @@ jobs:
           app-store-connect-issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           app-store-connect-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
       - id: signing
-        uses: MaudeCode/.github/actions/ios-signing@4bbc93c8a0c4d2775fb9cbc614ad877a3c7ad3a9
+        uses: MaudeCode/.github/actions/ios-signing@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with:
           bundle-ids: ${{ steps.app.outputs.bundle }}
           certificate-p12-base64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 }}
@@ -137,7 +142,7 @@ jobs:
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
             PROVISIONING_PROFILE_SPECIFIER="$PROFILE" FACTORY_HOST="$FACTORY_HOST" \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD"
-      - uses: MaudeCode/.github/actions/ios-publish@58115f6d0e960898ac7c1c807c6cc8bd2d2279e7
+      - uses: MaudeCode/.github/actions/ios-publish@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with:
           archive: ${{ runner.temp }}/Factory.xcarchive
           export-options: ${{ steps.signing.outputs.export-options }}
@@ -160,7 +165,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: MaudeCode/.github/actions/release-tag@43447a6baf6a39d3d09d166c09e04e47cdb5fba1
+      - uses: MaudeCode/.github/actions/release-tag@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with:
           tag: ${{ inputs.tag }}
           sha: ${{ needs.preflight.outputs.sha }}
@@ -178,13 +183,13 @@ jobs:
             gh release create "$RELEASE_TAG" "${flags[@]}"
           fi
 
-  # Pass release-freeze again however the release ended.
+  # Pass release-freeze again however the release ended, unless it never froze anything.
   thaw:
     needs: [freeze, release]
-    if: always()
+    if: always() && needs.freeze.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: { statuses: write, pull-requests: read, actions: read }
+    permissions: { contents: read, statuses: write, pull-requests: read, actions: read }
     steps:
-      - uses: MaudeCode/.github/actions/release-freeze@20b180ba0237e316fcc65d83ed4e8f19ac5e16a7
+      - uses: MaudeCode/.github/actions/release-freeze@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with: { mode: end }
