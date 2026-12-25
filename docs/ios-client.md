@@ -1,0 +1,49 @@
+# iOS client
+
+The iPhone app in `ios/`: a native shell around the deployed website, and how its releases reach TestFlight. The pages themselves are in [Web architecture](web-architecture.md).
+
+## iPhone Duo app
+
+Open `ios/Factory.xcodeproj` with Xcode 27.1 or later. Set `FACTORY_HOST` in a private build configuration to Forge’s HTTPS hostname. Use `DEVELOPMENT_TEAM` from the signing account for device archives. Debug builds also accept a localhost fixture port.
+
+### Links and sign-in
+
+Shared HTTPS dashboard links and `factory://` links open the same page on cold launch or in the running app. For example, `factory://runs/example-run` opens a run and `factory://queue?ticket=APP-12` opens a ticket. Sign-in uses the requested page as its return address. API paths, sign-in callbacks and pairing fragments are outside the link handler. A cold launch without a link reopens the last dashboard page shown, with its query (filters, search, sort, an open ticket), saved in the app's defaults under `factoryLastPage`; the Start composer is never reopened, since it holds a draft. `testColdLaunchReopensTheLastPageWithItsQuery` in `ios/FactoryUITests` owns this, and the sign-in test passes `-factoryLastPage ""` so it starts from Now.
+
+For HTTPS links, enable Associated Domains on the Forge bundle ID and use a provisioning profile that includes it. The app requests `applinks:$(FACTORY_HOST)`. Serve the Apple app site association JSON at `https://<forge-host>/.well-known/apple-app-site-association` with a 200 and `application/json`. For a private dashboard, public DNS can point to a static responder for that one file while internal DNS points to Forge. Use the signed app's application identifier in `applinks.details[].appIDs`. Match the supported dashboard paths in `components` and exclude fragments. Verify the file through Apple's CDN and tap a run URL from Notes on an installed device.
+
+The native tab bar reads its destinations from the deployed web router. All tabs share one web view and Forge session. Native Back follows ticket history, including related tickets. The iOS system sign-in sheet opens Forge’s OIDC flow so Pocket ID can use passkeys on the phone. After the usual group check, the server returns a single-use code to the app. The web view redeems it with the app’s private verifier and receives the regular HttpOnly Forge cookie.
+
+### Remembered views and toolbar
+
+The web router remembers each tab's last address and each view's own state (`useViewState`: the Runs state and order, Storage filters, Inbox order, Log kind, Now's expanded sections, and the Start composer's project, model and overrides) in `localStorage` under `factoryViews`, so they survive a reload and an app restart; row positions last for the page's lifetime. Signing out clears them. A view state named in the address, such as `/runs?state=complete`, wins over the saved one. `keepViews` and `keptViews` in `test/browser/queue.js`, run with a page reload between them by `runs-regressions.mjs`, own the reload, and `await startTests.remembers()` the composer.
+
+Storage restores its filters on ordinary visits. A Cleanup review link with an explicit `query` opens the requested job with the default view and no repository or owner restrictions. Opening a run or the native start form saves the originating list before it disappears, so switching tabs from detail preserves the same filters and row as Back. A visible row anchors the return after the available width changes. A missing row falls back to the saved offset. Only the active page subscribes to its controls. Selection for bulk actions does not persist across page changes.
+
+The Duo toolbar shows the open page's Filter, selection and Start a run commands. Start options stay a button on the Queue page. Pages put their commands in the toolbar through `useRailCommand` in `web/lib/router.js`, which keeps one command per page and action: a view's registration replaces any copy left at the same path, so the toolbar never shows a command twice or sends a tap to a view that has gone. Filters open in a native draft sheet, and only Apply changes the web choices. The shared skyline is decorative and disappears on short landscape screens.
+
+The sheet uses Forge’s opaque native canvas behind the entire navigation stack. Check the half-height sheet in dark and light mode over a populated Queue. Verify that field values, the search prompt, reset actions and provider names remain legible, with a checkmark beside the selected provider.
+
+### Canvas and layout
+
+The system launch screen uses the named `LaunchBackground` color to match Forge's default dark canvas. The window restores the site's saved appearance before the web view loads. WebKit's transparent backing shows the native background until the document paints. The native canvas then follows the page's theme color, including palette changes. For launch-color changes, record a cold start through the first visible page and inspect the frames between the app icon and the loaded UI.
+
+The web view runs under the native toolbar and tab bar, so they float over the page. WebKit reports no bottom safe-area inset to the page there, so CSS cannot clear the bars. The native side does instead: the scroll view's automatic content inset lets the last row scroll above them, and `obscuredContentInsets`, kept equal to the web view's bottom safe area, keeps fixed elements such as toasts and the save bar above them.
+
+Ticket and epic details use that same canvas beside the rail. In full-screen detail, the native bar shows the title and Back. The web pane keeps the Ticket and Runs tabs, actions and content. When both panes fit, the detail keeps its own header and Close control.
+
+### Reconnecting
+
+If the private site cannot load, the native shell offers Retry connection and attempts the original page again when the app returns to the foreground. Retry replaces an attempt that is still loading and shows Reconnecting while it runs; `testRetryReplacesALoadThatHangs` holds an attempt the way a dead route does. The web client owns recovery once its scripts are running. When the phone's network route changes in the foreground (Wi-Fi, cellular, a VPN coming up), the shell retries the failed page at once, or asks a running page to reconnect through `factoryRail.reconnect`.
+
+### Tests
+
+Run `python3 ios/test-rail.py` to test cold-launch recovery, system-browser sign-in, the return to a cookie-authenticated page, and Queue → ticket → related ticket → Back on the latest available iPhone Duo runtime with synthetic data. Set `FACTORY_SIMULATOR="platform=iOS Simulator,id=<simulator UUID>"` to select a particular local device. Arguments go to `xcodebuild`, so `-only-testing:FactoryUITests/RailNavigationTests/<test>` reruns one failure. The iOS workflow compiles the app and its UI test bundle without booting a simulator. It runs on demand or for changes under `ios/`, to the app icon, or to that workflow. Run the interaction test locally.
+
+## Conditional iOS publication
+
+A Forge release runs its normal server checks. On Linux, preflight compares the selected commit with its most recent first-parent version tag. `ios/release-inputs` reads the Git trees for `ios/Factory`, `ios/Factory.xcodeproj`, and `design/Factory.icon`. This compares the final packaged sources across the entire release range, including deletions. A first release with the client publishes it. Edits confined to the server, the remotely served website, CI, or UI test sources skip the macOS publish job. When adding a new packaged resource outside these directories, include it in the input list.
+
+For a changed client, the release checks out the preflight SHA and uses the pinned MaudeCode iOS actions to select a build number, sign the app, verify the IPA, upload to TestFlight, and wait for processing before tagging. The app's marketing version uses the numeric part of the Forge tag. A retry for the same version and commit reuses its uploaded build number. Unchanged clients retain their last published version.
+
+TestFlight setup uses the existing Forge bundle ID and a matching App Store Connect app record and App Store distribution profile. Limit the repository’s `testflight` environment to `main`, set its `FACTORY_IOS_HOST` environment secret to the deployed Forge hostname, and grant the repo access to the five shared Apple organization secrets documented in [the shared iOS publishing guide](https://github.com/MaudeCode/.github/blob/main/IOS.md). DevApps remains available for personal builds.

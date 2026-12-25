@@ -7,6 +7,7 @@ so the glyph is rendered on black and on white and its alpha is taken from
 the difference between the two.
 """
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -16,9 +17,22 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "design/Factory.icon"
-ICTOOL = "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
 SIZES = {"favicon.png": 64, "apple-touch-icon.png": 180, "icon-192.png": 192, "icon.png": 512}
 MARK_SIZE = 128  # the sign-in image is 40 px, so this covers 3x screens
+
+
+def find_ictool() -> str:
+    """The ictool of the selected Xcode, else of the one in /Applications."""
+    selected = os.environ.get("DEVELOPER_DIR") or subprocess.run(
+        ["xcode-select", "-p"], capture_output=True, text=True).stdout.strip()
+    for xcode in (selected.removesuffix("/").removesuffix("/Contents/Developer"), "/Applications/Xcode.app"):
+        tool = Path(xcode, "Contents/Applications/Icon Composer.app/Contents/Executables/ictool")
+        if tool.is_file():
+            return str(tool)
+    raise SystemExit("Icon Composer's ictool was not found; select an Xcode that has it with DEVELOPER_DIR or xcode-select")
+
+
+ICTOOL = find_ictool()
 
 
 def render(document: Path, out: Path) -> Image.Image:
@@ -51,7 +65,10 @@ def mark(tmp: Path) -> Image.Image:
             alpha = 255 - max(0, *(wc - bc for wc, bc in zip(w[x, y], b[x, y])))
             if alpha > 0:
                 o[x, y] = (*(min(255, c * 255 // alpha) for c in b[x, y]), alpha)
-    out = out.crop(out.getbbox())
+    bounds = out.getbbox()
+    if bounds is None:
+        raise SystemExit(f"{SOURCE} rendered without a glyph, so there is no mark to cut out")
+    out = out.crop(bounds)
     side = max(out.size)
     square = Image.new("RGBA", (side, side))
     square.paste(out, ((side - out.width) // 2, (side - out.height) // 2))

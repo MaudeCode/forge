@@ -1,4 +1,5 @@
 // Synthetic T3 orchestration protocol v2 shell data. No live thread or user data.
+import type { TestContext } from 'node:test';
 import { z } from 'zod';
 import { T3 } from '../src/t3/clients.ts';
 export { projectRuns } from '../src/t3/run.ts';
@@ -35,6 +36,15 @@ export const publicStopCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('run.interrupt'), commandId: z.uuid(), threadId: z.string().min(1), runId: z.string().min(1), holdQueue: z.literal(true), reason: z.string().optional() }).strict(),
   z.object({ type: z.literal('thread.pull-request.watch'), commandId: z.uuid(), threadId: z.string().min(1), host: z.string().min(1), repository: z.string().min(1), number: z.number().int().positive(), watching: z.literal(false) }).strict(),
 ]);
+
+// T3's own automatic settlement command, checked at the same boundary.
+export const autoSettleCommand = z.object({ type: z.literal('thread.auto-settle'), commandId: z.uuid(), threadId: z.string().min(1), snapshotAt: z.iso.datetime({ offset: true }) }).strict();
+// Forge logs a failed settle and carries on, so a refusal by the fake T3 shows only here. Assert it stays empty.
+export function settleFailures(t: TestContext): string[] {
+  const failures: string[] = [], print = console.log;
+  t.mock.method(console, 'log', (line: string) => { if (line.includes('"event":"job-settle-failed"')) failures.push(line); print(line); });
+  return failures;
+}
 
 // Minimal bounded control state for stop tests; callers supply run rows when work owns a run.
 export function v2Projection(thread: Thread, extra: Record<string, unknown> = {}) {

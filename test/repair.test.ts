@@ -1,4 +1,4 @@
-import { projectRuns, mockT3, v2Thread } from './v2-fixture.ts';
+import { autoSettleCommand, projectRuns, mockT3, v2Thread } from './v2-fixture.ts';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -106,15 +106,13 @@ test('repair report: a run that leaves a failed job without a ticket does not co
   assert.deepEqual([store.job(job.id)!.state, store.job(job.id)!.reason], ['waiting', 'Repair left failed jobs unrepaired without a ticket; file one and list it in createdTaskIds']);
 });
 
-// T3's own automatic settlement command; the fake refuses anything else.
-const autoSettle = z.object({ type: z.literal('thread.auto-settle'), commandId: z.uuid(), threadId: z.string().min(1), snapshotAt: z.iso.datetime({ offset: true }) }).strict();
 for (const scenario of ['cleaned', 'pinned', 'cleanup-pending'] as const) test(`finished run: a verified repair without a pull request ${scenario === 'cleaned' ? 'leaves the T3 list on its own' : `stays in the T3 list while ${scenario === 'pinned' ? 'pinned' : 'its workspace is not cleaned up'}`}`, async t => {
   const { c, store } = fixture(t);
   const job = repairJob({ completedAt: at(-10), ...scenario === 'cleanup-pending' ? {} : { workspaceCleanedAt: at(-5) } });
   store.save(job);
   const thread = v2Thread({ id: job.threadId, projectId: 'FIX', updatedAt: at(-5), ...scenario === 'pinned' ? { pinnedAt: at(-60) } : {} });
-  const sent: z.infer<typeof autoSettle>[] = [];
-  const t3 = mockT3({ dispatch: async (command: unknown) => { sent.push(autoSettle.parse(command)); } });
+  const sent: z.infer<typeof autoSettleCommand>[] = [];
+  const t3 = mockT3({ dispatch: async (command: unknown) => { sent.push(autoSettleCommand.parse(command)); } });
   await reconcile(c, store, t3, {} as Tracker, projectRuns([thread]), true, false);
   assert.deepEqual(sent.map(command => [command.threadId, command.snapshotAt]), scenario === 'cleaned' ? [[job.threadId, thread.updatedAt]] : []);
 });

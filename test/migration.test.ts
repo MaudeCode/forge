@@ -10,6 +10,7 @@ import type { Ticket } from '../src/tracker.ts';
 import type { Config } from '../src/config.ts';
 import { collectSessionTickets, REPORT_VERSION, sessionTicketStatus } from '../src/session-tickets.ts';
 import { ReadContext, readPhase } from '../src/read-context.ts';
+import { machine } from './install-fixture.ts';
 
 test('migration preserves the parser version actually used instead of certifying unparsed historical reports', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-migration-parser-'));
@@ -136,4 +137,11 @@ test('a retained project stream does not block an independent foreground context
     for (let n = 0; n < 10; n++) await new Promise<void>(resolve => setImmediate(resolve));
     assert.deepEqual(events, ['foreground'], 'foreground work must run while the project connection is still held');
   } finally { release.resolve(); await work; }
+});
+
+test('the migration command refuses a truncated source configuration instead of migrating the part it could read', t => {
+  const m = machine(t), source = m.file(join(m.home, 'source.jsonc'), '{ "stateDir": "/unused", "projects": [');
+  const { status, stderr } = m.run(process.execPath, ['scripts/migrate-kaneo.ts', source]);
+  assert.equal(status, 1);
+  assert.match(stderr, /Invalid JSONC: /);
 });
