@@ -2,17 +2,23 @@ name: Forge iOS
 on:
   workflow_dispatch:
   pull_request:
-    paths:
+    paths: &paths
       - 'ios/**'
       - 'design/Factory.icon/**'
+      # FactoryRail.js imports these, and ios/test-rail.py serves the ticket fixture.
+      - 'web/lib/**'
+      - 'test/browser/ticket.*'
       - '.github/workflows/ios.yml'
+  push:
+    branches: [main]
+    paths: *paths
 
 permissions:
   contents: read
 
 concurrency:
-  group: factory-ios-${{ github.ref }}
-  cancel-in-progress: true
+  group: factory-ios-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

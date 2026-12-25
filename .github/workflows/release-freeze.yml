@@ -12,7 +12,7 @@ jobs:
   status:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: { statuses: write, pull-requests: read, actions: read }
+    permissions: { contents: read, statuses: write, pull-requests: read, actions: read }
     steps:
-      - uses: MaudeCode/.github/actions/release-freeze@20b180ba0237e316fcc65d83ed4e8f19ac5e16a7
+      - uses: MaudeCode/.github/actions/release-freeze@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with: { mode: pull-request }

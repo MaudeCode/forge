@@ -1,6 +1,6 @@
 # Development
 
-Use Node.js 24.13 or later. TypeScript runs directly in Node; `npm run check` checks types without emitting a build.
+Use Node.js 24.13 or later. TypeScript runs directly in Node; `npm run check` checks types without emitting a build, then runs the two source checks described under [Testing](#testing).
 
 ```sh
 npm ci
@@ -24,7 +24,12 @@ npm run test:browser
 
 ## Testing
 
-GitHub Actions runs type checks, the suite and the browser fixtures on Linux for every PR head and every push to main. It also refuses a test that races its result against a timer: await the operation while the work it must not wait for stays held. It refuses a browser fixture that sleeps for a fixed time. CI uses fixture-owned temporary state and never deploys or reads production credentials.
+GitHub Actions runs `npm run check`, the suite and the browser fixtures on Linux for every PR head and every push to main. A new push cancels the PR's earlier run; every commit on main finishes its own. CI uses fixture-owned temporary state and never deploys or reads production credentials.
+
+`npm run check` also runs:
+
+- `scripts/check-hygiene.ts`, which refuses a test that races its result against a timer (await the operation while the work it must not wait for stays held) or sleeps for a fixed time, anywhere under `test/`. A file that must poll on a real timer is listed there with its reason. It also refuses browser JavaScript that does not parse or that imports a file that is not there.
+- `scripts/vendor-web.ts --check`, which refuses `web/vendor/` files, or an `icons.js` version in `web/ui/data.js`, that differ from what the installed packages give.
 
 Tests use fixtures and temporary state. They cover quota policy, provider routing, ownership, manual dispatch, monitoring, reopened tickets, merge approval, the journal, web authentication, the web app's live stream, and the Inbox triage sandbox. They do not require production credentials or prove compatibility with a live T3 build.
 
@@ -69,7 +74,7 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `web/` | Browser interface |
 | `ios/` | iPhone app |
 | `prompts/` | Prompts that ship with the code: inbox triage, CI repair and reconcile runs |
-| `scripts/`, `deploy/` | macOS installation and optional proxy launcher |
+| `scripts/`, `deploy/` | macOS installation, the source checks, vendoring, and the optional proxy launcher |
 
 The optional LAN DNS updater lives in `scripts/update-dns.ts`, separate from scheduler configuration and lifecycle. `test/dns.test.ts` covers changing LAN addresses, offline and mid-read transitions, policy identity, failed writes, and credential transport. Its installer reuses `scripts/launchd.ts`; see [web access](web-access.md#follow-a-macs-lan-address) for the private configuration.
 

@@ -15,9 +15,11 @@ on:
 permissions:
   contents: read
 
+# A new push replaces a pull request's run. Each commit on main keeps its own: a release reuses its checks, and GitHub
+# would cancel a run left waiting in a shared group.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -34,18 +36,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
-      - name: No test races its result against a timer
-        run: |
-          if grep -nE 'Promise\.race\(.*\b(delay|setTimeout)\(' test/*.ts; then
-            echo '::error::Await the operation itself while the held work stays blocked. A timer in the race fails a correct test on a loaded runner.'
-            exit 1
-          fi
-      - name: No browser fixture sleeps for a fixed time
-        run: |
-          if grep -nE 'setTimeout\((resolve|r|done)\b|waitForTimeout\(' test/browser/*.js test/browser/*.mjs | grep -v '^test/browser/search\.js:'; then
-            echo '::error::Wait for the state the next step needs with until() or settle() from test/browser/search.js. A fixed sleep fails a correct check on a loaded runner.'
-            exit 1
-          fi
       - run: npm test
 
   browser:
