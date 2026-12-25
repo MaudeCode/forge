@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { request, type IncomingMessage } from "node:http";
@@ -15,9 +15,18 @@ import * as client from "openid-client";
 import { createOidc, oidcSchema } from "../src/oidc.ts";
 import { createFactoryWeb, webSettings, webConfigSchema } from "../src/web.ts";
 
-test("SSO validates the OIDC flow and enforces group membership on every control endpoint", async () => {
-  const issuer = "https://id.example.test",
-    origin = "https://factory.example.test";
+const issuer = "https://id.example.test",
+  origin = "https://factory.example.test";
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = {
+  ...keys.publicKey.export({ format: "jwk" }),
+  kid: "test",
+  alg: "RS256",
+  use: "sig",
+};
+
+// The control server signed in through a scripted identity provider; `restart` reopens its saved sessions.
+async function ssoFixture(t: TestContext) {
   const config = new client.Configuration(
     {
       issuer,
@@ -31,21 +40,13 @@ test("SSO validates the OIDC flow and enforces group membership on every control
     "secret",
   );
   client.enableNonRepudiationChecks(config);
-  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const jwk = {
-    ...keys.publicKey.export({ format: "jwk" }),
-    kid: "test",
-    alg: "RS256",
-    use: "sig",
+  let flow: URL;
+  // What the identity provider answers next, the clock, and what reached Forge.
+  const f = {
+    groups: ["factory-admins"] as unknown, time: Date.now(), refreshed: 0, commands: 0,
+    invalidClaim: undefined as "nonce" | "aud" | "iss" | "signature" | "sub" | undefined,
+    userInfoAvailable: true, refreshAvailable: true, refreshRevoked: false,
   };
-  let groups: unknown = ["factory-admins"],
-    flow: URL,
-    time = Date.now(),
-    refreshed = 0;
-  let invalidClaim: "nonce" | "aud" | "iss" | "signature" | "sub" | undefined;
-  let userInfoAvailable = true,
-    refreshAvailable = true,
-    refreshRevoked = false;
   const response = (value: unknown) =>
     new Response(JSON.stringify(value), {
       headers: { "Content-Type": "application/json" },
@@ -53,22 +54,22 @@ test("SSO validates the OIDC flow and enforces group membership on every control
   config[client.customFetch] = async (url, options) => {
     if (String(url).endsWith("/jwks")) return response({ keys: [jwk] });
     if (String(url).endsWith("/userinfo")) {
-      if (!userInfoAvailable) return new Response(null, { status: 503 });
+      if (!f.userInfoAvailable) return new Response(null, { status: 503 });
       return response({
-        sub: invalidClaim === "sub" ? "other-user" : "user",
-        groups,
+        sub: f.invalidClaim === "sub" ? "other-user" : "user",
+        groups: f.groups,
       });
     }
     assert.equal(String(url), `${issuer}/token`);
     const body = new URLSearchParams(options?.body as string);
     if (body.get("grant_type") === "refresh_token") {
-      if (!refreshAvailable) return new Response(null, { status: 503 });
-      if (refreshRevoked)
+      if (!f.refreshAvailable) return new Response(null, { status: 503 });
+      if (f.refreshRevoked)
         return new Response(JSON.stringify({ error: "invalid_grant" }), {
           status: 400,
           headers: { "Content-Type": "application/json" },
         });
-      refreshed++;
+      f.refreshed++;
       return response({
         access_token: "refreshed",
         refresh_token: "next-refresh",
@@ -89,13 +90,13 @@ test("SSO validates the OIDC flow and enforces group membership on every control
       exp: Math.floor(Date.now() / 1000) + 3600,
       nonce: flow.searchParams.get("nonce"),
     };
-    if (invalidClaim && ["nonce", "aud", "iss"].includes(invalidClaim))
-      (claims as any)[invalidClaim] = "incorrect";
+    if (f.invalidClaim && ["nonce", "aud", "iss"].includes(f.invalidClaim))
+      (claims as any)[f.invalidClaim] = "incorrect";
     const encode = (v: unknown) =>
       Buffer.from(JSON.stringify(v)).toString("base64url");
     const payload = `${encode({ alg: "RS256", kid: "test" })}.${encode(claims)}`;
     const signature = sign("RSA-SHA256", Buffer.from(payload), keys.privateKey);
-    if (invalidClaim === "signature") signature[0] ^= 1;
+    if (f.invalidClaim === "signature") signature[0] ^= 1;
     return response({
       access_token: "access",
       refresh_token: "refresh",
@@ -116,15 +117,14 @@ test("SSO validates the OIDC flow and enforces group membership on every control
     settings,
     `${origin}/`,
     config,
-    () => time,
+    () => f.time,
     sessionFile,
   );
   const restart = async (next = settings) =>
     Object.assign(
       auth,
-      await createOidc(next, origin, config, () => time, sessionFile),
+      await createOidc(next, origin, config, () => f.time, sessionFile),
     );
-  let commands = 0;
   const server = createFactoryWeb({
     config: webConfigSchema.parse({ publicOrigin: origin }),
     secret: "old-pair-key",
@@ -132,7 +132,7 @@ test("SSO validates the OIDC flow and enforces group membership on every control
     dataDir: dir,
     readState: () => ({ ok: true }),
     run: async () => {
-      commands++;
+      f.commands++;
       return { code: 0, data: {} };
     },
   });
@@ -194,210 +194,252 @@ test("SSO validates the OIDC flow and enforces group membership on every control
     const f = await login();
     return req(f.callback, "GET", f.transaction);
   };
-  try {
-    const capabilities = JSON.parse((await req("/api/auth")).data);
-    assert.equal(capabilities.mode, "oidc");
-    assert.equal(capabilities.nativeHandoff, true);
-    for (const [path, method] of [
-      ["/api/state", "GET"],
-      ["/api/models", "GET"],
-      ["/api/config", "POST"],
-      ["/api/enabled", "POST"],
-      ["/api/dispatch", "POST"],
-      ["/api/operations/abc", "GET"],
-    ])
-      assert.equal(
-        (await req(path, method, "factory_session=old.pair.cookie")).status,
-        401,
-      );
-    assert.equal(
-      (
-        await req("/api/pair", "POST", "", {
-          Authorization: "Bearer old-pair-key",
-        })
-      ).status,
-      403,
-    );
-    assert.equal((await req("/api/session", "POST")).status, 403);
-    const wrongState = await login();
-    assert.equal(
-      (
-        await req(
-          wrongState.callback.replace(/state=.*/, "state=wrong"),
-          "GET",
-          wrongState.transaction,
-        )
-      ).headers.location,
-      "/?auth_error=denied",
-    );
-    assert.equal(
-      (await req(wrongState.callback, "GET", wrongState.transaction)).headers
-        .location,
-      "/?auth_error=denied",
-    );
-    // Cancelling at the provider returns an error instead of a code; the page shows its manual retry.
-    const cancelled = await login();
-    assert.equal(
-      (
-        await req(
-          cancelled.callback.replace("code=code", "error=access_denied"),
-          "GET",
-          cancelled.transaction,
-        )
-      ).headers.location,
-      "/?auth_error=denied",
-    );
-    const missingCookie = await login();
-    assert.equal(
-      (await req(missingCookie.callback)).headers.location,
-      "/?auth_error=denied",
-    );
-    const expired = await login();
-    time += 601_000;
-    assert.equal(
-      (await req(expired.callback, "GET", expired.transaction)).headers
-        .location,
-      "/?auth_error=denied",
-    );
-    for (invalidClaim of ["nonce", "aud", "iss", "signature", "sub"] as const)
-      assert.equal(
-        (await signIn()).headers.location,
-        "/?auth_error=denied",
-        invalidClaim,
-      );
-    invalidClaim = undefined;
-    for (groups of [undefined, "factory-admins", [], ["factory-admins-extra"]])
-      assert.equal((await signIn()).headers.location, "/?auth_error=denied");
-    groups = ["factory-admins"];
-    const destination = '/start?ticket=APP-123';
-    const launch = await login(destination);
-    const returned = await req(launch.callback + '&returnTo=https://evil.example', 'GET', launch.transaction);
-    assert.equal(returned.headers.location, destination, 'SSO must return to the transaction-bound launch URL');
-    for (const unsafe of ['https://evil.example/start', '//evil.example', '//factory.example.test/start', '/\\evil.example', 'javascript:alert(1)', 'http://[']) {
-      const attempt = await login(unsafe);
-      assert.equal((await req(attempt.callback, 'GET', attempt.transaction)).headers.location, '/');
-    }
-    // The system browser completes Pocket ID. Only the app that began the flow can claim its session.
-    const verifier = client.randomPKCECodeVerifier();
-    const challenge = await client.calculatePKCECodeChallenge(verifier);
-    const native = async () => {
-      const f = await login(destination, challenge);
-      const response = await req(f.callback, "GET", f.transaction);
-      const redirect = new URL(response.headers.location!);
-      assert.equal(redirect.protocol, "house.thezoo.t3factory:");
-      assert.equal(redirect.host, "sign-in");
-      assert.equal(redirect.searchParams.get("state"), challenge);
-      assert.ok(!response.headers["set-cookie"]?.some(c => c.startsWith("__Host-factory_session=")));
-      return redirect.searchParams;
-    };
-    const exchange = (code: string, proof = verifier) =>
-      req("/api/auth/native/exchange", "POST", "", {}, { code, verifier: proof });
-    groups = [];
-    assert.equal((await native()).get("error"), "denied");
-    groups = ["factory-admins"];
-    const nativeCode = (await native()).get("code")!;
-    assert.equal((await exchange(nativeCode, client.randomPKCECodeVerifier())).status, 403);
-    const foreign = await req("/api/auth/native/exchange", "POST", "", { Origin: "https://other.example" },
-      { code: nativeCode, verifier });
-    assert.equal(foreign.status, 403);
-    const redeemed = await exchange(nativeCode);
-    assert.equal(redeemed.status, 200);
-    assert.equal(JSON.parse(redeemed.data).returnTo, destination);
-    const nativeCookie = redeemed.headers["set-cookie"]![0].split(";")[0];
-    assert.equal((await req("/api/state", "GET", nativeCookie)).status, 200);
-    assert.equal((await exchange(nativeCode)).status, 403);
-    const staleCode = (await native()).get("code")!;
-    time += 61_000;
-    assert.equal((await exchange(staleCode)).status, 403);
-    const success = await signIn();
-    assert.equal(success.headers.location, "/");
-    const sessionHeader = success.headers["set-cookie"]!.find((v) =>
-      v.startsWith("__Host-factory_session="),
-    )!;
-    assert.match(sessionHeader, /HttpOnly; Secure; SameSite=Lax; Path=\//);
-    assert.match(sessionHeader, /Max-Age=2592000/);
-    assert.equal(statSync(sessionFile).mode & 0o777, 0o600);
-    const session = sessionHeader.split(";")[0];
-    await restart();
-    assert.equal((await req("/api/state", "GET", session)).status, 200);
-    assert.equal(
-      (
-        await req("/api/enabled", "POST", session, {
-          Origin: "https://evil.example",
-        })
-      ).status,
-      403,
-    );
-    time += 3_600_000;
-    assert.equal((await req("/api/state", "GET", session)).status, 200);
-    assert.equal(refreshed, 1);
-    assert.equal(
-      JSON.parse(readFileSync(sessionFile, "utf8")).sessions.find(([id]: [string]) => session.endsWith(id))[1].refresh,
-      "next-refresh",
-    );
-    await restart();
-    assert.equal((await req("/api/state", "GET", session)).status, 200);
-    groups = [];
-    time += 60_000;
-    assert.equal((await req("/api/state", "GET", session)).status, 401);
-    await restart();
-    assert.equal((await req("/api/state", "GET", session)).status, 401);
-    groups = ["factory-admins"];
-    const s2 = (await signIn()).headers["set-cookie"]!.find((v) =>
-      v.startsWith("__Host-factory_session="),
-    )!.split(";")[0];
-    userInfoAvailable = false;
-    time += 60_000;
-    assert.equal((await req("/api/state", "GET", s2)).status, 503);
-    await restart();
-    assert.equal((await req("/api/state", "GET", s2)).status, 503);
-    userInfoAvailable = true;
-    assert.equal((await req("/api/state", "GET", s2)).status, 200);
-    refreshAvailable = false;
-    time += 3_600_000;
-    assert.equal((await req("/api/state", "GET", s2)).status, 503);
-    refreshAvailable = true;
-    assert.equal((await req("/api/state", "GET", s2)).status, 200);
-    refreshRevoked = true;
-    time += 3_600_000;
-    assert.equal((await req("/api/state", "GET", s2)).status, 401);
-    await restart();
-    assert.equal((await req("/api/state", "GET", s2)).status, 401);
-    refreshRevoked = false;
-    const s3 = (await signIn()).headers["set-cookie"]!.find((v) =>
-      v.startsWith("__Host-factory_session="),
-    )!.split(";")[0];
-    assert.equal((await req("/api/session", "DELETE", s3)).status, 200);
-    await restart();
-    assert.equal((await req("/api/state", "GET", s3)).status, 401);
-    const s4 = (await signIn()).headers["set-cookie"]!.find((v) =>
-      v.startsWith("__Host-factory_session="),
-    )!.split(";")[0];
-    time += 30 * 86_400_000;
-    assert.equal((await req("/api/state", "GET", s4)).status, 401);
-    const revokedOnRestart = (await signIn()).headers["set-cookie"]!.find(v => v.startsWith("__Host-factory_session="))!.split(";")[0];
-    groups = [];
-    await restart();
-    assert.equal((await req("/api/state", "GET", revokedOnRestart)).status, 401, "restored sessions must recheck membership immediately");
-    groups = ["factory-admins"];
-    const s5 = (await signIn()).headers["set-cookie"]!.find((v) =>
-      v.startsWith("__Host-factory_session="),
-    )!.split(";")[0];
-    await restart({ ...settings, requiredGroup: "other-group" });
-    assert.equal((await req("/api/state", "GET", s5)).status, 401);
-    await restart();
-    assert.equal(
-      (await req("/api/state", "GET", s5)).status,
-      401,
-      "restoring settings must not resurrect invalidated sessions",
-    );
-    writeFileSync(sessionFile, "invalid json");
-    await assert.rejects(restart(), /Stored SSO sessions are invalid/);
-    assert.equal(commands, 0);
-  } finally {
+  const signInCookie = async () => cookieOf(await signIn()).split(";")[0];
+  const state = async (cookie: string) => (await req("/api/state", "GET", cookie)).status;
+  t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
+  });
+  return Object.assign(f, { req, login, signIn, signInCookie, state, restart, settings, sessionFile });
+}
+const cookieOf = (response: { headers: IncomingMessage["headers"] }) =>
+  response.headers["set-cookie"]!.find((v) => v.startsWith("__Host-factory_session="))!;
+
+test("every control endpoint refuses a request without an SSO session, and pairing stays off", async (t) => {
+  const f = await ssoFixture(t), { req } = f;
+  const capabilities = JSON.parse((await req("/api/auth")).data);
+  assert.equal(capabilities.mode, "oidc");
+  assert.equal(capabilities.nativeHandoff, true);
+  for (const [path, method] of [
+    ["/api/state", "GET"],
+    ["/api/models", "GET"],
+    ["/api/config", "POST"],
+    ["/api/enabled", "POST"],
+    ["/api/dispatch", "POST"],
+    ["/api/operations/abc", "GET"],
+  ])
+    assert.equal(
+      (await req(path, method, "factory_session=old.pair.cookie")).status,
+      401,
+    );
+  assert.equal(
+    (
+      await req("/api/pair", "POST", "", {
+        Authorization: "Bearer old-pair-key",
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await req("/api/session", "POST")).status, 403);
+  assert.equal(f.commands, 0);
+});
+
+test("a callback that does not complete its own sign-in is denied", async (t) => {
+  const f = await ssoFixture(t), { req, login } = f;
+  const wrongState = await login();
+  assert.equal(
+    (
+      await req(
+        wrongState.callback.replace(/state=.*/, "state=wrong"),
+        "GET",
+        wrongState.transaction,
+      )
+    ).headers.location,
+    "/?auth_error=denied",
+  );
+  assert.equal(
+    (await req(wrongState.callback, "GET", wrongState.transaction)).headers
+      .location,
+    "/?auth_error=denied",
+  );
+  // Cancelling at the provider returns an error instead of a code; the page shows its manual retry.
+  const cancelled = await login();
+  assert.equal(
+    (
+      await req(
+        cancelled.callback.replace("code=code", "error=access_denied"),
+        "GET",
+        cancelled.transaction,
+      )
+    ).headers.location,
+    "/?auth_error=denied",
+  );
+  const missingCookie = await login();
+  assert.equal(
+    (await req(missingCookie.callback)).headers.location,
+    "/?auth_error=denied",
+  );
+  const expired = await login();
+  f.time += 601_000;
+  assert.equal(
+    (await req(expired.callback, "GET", expired.transaction)).headers
+      .location,
+    "/?auth_error=denied",
+  );
+});
+
+test("an invalid identity token or a missing group is denied", async (t) => {
+  const f = await ssoFixture(t), { signIn } = f;
+  for (f.invalidClaim of ["nonce", "aud", "iss", "signature", "sub"] as const)
+    assert.equal(
+      (await signIn()).headers.location,
+      "/?auth_error=denied",
+      f.invalidClaim,
+    );
+  f.invalidClaim = undefined;
+  for (f.groups of [undefined, "factory-admins", [], ["factory-admins-extra"]])
+    assert.equal((await signIn()).headers.location, "/?auth_error=denied");
+});
+
+test("sign-in returns to the address it started from, and never to another site", async (t) => {
+  const { req, login } = await ssoFixture(t);
+  const destination = '/start?ticket=APP-123';
+  const launch = await login(destination);
+  const returned = await req(launch.callback + '&returnTo=https://evil.example', 'GET', launch.transaction);
+  assert.equal(returned.headers.location, destination, 'SSO must return to the transaction-bound launch URL');
+  for (const unsafe of ['https://evil.example/start', '//evil.example', '//factory.example.test/start', '/\\evil.example', 'javascript:alert(1)', 'http://[']) {
+    const attempt = await login(unsafe);
+    assert.equal((await req(attempt.callback, 'GET', attempt.transaction)).headers.location, '/');
   }
+});
+
+test("only the app that began a native sign-in can claim its session, once and in time", async (t) => {
+  const f = await ssoFixture(t), { req, login, state } = f;
+  const destination = '/start?ticket=APP-123';
+  // The system browser completes Pocket ID. Only the app that began the flow can claim its session.
+  const verifier = client.randomPKCECodeVerifier();
+  const challenge = await client.calculatePKCECodeChallenge(verifier);
+  const native = async () => {
+    const f = await login(destination, challenge);
+    const response = await req(f.callback, "GET", f.transaction);
+    const redirect = new URL(response.headers.location!);
+    assert.equal(redirect.protocol, "house.thezoo.t3factory:");
+    assert.equal(redirect.host, "sign-in");
+    assert.equal(redirect.searchParams.get("state"), challenge);
+    assert.ok(!response.headers["set-cookie"]?.some(c => c.startsWith("__Host-factory_session=")));
+    return redirect.searchParams;
+  };
+  const exchange = (code: string, proof = verifier) =>
+    req("/api/auth/native/exchange", "POST", "", {}, { code, verifier: proof });
+  f.groups = [];
+  assert.equal((await native()).get("error"), "denied");
+  f.groups = ["factory-admins"];
+  const nativeCode = (await native()).get("code")!;
+  assert.equal((await exchange(nativeCode, client.randomPKCECodeVerifier())).status, 403);
+  const foreign = await req("/api/auth/native/exchange", "POST", "", { Origin: "https://other.example" },
+    { code: nativeCode, verifier });
+  assert.equal(foreign.status, 403);
+  const redeemed = await exchange(nativeCode);
+  assert.equal(redeemed.status, 200);
+  assert.equal(JSON.parse(redeemed.data).returnTo, destination);
+  const nativeCookie = redeemed.headers["set-cookie"]![0].split(";")[0];
+  assert.equal(await state(nativeCookie), 200);
+  assert.equal((await exchange(nativeCode)).status, 403);
+  const staleCode = (await native()).get("code")!;
+  f.time += 61_000;
+  assert.equal((await exchange(staleCode)).status, 403);
+});
+
+test("a session is private to the browser, survives a restart and refreshes its tokens", async (t) => {
+  const f = await ssoFixture(t), { req, signIn, state, restart, sessionFile } = f;
+  const success = await signIn();
+  assert.equal(success.headers.location, "/");
+  const sessionHeader = cookieOf(success);
+  assert.match(sessionHeader, /HttpOnly; Secure; SameSite=Lax; Path=\//);
+  assert.match(sessionHeader, /Max-Age=2592000/);
+  assert.equal(statSync(sessionFile).mode & 0o777, 0o600);
+  const session = sessionHeader.split(";")[0];
+  await restart();
+  assert.equal(await state(session), 200);
+  assert.equal(
+    (
+      await req("/api/enabled", "POST", session, {
+        Origin: "https://evil.example",
+      })
+    ).status,
+    403,
+  );
+  f.time += 3_600_000;
+  assert.equal(await state(session), 200);
+  assert.equal(f.refreshed, 1);
+  assert.equal(
+    JSON.parse(readFileSync(sessionFile, "utf8")).sessions.find(([id]: [string]) => session.endsWith(id))[1].refresh,
+    "next-refresh",
+  );
+  await restart();
+  assert.equal(await state(session), 200);
+  assert.equal(f.commands, 0);
+});
+
+test("losing the required group ends a session for good", async (t) => {
+  const f = await ssoFixture(t), { signInCookie, state, restart } = f;
+  const session = await signInCookie();
+  f.groups = [];
+  f.time += 60_000;
+  assert.equal(await state(session), 401);
+  await restart();
+  assert.equal(await state(session), 401);
+});
+
+test("a provider outage pauses a session, and only a revoked refresh ends it", async (t) => {
+  const f = await ssoFixture(t), { signInCookie, state, restart } = f;
+  const session = await signInCookie();
+  f.userInfoAvailable = false;
+  f.time += 60_000;
+  assert.equal(await state(session), 503);
+  await restart();
+  assert.equal(await state(session), 503);
+  f.userInfoAvailable = true;
+  assert.equal(await state(session), 200);
+  f.refreshAvailable = false;
+  f.time += 3_600_000;
+  assert.equal(await state(session), 503);
+  f.refreshAvailable = true;
+  assert.equal(await state(session), 200);
+  f.refreshRevoked = true;
+  f.time += 3_600_000;
+  assert.equal(await state(session), 401);
+  await restart();
+  assert.equal(await state(session), 401);
+});
+
+test("signing out ends a session, also after a restart", async (t) => {
+  const { req, signInCookie, state, restart } = await ssoFixture(t);
+  const session = await signInCookie();
+  assert.equal((await req("/api/session", "DELETE", session)).status, 200);
+  await restart();
+  assert.equal(await state(session), 401);
+});
+
+test("a session ends after thirty days", async (t) => {
+  const f = await ssoFixture(t), { signInCookie, state } = f;
+  const session = await signInCookie();
+  f.time += 30 * 86_400_000;
+  assert.equal(await state(session), 401);
+});
+
+test("restored sessions recheck membership, and a changed group invalidates them for good", async (t) => {
+  const f = await ssoFixture(t), { signInCookie, state, restart, settings } = f;
+  const revokedOnRestart = await signInCookie();
+  f.groups = [];
+  await restart();
+  assert.equal(await state(revokedOnRestart), 401, "restored sessions must recheck membership immediately");
+  f.groups = ["factory-admins"];
+  const session = await signInCookie();
+  await restart({ ...settings, requiredGroup: "other-group" });
+  assert.equal(await state(session), 401);
+  await restart();
+  assert.equal(
+    await state(session),
+    401,
+    "restoring settings must not resurrect invalidated sessions",
+  );
+});
+
+test("an unreadable session file stops the start instead of signing everyone out", async (t) => {
+  const { restart, sessionFile } = await ssoFixture(t);
+  writeFileSync(sessionFile, "invalid json");
+  await assert.rejects(restart(), /Stored SSO sessions are invalid/);
 });
 
 test("auth configuration is explicit and fails closed without leaking deployment values", () => {

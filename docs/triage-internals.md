@@ -15,9 +15,22 @@ Triage starts the Claude, Codex or Antigravity CLI directly instead of a T3 thre
 
 ### Open reports
 
-`openReports` keeps active triage and promotion workers under In progress while their inbox projection is refreshing or disconnected. Only the pass-owned active list supplies these fallback rows; settled workers leave it. A fresh projection, including an empty inbox or a report closed, archived, moved or relabelled during the run, remains authoritative. This display fallback does not relax the fresh-projection requirements for scheduling or snapshot export. The existing open-report owner test in `test/triage.test.ts` covers refresh, concurrent siblings, separate inboxes, recovery and authoritative removal.
+`openReports` keeps active triage and promotion workers under In progress while their inbox projection is refreshing or disconnected. Only the pass-owned active list supplies these fallback rows; settled workers leave it. A fresh projection, including an empty inbox or a report closed, archived, moved or relabelled during the run, remains authoritative. This display fallback does not relax the fresh-projection requirements for scheduling or snapshot export. The existing open-report owner test in `test/triage-promotion.test.ts` covers refresh, concurrent siblings, separate inboxes, recovery and authoritative removal.
 
 ### Triage tests
+
+`test/triage-fixture.ts` holds the synthetic inboxes, tracker, checkout and model CLI. Each area has its own file, so they run side by side:
+
+| File | Owns |
+| --- | --- |
+| `test/triage.test.ts` | Configuration, the queue, admission, quota and the pass itself |
+| `test/triage-sandbox.test.ts` | What a run is given, how its output is checked, and the provider CLIs |
+| `test/triage-promotion.test.ts` | Open report stages, owner decisions, source follow-ups, promotion and its limits |
+| `test/triage-lint.test.ts` | The promotion gate and each lint rule |
+| `test/triage-writes.test.ts` | Version conflicts, stale reads and a tracker that refuses writes |
+| `test/triage-repro-urls.test.ts` | Reproduction URL checks and their review |
+| `test/triage-feedback.test.ts` | Published feedback outcomes |
+| `test/triage-matches.test.ts`, `test/triage-match-comments.test.ts`, `test/triage-match-checks.test.ts` | Matches to existing tickets, what a match adds to its ticket, and the second check that confirms one |
 
 Triage tests use two inboxes feeding two projects with different scope allowlists, a fake `claude` executable that records its argv, environment, working directory, and snapshot and answers the no-tools safety review separately, a fake git remote, and a fake Kanvil client with seeded projections that applies writes and records created tickets; they never run a live model. Promotion tests cover the gate, each lint rule, the daily limit across two inboxes, idempotent creation, readback, backfill, and reproduction URLs: each fixed check reason against DNS and RDAP stubs, an established site passing them with no owner list, and the URL review, which never receives the report text.
 
@@ -31,13 +44,13 @@ Serve the repository root, open `/test/browser/triage.html`, and run `await tria
 
 `test/browser/runs-regressions.mjs` calls `run()` and `matches()` in Chromium and WebKit at 1280, 390 and 669 px wide. `run()` runs `checkTimesFollowClock` on an inbox line and `ready()` on a promoted row. `run()` checks that every open report sits in one list by stage (Needs you, In progress, History) and, through `ready()`, the Queue's Reports view of promoted and directly labelled tickets with its count, start path, search, filters and selection, including a report older than the recent results, and that Triage again and the confirmed Close post the owner's decision, with the override only while the page's Quota reserve chip, the one start override Sources shows, is selected.
 
-`test/triage.test.ts` owns the stage of each open report and the two writes. `feedback()` (set up for screenshots by `showFeedback()`) checks, with confirmed feedback, that a spam verdict offers only Confirm spam and Not spam, that Not spam posts a retry and Confirm spam a close with `no_action`, and that a plain Close keeps its button disabled until a reason is picked and posts that reason; `test/triage.test.ts` owns what each decision writes and publishes.
+`test/triage-promotion.test.ts` owns the stage of each open report and the two writes. `feedback()` (set up for screenshots by `showFeedback()`) checks, with confirmed feedback, that a spam verdict offers only Confirm spam and Not spam, that Not spam posts a retry and Confirm spam a close with `no_action`, and that a plain Close keeps its button disabled until a reason is picked and posts that reason; `test/triage-promotion.test.ts` owns what each decision writes and `test/triage-feedback.test.ts` what it publishes.
 
 `inbox()` checks the Queue's Inbox view: only `working` reports, the running one first and then oldest, each with its state, a disabled Run on the running report, and Run posting `run` for that report without the page's override; `queueTests.queueViews()` checks that the Inbox tab keeps the Queue's filter and sort in its address.
 
 `triageNow()` checks that Triage now sits beside the cog on the Inboxes line, is disabled while a report is triaging or none is waiting, stays available while triage is paused, asks the scheduler for one pass, is enabled by a report that waits to be promoted, and that a report waiting for triage or promotion shows a `waiting` reason from `status.triageDecision`: its own, or the one marked `admission`, which stopped the pass and so holds every report still waiting. `FactoryService.triage` forces the next pass when a forced pass leaves an actionable report, so Triage now reaches promotion past the same pause and reserve.
 
-`test/triage.test.ts` owns the forced admission, the one-shot `triage-run` pass through the service, a `triage-run TICKET_ID` pass that runs that report alone past the daily promotion limit, and a report decision that is forced only with `--override-limits`.
+`test/triage.test.ts` owns the forced admission, and `test/triage-promotion.test.ts` the one-shot `triage-run` pass through the service, a `triage-run TICKET_ID` pass that runs that report alone past the daily promotion limit, and a report decision that is forced only with `--override-limits`.
 
 ## Session ticket collection
 

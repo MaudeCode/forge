@@ -90,7 +90,7 @@ const timelinePage = (more: Record<string, string | null>) => {
   const commit = (oid: string) => ({ commit: { oid, committedDate: '2026-03-01T10:00:00Z', status: { contexts: [{ context: 'Review Gate', state: 'SUCCESS', createdAt: '2026-03-01T10:09:00Z' }] },
     checkSuites: { pageInfo: { hasNextPage: false }, nodes: [{ createdAt: '2026-03-01T10:01:00Z', app: { slug: 'github-actions' }, checkRuns: { pageInfo: { hasNextPage: false }, nodes: [{ name: 'CI', startedAt: '2026-03-01T10:02:00Z', completedAt: '2026-03-01T10:08:00Z', conclusion: 'SUCCESS' }] } }] } } });
   return { commits: { nodes: [commit(more.commits ? 'first' : 'second')], pageInfo: info('commits') },
-    comments: { nodes: [{ author: { login: 'kilian' }, createdAt: '2026-03-01T10:03:00Z', body: '@codex review' }], pageInfo: info('comments') },
+    comments: { nodes: [{ author: { login: 'reviewer' }, createdAt: '2026-03-01T10:03:00Z', body: '@codex review' }], pageInfo: info('comments') },
     reviews: { nodes: [{ author: null, submittedAt: null, body: '', commit: null }], pageInfo: info('reviews') },
     reactions: { nodes: [{ user: { login: 'chatgpt-codex-connector' }, createdAt: '2026-03-01T10:07:00Z' }], pageInfo: info('reactions') } };
 };
@@ -109,7 +109,7 @@ test('prTimeline pages each connection on its own cursor and drops finished ones
   assert.deepEqual(timeline.commits.map(commit => commit.oid), ['first', 'second']);
   assert.deepEqual(timeline.commits[0].suites, [{ createdAt: '2026-03-01T10:01:00Z', app: 'github-actions', runs: [{ name: 'CI', startedAt: '2026-03-01T10:02:00Z', completedAt: '2026-03-01T10:08:00Z', conclusion: 'SUCCESS' }] }]);
   assert.deepEqual(timeline.commits[0].statuses, [{ context: 'Review Gate', state: 'SUCCESS', createdAt: '2026-03-01T10:09:00Z' }]);
-  assert.deepEqual(timeline.comments, [{ author: 'kilian', createdAt: '2026-03-01T10:03:00Z', body: '@codex review' }]);
+  assert.deepEqual(timeline.comments, [{ author: 'reviewer', createdAt: '2026-03-01T10:03:00Z', body: '@codex review' }]);
   assert.deepEqual(timeline.reviews, [{ author: null, submittedAt: null, body: '', commit: null }]);
   assert.deepEqual(timeline.reactions, [{ author: 'chatgpt-codex-connector', createdAt: '2026-03-01T10:07:00Z' }, { author: 'chatgpt-codex-connector', createdAt: '2026-03-01T10:07:00Z' }]);
 });

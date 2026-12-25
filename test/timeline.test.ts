@@ -128,15 +128,15 @@ function hosted(failing?: number) {
         { oid: 'dddd', committedDate: at(43), statuses: [], suites: [suite(44, 'claude')] },
       ],
       comments: [
-        said('kilian', 13, '@codex review'), said('kilian', 14, '@coderabbitai review'),
+        said('reviewer', 13, '@codex review'), said('reviewer', 14, '@coderabbitai review'),
         // Codex's running summary, its security receipt and its setup notice are not code review answers; its review receipt is.
         said('chatgpt-codex-connector', 14, '<!-- codex-pull-request-review-summary --> <!-- codex-review-state:v1 {} --> Running'),
         said('chatgpt-codex-connector', 15, '<!-- codex-review-receipt:v1 --> ### Codex Security Review: no security issues were found.'),
         said('chatgpt-codex-connector', 16, 'To use Codex here, create an environment for this repo.'),
         said('chatgpt-codex-connector', 18, '<!-- codex-review-receipt:v1 --> Codex Review: Didn\'t find any major issues.'),
-        said('kilian', 31, '@codex review'), said('kilian', 32, '@coderabbitai review'),
+        said('reviewer', 31, '@codex review'), said('reviewer', 32, '@coderabbitai review'),
         said('chatgpt-codex-connector', 33, 'You have reached your Codex usage limits for code reviews.'),
-        said('kilian', 45, '@codex review'),
+        said('reviewer', 45, '@codex review'),
       ],
       reviews: [],
       // A clean Codex review answers with a PR-body thumbs-up alone.
@@ -145,7 +145,7 @@ function hosted(failing?: number) {
     9: {
       // CodeRabbit's walkthrough comment is not its answer; its check finishing at 75 is, four minutes after the deadline.
       commits: [{ oid: 'cccc', committedDate: at(49), statuses: [], suites: [suite(50, 'github-actions', run('CI', 55, 95)), suite(61, 'coderabbitai', run('CodeRabbit', 61, 75))] }],
-      comments: [said('kilian', 60, '@codex review'), said('kilian', 61, '@coderabbitai review'), said('coderabbitai', 62, 'Walkthrough: one file changed.')],
+      comments: [said('reviewer', 60, '@codex review'), said('reviewer', 61, '@coderabbitai review'), said('coderabbitai', 62, 'Walkthrough: one file changed.')],
       reactions: [],
       reviews: [
         { author: 'chatgpt-codex-connector', submittedAt: at(65), body: 'Older head', commit: { oid: 'zzzz' } },

@@ -30,6 +30,7 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 - Upstream review tests (`test/upstream.test.ts`) put `test/fixtures/upstream-gh.cjs` on `PATH` as `gh`; it lists releases and answers the GraphQL release comparison from a synthetic commit graph, including releases behind, identical to or diverged from the watermark, lists no open pull requests for the project, and fails any other call.
 - Browser fixtures under `test/browser` mount the real pages with synthetic data. [Web architecture](web-architecture.md) names the fixture and command for each page.
 - [Triage tests](triage-internals.md#triage-tests) never run a live model.
+- `npm test` runs test files side by side but the tests inside a file one after another, so give a slow area its own file. A fixture that needs a Git repository builds it once per file with `gitTemplate` (`test/git-template.ts`) and copies it for each test.
 - `test/docs.test.ts` checks every relative link and heading anchor in the root and `docs/` Markdown files, and that `config.example.jsonc` shows every setting and stays valid.
 
 ## Source layout
