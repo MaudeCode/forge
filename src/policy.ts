@@ -1,7 +1,7 @@
 import type { Ticket } from './tracker.ts';
 import { z } from 'zod';
 import type { RuntimeRun } from './runtime.ts';
-import type { ModelPreset } from './config.ts';
+import type { Config, ModelPreset } from './config.ts';
 
 export const ticketStatuses = ['backlog', 'todo', 'in_progress', 'in_review', 'done', 'cancelled'] as const;
 
@@ -20,39 +20,39 @@ export function reserveAt(start: number, resetMs: number, durationMs: number, no
   return start * Math.max(0, Math.min(1, (resetMs - now) / durationMs));
 }
 const windowSchema = z.object({
-  usedPercent: z.number().min(0).max(100), windowMinutes: z.number().positive(),
-  resetsAt: z.iso.datetime({ offset: true }),
-}).passthrough();
-export function providerQuotaSnapshot(checkedAt: string, windows: { id: string; usedPercent: number; resetsAt?: string; windowDurationMins?: number }[], now = Date.now()) {
-  const map = (id: string) => {
+  usedPercent: z.number().min(0).max(100), windowDurationMins: z.number().positive(),
+  resetsAt: z.iso.datetime({ offset: true }).optional(),
+});
+/** The one reading of a provider quota window: its validity, its reset, and the allowance it must keep. */
+export function evaluateQuotaWindow(rawWindow: unknown, { name, expectedMinutes, reservePercent, minRemainingPercent, now }: { name: string; expectedMinutes?: number; reservePercent: number; minRemainingPercent: number; now: number }) {
+  const w = windowSchema.parse(rawWindow), durationMs = w.windowDurationMins * 60_000;
+  // An explicitly unused, inactive window has no reset until its first request.
+  // Protect its full starting reserve. Never infer zero from a missing window.
+  const resetsAt = w.resetsAt ?? (w.usedPercent === 0 ? new Date(now + durationMs).toISOString() : ''), reset = Date.parse(resetsAt);
+  if (!Number.isFinite(reset) || (expectedMinutes !== undefined && w.windowDurationMins !== expectedMinutes) || reset <= now || reset > now + durationMs + 60_000) throw new Error(`Invalid or expired ${name} quota window; refresh required`);
+  return { remaining: 100 - w.usedPercent, reserved: Math.max(reserveAt(reservePercent, reset, durationMs, now), minRemainingPercent), resetsAt };
+}
+export function providerQuotaSnapshot(checkedAt: string, windows: { id: string; usedPercent: number; resetsAt?: string; windowDurationMins?: number }[]) {
+  const pick = (id: string) => {
     const found = windows.filter(w => w.id === id);
     if (found.length > 1) throw new Error(`Claude ${id} quota window is ambiguous; refresh required`);
-    const w = found[0];
-    if (!w) return undefined;
-    // An explicitly unused, inactive window has no reset until its first request.
-    // Protect its full starting reserve. Never infer zero from a missing window.
-    const reset = w.resetsAt ?? (w.usedPercent === 0 && w.windowDurationMins ? new Date(now + w.windowDurationMins * 60_000).toISOString() : undefined);
-    return { usedPercent: w.usedPercent, resetsAt: reset, windowMinutes: w.windowDurationMins };
+    return found[0];
   };
-  return { entries: [{ provider: 'claude', updatedAt: checkedAt, primary: map('five_hour'), secondary: map('seven_day') }] };
+  return { entries: [{ provider: 'claude', updatedAt: checkedAt, primary: pick('five_hour'), secondary: pick('seven_day') }] };
 }
-export function quotaDecision(raw: unknown, c: { maxAgeSeconds: number; fiveHourReservePercent: number; weeklyReservePercent: number }, now = Date.now(), ignoreWeeklyReserve = false) {
+export function quotaDecision(raw: unknown, c: { maxAgeSeconds: number; claude: Pick<Config['quota']['claude'], 'fiveHour' | 'weekly'> }, now = Date.now(), ignoreWeeklyReserve = false) {
   const snapshot = z.object({ entries: z.array(z.object({ provider: z.string() }).passthrough()) }).parse(raw);
   const entries = snapshot.entries.filter(e => e.provider === 'claude');
   if (entries.length !== 1) throw new Error('Expected exactly one Claude quota account');
-  const entry = z.object({ updatedAt: z.iso.datetime({ offset: true }), primary: windowSchema.optional(), secondary: windowSchema }).passthrough().parse(entries[0]);
+  const entry = z.object({ updatedAt: z.iso.datetime({ offset: true }), primary: z.unknown().optional(), secondary: z.unknown() }).parse(entries[0]);
   const age = now - Date.parse(entry.updatedAt);
   if (age < -60_000 || age > c.maxAgeSeconds * 1000) throw new Error('Claude quota snapshot is stale or future-dated');
+  const read = (name: 'fiveHour' | 'weekly', window: unknown, expectedMinutes: number, rule: typeof c.claude.weekly) => ({ name, ...evaluateQuotaWindow(window, { ...rule, name: `Claude ${name}`, expectedMinutes, now }) });
   const windows = [
     // Some subscriptions report only weekly limits. An absent five-hour limit adds no constraint.
-    ...entry.primary ? [{ name: 'fiveHour', w: entry.primary, minutes: 300, start: c.fiveHourReservePercent }] : [],
-    { name: 'weekly', w: entry.secondary, minutes: 10080, start: ignoreWeeklyReserve ? 0 : c.weeklyReservePercent },
-  ].map(({ name, w, minutes, start }) => {
-    const reset = Date.parse(w.resetsAt);
-    if (w.windowMinutes !== minutes || reset <= now || reset > now + minutes * 60_000 + 60_000) throw new Error(`Invalid or expired ${name} quota window; wait for a fresh snapshot`);
-    const reserved = reserveAt(start, reset, minutes * 60_000, now);
-    return { name, remaining: 100 - w.usedPercent, reserved, resetsAt: w.resetsAt };
-  });
+    ...entry.primary !== undefined ? [read('fiveHour', entry.primary, 300, c.claude.fiveHour)] : [],
+    read('weekly', entry.secondary, 10080, ignoreWeeklyReserve ? { reservePercent: 0, minRemainingPercent: 0 } : c.claude.weekly),
+  ];
   return { allowed: windows.every(w => (ignoreWeeklyReserve && w.name === 'weekly') || w.remaining > w.reserved), capturedAt: entry.updatedAt, windows, weeklyReserveApplied: !ignoreWeeklyReserve };
 }
 export const priorities = ['urgent', 'high', 'medium', 'low', 'none'] as const;

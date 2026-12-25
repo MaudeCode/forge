@@ -106,14 +106,14 @@ test('priority, rank, difficulty ceiling and provider capacity select the next c
 
 const now = Date.parse('2026-09-12T01:00:00Z');
 test('Fable ignores the weekly reserve but retains five-hour protection; Opus retains both', () => {
-  const config = { maxAgeSeconds: 300, fiveHourReservePercent: 40, weeklyReservePercent: 70 };
+  const config = { maxAgeSeconds: 300, claude: { fiveHour: { reservePercent: 40, minRemainingPercent: 0 }, weekly: { reservePercent: 70, minRemainingPercent: 0 } } };
   const windows = [{ id: 'five_hour', usedPercent: 0, windowDurationMins: 300 }, { id: 'seven_day', usedPercent: 100, windowDurationMins: 10080, resetsAt: new Date(now + 86_400_000).toISOString() }];
-  const data = providerQuotaSnapshot(new Date(now).toISOString(), windows, now);
+  const data = providerQuotaSnapshot(new Date(now).toISOString(), windows);
   assert.equal(quotaDecision(data, config, now, true).allowed, true);
   assert.equal(quotaDecision(data, config, now).allowed, false);
   windows[0].usedPercent = 80;
   windows[0].resetsAt = new Date(now + 5 * 3_600_000).toISOString();
-  assert.equal(quotaDecision(providerQuotaSnapshot(new Date(now).toISOString(), windows, now), config, now, true).allowed, false);
+  assert.equal(quotaDecision(providerQuotaSnapshot(new Date(now).toISOString(), windows), config, now, true).allowed, false);
 });
 test('classification requires one recognized difficulty', () => {
   assert.equal(ticketDifficulty([{ name: 'sf' }, { name: 'med' }]), 'med');
