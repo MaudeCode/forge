@@ -244,6 +244,7 @@ test('a chain without the provider override waits for capacity at every launch',
   const planId = await startChain(f, { overrideLimits: ['idle', 'reserve', 'labels'] });
   assert.equal(f.launches.length, 0);
   assert.equal(f.store.plan(planId)!.tickets[0].note, 'Waiting for a free Codex slot');
+  assert.deepEqual(f.store.plan(planId)!.tickets[0].noteHold, { code: 'slot-busy', slot: 'Codex' });
   setConfig(f, () => { f.c.concurrency.codex = 1; });
   await advance(f);
   assert.equal(f.launches.length, 1, 'the blocker starts when a slot opens');

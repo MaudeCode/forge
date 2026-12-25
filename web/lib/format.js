@@ -118,32 +118,114 @@ export const STREAM_REASONS = {
   "would-dispatch": "ready to start",
 };
 export const streamReason = (reason) => STREAM_REASONS[reason] ?? (reason ? reason.replaceAll("-", " ") : "watching the queue");
-// Why a ticket is not starting, in a few words for a row. The scheduler writes a reason code or a full sentence; the
-// sentences it is known to write each have a short form, and any other is cut to its first sentence. The row keeps the
-// full text as its tooltip, and the ticket's own panel prints it.
-const SHORT_HOLDS = [
-  [/^The selected model has no allowance left/, "no allowance left"],
-  [/^Waiting for a free (.+) slot$/, (m) => `no free ${m[1]} slot`],
-  [/^Existing Git branch references this ticket$/, "existing branch"],
-  [/^Existing open PR references this ticket$/, "existing pull request"],
-  [/^Existing T3 thread or branch references this ticket$/, "existing T3 thread"],
-  [/^Ticket or ancestor has an unfinished blocker or relation cycle$/, "waits on a blocker"],
-  [/^Umbrella has unfinished children/, "has unfinished children"],
-  [/^Its project is not included in Forge$/, "project not included"],
-  [/^Ticket needs a native difficulty before dispatch$/, "needs a difficulty"],
-  [/^No automatic model accepts this difficulty$/, "no model for this difficulty"],
-  [/^The chosen model is no longer configured$/, "model no longer configured"],
-  [/^Queued runs are held$/, "queue held"],
-  [/^Previous work could not be verified/, "earlier work unverified"],
-  [/^Every eligible ticket is waiting for a free label slot$/, "no free label slot"],
-];
-const SHORT_CODES = { "quota-reserve": "quota reserve", "quota-exhausted": "no allowance left", "quota-budget": "over budget", "waiting-for-idle": "waiting for idle" };
-export const holdNote = (note) => {
-  if (!note) return note;
-  if (/^[a-z]+(-[a-z]+)+$/.test(note)) return SHORT_CODES[note] ?? streamReason(note);
-  for (const [pattern, short] of SHORT_HOLDS) { const m = pattern.exec(note); if (m) return typeof short === "string" ? short : short(m); }
-  return note.split(/(?<=[.;])\s/)[0].replace(/[.;]$/, "");
+// The words beside a code: a sentence cut to its first, or a bare reason code in words.
+const saidShort = (reason = "") => /^[a-z]+(-[a-z]+)+$/.test(reason) ? streamReason(reason) : reason.split(/(?<=[.;])\s/)[0].replace(/[.;]$/, "");
+/** @param {{ reason?: string }} hold */
+const said = (hold) => saidShort(hold.reason);
+/** @param {{ slot?: string }} hold */
+const noSlot = (hold) => hold.slot ? `no free ${hold.slot} slot` : "no free slot";
+// Every reason a ticket is not starting, by the code the scheduler writes beside its sentence, with the few words a row
+// shows for it. The row keeps the full sentence as its tooltip and the ticket's own panel prints it. `said` is for a
+// reason whose sentence names this ticket's own state, a tracker's words or an error.
+export const HOLD_REASONS = {
+  // The ticket itself.
+  "ticket-not-found": "Ticket was not found in its project",
+  "ticket-status": said,
+  "ticket-owned": said,
+  "ticket-archived": "Ticket is archived",
+  "on-hold": said,
+  "agent-work-off": said,
+  "readiness-unconfirmed": "Kanvil has not confirmed readiness",
+  "not-ready": said,
+  "difficulty-missing": "needs a difficulty",
+  "difficulty-conflict": "Conflicting difficulty labels",
+  "project-not-included": "project not included",
+  "ticket-unreadable": said,
+  // What it waits behind.
+  blocked: "waits on a blocker",
+  umbrella: "has unfinished children",
+  "queued-run": "Waits for its queued run",
+  "epic-running": "Runs with its Epic",
+  "epic-not-started": "Waits for its Epic to start",
+  "epic-unreadable": said,
+  // Earlier work: these are the artifact conflicts an owner can investigate.
+  "existing-branch": "existing branch",
+  "existing-pull-request": "existing pull request",
+  "existing-thread": "existing T3 thread",
+  "work-unverified": "earlier work unverified",
+  // Models, slots and limits.
+  "queue-held": "queue held",
+  "no-model-for-difficulty": "no model for this difficulty",
+  "model-not-configured": "model no longer configured",
+  "slot-busy": noSlot,
+  "label-limit": (hold) => hold.slot ? noSlot(hold) : "no free label slot",
+  "quota-exhausted": "no allowance left",
+  "codex-quota-exhausted": "no allowance left",
+  "quota-budget": "over budget",
+  "quota-reserve": "quota reserve",
+  "waiting-for-idle": "waiting for idle",
+  // Refusals of one start, named by its decision's reason.
+  "provider-disabled": said,
+  "provider-running": said,
+  "personal-provider-running": said,
+  "personal-provider-recently-active": said,
+  "waiting-cap": said,
+  "validation-cap": said,
+  "no-ready-model": said,
+  "no-eligible-ticket": said,
+  "blocked-ticket-plan-required": said,
+  "ticket-queued": said,
+  "ticket-preparing": said,
+  "ticket-changed-before-dispatch": said,
+  "ticket-order-or-eligibility-changed": said,
+  "provider-mapping-changed": said,
+  "configuration-changed-before-dispatch": said,
+  "gate-changed-before-dispatch": said,
+  "job-resumed-before-dispatch": said,
+  "plan-ticket-dismissed-before-dispatch": said,
+  "plan-cancelled-before-dispatch": said,
+  "disk-space-low": said,
+  "disk-space-check-failed": said,
+  // A start that threw, or ended for any other reason.
+  "start-failed": said,
 };
+/** @typedef {keyof typeof HOLD_REASONS} HoldCode */
+/** @type {(code: unknown) => code is HoldCode} */
+export const isHoldCode = (code) => typeof code === "string" && Object.hasOwn(HOLD_REASONS, code);
+const EARLIER_WORK = ["existing-branch", "existing-pull-request", "existing-thread", "work-unverified"];
+// Rows saved before the scheduler wrote codes carry only its sentence. New reasons get a code above, not a pattern here.
+const LEGACY_HOLDS = [
+  [/^The selected model has no allowance left/, "quota-exhausted"],
+  [/^Waiting for a free (.+) slot$/, "slot-busy"],
+  [/^Existing Git branch references this ticket$/, "existing-branch"],
+  [/^Existing open PR references this ticket$/, "existing-pull-request"],
+  [/^Existing T3 thread or branch references this ticket$/, "existing-thread"],
+  [/^Ticket or ancestor has an unfinished blocker or relation cycle$/, "blocked"],
+  [/^Umbrella has unfinished children/, "umbrella"],
+  [/^Its project is not included in Forge$/, "project-not-included"],
+  [/^Ticket needs a native difficulty before dispatch$/, "difficulty-missing"],
+  [/^No automatic model accepts this difficulty$/, "no-model-for-difficulty"],
+  [/^The chosen model is no longer configured$/, "model-not-configured"],
+  [/^Queued runs are held$/, "queue-held"],
+  [/^Previous work could not be verified/, "work-unverified"],
+  [/^Every eligible ticket is waiting for a free label slot$/, "label-limit"],
+];
+// A hold with its code: its own, a bare reason code's, or the one its saved sentence stands for.
+function codedHold(itemOrNote) {
+  const hold = typeof itemOrNote === "string" ? { reason: itemOrNote } : itemOrNote, reason = hold.reason ?? "";
+  if (hold.code) return hold;
+  if (isHoldCode(reason)) return { ...hold, code: reason };
+  for (const [pattern, code] of LEGACY_HOLDS) { const m = pattern.exec(reason); if (m) return { ...hold, code, slot: m[1] }; }
+  return hold;
+}
+// Why a ticket is not starting, in a few words for a row: a held row, a launch block, or a saved sentence.
+export function holdNote(itemOrNote) {
+  if (!itemOrNote) return itemOrNote;
+  const hold = codedHold(itemOrNote), short = HOLD_REASONS[hold.code] ?? said;
+  return typeof short === "string" ? short : short(hold);
+}
+// A plan ticket's note with its code. Undefined when nothing holds it.
+export const planHold = (t) => t?.note ? { reason: t.note, ...t.noteHold } : undefined;
 // What a run is for: its ticket's title. T3 names a Forge thread after the key, which every row already shows.
 // Threads started before the rename are named `Factory: <key>`.
 export const runTitle = (job) => job.title || (job.thread?.title && ![`Forge: ${job.label}`, `Factory: ${job.label}`].includes(job.thread.title) ? job.thread.title : "");
@@ -210,10 +292,13 @@ export function ticketRefusal(op) {
   if (op.state !== "done" || op.input?.reconcile || op.choiceHandled || !key) return;
   return op.result?.data?.skipped?.find((s) => (s.id || s.conflict === "artifacts") && ticketKey(s.key) === key);
 }
-// Older saved plans kept only the note for an artifact refusal.
-const EARLIER_WORK = /^Existing (T3 thread or branch|Git branch|open PR) references this ticket$/;
-export const planLaunchBlock = (t, plan) => !t.done && !t.umbrella && !plan?.dismissed?.includes(t.id)
-  ? t.launchBlock ?? (EARLIER_WORK.test(t.note ?? "") ? { reason: t.note, conflict: "artifacts" } : undefined) : undefined;
+// Why a running plan cannot launch a ticket. Older saved plans kept only the note for an artifact refusal.
+export function planLaunchBlock(t, plan) {
+  if (t.done || t.umbrella || plan?.dismissed?.includes(t.id)) return undefined;
+  if (t.launchBlock) return t.launchBlock;
+  const hold = planHold(t), code = hold && codedHold(hold).code;
+  return EARLIER_WORK.includes(code) ? { code, reason: t.note, conflict: "artifacts" } : undefined;
+}
 // What earlier work was found, one line each.
 export const evidenceLines = (e) => [
   ...new Set((e?.refs ?? []).map((ref) => ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, ""))).values()].map((name) => ["Branch", name]).concat(
@@ -427,22 +512,60 @@ export function cleanupOperationState(result) {
   return "done";
 }
 
-/** @returns {{group: "attention" | "retrying" | "gone", reason: string, action: "inspect" | "retry" | "none"} | null} */
+/** @typedef {{ group: "ready" | "attention" | "retrying" | "protected" | "gone", reason: string, action: "remove" | "inspect" | "force" | "thread" | "ticket" | "retry" | "none" }} CleanupNext */
+/** @type {(group: CleanupNext["group"], reason: string, action: CleanupNext["action"]) => CleanupNext} */
+const cleanupNext = (group, reason, action) => ({ group, reason, action });
+const RECHECKED = cleanupNext("ready", "Rechecked with the current cleanup rules", "remove");
+// Why a cleanup did not finish, by the code written beside its error. `row` is how a finished run's worktree shows when
+// its own maintenance recorded the code, and `removal` how a refused removal does; without one it says the error itself.
+// The first of several codes wins, so a refusal that can be answered comes before one that waits.
+export const CLEANUP_CODES = {
+  // Refusals under rules that no longer apply are retried by the next delete.
+  "ignored-files": { row: cleanupNext("ready", "Finished run · ignored files are included", "remove"), removal: RECHECKED },
+  "scan-limit": { row: cleanupNext("ready", "Finished run · retry with the current cleanup rules", "remove"), removal: RECHECKED },
+  "one-owner-required": { row: cleanupNext("attention", "The last cleanup check needs attention", "inspect"), removal: RECHECKED },
+  resumed: { row: cleanupNext("attention", "Work resumed after completion", "force"), removal: cleanupNext("attention", "Work resumed after completion", "force") },
+  "local-changes": { row: cleanupNext("attention", "Tracked changes or untracked files remain", "thread"), removal: cleanupNext("attention", "Local changes would be lost", "force") },
+  unmerged: { row: cleanupNext("attention", "Completion or merged work is not verified", "force"), removal: cleanupNext("attention", "Not merged into the release branch", "force") },
+  "in-use": { row: cleanupNext("protected", "Work or a process is still using this folder", "thread"), removal: cleanupNext("protected", "An open terminal or process uses this folder", "inspect") },
+  "command-stopping": { row: cleanupNext("retrying", "Waiting for leftover commands to finish", "retry") },
+  "terminal-access": { row: cleanupNext("attention", "Previous cleanup could not read T3 terminals", "inspect") },
+  "check-incomplete": { row: cleanupNext("ready", "Previous check could not finish; merge and local changes will be checked", "remove") },
+  "access-unverified": { row: cleanupNext("attention", "Cleanup could not verify access or connectivity", "inspect") },
+  "check-failed": { row: cleanupNext("attention", "The last cleanup check needs attention", "inspect") },
+};
+/** @typedef {keyof typeof CLEANUP_CODES} CleanupReasonCode */
+/** @type {(codes: (CleanupReasonCode | undefined)[]) => CleanupReasonCode} */
+export const firstCleanupCode = (codes) => /** @type {CleanupReasonCode[]} */ (Object.keys(CLEANUP_CODES)).find((code) => codes.includes(code)) ?? "check-failed";
+// Text no code came with: a result saved before codes, or an error Forge does not write (Git, T3, the tracker, the
+// network). An error Forge throws itself takes its code from `cleanupError`, not a pattern here.
+/** @type {[RegExp, CleanupReasonCode][]} */
+const CLEANUP_TEXT = [
+  [/dirty or ignored/i, "ignored-files"],
+  [/maxBuffer/i, "scan-limit"],
+  [/requires one (?:Factory|Forge)-owned job/i, "one-owner-required"],
+  [/resumed/i, "resumed"],
+  [/tracked|dirty|workspace changes/i, "local-changes"],
+  [/not (?:verified merged|part of the release|on the release branch)|PR is not merged|Unmerged work/i, "unmerged"],
+  [/Command stop .*awaiting T3 confirmation/i, "command-stopping"],
+  [/active (?:or|subagent)|running (?:a command|process)|still using|orphaned T3 run|terminals? (?:retain|has)/i, "in-use"],
+  [/terminal:read/i, "terminal-access"],
+  [/Ticket is no longer Done|(?:task|ticket) not found|Completion.*(?:missing|unavailable)|report.*missing|ENOENT|not a git repository|not assigned|fetch failed|ECONN|ETIMEDOUT/i, "check-incomplete"],
+  [/authorization|scope|connect|unavailable/i, "access-unverified"],
+];
+/** @type {(text: string) => CleanupReasonCode} */
+export const cleanupTextCode = (text) => CLEANUP_TEXT.find(([pattern]) => pattern.test(text))?.[1] ?? "check-failed";
+
+/** @type {(outcome?: { state: string, message: string, code?: CleanupReasonCode, physicalRemoval?: boolean } | null) => CleanupNext | null} */
 export function cleanupOutcomePresentation(outcome) {
   if (!outcome) return null;
   if (outcome.state === "failed") {
-    const m = outcome.message;
-    // Refusals under rules that no longer apply are retried by the next delete.
-    if (/dirty or ignored|maxBuffer|requires one (?:Factory|Forge)-owned job/i.test(m)) return { group: "ready", reason: "Rechecked with the current cleanup rules", action: "remove" };
-    if (/resumed/i.test(m)) return { group: "attention", reason: "Work resumed after completion", action: "force" };
-    if (/tracked|untracked|dirty|workspace changes/i.test(m)) return { group: "attention", reason: "Local changes would be lost", action: "force" };
-    if (/not verified merged|not part of the release|Unmerged work/i.test(m)) return { group: "attention", reason: "Not merged into the release branch", action: "force" };
-    if (/terminal|running process|still using|active or pending work/i.test(m)) return { group: "protected", reason: "An open terminal or process uses this folder", action: "inspect" };
-    return { group: "attention", reason: `Removal failed: ${m}`, action: "inspect" };
+    const known = CLEANUP_CODES[outcome.code ?? cleanupTextCode(outcome.message)];
+    return known && "removal" in known ? known.removal : cleanupNext("attention", `Removal failed: ${outcome.message}`, "inspect");
   }
-  if (outcome.state === "uncertain") return { group: "attention", reason: "Removal result is not confirmed", action: "inspect" };
-  if (outcome.state === "pending") return { group: "retrying", reason: "Cleanup advanced, but the worktree is still present", action: "retry" };
-  if (outcome.state === "confirmed") return typeof outcome.physicalRemoval === "boolean" ? { group: "gone", reason: outcome.physicalRemoval ? "Removal verified" : "Already absent; records finalized", action: "none" } : { group: "attention", reason: "Removal was reported without verified absence", action: "inspect" };
+  if (outcome.state === "uncertain") return cleanupNext("attention", "Removal result is not confirmed", "inspect");
+  if (outcome.state === "pending") return cleanupNext("retrying", "Cleanup advanced, but the worktree is still present", "retry");
+  if (outcome.state === "confirmed") return typeof outcome.physicalRemoval === "boolean" ? cleanupNext("gone", outcome.physicalRemoval ? "Removal verified" : "Already absent; records finalized", "none") : cleanupNext("attention", "Removal was reported without verified absence", "inspect");
   return null;
 }
 

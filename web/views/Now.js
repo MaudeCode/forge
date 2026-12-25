@@ -3,7 +3,7 @@ import { Skyline } from "../ui/skyline.js";
 import { html } from "../lib/h.js";
 import { config, statusSection, dashboard, connection, busy, runtimeName } from "../lib/store.js";
 import { follow, ticketClick, useViewState, ticketPanel } from "../lib/router.js";
-import { ago, duration, PROVIDERS, PENDING_KINDS, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, safeLink, prLabel, ticketKey } from "../lib/format.js";
+import { ago, duration, PROVIDERS, PENDING_KINDS, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, prLabel, ticketKey } from "../lib/format.js";
 import { Icon, RelativeTime } from "../ui/index.js";
 import { Machine, Composer, OperationActions, CancelPlan, DismissPlanTicket, planProgress, requestName, Investigate } from "./Deck.js";
 import { decide, reportRow } from "./Triage.js";
@@ -59,7 +59,7 @@ function Plan({ plan }) {
   const epic = !!plan.epic, key = plan.target?.key;
   const title = epic ? plan.epic.title : plan.target?.title || (plan.queued ? "Queued run" : "Chain");
   const cancel = epic ? `Cancel Epic ${plan.epic.title}?` : plan.queued ? `Cancel the queued run for ${key}?` : `Cancel the chain to ${key}?`;
-  return html`<${Row} icon="checklist" iconLabel=${epic ? "Epic" : plan.queued ? "Queued run" : "Chain"} id=${key} title=${title} note=${plan.queued ? holdNote(plan.target?.note) ?? "starts when a slot is free" : `${epic ? "Epic" : "Chain"} · ${planProgress(plan)}`}
+  return html`<${Row} icon="checklist" iconLabel=${epic ? "Epic" : plan.queued ? "Queued run" : "Chain"} id=${key} title=${title} note=${plan.queued ? holdNote(planHold(plan.target)) ?? "starts when a slot is free" : `${epic ? "Epic" : "Chain"} · ${planProgress(plan)}`}
     href=${epic ? `/queue?view=epics&open=${encodeURIComponent(plan.epic.id)}` : "/queue"}
     end=${html`<${CancelPlan} plan=${plan} title=${cancel} label=${epic ? "Cancel Epic" : plan.queued ? "Cancel queued run" : "Cancel chain"} icon="x" class="next-run" />`} />`;
 }

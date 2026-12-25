@@ -6,6 +6,7 @@ import type { Config } from '../config.ts';
 import type { ConversationItem, PreparedRun, Runtime, RuntimeRun, RuntimeToolCall } from '../runtime.ts';
 import { callT3Rpc, subscribeT3Shell, T3Rpc, type RpcAction } from './rpc.ts';
 import { ReadContext, readContext, waitFor, readAll, readPhase } from '../read-context.ts';
+import { cleanupError } from '../workspace.ts';
 
 /** T3 orchestration protocol this client speaks; T3 rejects other versions. */
 export const ORCHESTRATION_PROTOCOL = 2;
@@ -528,7 +529,7 @@ export class T3 implements Runtime {
     if (p.runs.some(r => !final.includes(r.status)) || p.runtimeRequests.some(r => r.status === 'pending') ||
         p.turnItems.some(i => !final.includes(i.status) && i.type !== 'todo_list' && !(confirmedCommandStop && i.type === 'command_execution')) ||
         p.providerThreads.some(p => p.pendingBackgroundTasks?.length) || p.subagents.some(s => !final.includes(s.status))) throw new Error('Bounded thread has active, queued or pending work');
-    if (p.messages.some(m => m.role === 'user' && Date.parse(m.createdAt) > Date.parse(thread.latestUserMessageAt ?? '1970-01-01'))) throw new Error('Thread resumed during inspection');
+    if (p.messages.some(m => m.role === 'user' && Date.parse(m.createdAt) > Date.parse(thread.latestUserMessageAt ?? '1970-01-01'))) throw cleanupError('resumed', 'Thread resumed during inspection');
     return createHash('sha256').update(JSON.stringify(p)).digest('hex');
   }
   async stopCommands(thread: RuntimeRun, completedAt: number, userCompletedAt: number, beforeStop: () => Promise<void>) {

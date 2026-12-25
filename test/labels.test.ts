@@ -23,9 +23,9 @@ test('native ticket payloads supply complete labels, priority and difficulty wit
   assert.equal(taskDifficulty(task), 'high');
   assert.equal(task.priority, 'none');
   assert.equal(f.calls.length, 3);
-  assert.equal(taskHold(task), '');
-  assert.match(taskHold({ ...task, automationReady: false }), /not enabled/);
-  assert.match(taskHold({ ...task, holdReason: 'Product decision' }), /Product decision/);
+  assert.equal(taskHold(task), undefined);
+  assert.match(taskHold({ ...task, automationReady: false })!.reason, /not enabled/);
+  assert.match(taskHold({ ...task, holdReason: 'Product decision' })!.reason, /Product decision/);
   assert.throws(() => taskDifficulty({ ...task, difficulty: 'low' }), /disagree/);
 });
 

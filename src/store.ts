@@ -1,5 +1,5 @@
 import { canonicalPath } from './workspace.ts';
-import { QUOTA_HOLDS, startedWork, streamReason } from '../web/lib/format.js';
+import { QUOTA_HOLDS, startedWork, streamReason, type CleanupReasonCode, type HoldCode } from '../web/lib/format.js';
 import type { CleanupAction } from './cleanup.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
@@ -62,6 +62,8 @@ export interface Job {
   workspaceCleanup?: { path: string; branch: string; head: string };
   workspaceCleanedAt?: string;
   workspaceCleanupError?: string;
+  // Why, for programs. It means nothing once the error is cleared, and jobs saved before codes have none.
+  workspaceCleanupCode?: CleanupReasonCode;
   workspaceCleanupBlockedAt?: string;
   workspaceCleanupAttemptedAt?: string;
 }
@@ -80,7 +82,8 @@ export function assignedBranch(job: Pick<Job, 'branch' | 'command'>): string | u
 }
 // The earlier work that holds a ticket back: T3 threads that reference it, Git refs that name it, and whether an open PR mentions it.
 export interface ReconcileEvidence { threads: string[]; refs: string[]; openPR: boolean }
-export interface TicketLaunchBlock { reason: string; conflict?: 'artifacts'; evidence?: ReconcileEvidence }
+// Plans saved before the scheduler wrote codes have only the sentence.
+export interface TicketLaunchBlock { reason: string; code?: HoldCode; slot?: string; conflict?: 'artifacts'; evidence?: ReconcileEvidence }
 export function jobLabel(job: Pick<Job, 'ticketKey' | 'upstream' | 'repair'>): string {
   return job.ticketKey ?? (job.upstream ? `${job.upstream.name} ${job.upstream.candidate}` : job.repair ? `${job.repair.workflow} run ${job.repair.runId}` : 'Discovery');
 }
@@ -88,7 +91,7 @@ export function jobLabel(job: Pick<Job, 'ticketKey' | 'upstream' | 'repair'>): s
 // An Epic plan has no target: its tickets are the Epic's unfinished members and their blockers, re-read on every pass.
 export interface PlanTicket {
   id: string; key: string; title: string; projectId: string; status: string; priority: string; createdAt: string;
-  difficulty?: Difficulty; automationReady?: boolean; labels?: string[]; labelRank?: number; runnable: boolean; blockedBy: string[]; done: boolean; note?: string;
+  difficulty?: Difficulty; automationReady?: boolean; labels?: string[]; labelRank?: number; runnable: boolean; blockedBy: string[]; done: boolean; note?: string; noteHold?: { code: HoldCode; slot?: string };
   outside?: boolean; hold?: string; launchBlock?: TicketLaunchBlock; umbrella?: boolean; readiness?: { ready: boolean; reasons: { code: string; message: string }[] };
 }
 export interface Plan { queued?: boolean; agent?: true; requestId?: string; id: string; createdAt: string; target?: PlanTicket; epic?: { id: string; title: string; restrictedCount?: number; error?: string }; tickets: PlanTicket[]; dismissed?: string[]; model: string; provider?: DispatchProvider; overrideLimits: OverrideLimits; state: 'active' | 'done' | 'cancelled'; finishedAt?: string }
@@ -214,7 +217,8 @@ const JOB_INPUTS = [
   'lastPersonalActivity', 'messageId', 'automationMessageIds', // personalActivity
 ] as const satisfies (keyof Job)[];
 const jobInputs = (job: Job) => JSON.stringify(JOB_INPUTS.map(key => job[key]));
-const planInputs = (plan: Plan) => JSON.stringify({ ...plan, target: plan.target && { ...plan.target, note: undefined }, tickets: plan.tickets.map(ticket => ({ ...ticket, note: undefined })) });
+const withoutNote = (ticket: PlanTicket) => ({ ...ticket, note: undefined, noteHold: undefined });
+const planInputs = (plan: Plan) => JSON.stringify({ ...plan, target: plan.target && withoutNote(plan.target), tickets: plan.tickets.map(withoutNote) });
 const newestDecision = (a: CheckDecision, b: CheckDecision) => (b.origin?.sequence ?? 0) - (a.origin?.sequence ?? 0) || b.at.localeCompare(a.at);
 function selectDecision(checks: CheckDecision[]): CheckDecision | undefined {
   return checks.filter(check => check.reason === 'error').sort(newestDecision)[0]

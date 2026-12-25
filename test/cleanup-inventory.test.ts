@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { manageCleanup, cleanupInventory, readCleanupCatalog, refreshCleanupCatalog } from '../src/cleanup.ts';
+import { cleanupPresentation, manageCleanup, cleanupInventory, readCleanupCatalog, refreshCleanupCatalog } from '../src/cleanup.ts';
 import { Store } from '../src/store.ts';
 import { fixture } from './cleanup-fixture.ts';
+import { CLEANUP_CODES, type CleanupReasonCode } from '../web/lib/format.js';
 
 test('read-only inventory includes orphan, shared, missing and cleaned records; repository failures stay separate', async () => {
   const f = fixture(); try {
@@ -156,6 +157,34 @@ test('failed normal removals name their blocker and the action that clears it', 
   } finally { f.close(); }
 });
 
+
+test('a cleanup reason reads the same by its code, whatever its text says, as a result saved with only the old text', () => {
+  const saved: Record<CleanupReasonCode, string> = {
+    'ignored-files': 'Preserve dirty or ignored workspace contents',
+    'scan-limit': 'RangeError: [ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: stdout maxBuffer length exceeded',
+    'one-owner-required': 'Normal maintenance requires one Factory-owned job; use a force review for uncertain historical ownership',
+    resumed: 'Completed thread has resumed since completion',
+    'local-changes': 'Preserve workspace changes: 1 tracked, 0 untracked',
+    unmerged: 'Workspace head is not part of the release branch',
+    'in-use': 'Workspace still has active or pending work',
+    'command-stopping': 'Command stop requested; awaiting T3 confirmation',
+    'terminal-access': 'EnvironmentAuthorizationError: The authenticated token is missing required scope: terminal:read.',
+    'check-incomplete': 'Ticket is no longer Done',
+    'access-unverified': 'T3 terminal snapshot unavailable',
+    'check-failed': 'Workspace is shared with another thread',
+  };
+  const at = '2026-01-01T00:00:00Z';
+  const row = (error: string, errorCode?: CleanupReasonCode) => cleanupPresentation({ state: 'blocked', present: true, ownership: 'factory', bindings: [], checkedAt: at, jobs: [{ threadId: 'thread', error, errorCode }] as any });
+  const removal = (message: string, code?: CleanupReasonCode) => cleanupPresentation({ state: 'review', present: true, ownership: 'orphan', bindings: [], checkedAt: at, jobs: [], lastOutcome: { path: '/work', state: 'failed', message, code, actionId: 'a', updatedAt: at } });
+  for (const [code, text] of Object.entries(saved) as [CleanupReasonCode, string][]) {
+    assert.deepEqual(row('Any other wording', code), row(text), `${code} on a finished run`);
+    const reworded = removal('Any other wording', code), old = removal(text);
+    assert.deepEqual([reworded.group, reworded.action, reworded.reason.replace('Any other wording', text)], [old.group, old.action, old.reason], `${code} on a refused removal`);
+  }
+  assert.deepEqual(Object.keys(saved).sort(), Object.keys(CLEANUP_CODES).sort());
+  assert.deepEqual(['resumed', 'local-changes', 'unmerged', 'in-use', 'check-failed'].map(code => { const next = removal('Any other wording', code as CleanupReasonCode); return [next.group, next.action]; }),
+    [['attention', 'force'], ['attention', 'force'], ['attention', 'force'], ['protected', 'inspect'], ['attention', 'inspect']]);
+});
 
 test('public inspection offers normal deletion of a clean merged orphan without a Factory report', async () => {
   const f = fixture(); try {

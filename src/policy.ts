@@ -1,4 +1,4 @@
-import { DIFFICULTIES, optionValues, PRIORITIES } from '../web/lib/format.js';
+import { DIFFICULTIES, optionValues, PRIORITIES, type HoldCode } from '../web/lib/format.js';
 import type { Ticket } from './tracker.ts';
 import { z } from 'zod';
 import type { RuntimeRun } from './runtime.ts';
@@ -206,11 +206,14 @@ export function withoutHold(task: Ticket): Ticket {
   const kept = task.readiness?.reasons.filter(r => !['hold', 'not_enabled'].includes(r.code));
   return { ...task, automationReady: true, holdReason: null, ...task.readiness && kept!.length < task.readiness.reasons.length ? { readiness: { ready: !kept!.length, reasons: kept! } } : {} };
 }
-export function taskHold(task: Ticket): string {
-  if (task.archived) return 'Ticket is archived';
+// Why a ticket is not starting: a code for programs and the sentence for people. `slot` names the full one it waits for.
+export interface Hold { code: HoldCode; reason: string; slot?: string }
+export function taskHold(task: Ticket): Hold | undefined {
+  if (task.archived) return { code: 'ticket-archived', reason: 'Ticket is archived' };
   const hold = automationHold(task);
-  if (hold) return hold;
-  if (task.readiness && !task.readiness.ready && !task.readiness.reasons.length) return 'Kanvil has not confirmed readiness';
+  if (hold) return { code: task.holdReason ? 'on-hold' : 'agent-work-off', reason: hold };
+  if (task.readiness && !task.readiness.ready && !task.readiness.reasons.length) return { code: 'readiness-unconfirmed', reason: 'Kanvil has not confirmed readiness' };
   // The dependency walker retains its full chain view. Every other server gate remains mandatory.
-  return task.readiness?.reasons.filter(r => r.code !== 'dependency').map(r => r.message).join('; ') ?? '';
+  const gates = task.readiness?.reasons.filter(r => r.code !== 'dependency') ?? [];
+  if (gates.length) return { code: gates.every(r => r.code === 'missing_difficulty') ? 'difficulty-missing' : 'not-ready', reason: gates.map(r => r.message).join('; ') };
 }
