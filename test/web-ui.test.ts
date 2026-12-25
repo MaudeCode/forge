@@ -727,12 +727,37 @@ test('a start refusal preserves earlier-work evidence for the ticket it named', 
   assert.equal(planLaunchBlock({ note: 'Existing open PR references this ticket' })?.conflict, 'artifacts');
   assert.equal(planLaunchBlock({ note: 'Existing open PR references this ticket', done: true }), undefined);
   assert.equal(planLaunchBlock({ note: 'Waiting for a free Claude slot' }), undefined);
+  assert.equal(planLaunchBlock({ note: 'Any other wording', noteHold: { code: 'existing-branch' } })?.conflict, 'artifacts', 'the code finds the conflict, whatever the sentence says');
 });
 
 test('a row says why a ticket waits in a few words: a code as its words, a known sentence as its short form, any other as its first sentence', async () => {
   const { holdNote } = await import('../web/lib/format.js');
   assert.deepEqual([holdNote('quota-reserve'), holdNote('Waiting for a free Codex slot'), holdNote('The selected model has no allowance left. Choose another model or wait for its quota to reset.'), holdNote('Something new happened. More detail follows.'), holdNote(undefined)],
     ['quota reserve', 'no free Codex slot', 'no allowance left', 'Something new happened', undefined]);
+});
+
+test('a hold reads the same by its code, whatever its sentence says, as a row saved with only the old sentence', async () => {
+  const { holdNote, HOLD_REASONS } = await import('../web/lib/format.js');
+  const saved: [sentence: string, code: string, slot?: string][] = [
+    ['The selected model has no allowance left. Choose another model or wait for its quota to reset.', 'quota-exhausted'],
+    ['Waiting for a free Codex slot', 'slot-busy', 'Codex'],
+    ['Waiting for a free med slot', 'label-limit', 'med'],
+    ['Every eligible ticket is waiting for a free label slot', 'label-limit'],
+    ['Existing Git branch references this ticket', 'existing-branch'],
+    ['Existing open PR references this ticket', 'existing-pull-request'],
+    ['Existing T3 thread or branch references this ticket', 'existing-thread'],
+    ['Previous work could not be verified; inspect its PR and worktree before restarting', 'work-unverified'],
+    ['Ticket or ancestor has an unfinished blocker or relation cycle', 'blocked'],
+    ['Umbrella has unfinished children; select leaves instead', 'umbrella'],
+    ['Its project is not included in Forge', 'project-not-included'],
+    ['Ticket needs a native difficulty before dispatch', 'difficulty-missing'],
+    ['No automatic model accepts this difficulty', 'no-model-for-difficulty'],
+    ['The chosen model is no longer configured', 'model-not-configured'],
+    ['Queued runs are held', 'queue-held'],
+  ];
+  for (const [sentence, code, slot] of saved) assert.equal(holdNote({ code, slot, reason: 'Any other wording. More.' }), holdNote(sentence), code);
+  assert.equal(holdNote({ code: 'ticket-status', reason: 'Ticket is in_progress; it must be in todo' }), 'Ticket is in_progress', 'a reason about this ticket keeps its own words');
+  for (const code of Object.keys(HOLD_REASONS)) assert.match(holdNote({ code, reason: 'Any other wording. More.' }), /^[^.]+$/, `${code} has a short form`);
 });
 
 test('closing a panel leaves it in one step, however many tickets were opened from inside it', async () => {

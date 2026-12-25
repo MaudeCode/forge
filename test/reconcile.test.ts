@@ -24,12 +24,12 @@ const leftovers: Record<string, (f: Fixture) => void> = {
   unverified: f => { f.store.save({ id: 'finished', kind: 'ticket', projectId: 'FIX', taskId: 'root', ticketKey: 'FIX-1', threadId: 'finished-thread', messageId: 'm', createdAt: '2026-01-01T00:00:00Z', completedAt: '2026-01-02T00:00:00Z', state: 'complete', reason: 'Merged', lastPersonalActivity: null, reportPath: join(f.dir, 'finished.json'), prUrls: ['https://github.com/fixture/FIX/pull/7'], command: { workspaceStrategy: { type: 'worktree', branch: 'feat/FIX-1-factory-finished' } } }); },
   difficulty: f => { f.tasks[0].labels = [{ name: 'sf' }]; },
 };
-const expected: Record<string, { reason: RegExp; conflict?: 'artifacts'; evidence?: ReconcileEvidence }> = {
-  thread: { reason: /^Existing T3 thread or branch references this ticket$/, conflict: 'artifacts', evidence: { ...none, threads: ['earlier'] } },
-  branch: { reason: /^Existing Git branch references this ticket$/, conflict: 'artifacts', evidence: { ...none, refs: ['refs/heads/feat/FIX-1-earlier'] } },
-  pr: { reason: /^Existing open PR references this ticket$/, conflict: 'artifacts', evidence: { ...none, openPR: true } },
-  unverified: { reason: /^Previous work could not be verified/, conflict: 'artifacts', evidence: none },
-  difficulty: { reason: /needs a native difficulty/ },
+const expected: Record<string, { code: string; reason: RegExp; conflict?: 'artifacts'; evidence?: ReconcileEvidence }> = {
+  thread: { code: 'existing-thread', reason: /^Existing T3 thread or branch references this ticket$/, conflict: 'artifacts', evidence: { ...none, threads: ['earlier'] } },
+  branch: { code: 'existing-branch', reason: /^Existing Git branch references this ticket$/, conflict: 'artifacts', evidence: { ...none, refs: ['refs/heads/feat/FIX-1-earlier'] } },
+  pr: { code: 'existing-pull-request', reason: /^Existing open PR references this ticket$/, conflict: 'artifacts', evidence: { ...none, openPR: true } },
+  unverified: { code: 'work-unverified', reason: /^Previous work could not be verified/, conflict: 'artifacts', evidence: none },
+  difficulty: { code: 'difficulty-missing', reason: /needs a native difficulty/ },
 };
 for (const [name, arrange] of Object.entries(leftovers)) test(`a ticket held back by ${name} ${expected[name].conflict ? 'carries the artifacts code and its evidence' : 'carries no conflict code'} into the queue`, async t => {
   const f = dispatchFixture(t);
@@ -37,7 +37,7 @@ for (const [name, arrange] of Object.entries(leftovers)) test(`a ticket held bac
   await refreshInventory(f.c, f.store, f.t3, f.kanvil);
   const row = JSON.parse(f.store.get('upNext')!).held.find((h: { key: string }) => h.key === 'FIX-1');
   assert.match(row.reason, expected[name].reason);
-  assert.deepEqual([row.conflict, row.evidence], [expected[name].conflict, expected[name].evidence]);
+  assert.deepEqual([row.code, row.conflict, row.evidence], [expected[name].code, expected[name].conflict, expected[name].evidence]);
 });
 
 const reconcileRun = (f: Fixture, overrideLimits: OverrideLimits = []) =>
@@ -50,7 +50,7 @@ test('a named start refused for its ticket status can launch a diagnostic reconc
   writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const refusal = 'Ticket is in_progress; it must be in todo';
   const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', model: 'sol' }, { runtime: f.t3, tracker: f.kanvil });
-  assert.deepEqual(result.skipped, [{ key: 'FIX-1', id: 'root', reason: refusal }]);
+  assert.deepEqual(result.skipped, [{ key: 'FIX-1', id: 'root', code: 'ticket-status', reason: refusal }]);
   assert.equal((await reconcileRun(f)).reason, 'dispatched');
   const [launch] = f.launches as { initialMessage: { text: string } }[];
   assert.ok(launch.initialMessage.text.includes(refusal));

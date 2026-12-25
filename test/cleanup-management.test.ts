@@ -283,7 +283,7 @@ test('manual deletion recognises a squash-merged branch', async () => {
     writeFileSync(join(f.path, 'file'), 'first\n'); commit(f.path, 'first');
     writeFileSync(join(f.path, 'file'), 'second\n'); commit(f.path, 'second');
     const blocked = await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'remove', id: randomUUID(), targets: [f.target], reason: 'Unmerged yet' }, 'fixture', f.boundary);
-    assert.equal(blocked.state, 'failed'); assert.match(blocked.outcomes[0].message, /not verified merged/);
+    assert.equal(blocked.state, 'failed'); assert.match(blocked.outcomes[0].message, /not verified merged/); assert.equal(blocked.outcomes[0].code, 'unmerged');
     f.git('merge', '--squash', 'feat/FIX-1'); commit(f.repo, 'squash');
     f.git('update-ref', 'refs/remotes/origin/main', f.git('rev-parse', 'HEAD'));
     const result = await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'remove', id: randomUUID(), targets: [f.target], reason: 'Squash merged' }, 'fixture', f.boundary);
@@ -295,7 +295,7 @@ test('manual deletion closes idle T3 shells but never a terminal running a comma
   const f = fixture(); try {
     f.owners(); f.terminal(true);
     const busy = await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'remove', id: randomUUID(), targets: [f.target], reason: 'Busy shell' }, 'fixture', f.boundary);
-    assert.equal(busy.state, 'failed'); assert.match(busy.outcomes[0].message, /terminals/i); assert.equal(f.closes.length, 0); assert.ok(existsSync(f.path));
+    assert.equal(busy.state, 'failed'); assert.match(busy.outcomes[0].message, /terminals/i); assert.equal(busy.outcomes[0].code, 'in-use'); assert.equal(f.closes.length, 0); assert.ok(existsSync(f.path));
     f.restart(); f.closes.length = 0; f.terminal(false);
     const idle = await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'remove', id: randomUUID(), targets: [f.target], reason: 'Idle shell' }, 'fixture', f.boundary);
     assert.equal(idle.state, 'confirmed', JSON.stringify(idle.outcomes)); assert.deepEqual(f.closes, [{ threadId: 'owner', terminalId: 'setup-shell' }]); assert.ok(!existsSync(f.path));

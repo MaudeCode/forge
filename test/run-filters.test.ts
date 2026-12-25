@@ -47,7 +47,7 @@ test('ticket projections preserve native automation readiness independently of l
   assert.equal(result.tickets.find(t => t.id === 'root')?.automationReady, true, 'projected dependency ticket retains native readiness');
   assert.equal(result.tickets.find(t => t.id === 'blocker')?.automationReady, true, 'ready queue ticket retains native readiness');
   assert.equal(result.held.find(t => t.key === 'FIX-3')?.automationReady, true, 'held tickets retain native content readiness independently of eligibility');
-  const notReady = upNext(f.c, f.store, { ready: [], skipped: [{ key: 'FIX-4', reason: 'held', ticket: { id: 'not-ready', key: 'FIX-4', projectId: 'FIX', priority: 'high', createdAt: '2026-01-01', labels: [{ name: 'sf' }], automationReady: false } }] });
+  const notReady = upNext(f.c, f.store, { ready: [], skipped: [{ key: 'FIX-4', code: 'not-ready', reason: 'held', ticket: { id: 'not-ready', key: 'FIX-4', projectId: 'FIX', priority: 'high', createdAt: '2026-01-01', labels: [{ name: 'sf' }], automationReady: false } }] });
   assert.equal(notReady.held[0].automationReady, false, 'sf label cannot make a native false ticket automation ready');
   const tree = await blockerTree(f.c, f.kanvil, 'root');
   assert.equal(tree.target.automationReady, true);

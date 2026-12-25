@@ -71,7 +71,7 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `src/web.ts`, `src/oidc.ts` | Web API and authentication |
 | `src/mcp.ts` | Shared Forge tools and their stdio and Streamable HTTP transports |
 | `src/tokens.ts` | Forge API tokens for `/mcp`: hashes, permissions and last use |
-| `web/` | Browser interface. `web/lib/format.js` also holds the vocabulary `src/` shares with it: providers, difficulties, priorities, ticket statuses, limits, stream reasons, quota holds, close reasons, Cowtail urgencies and the ticket-key patterns. Add a value there, not in a second list |
+| `web/` | Browser interface. `web/lib/format.js` also holds the vocabulary `src/` shares with it: providers, difficulties, priorities, ticket statuses, limits, stream reasons, quota holds, hold and cleanup reason codes, close reasons, Cowtail urgencies and the ticket-key patterns. Add a value there, not in a second list |
 | `ios/` | iPhone app |
 | `prompts/` | Prompts that ship with the code: inbox triage, CI repair and reconcile runs |
 | `scripts/`, `deploy/` | macOS installation, the source checks, vendoring, and the optional proxy launcher |

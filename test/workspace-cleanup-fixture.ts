@@ -241,7 +241,7 @@ export function testWorkspaceCleanup(mode: 'direct' | 'deferred', scenarios: rea
       else if (store.jobs()[0].workspaceCleanupError) await skipsUntilRetry();
       if (scenario === 'idle-terminal') assert.deepEqual(closes, [{ threadId: 'thread', terminalId: 'setup-install-dependencies' }], 'close only the thread\'s idle live terminal, once');
       else assert.deepEqual(closes, [], 'never close a busy, starting, or foreign terminal');
-      if (scenario === 'busy-terminal' || scenario === 'starting-terminal') assert.equal(store.jobs()[0].workspaceCleanupError, 'A T3 terminal for this thread is still running a command');
+      if (scenario === 'busy-terminal' || scenario === 'starting-terminal') assert.deepEqual([store.jobs()[0].workspaceCleanupError, store.jobs()[0].workspaceCleanupCode], ['A T3 terminal for this thread is still running a command', 'in-use']);
       if (scenario === 'other-thread-terminal') assert.equal(store.jobs()[0].workspaceCleanupError, 'A running process is still using the workspace');
       if (scenario === 'terminal-snapshot-failure') assert.equal(store.jobs()[0].workspaceCleanupError, 'T3 terminal snapshot unavailable');
       if (scenario === 'orphaned-run') assert.deepEqual([store.jobs()[0].workspaceCleanupError, commands], ['Thread has an orphaned T3 run; settle it in T3 before workspace cleanup', []], 'hold the workspace without mutating the run');

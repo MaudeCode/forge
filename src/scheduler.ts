@@ -1,17 +1,17 @@
 import { ReadContext, independentOperation, waitFor, readAll, readContext, readPhase, readFailure, backgroundCheckpoint, backgroundRead } from './read-context.ts';
 export { readAll } from './read-context.ts';
 import { inboxes, triageDoctor, type TriageRow } from './triage.ts';
-import { inspectWorkspace, removeWorkspace, processWorkspaces, reapOrphans, dirtyEntries, canonicalPath, worktrees, availableBytes } from './workspace.ts';
+import { cleanupCodeOf, cleanupError, inspectWorkspace, removeWorkspace, processWorkspaces, reapOrphans, dirtyEntries, canonicalPath, worktrees, availableBytes } from './workspace.ts';
 // Cleanup builds on this module; the cycle is safe because neither module calls the other while loading.
 import { reclaimUnusedWorkspace } from './cleanup.ts';
-import { DIFFICULTIES, formatBytes, githubRepoPattern, optionValues, PROVIDERS, QUOTA_HOLDS, ticketKeyPattern } from '../web/lib/format.js';
+import { DIFFICULTIES, formatBytes, isHoldCode, githubRepoPattern, optionValues, PROVIDERS, QUOTA_HOLDS, ticketKeyPattern, type HoldCode } from '../web/lib/format.js';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
-import { automationHold, taskDifficulty, taskHold, withoutHold } from './policy.ts';
+import { automationHold, taskDifficulty, taskHold, withoutHold, type Hold } from './policy.ts';
 import { answerFor, clearHold, dropAnswer, dropAnswersHeldAgain, answerByRequest, holdAnswerSchema, type HoldAnswer } from './hold-answer.ts';
 import { openRuntime, DEFAULT_MONITORING_TIMEOUT_MINUTES, type Runtime, type RuntimeRun, type RuntimeSnapshot, type RuntimeProvider } from './runtime.ts';
 import { TicketNotFound, epicCatalog, listTickets, relationsSchema, stableRequestId, type Ticket, type Epic, type Tracker } from './tracker.ts';
@@ -301,7 +301,7 @@ async function remoteReleaseTip(project: Project, signal?: AbortSignal): Promise
 }
 export async function verifyReleasedWorkspaceHead(project: Project, head: string, signal?: AbortSignal): Promise<string> {
   const tip = await remoteReleaseTip(project, signal);
-  if (!await released(project, head, tip, signal)) throw new Error('Workspace HEAD is not verified merged into the remote release branch');
+  if (!await released(project, head, tip, signal)) throw cleanupError('unmerged', 'Workspace HEAD is not verified merged into the remote release branch');
   return tip;
 }
 async function branchTip(project: Project, branch: string): Promise<string> {
@@ -339,7 +339,7 @@ async function verifyClosedWithoutDelivery(project: Project, task: Ticket, job: 
   if ((!mayStayOpen || supersededBy) && !ticketClosed(project, task, false)) {
     throw new Error('Ticket remains unfinished; keep this job awaiting-human until the blocker is resolved');
   }
-  const unmerged = new Error('Unmerged work remains; deliver it through a PR or report awaiting-human');
+  const unmerged = cleanupError('unmerged', 'Unmerged work remains; deliver it through a PR or report awaiting-human');
   const branch = assignedBranch(job), worktree = thread.worktreePath && existsSync(thread.worktreePath) ? thread.worktreePath : null;
   if (worktree && (await git(worktree, ['status', '--porcelain']) || await git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']) !== branch)) throw unmerged;
   if (!branch || !await branchTip(project, branch)) throw new Error('Workspace head cannot be verified; inspect the work in T3 or report awaiting-human');
@@ -349,7 +349,7 @@ async function verifyClosedWithoutDelivery(project: Project, task: Ticket, job: 
     if (!pr.headBranch || pr.headBranch === branch) throw new Error('Superseding PR must come from a different branch');
     const head = pr.mergeCommit, tip = await remoteReleaseTip(project);
     if (!await git(project.repoPath, ['merge-base', '--is-ancestor', head, tip]).then(() => true, () => false)) {
-      throw new Error('Superseding PR merge commit is not on the release branch');
+      throw cleanupError('unmerged', 'Superseding PR merge commit is not on the release branch');
     }
     supersession = { head, tip };
   }
@@ -572,16 +572,16 @@ export async function verifyCleanupHead(c: Config, store: Store, tracker: Tracke
   let head: string;
   if (job.kind === 'ticket' && job.prUrls.length) {
     const task = await tracker.task(job.taskId!, project.trackerProjectId);
-    if (!ticketClosed(project, task, true)) throw new Error('Ticket is no longer Done');
+    if (!ticketClosed(project, task, true)) throw cleanupError('check-incomplete', 'Ticket is no longer Done');
     const history = await historicalArtifacts(project, [{ ...job, state: 'complete' }], threads, branch, store);
-    if (!history.branches.has(branch)) throw new Error('Workspace head is not verified merged');
+    if (!history.branches.has(branch)) throw cleanupError('unmerged', 'Workspace head is not verified merged');
     head = history.branches.get(branch)!;
   } else {
     // Discovery and tickets closed without delivery verify their head against the release branch.
     head = job.workspaceCleanup?.head ?? await git(path, ['rev-parse', 'HEAD']);
     if (!await released(project, head)) {
       // The superseding merge may already be on the remote while the local tracking ref is still stale.
-      if (!existsSync(job.reportPath) || !readCompletionReport(job).supersededBy) throw new Error('Workspace head is not part of the release branch');
+      if (!existsSync(job.reportPath) || !readCompletionReport(job).supersededBy) throw cleanupError('unmerged', 'Workspace head is not part of the release branch');
       await verifyReleasedWorkspaceHead(project, head);
     }
   }
@@ -599,10 +599,10 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
   maintenance({ state: 'inspecting' });
   const checkOwner = () => {
     const current = store.job(job.id);
-    if (!current || identity(current) !== ownership) throw new Error('Forge ownership changed before command stop');
+    if (!current || identity(current) !== ownership) throw cleanupError('check-failed', 'Forge ownership changed before command stop');
   };
   try {
-    if (store.cleanupActions().some(a => a.id !== boundary.actionId && [job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].some(p => p && cleanupActionPending(a, p)))) throw new Error('Operator cleanup outcome is uncertain; preserve workspace pending inspection');
+    if (store.cleanupActions().some(a => a.id !== boundary.actionId && [job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].some(p => p && cleanupActionPending(a, p)))) throw cleanupError('check-failed', 'Operator cleanup outcome is uncertain; preserve workspace pending inspection');
     // A recorded workspace that is neither on disk nor registered leaves nothing to clean; verifying it every retry only churns.
     const recorded = [...new Set([job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].filter((p): p is string => !!p).map(canonicalPath))];
     const configured = c.projects.find(p => p.trackerProjectId === job.projectId);
@@ -614,21 +614,21 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
       return;
     }
     // A worktree of a project that is no longer configured cannot be verified; keep it quietly instead of alarming every retry.
-    if (!configured) { job.workspaceCleanupError = 'Project is no longer configured; worktree kept'; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job); return; }
+    if (!configured) { job.workspaceCleanupError = 'Project is no longer configured; worktree kept'; job.workspaceCleanupCode = 'check-failed'; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job); return; }
     const project = projectFor(c, job), fresh = await runtime.snapshot(true), thread = fresh.runs.find(t => t.id === job.threadId);
-    if (!thread) throw new Error('Completion thread is unavailable; use explicit deletion review');
-    if (thread.projectId !== project.runtimeProjectId) throw new Error('Thread no longer belongs to its Forge project');
+    if (!thread) throw cleanupError('check-incomplete', 'Completion thread is unavailable; use explicit deletion review');
+    if (thread.projectId !== project.runtimeProjectId) throw cleanupError('check-failed', 'Thread no longer belongs to its Forge project');
     const commands = thread.backgroundWork.some(t => t.kind === 'command');
     let reportText: string | undefined, reportWrittenAt = Infinity;
     if (commands || job.commandStop || !job.completedAt) {
       reportText = readFileSync(job.reportPath, 'utf8');
       reportWrittenAt = statSync(job.reportPath).mtimeMs;
       const report = readCompletionReport(job);
-      if (report.status === 'awaiting-human') throw new Error('Completion is awaiting human input');
+      if (report.status === 'awaiting-human') throw cleanupError('check-failed', 'Completion is awaiting human input');
       await verifyCompletionReport(c, tracker, job, thread, report);
       if (job.kind === 'ticket') {
         const task = await tracker.task(job.taskId!, project.trackerProjectId);
-        if (!ticketClosed(project, task, report.prUrls.length > 0)) throw new Error('Ticket is no longer Done');
+        if (!ticketClosed(project, task, report.prUrls.length > 0)) throw cleanupError('check-incomplete', 'Ticket is no longer Done');
       }
       checkOwner();
       job.prUrls = report.prUrls;
@@ -641,50 +641,50 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     const busy = (t: RuntimeRun) => t.phase(c.monitoringTimeoutMinutes, false) === 'executing' || t.phase() === 'waiting-on-human' || !!t.orphaned || t.backgroundWork.some(task => task.kind !== 'monitor' && !(t.id === job.threadId && task.kind === 'command'));
     const resumed = (t: RuntimeRun) => Date.parse(t.latestUserMessageAt ?? job.createdAt) > userCompletedAt || Date.parse(t.latestRunCompletedAt ?? job.createdAt) > completedAt;
     // T3 could still recover an orphaned run, so its workspace stays until T3 ends the run.
-    if (thread.orphaned) throw new Error('Thread has an orphaned T3 run; settle it in T3 before workspace cleanup');
-    if (busy(thread)) throw new Error('Workspace still has active or pending work');
-    if (resumed(thread)) throw new Error('Completed thread has resumed since completion');
+    if (thread.orphaned) throw cleanupError('in-use', 'Thread has an orphaned T3 run; settle it in T3 before workspace cleanup');
+    if (busy(thread)) throw cleanupError('in-use', 'Workspace still has active or pending work');
+    if (resumed(thread)) throw cleanupError('resumed', 'Completed thread has resumed since completion');
     const pending = job.workspaceCleanup, workspace = pending?.path ?? thread.worktreePath;
-    if (!workspace && commands) throw new Error('Command workspace ownership cannot be verified');
+    if (!workspace && commands) throw cleanupError('check-failed', 'Command workspace ownership cannot be verified');
     if (!workspace) { job.workspaceCleanedAt = new Date().toISOString(); store.save(job); return; }
     const path = canonicalPath(workspace);
     // The job's own record of this path is the evidence that lets a leftover directory count as removable.
     const physical = await inspectWorkspace(project.repoPath, path, false, undefined, true);
-    if ((physical.present || physical.registered) && !physical.removable) throw new Error('Preserve unregistered, locked or primary workspace');
-    if (physical.tracked || physical.untracked) throw new Error(`Preserve workspace changes: ${physical.tracked} tracked, ${physical.untracked} untracked`);
+    if ((physical.present || physical.registered) && !physical.removable) throw cleanupError('check-failed', 'Preserve unregistered, locked or primary workspace');
+    if (physical.tracked || physical.untracked) throw cleanupError('local-changes', `Preserve workspace changes: ${physical.tracked} tracked, ${physical.untracked} untracked`);
     const assigned = assignedBranch(job);
-    if (!assigned) throw new Error('Workspace was not assigned by a Forge launch');
+    if (!assigned) throw cleanupError('check-incomplete', 'Workspace was not assigned by a Forge launch');
     const checkout = physical.present && !physical.leftover;
     const checkoutBranch = checkout ? await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) : null;
     const branch = pending?.branch ?? (checkoutBranch && checkoutBranch !== 'HEAD' ? checkoutBranch : thread.branch ?? assigned);
-    if (thread.worktreePath && canonicalPath(thread.worktreePath) !== path) throw new Error('Thread workspace changed during cleanup');
-    if (path === canonicalPath(project.repoPath)) throw new Error('Preserve the primary checkout');
+    if (thread.worktreePath && canonicalPath(thread.worktreePath) !== path) throw cleanupError('check-failed', 'Thread workspace changed during cleanup');
+    if (path === canonicalPath(project.repoPath)) throw cleanupError('check-failed', 'Preserve the primary checkout');
     const bound = (t: RuntimeRun) => t.worktreePath != null && (canonicalPath(t.worktreePath) === path || canonicalPath(t.worktreePath).startsWith(path + sep));
     // T3 binds subagents to their parent's worktree. They belong to the job, but only once idle.
     const shared = (threads: readonly RuntimeRun[], subagents: RuntimeRun[]) => threads.some(t => t.id !== thread.id && !subagents.some(s => s.id === t.id) && bound(t));
     const subagents = subagentDescendants(fresh.runs, thread.id);
-    if (shared(fresh.runs, subagents)) throw new Error('Workspace is shared with another thread');
-    if (subagents.some(t => busy(t) || resumed(t))) throw new Error('Workspace is shared with an active subagent');
+    if (shared(fresh.runs, subagents)) throw cleanupError('check-failed', 'Workspace is shared with another thread');
+    if (subagents.some(t => busy(t) || resumed(t))) throw cleanupError('in-use', 'Workspace is shared with an active subagent');
     const head = await verifyCleanupHead(c, store, tracker, job, fresh.runs, branch, path);
-    if (pending && pending.head !== head) throw new Error('Verified workspace head changed');
+    if (pending && pending.head !== head) throw cleanupError('check-failed', 'Verified workspace head changed');
     if (checkout) {
-      if ((await dirtyEntries(path)).length || await git(path, ['rev-parse', 'HEAD']) !== head || (checkoutBranch !== branch && checkoutBranch !== 'HEAD')) throw new Error('Preserve dirty or changed workspace');
+      if ((await dirtyEntries(path)).length || await git(path, ['rev-parse', 'HEAD']) !== head || (checkoutBranch !== branch && checkoutBranch !== 'HEAD')) throw cleanupError('local-changes', 'Preserve dirty or changed workspace');
     }
     if (commands) {
-      if (job.commandStop && job.commandStop.status !== 'confirmed') throw new Error(`Command stop ${job.commandStop.status}; awaiting T3 confirmation`);
+      if (job.commandStop && job.commandStop.status !== 'confirmed') throw cleanupError('command-stopping', `Command stop ${job.commandStop.status}; awaiting T3 confirmation`);
       await runtime.stopCommands(thread, completedAt, userCompletedAt, async () => {
         await verifyCompletionReport(c, tracker, job, thread, readCompletionReport(job));
-        if (readFileSync(job.reportPath, 'utf8') !== reportText || (await dirtyEntries(path)).length || await git(path, ['rev-parse', 'HEAD']) !== head || await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) !== checkoutBranch) throw new Error('Completion report or workspace changed before command stop');
+        if (readFileSync(job.reportPath, 'utf8') !== reportText || (await dirtyEntries(path)).length || await git(path, ['rev-parse', 'HEAD']) !== head || await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) !== checkoutBranch) throw cleanupError('check-failed', 'Completion report or workspace changed before command stop');
         const latest = await runtime.snapshot(true), confirmed = latest.runs.find(t => t.id === thread.id), children = subagentDescendants(latest.runs, thread.id);
         checkOwner();
-        if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.projectId !== thread.projectId || confirmed.worktreePath !== thread.worktreePath || confirmed.branch !== thread.branch || busy(confirmed) || resumed(confirmed) || confirmed.hasActiveRun || confirmed.pendingInput || confirmed.backgroundWork.some(t => t.kind !== 'command') || shared(latest.runs, children) || children.some(t => busy(t) || resumed(t) || t.backgroundWork.length)) throw new Error('Thread or workspace changed before command stop');
+        if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.projectId !== thread.projectId || confirmed.worktreePath !== thread.worktreePath || confirmed.branch !== thread.branch || busy(confirmed) || resumed(confirmed) || confirmed.hasActiveRun || confirmed.pendingInput || confirmed.backgroundWork.some(t => t.kind !== 'command') || shared(latest.runs, children) || children.some(t => busy(t) || resumed(t) || t.backgroundWork.length)) throw cleanupError('check-failed', 'Thread or workspace changed before command stop');
         job.commandStop = { status: 'requested', requestedAt: new Date().toISOString() };
         job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
         log('job-command-stop-requested', { jobId: job.id, threadId: thread.id });
       });
       const confirmation = (await runtime.snapshot(true)).runs.find(t => t.id === thread.id);
       checkOwner();
-      if (!confirmation || confirmation.backgroundWork.length || busy(confirmation) || resumed(confirmation)) throw new Error('Command stop requested; awaiting T3 confirmation');
+      if (!confirmation || confirmation.backgroundWork.length || busy(confirmation) || resumed(confirmation)) throw cleanupError('command-stopping', 'Command stop requested; awaiting T3 confirmation');
       // Even immediate confirmation advances removal only on a subsequent maintenance pass.
       job.commandStop!.status = 'confirmed'; job.commandStop!.confirmedAt = new Date().toISOString(); store.save(job);
       return;
@@ -711,7 +711,7 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     }
     // T3 can leave this thread's idle setup shell open in the workspace. Close only its idle terminals; the process check stays authoritative.
     const terminals = (await runtime.terminals()).filter(t => t.threadId === thread.id && (t.status === 'starting' || t.status === 'running'));
-    if (terminals.some(t => t.status === 'starting' || t.hasRunningSubprocess)) throw new Error('A T3 terminal for this thread is still running a command');
+    if (terminals.some(t => t.status === 'starting' || t.hasRunningSubprocess)) throw cleanupError('in-use', 'A T3 terminal for this thread is still running a command');
     if (terminals.length) {
       for (const t of terminals) await mutate(() => runtime.closeTerminal(thread.id, t.terminalId));
       return; // Let the shells exit before checking running processes.
@@ -719,12 +719,12 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     const removal = await removeWorkspace(project.repoPath, path, false, async () => {
       if (!boundary.processes) await reapOrphans(path);
       const cwds = await (boundary.processes ?? processWorkspaces)();
-      if (cwds.some(cwd => cwd === path || cwd.startsWith(path + sep))) throw new Error('A running process is still using the workspace');
+      if (cwds.some(cwd => cwd === path || cwd.startsWith(path + sep))) throw cleanupError('in-use', 'A running process is still using the workspace');
       const latest = await runtime.snapshot(true), confirmed = latest.runs.find(t => t.id === thread.id), latestSubagents = subagentDescendants(latest.runs, thread.id);
-      if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.worktreePath !== null || confirmed.phase(c.monitoringTimeoutMinutes) === 'executing' || confirmed.phase() === 'waiting-on-human' || confirmed.backgroundWork.length || shared(latest.runs, latestSubagents) || latestSubagents.some(t => bound(t) || busy(t) || resumed(t) || t.backgroundWork.length)) throw new Error('Thread or workspace changed before removal');
+      if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.worktreePath !== null || confirmed.phase(c.monitoringTimeoutMinutes) === 'executing' || confirmed.phase() === 'waiting-on-human' || confirmed.backgroundWork.length || shared(latest.runs, latestSubagents) || latestSubagents.some(t => bound(t) || busy(t) || resumed(t) || t.backgroundWork.length)) throw cleanupError('check-failed', 'Thread or workspace changed before removal');
       await runtime.verifyIdle(confirmed, job.commandStop?.status === 'confirmed');
       for (const child of latestSubagents) await runtime.verifyIdle(child);
-      if (checkout && (await git(path, ['rev-parse', 'HEAD']) !== head || (await dirtyEntries(path)).length || await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) !== checkoutBranch)) throw new Error('Workspace changed before removal');
+      if (checkout && (await git(path, ['rev-parse', 'HEAD']) !== head || (await dirtyEntries(path)).length || await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) !== checkoutBranch)) throw cleanupError('check-failed', 'Workspace changed before removal');
       checkOwner();
     }, () => { mutationUncertain = true; }, true);
     mutationUncertain = false;
@@ -733,18 +733,18 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     maintenance({ state: 'complete', lastSuccess: job.workspaceCleanedAt });
     log('job-workspace-cleaned', { jobId: job.id, threadId: job.threadId, path });
   } catch (error) {
-    const reason = safeError(error);
+    const reason = safeError(error), code = cleanupCodeOf(error, reason);
     maintenance({ state: 'blocked', error: reason });
     const current = store.job(job.id);
     if (!current) { log('job-workspace-cleanup-blocked', { jobId: job.id, reason }); return; }
     if (identity(current) !== ownership) {
-      current.workspaceCleanupError = reason; current.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(current); return;
+      current.workspaceCleanupError = reason; current.workspaceCleanupCode = code; current.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(current); return;
     }
-    if (job.commandStop?.status === 'requested' && !reason.startsWith('Command stop requested;')) {
+    if (job.commandStop?.status === 'requested' && code !== 'command-stopping') {
       job.commandStop.status = 'uncertain'; job.commandStop.error = reason;
     }
     if (job.workspaceCleanupError !== reason) log('job-workspace-cleanup-blocked', { jobId: job.id, reason });
-    job.workspaceCleanupError = reason; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job);
+    job.workspaceCleanupError = reason; job.workspaceCleanupCode = code; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job);
     return { uncertain: mutationUncertain };
   } finally {
     if (JSON.parse(store.get('cleanupMaintenance') ?? '{}').state === 'inspecting') maintenance({ state: 'pending' });
@@ -985,25 +985,27 @@ function conflictingRefs(key: string, refs: string, released: Map<string, string
 const branchConflict = (key: string, refs: string, released: Map<string, string>) => conflictingRefs(key, refs, released).length > 0;
 
 // Unnamed scheduling never takes a ticket from a running Epic, so the model and overrides chosen for the Epic always apply.
+const NO_DIFFICULTY_HOLD: Hold = { code: 'difficulty-missing', reason: 'Ticket needs a native difficulty before dispatch' };
+const QUEUED_RUN_HOLD: Hold = { code: 'queued-run', reason: 'Waits for its queued run' }, NOT_INCLUDED_HOLD: Hold = { code: 'project-not-included', reason: 'Its project is not included in Forge' };
 const activeEpicPlans = (store: Store) => store.plans('active').filter(plan => plan.epic);
 function runningPlanHold(store: Store) {
   const active = activeEpicPlans(store);
   const queued = new Set(store.plans('active').filter(plan => plan.queued).flatMap(plan => planTickets(plan).map(ticket => ticket.id)));
   const epics = new Set(active.map(plan => plan.epic!.id)), tickets = new Set(active.flatMap(plan => plan.tickets.map(ticket => ticket.id)));
-  return (ticket: Pick<Ticket, 'id' | 'epicId'>) => queued.has(ticket.id) ? 'Waits for its queued run' : tickets.has(ticket.id) || ticket.epicId && epics.has(ticket.epicId) ? 'Runs with its Epic' : '';
+  return (ticket: Pick<Ticket, 'id' | 'epicId'>): Hold | undefined => queued.has(ticket.id) ? QUEUED_RUN_HOLD : tickets.has(ticket.id) || ticket.epicId && epics.has(ticket.epicId) ? { code: 'epic-running', reason: 'Runs with its Epic' } : undefined;
 }
 // An archived Epic can never start, so its members are not held for it. An unreadable catalog holds every member.
-const unstartedEpicHold = (epics: Epic[] | undefined) => (ticket: Pick<Ticket, 'epicId'>) =>
-  ticket.epicId && !epics?.find(epic => epic.id === ticket.epicId)?.archived ? 'Waits for its Epic to start' : '';
+const unstartedEpicHold = (epics: Epic[] | undefined) => (ticket: Pick<Ticket, 'epicId'>): Hold | undefined =>
+  ticket.epicId && !epics?.find(epic => epic.id === ticket.epicId)?.archived ? { code: 'epic-not-started', reason: 'Waits for its Epic to start' } : undefined;
 // Why unnamed scheduling leaves a ticket to its Epic. `epics` is the catalog read when the setting is on.
 function epicHold(c: Config, store: Store, epics?: Epic[]) {
   const running = runningPlanHold(store), unstarted = unstartedEpicHold(epics);
-  return (ticket: Pick<Ticket, 'id' | 'epicId'>) => running(ticket) || (c.holdEpicTicketsUntilStarted ? unstarted(ticket) : '');
+  return (ticket: Pick<Ticket, 'id' | 'epicId'>) => running(ticket) ?? (c.holdEpicTicketsUntilStarted ? unstarted(ticket) : undefined);
 }
 
-function ticketStateBlock(project: Project, task: Ticket, owned?: Pick<Job, 'state'>) {
-  return !project.readyStatuses.includes(task.status) ? `Ticket is ${task.status}; it must be in ${project.readyStatuses.join(' or ')}`
-    : owned ? `Ticket already has a ${owned.state} Forge run` : taskHold(task);
+function ticketStateBlock(project: Project, task: Ticket, owned?: Pick<Job, 'state'>): Hold | undefined {
+  return !project.readyStatuses.includes(task.status) ? { code: 'ticket-status', reason: `Ticket is ${task.status}; it must be in ${project.readyStatuses.join(' or ')}` }
+    : owned ? { code: 'ticket-owned', reason: `Ticket already has a ${owned.state} Forge run` } : taskHold(task);
 }
 
 export async function inventory(c: Config, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], store: Store, ticketKey?: string, { persist = true, ignoredDone, off = false, answered = false }: { persist?: boolean; ignoredDone?: ReadonlySet<string>; off?: boolean; answered?: boolean } = {}) {
@@ -1011,7 +1013,7 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
   // `off` reads the projects left out of automatic work instead, for the list the owner starts from.
   // `answered` judges a named ticket as if its hold were already cleared.
   const projects = ticketKey ? c.projects : c.projects.filter(p => p.enabled !== off);
-  const heldForEpic = ticketKey ? () => '' : off ? runningPlanHold(store) : epicHold(c, store, c.holdEpicTicketsUntilStarted ? await epicCatalog(tracker).catch(() => undefined) : undefined);
+  const heldForEpic = ticketKey ? () => undefined : off ? runningPlanHold(store) : epicHold(c, store, c.holdEpicTicketsUntilStarted ? await epicCatalog(tracker).catch(() => undefined) : undefined);
   const all = new Map<string, Ticket>();
   const listedProjects = ticketKey ? projects.filter(p => ticketKey.startsWith(`${p.key}-`)) : projects;
   // Only ready columns can yield work; a named ticket is read from every column so its real status can be reported.
@@ -1034,14 +1036,14 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
     const p = projects.find(p => p.trackerProjectId === t.projectId)!;
     const key = `${p.key}-${t.number}`;
     if (ticketKey && key !== ticketKey) return false;
-    const reason = ticketStateBlock(p, t, owned.get(t.id));
-    if (reason && ticketKey) skipped.push({ key, reason, id: t.id });
-    else if (reason && p.readyStatuses.includes(t.status) && !owned.has(t.id) && !t.archived) onHold.push({ key, id: t.id, ticket: queueTicket(t, key),
+    const hold = ticketStateBlock(p, t, owned.get(t.id));
+    if (hold && ticketKey) skipped.push({ key, ...hold, id: t.id });
+    else if (hold && p.readyStatuses.includes(t.status) && !owned.has(t.id) && !t.archived) onHold.push({ key, id: t.id, ticket: queueTicket(t, key),
       // The Queue page groups rows by `reason`, so a hold's own words, different for each ticket, travel beside it.
-      ...t.holdReason ? { reason: 'On hold', holdReason: t.holdReason } : { reason: t.automationReady ? reason : 'Agent work is not enabled' } });
-    return !reason;
+      ...hold, ...t.holdReason ? { reason: 'On hold', holdReason: t.holdReason } : t.automationReady ? {} : { reason: 'Agent work is not enabled' } });
+    return !hold;
   });
-  if (ticketKey && ![...all.values()].some(t => `${projects.find(p => p.trackerProjectId === t.projectId)!.key}-${t.number}` === ticketKey)) skipped.push({ key: ticketKey, reason: 'Ticket was not found in its project' });
+  if (ticketKey && ![...all.values()].some(t => `${projects.find(p => p.trackerProjectId === t.projectId)!.key}-${t.number}` === ticketKey)) skipped.push({ key: ticketKey, code: 'ticket-not-found', reason: 'Ticket was not found in its project' });
   // Caches hold promises so concurrent lookups of one task share a single read. Cancelled blockers always count as finished.
   const finalStatuses = new Map<string, Promise<string[]>>(c.projects.map(p => [p.trackerProjectId, Promise.resolve([...p.doneStatuses, 'cancelled'])]));
   const fetched = new Map<string, Promise<Ticket>>();
@@ -1092,22 +1094,22 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
     const p = projects.find(p => p.trackerProjectId === t.projectId)!;
     const key = `${p.key}-${t.number}`;
     const hold = taskHold(t);
-    if (hold) return { key, id: t.id, reason: hold };
+    if (hold) return { key, id: t.id, ...hold };
     const leftToEpic = heldForEpic(t);
-    if (leftToEpic) return { key, id: t.id, reason: leftToEpic };
+    if (leftToEpic) return { key, id: t.id, ...leftToEpic };
     let difficulty: Candidate['difficulty'];
     try { difficulty = taskDifficulty(t); }
-    catch { return { key, id: t.id, reason: 'Conflicting difficulty labels' }; }
-    if (!difficulty) return { key, id: t.id, reason: 'Ticket needs a native difficulty before dispatch' };
-    let reason = '';
+    catch { return { key, id: t.id, code: 'difficulty-conflict', reason: 'Conflicting difficulty labels' }; }
+    if (!difficulty) return { key, id: t.id, ...NO_DIFFICULTY_HOLD };
+    let held: Hold | undefined;
     const blockers = await blockersOf(t.id), blockedBy: string[] = blockers === 'cycle' ? [] : blockers;
-    if (blockers === 'cycle' || blockers.length) reason = 'Ticket or ancestor has an unfinished blocker or relation cycle';
+    if (blockers === 'cycle' || blockers.length) held = { code: 'blocked', reason: 'Ticket or ancestor has an unfinished blocker or relation cycle' };
     const children = nativeLeaf(t) ? [] : await openChildren(t.id);
-    if (children.length) { reason = 'Umbrella has unfinished children; select leaves instead'; blockedBy.push(...children); }
+    if (children.length) { held = { code: 'umbrella', reason: 'Umbrella has unfinished children; select leaves instead' }; blockedBy.push(...children); }
     const candidate = async (): Promise<Candidate> => ({ id: t.id, projectId: t.projectId, key, title: t.title, createdAt: t.createdAt, difficulty, automationReady: t.automationReady, labels: t.labels ?? [], epicId: t.epicId ?? null, ...await inheritedPriority(t, p) });
     // A blocked ticket keeps what the queue needs to place it behind its blockers.
-    if (reason && blockedBy.length) return { key, id: t.id, reason, blockedBy, ticket: await candidate() };
-    if (reason) return { key, id: t.id, reason };
+    if (held && blockedBy.length) return { key, id: t.id, ...held, blockedBy, ticket: await candidate() };
+    if (held) return { key, id: t.id, ...held };
     // Earlier work holds the rest back. The code and evidence let the owner start a reconcile run from the row.
     const [branches, pulls] = await readAll([
       cachedRead(refs, p.repoPath, () => repositoryRead(store, `refs:${p.repoPath}`, () => git(p.repoPath, ['for-each-ref', '--format=%(refname)\t%(objectname)', 'refs/heads', 'refs/remotes']))),
@@ -1115,15 +1117,15 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
     ]);
     let artifacts = { branches: new Map<string, string>(), inactiveThreads: new Set<string>(), openPR: false };
     try { artifacts = await ticketArtifacts(p, key, t.id, threads, jobs, store, Promise.resolve(pulls), persist); }
-    catch { reason = 'Previous work could not be verified; inspect its PR and worktree before restarting'; }
+    catch { held = { code: 'work-unverified', reason: 'Previous work could not be verified; inspect its PR and worktree before restarting' }; }
     const live = threadsReferencingTicket(threads, p.runtimeProjectId, key).filter(thread => !artifacts.inactiveThreads.has(thread.id)).map(thread => thread.id);
     const named = conflictingRefs(key, branches, artifacts.branches);
-    if (!reason && live.length) reason = 'Existing T3 thread or branch references this ticket';
-    if (!reason) {
-      if (named.length) reason = 'Existing Git branch references this ticket';
-      if (artifacts.openPR) reason = 'Existing open PR references this ticket';
+    if (!held && live.length) held = { code: 'existing-thread', reason: 'Existing T3 thread or branch references this ticket' };
+    if (!held) {
+      if (named.length) held = { code: 'existing-branch', reason: 'Existing Git branch references this ticket' };
+      if (artifacts.openPR) held = { code: 'existing-pull-request', reason: 'Existing open PR references this ticket' };
     }
-    if (reason) return { key, id: t.id, reason, conflict: 'artifacts', evidence: { threads: live, refs: named, openPR: artifacts.openPR } };
+    if (held) return { key, id: t.id, ...held, conflict: 'artifacts', evidence: { threads: live, refs: named, openPR: artifacts.openPR } };
     return { candidate: await candidate() };
   };
   const verdicts: Verdict[] = new Array(potential.length);
@@ -1155,7 +1157,7 @@ async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: 
   await dropAnswersHeldAgain(store, tracker);
 }
 
-export interface Skipped extends TicketLaunchBlock { key: string; id?: string; blockedBy?: string[]; ticket?: Candidate; holdReason?: string }
+export interface Skipped extends TicketLaunchBlock { code: HoldCode; key: string; id?: string; blockedBy?: string[]; ticket?: Candidate; holdReason?: string }
 // `auto`: the scheduler resolved Auto to this model; the owner did not name it.
 export interface CycleOptions { auto?: boolean; requestId?: string; dryRun?: boolean; doctor?: boolean; manual?: boolean; overrideLimits?: OverrideLimits; ticket?: string; upstream?: string; epic?: string; reconcile?: string; model?: string; provider?: DispatchProvider; chain?: 'first' | 'all'; continuation?: boolean; agent?: boolean; answer?: HoldAnswer }
 // The thresholds this start skips; automatic work skips none.
@@ -1303,7 +1305,15 @@ function streamUpdate(store: Store, key: string, drivers: readonly string[] = SU
 
 // Temporary policy holds retain manual intent; a spent allowance, invalid requests and uncertain launches never retry.
 const LIMIT_HOLDS = new Set(['label-limit', 'provider-disabled', 'provider-running', ...QUOTA_HOLDS.filter(reason => reason !== 'quota-exhausted'), 'waiting-for-idle', 'personal-provider-running', 'personal-provider-recently-active', 'gate-changed-before-dispatch', 'job-resumed-before-dispatch']);
+const needsDifficulty = (held: Skipped) => held.code === 'difficulty-missing' || held.code === 'difficulty-conflict';
 const limitHold = (reason: string) => LIMIT_HOLDS.has(reason);
+// Why a plan ticket waits: the sentence people read, and its code. Always written together, so neither outlives the other.
+function setNote(ticket: PlanTicket, hold?: TicketLaunchBlock) {
+  ticket.note = hold?.reason;
+  ticket.noteHold = hold?.code && { code: hold.code, ...hold.slot ? { slot: hold.slot } : {} };
+}
+// The hold a start that did not launch leaves on its ticket.
+const decisionHold = (result: Decision): Hold => ({ code: isHoldCode(result.reason) ? result.reason : 'start-failed', reason: String(result.message ?? result.reason), ...typeof result.slot === 'string' ? { slot: result.slot } : {} });
 const queuedPlan = (store: Store, key: string) => store.plans('active').find(plan => plan.queued && plan.target?.key === key);
 
 const returnDecision = (result: Decision) => result;
@@ -1422,7 +1432,7 @@ async function queueManual(c: Config, store: Store, options: CycleOptions, clien
     if (prior) return queued(prior);
     // Recheck ownership after the reads, then save without yielding to another admission.
     if (store.isLocked(`ticket:${target.id}`) || taskOwners(store.activeJobs()).has(target.id) || automationHold(task)) return result;
-    target.note = String(hold.message ?? hold.reason);
+    setNote(target, decisionHold(hold));
     const { plan } = await beginPlan(c, store, runtime, tracker, instances, shell.runs, options, skips(options), { target, tickets: [], queued: true }, clients.currentConfig, clients.decide);
     return queued(plan);
   } finally { if (!clients.tracker) await tracker.close(); }
@@ -1554,7 +1564,7 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
       const labelOpen = labelAvailability();
       const review = reviews[0];
       const assignment = review ? undefined : selectAssignment(candidates.filter(ticket => labelOpen(ticket) && !store.isLocked(`ticket:${ticket.id}`)), readyModels, busy, planningLastProject, c.projects.filter(p => p.enabled).map(p => p.trackerProjectId));
-      const discovery = ticketsOn && !review && !options.manual && !queue.ready.length && !skipped.some(s => /difficulty/.test(s.reason));
+      const discovery = ticketsOn && !review && !options.manual && !queue.ready.length && !skipped.some(needsDifficulty);
       const selected = assignment ?? (review ? readyModels.find(free) ?? idleModels.find(free) : discovery ? readyModels.find(free) : undefined);
       if (!selected) break;
       const skipProjects = new Set(claimedProjects);
@@ -1606,7 +1616,7 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
     }
     results.push(...await readAll(launches));
     const labelOpen = labelAvailability();
-    for (const stream of streams) if (stream.reason === 'ready') stream.reason = candidates.length && !candidates.some(labelOpen) ? 'label-limit' : queue.ready.length ? 'difficulty-limit' : skipped.some(s => /difficulty/.test(s.reason)) ? 'needs-classification' : 'no-eligible-ticket';
+    for (const stream of streams) if (stream.reason === 'ready') stream.reason = candidates.length && !candidates.some(labelOpen) ? 'label-limit' : queue.ready.length ? 'difficulty-limit' : skipped.some(needsDifficulty) ? 'needs-classification' : 'no-eligible-ticket';
     const reason = options.doctor ? 'doctor' : results.some(r => r.reason === 'dispatched') ? 'dispatched'
       : results.some(r => r.reason === 'would-dispatch') ? 'would-dispatch'
       : options.upstream || options.reconcile ? results.at(-1)?.reason ?? 'no-eligible-model' : options.manual ? candidates.length && !candidates.some(labelOpen) ? 'label-limit' : 'no-eligible-ticket' : !ticketsOn ? results.at(-1)?.reason ?? 'disabled' : streams.every(s => s.reason === 'provider-running') ? 'autonomous-job-running' : 'watching-streams';
@@ -1642,7 +1652,7 @@ const selectionChanged = (reason: string) => ['ticket-changed-before-dispatch', 
 function preparedInventory(c: Config, store: Store): Queue | undefined {
   let value: unknown;
   try { value = JSON.parse(store.get('upNext') ?? 'null'); } catch { return; }
-  const rows = z.object({ tickets: z.array(z.unknown()), held: z.array(z.object({ key: z.string(), reason: z.string() })) }).safeParse(value);
+  const rows = z.object({ tickets: z.array(z.unknown()), held: z.array(z.object({ key: z.string(), code: z.custom<HoldCode>(isHoldCode), reason: z.string() })) }).safeParse(value);
   if (!rows.success) return;
   const rowSchema = z.object({ id: z.string(), key: z.string(), projectId: z.string(), title: z.string(), priority: z.string(), createdAt: z.string(), difficulty: z.enum(optionValues(DIFFICULTIES)), automationReady: z.literal(true), labelRank: z.number().nullable().optional(), labels: z.array(z.string()), after: z.array(z.string()) });
   const ready: Candidate[] = [], owned = taskOwners(store.activeJobs()), running = runningPlanHold(store);
@@ -1713,7 +1723,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     // A review needs no ticket queue, so ticket-only reads cannot block it.
     const queue = plan?.queue ?? (clients.backgroundInventory && options.manual && !ticketKey && !review && !options.doctor ? preparedInventory(c, store) : undefined) ?? (review && !plan?.inspect ? { ready: [], skipped: [], selected: undefined } as Queue : await inventory(c, tracker, shell.runs, jobs, store, ticketKey, { persist: !preview, ignoredDone: planDismissed }));
     const discovery = !ticketKey && !options.manual && !review;
-    if (discovery && (queue.ready.length || queue.skipped.some(s => /difficulty/.test(s.reason)))) return decision('ticket-work-takes-priority');
+    if (discovery && (queue.ready.length || queue.skipped.some(needsDifficulty))) return decision('ticket-work-takes-priority');
     queue.ready = queue.ready.filter(t => acceptsDifficulty(preset, t));
     // Label limits bind every start except a manual one, or a chain started as one, with them overridden.
     const labelGated = !skip.has('labels');
@@ -1837,7 +1847,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         if (!checked || checked.task.projectId !== selectionProject.trackerProjectId || `${selectionProject.key}-${checked.task.number}` !== selected.key || !selectionProject.readyStatuses.includes(checked.task.status) || taskHold(checked.task) || !readinessOk) return { reason: 'ticket-changed-before-dispatch' };
         // An Epic can also start after this pass read the queue. Its choices win over unnamed selection.
         const heldForEpic = (!options.ticket || plan?.unnamed) && epicHold(c, store, checked.epics)(checked.task);
-        if (heldForEpic) return { reason: 'ticket-changed-before-dispatch', message: heldForEpic };
+        if (heldForEpic) return { reason: 'ticket-changed-before-dispatch', message: heldForEpic.reason };
         const { task, blockers, children } = checked, key = selected.key;
         let difficulty: Candidate['difficulty'];
         try { difficulty = taskDifficulty(task); } catch { difficulty = undefined; }
@@ -1847,7 +1857,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         if (tracker.realtime && (!tracker.projectSynchronized!(selectionProject.trackerProjectId) || !tracker.unchanged!(trackerRevision!, checked.projects, checked.tickets))) return { reason: 'ticket-changed-before-dispatch', message: 'Kanvil changed or disconnected during final validation.' };
         const labelJobs = previewPlan ? [...currentJobs, ...previewPlan.jobs] : currentJobs;
         const full = labelGated && fullLabel(c, labelJobs, fresh.runs, { ...selected, labels: checked.labels });
-        if (full) return { reason: 'label-limit', message: `Waiting for a free ${full} slot` };
+        if (full) return { reason: 'label-limit', slot: full, message: `Waiting for a free ${full} slot` };
       })();
       if (refusal) {
         queue.ready = queue.ready.filter(candidate => candidate.id !== selected!.id);
@@ -2033,8 +2043,8 @@ function taskReader(c: Config, tracker: Tracker, { cached = false, ignoredDone }
     const p = c.projects.find(p => p.trackerProjectId === t.projectId), labels = t.labels ?? [];
     let difficulty: PlanTicket['difficulty'];
     try { difficulty = taskDifficulty(t); } catch { /* reported when it is its turn */ }
-    const refusal = p ? ticketStateBlock(p, t) : 'Its project is not included in Forge';
-    return { id: t.id, key: p ? `${p.key}-${t.number}` : t.key ?? `#${t.number}`, title: t.title, projectId: t.projectId, status: t.status, priority: t.priority, createdAt: t.createdAt, difficulty, automationReady: t.automationReady, hold: automationHold(t) || undefined, launchBlock: refusal ? { reason: refusal } : undefined, labels: labels.map(label => label.name), labelRank: p ? ticketLabelRank(labels, p.priorityLabels) : undefined, runnable: !!p, blockedBy: [], done: await done(t), ...t.readiness ? { readiness: t.readiness } : {} };
+    const refusal = p ? ticketStateBlock(p, t) : NOT_INCLUDED_HOLD;
+    return { id: t.id, key: p ? `${p.key}-${t.number}` : t.key ?? `#${t.number}`, title: t.title, projectId: t.projectId, status: t.status, priority: t.priority, createdAt: t.createdAt, difficulty, automationReady: t.automationReady, hold: automationHold(t) || undefined, launchBlock: refusal, labels: labels.map(label => label.name), labelRank: p ? ticketLabelRank(labels, p.priorityLabels) : undefined, runnable: !!p, blockedBy: [], done: await done(t), ...t.readiness ? { readiness: t.readiness } : {} };
   };
   return { task, relations, done, node, projects, get ids() { return tasks.keys(); } };
 }
@@ -2091,7 +2101,7 @@ function planPreview(plan: Pick<Plan, 'target' | 'tickets' | 'dismissed'>, would
 // A plan's own launch never starts another chain, so only an owner's or agent's start may queue behind covered blockers.
 async function chainResponse(c: Config, store: Store, runtime: Runtime, tracker: Tracker, instances: Map<string, string>, threads: readonly RuntimeRun[], options: CycleOptions, queue: Pick<Queue, 'skipped'>, skip: Set<OverridableLimit>, decision: (reason: string, extra?: Record<string, unknown>) => Decision, currentConfig?: () => Config, decide?: ReturnType<Store['decisionRecorder']>, fromPlan = false): Promise<Decision | undefined> {
   const ticketKey = options.ticket!.trim().toUpperCase();
-  const blocked = queue.skipped.find(s => s.key === ticketKey && s.id && /blocker|Umbrella/.test(s.reason));
+  const blocked = queue.skipped.find(s => s.key === ticketKey && s.id && (s.code === 'blocked' || s.code === 'umbrella'));
   if (!blocked?.id) return undefined;
   const tree = await blockerTree(c, tracker, blocked.id);
   const count = tree.tickets.length;
@@ -2173,7 +2183,7 @@ async function startEpic(c: Config, store: Store, runtime: Runtime, tracker: Tra
 }
 // One reading of a plan's tickets: its Epic's members and what they wait for, then every other ticket it lists.
 // While the feed is synchronized it reads the live projection; final dispatch validation re-reads fresh before any launch.
-type PlanReading = { epic?: Awaited<ReturnType<typeof epicTree>>; epicError?: string; tickets: Map<string, Pick<PlanTicket, 'status' | 'difficulty' | 'hold' | 'done' | 'launchBlock' | 'runnable'> | { note: string }> };
+type PlanReading = { epic?: Awaited<ReturnType<typeof epicTree>>; epicError?: string; tickets: Map<string, Pick<PlanTicket, 'status' | 'difficulty' | 'hold' | 'done' | 'launchBlock' | 'runnable'> | Pick<PlanTicket, 'note' | 'noteHold'>> };
 async function readPlan(c: Config, tracker: Tracker, plan: Plan, cached: boolean): Promise<PlanReading> {
   const reading: PlanReading = { tickets: new Map() };
   if (plan.epic) try { reading.epic = await backgroundRead(() => epicTree(c, tracker, plan.epic!.id, cached)); } catch (error) {
@@ -2184,7 +2194,7 @@ async function readPlan(c: Config, tracker: Tracker, plan: Plan, cached: boolean
   const refreshed = new Set(reading.epic?.tickets.map(ticket => ticket.id)), reader = taskReader(c, tracker, { cached }), limit = readLimiter();
   await readAll(planTickets(plan).filter(t => !refreshed.has(t.id)).map(t => limit(async () => {
     try { const { status, difficulty, hold, done, launchBlock, runnable } = await backgroundRead(async () => reader.node(await reader.task(t.id))); reading.tickets.set(t.id, { status, difficulty, hold, done, launchBlock, runnable }); }
-    catch (error) { reading.tickets.set(t.id, { note: safeError(error) }); }
+    catch (error) { const note = {} as PlanTicket; setNote(note, { code: 'ticket-unreadable', reason: safeError(error) }); reading.tickets.set(t.id, note); }
   })));
   return reading;
 }
@@ -2209,7 +2219,7 @@ function sharedPlanReading(c: Config, tracker: Tracker, plan: Plan) {
 }
 // Members may have joined or left since the last pass. Returns the tickets the reading refreshed, or nothing when it failed.
 function applyEpicReading(store: Store, plan: Plan, reading: PlanReading) {
-  const epic = plan.epic!, withoutError = (ticket: PlanTicket) => ticket.note === epic.error ? { ...ticket, note: undefined } : ticket;
+  const epic = plan.epic!, withoutError = (ticket: PlanTicket) => ticket.note === epic.error ? { ...ticket, note: undefined, noteHold: undefined } : ticket;
   if (!reading.epic) { epic.error = reading.epicError; return; }
   const { tickets, restrictedCount, memberIds } = reading.epic;
   const fresh = new Map(tickets.map(ticket => [ticket.id, ticket])), listed = new Set(plan.tickets.map(ticket => ticket.id));
@@ -2217,7 +2227,7 @@ function applyEpicReading(store: Store, plan: Plan, reading: PlanReading) {
   plan.tickets = [
     ...plan.tickets.flatMap(ticket => {
       const next = fresh.get(ticket.id);
-      return next ? [withoutError({ ...structuredClone(next), note: ticket.note })] : memberIds.has(ticket.id) || (ran ??= store.planTaskIds(plan.createdAt)).has(ticket.id) ? [withoutError(ticket)] : [];
+      return next ? [withoutError({ ...structuredClone(next), note: ticket.note, noteHold: ticket.noteHold })] : memberIds.has(ticket.id) || (ran ??= store.planTaskIds(plan.createdAt)).has(ticket.id) ? [withoutError(ticket)] : [];
     }),
     ...tickets.filter(ticket => !listed.has(ticket.id)).map(ticket => structuredClone(ticket)),
   ];
@@ -2285,15 +2295,15 @@ export async function runPlans(c: Config, store: Store, runtime: Runtime, tracke
     for (const t of all) {
       if (!refreshed?.has(t.id) && reading.tickets.has(t.id)) Object.assign(t, reading.tickets.get(t.id));
       t.launchBlock ??= earlierWork.get(t.id);
-      if (t.done || dismissed.has(t.id)) t.note = undefined;
+      if (t.done || dismissed.has(t.id)) setNote(t);
     }
     // An Epic also waits for a good read of its members and for any tickets hidden from Forge.
     if (all.every(t => t.done || dismissed.has(t.id)) && !plan.epic?.error && !plan.epic?.restrictedCount) { plan.state = 'done'; plan.finishedAt = new Date().toISOString(); store.savePlan(plan); continue; }
     results.push(...await dispatchPlan(c, store, runtime, tracker, instances, threads, plan, { stored, continuation: !only, providerDriver, currentConfig, decide }));
     if (stored()?.state !== 'active') continue;
     const latestDismissed = new Set(plan.dismissed);
-    if (plan.epic?.error) for (const t of plan.tickets) if (!t.done && !latestDismissed.has(t.id)) t.note = plan.epic.error;
-    for (const t of all) if (t.done || latestDismissed.has(t.id)) t.note = undefined;
+    if (plan.epic?.error) for (const t of plan.tickets) if (!t.done && !latestDismissed.has(t.id)) setNote(t, { code: 'epic-unreadable', reason: plan.epic.error });
+    for (const t of all) if (t.done || latestDismissed.has(t.id)) setNote(t);
     store.savePlan(plan);
   }
   return results;
@@ -2312,24 +2322,26 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
     if (preview) readContext()?.check();
     if (stored()?.state !== 'active') break;
     if (plan.dismissed?.includes(t.id)) continue;
-    if (queuedElsewhere.has(t.id)) { t.note = 'Waits for its queued run'; continue; }
-    if (t.launchBlock && !t.launchBlock.conflict) { t.note = t.launchBlock.reason; continue; }
-    if (!c.queue.enabled) { t.note = 'Queued runs are held'; continue; }
+    if (queuedElsewhere.has(t.id)) { setNote(t, QUEUED_RUN_HOLD); continue; }
+    if (t.launchBlock && !t.launchBlock.conflict) { setNote(t, t.launchBlock); continue; }
+    if (!c.queue.enabled) { setNote(t, { code: 'queue-held', reason: 'Queued runs are held' }); continue; }
     if (providerDriver && plan.provider && providerDriver !== plan.provider) continue;
-    if (!t.runnable) { t.note = 'Its project is not included in Forge'; continue; }
+    if (!t.runnable) { setNote(t, NOT_INCLUDED_HOLD); continue; }
     const candidates = dispatchModels(c, instances, plan);
     const compatible = plan.model === 'auto' ? candidates.filter(model => acceptsDifficulty(model, t as Candidate)) : candidates;
     const models = providerDriver ? compatible.filter(model => instances.get(model.model.instanceId) === providerDriver) : compatible;
     if (!models.length && compatible.length) continue;
     const presets = plan.queued ? models : models.slice(0, 1);
     if (!presets.length) {
-      t.note = t.difficulty ? (plan.model === 'auto' ? 'No automatic model accepts this difficulty' : 'The chosen model is no longer configured') : 'Ticket needs a native difficulty before dispatch'; continue;
+      setNote(t, !t.difficulty ? NO_DIFFICULTY_HOLD : plan.model === 'auto' ? { code: 'no-model-for-difficulty', reason: 'No automatic model accepts this difficulty' }
+        : { code: 'model-not-configured', reason: 'The chosen model is no longer configured' }); continue;
     }
     const busy = busyProviders(jobs, threads, instances, c.monitoringTimeoutMinutes, c.concurrency, planned, { manual: true, overrideLimits: plan.overrideLimits });
     const available = presets.filter(preset => !busy.has(instances.get(preset.model.instanceId) ?? 'claudeAgent'));
     if (!available.length) {
       const driver = instances.get(presets[0].model.instanceId) ?? 'claudeAgent';
-      t.note = `Waiting for a free ${providerDisplayName(driver)} slot`;
+      const slot = providerDisplayName(driver);
+      setNote(t, { code: 'slot-busy', slot, reason: `Waiting for a free ${slot} slot` });
       continue;
     }
     if (store.isLocked(`ticket:${t.id}`)) continue;
@@ -2344,12 +2356,12 @@ async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: 
           if (preview && result.reason === 'would-dispatch') break;
           const skipped = result.skipped as Skipped[] | undefined;
           const refusal = skipped?.find(s => s.id === t.id && !s.blockedBy?.length);
-          t.launchBlock = refusal && { reason: refusal.reason, conflict: refusal.conflict, evidence: refusal.evidence };
-          t.note = result.reason === 'dispatched' || result.reason === 'plan-provider-changed-before-dispatch' ? undefined : String(skipped?.[0]?.reason ?? result.message ?? result.reason);
+          t.launchBlock = refusal && { code: refusal.code, reason: refusal.reason, conflict: refusal.conflict, evidence: refusal.evidence };
+          setNote(t, result.reason === 'dispatched' || result.reason === 'plan-provider-changed-before-dispatch' ? undefined : skipped?.[0] ?? decisionHold(result));
           if (plan.queued && result.reason === 'dispatched' && stored()?.state === 'active') { plan.state = 'done'; plan.finishedAt = new Date().toISOString(); store.savePlan(plan); }
           if (!limitHold(result.reason) && !['quota-exhausted', 'codex-quota-exhausted'].includes(result.reason)) break;
         }
-      } catch (error) { t.note = safeError(error); results.push({ reason: 'error', at: new Date().toISOString(), ticket: t.key, message: t.note }); }
+      } catch (error) { const message = safeError(error); setNote(t, { code: 'start-failed', reason: message }); results.push({ reason: 'error', at: new Date().toISOString(), ticket: t.key, message }); }
     });
     if (preview) await attempt();
     else pending.push(independentOperation(attempt));
@@ -2379,7 +2391,7 @@ export function setPlanProvider(c: Config, store: Store, id: string, choice: { p
   plan.model = model;
   if (provider) plan.provider = provider;
   else delete plan.provider;
-  if (changed) for (const ticket of planTickets(plan)) if (!ticket.done && !plan.dismissed?.includes(ticket.id) && !ticket.launchBlock) ticket.note = undefined;
+  if (changed) for (const ticket of planTickets(plan)) if (!ticket.done && !plan.dismissed?.includes(ticket.id) && !ticket.launchBlock) setNote(ticket);
   store.savePlan(plan);
   return { ok: true, planId: id, model: plan.model, ...(plan.provider ? { provider: plan.provider } : {}) };
 }
@@ -2407,7 +2419,7 @@ export function dismissPlanTicket(store: Store, id: string, taskId: string) {
   if (store.activeJobs().some(job => job.taskId === taskId)) throw new Error(`${ticket.key} has an open Forge run; stop or settle it first`);
   const dismissed = [...new Set([...(plan.dismissed ?? []), taskId])];
   plan.dismissed = dismissed;
-  ticket.note = undefined;
+  setNote(ticket);
   if (plan.queued && plan.target?.id === taskId) {
     plan.state = 'cancelled'; plan.finishedAt = new Date().toISOString();
   } else if (all.every(t => t.done || dismissed.includes(t.id)) && !plan.epic?.error && !plan.epic?.restrictedCount) {
@@ -2433,7 +2445,7 @@ function queueRows(c: Config, store: Store, queue: QueueRead, projects: Project[
       placed.set(s.ticket.id, s.ticket.key); projected.add(s.ticket.id);
     }
   }
-  const heldRow = (s: Skipped) => ({ key: s.key, reason: s.reason, ...(s.holdReason ? { holdReason: s.holdReason } : {}), ...(s.conflict ? { conflict: s.conflict, evidence: s.evidence } : {}), ...(s.ticket ? { projectId: s.ticket.projectId, title: s.ticket.title, priority: s.ticket.priority, difficulty: s.ticket.difficulty, automationReady: s.ticket.automationReady, labels: (s.ticket.labels ?? []).map(l => l.name), epicId: s.ticket.epicId ?? null } : {}) });
+  const heldRow = (s: Skipped) => ({ key: s.key, code: s.code, reason: s.reason, ...(s.holdReason ? { holdReason: s.holdReason } : {}), ...(s.conflict ? { conflict: s.conflict, evidence: s.evidence } : {}), ...(s.ticket ? { projectId: s.ticket.projectId, title: s.ticket.title, priority: s.ticket.priority, difficulty: s.ticket.difficulty, automationReady: s.ticket.automationReady, labels: (s.ticket.labels ?? []).map(l => l.name), epicId: s.ticket.epicId ?? null } : {}) });
   return {
     tickets: order.map(t => {
       const preset = c.models.find(m => m.automatic && acceptsDifficulty(m, t));

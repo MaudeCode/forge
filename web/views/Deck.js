@@ -14,6 +14,7 @@ import {
   holdNote,
   runTitle,
   ticketRefusal,
+  planHold,
   planLaunchBlock,
   QUOTA_HOLDS,
   providerOf,
@@ -184,19 +185,19 @@ export function PlanRows({ plan, show = () => true }) {
     if (dismissed) return ["Dismissed", "", ""];
     if (job) return [stateLabel(job.state), toneOf(job.state), ""];
     if (plan.state && plan.state !== "active") return ["Not run", "", ""];
-    if (blocked) return ["Needs you", "attention", holdNote(blocked.reason)];
+    if (blocked) return ["Needs you", "attention", holdNote(blocked)];
     const ahead = t.blockedBy.filter((id) => !settled(byId.get(id))).map((id) => byId.get(id)?.key ?? "?");
     if (t === plan.target && plan.tickets.some((x) => !settled(x))) return ["Last", "", "after every ticket above"];
     if (ahead.length) return ["Waits", "", `after ${ahead.join(", ")}`];
-    return [plan.queued ? "" : "Next", "attention", holdNote(t.note) ?? (plan.state ? "waiting for a slot" : "")];
+    return [plan.queued ? "" : "Next", "attention", holdNote(planHold(t)) ?? (plan.state ? "waiting for a slot" : "")];
   };
   // A ticket a running chain or Epic keeps waiting can be started by name: every limit overridden, on the
   // page's provider and model choice. The plan stays as it is and goes on when the run finishes.
   const startNow = (t) => forceStart(t.key);
   const reasons = (t) => [
-    t.runnable === false && "Its project is not included in Forge",
-    t.automationReady === false ? t.readiness?.reasons?.map((r) => r.message).join("; ") || "Automation readiness is off" : t.hold,
-  ];
+    t.runnable === false && { code: "project-not-included", reason: "Its project is not included in Forge" },
+    t.automationReady === false ? { reason: t.readiness?.reasons?.map((r) => r.message).join("; ") || "Automation readiness is off" } : t.hold && { code: "on-hold", reason: t.hold },
+  ].filter(Boolean);
   return all.filter(show).map((t) => {
     const dismissed = dismissedIds.has(t.id);
     const job = jobByTask.get(t.id), blocked = !job && !dismissed && plan.state === "active" && planLaunchBlock(t, plan);
@@ -206,7 +207,7 @@ export function PlanRows({ plan, show = () => true }) {
     // The row opens the ticket in Forge's panel, which lists its runs; a modified or middle click keeps the tracker tab.
     const waiting = label === "Next" && !t.done && !dismissed && !job && plan.state === "active" && !blocked;
     // The short reason is the row's; hovering or opening the ticket gives the scheduler's own words.
-    const full = [blocked?.reason ?? t.note, ...(t.done || dismissed || job ? [] : reasons(t))].filter(Boolean).join(" · ");
+    const full = [blocked?.reason ?? t.note, ...(t.done || dismissed || job ? [] : reasons(t).map((r) => r.reason))].filter(Boolean).join(" · ");
     return html`<a class="chain-row" data-anchor=${t.key} aria-current=${ticketPanel.value === t.key ? "true" : undefined} key=${t.id} href=${ticketLink(config.value, { taskId: t.id, projectId: t.projectId })} target="_blank" rel="noopener noreferrer" onClick=${ticketClick(ticketKey(t.key))}>
       <${Mark} tone=${label ? tone : ""} label=${label || "Queued"} /><${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>${html`<${Meta} automationReady=${t.automationReady} model=${plan.queued ? planProviderBadge(plan) : undefined}><span class="row-key">${t.key}</span>${label && html`<${Tag} tone=${tone}>${label}<//>`}${detail && html`<span class="meta-detail" title=${full || undefined}>${detail}</span>`}<//>`}<//>
     <//>${(blocked || waiting) && html`<span class=${`chain-fix${blocked && t.runnable !== false ? " multi" : ""}`} key=${`${t.id}-fix`}>${blocked

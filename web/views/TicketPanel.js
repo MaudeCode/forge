@@ -5,7 +5,7 @@ import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/h.js"
 import { config, needSection, sessionTicketList, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
 import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
-import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, PENDING_KINDS, ticketRefusal, evidenceLines, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
+import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, PENDING_KINDS, ticketRefusal, evidenceLines, planHold, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
 import { Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
 import { startHold, runNow, answerable, answerTitle, forceStart, startOptions, Investigate, DismissPlanTicket, PanelBar } from "./Deck.js";
 import { RunDetail } from "./Runs.js";
@@ -66,9 +66,9 @@ function Detail({ ticket: t, tab }) {
     : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(current.thread?.pending ? PENDING_KINDS[current.thread.pending] ?? current.reason : current.reason) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }
     : CLOSED.includes(t.status) ? { tone: t.status === "done" ? "ok" : "", label: ticketStatusLabel(t.status) }
     : pendingRun(t.key) ? { tone: "on", label: "Starting" }
-    : block ? { tone: "attention", label: "Held back", detail: holdNote(block.reason) }
-    : planned ? { tone: force ? "attention" : "", label: "Waiting", detail: waits?.length ? `after ${waits.join(", ")}` : holdNote(planned.note) ?? "for a slot" }
-    : held ? { label: "Held back", detail: holdNote(held.reason) }
+    : block ? { tone: "attention", label: "Held back", detail: holdNote(block) }
+    : planned ? { tone: force ? "attention" : "", label: "Waiting", detail: waits?.length ? `after ${waits.join(", ")}` : holdNote(planHold(planned)) ?? "for a slot" }
+    : held ? { label: "Held back", detail: holdNote(held) }
     : position >= 0 ? { label: "Up next", detail: `${position + 1} of ${up.tickets.length}` }
     : {};
   // What can be done, least to most likely, so the main action is the last in the bar.
@@ -99,7 +99,7 @@ function Detail({ ticket: t, tab }) {
         ${evidenceLines(block.evidence).length > 0 && html`<ul>${evidenceLines(block.evidence).map(([kind, name]) => html`<li key=${kind + name}><span>${kind}</span> <code>${name}</code></li>`)}</ul>`}
       </div>`
     : hold && (!planned || CLOSED.includes(t.status)) ? html`<p class="ticket-line">${hold}</p>`
-    : planned ? html`<p class="ticket-line">${waits?.length ? `Waits in its ${memberOf ? "Epic" : "chain"} for ${waits.join(", ")}.` : `Waiting in its ${memberOf ? "Epic" : "chain"}${planned.note ? `: ${holdNote(planned.note)}` : " for a slot"}.`}</p>`
+    : planned ? html`<p class="ticket-line">${waits?.length ? `Waits in its ${memberOf ? "Epic" : "chain"} for ${waits.join(", ")}.` : `Waiting in its ${memberOf ? "Epic" : "chain"}${planned.note ? `: ${holdNote(planHold(planned))}` : " for a slot"}.`}</p>`
     : held ? html`<p class="ticket-line">Held back: ${held.reason}</p>`
     : line && html`<p class="ticket-line">${line}</p>`;
   return html`${bar}<h3 class="ticket-title">${t.title}</h3>
