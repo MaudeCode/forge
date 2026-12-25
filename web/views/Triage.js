@@ -1,7 +1,7 @@
 import { html, useEffect, useState } from "../lib/h.js";
 import { config, statusSection, live, busy, actions, launchOperations, TRIAGE_ORIGIN as ORIGIN } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { orderBy, trackerLink, matchesRunFilters, operationText, overrideText, projectLink, promotionLimit, providerName, queueTickets, streamReason, ticketKey, triageSummary } from "../lib/format.js";
+import { CLOSE_REASONS, orderBy, trackerLink, matchesRunFilters, operationText, overrideText, projectLink, promotionLimit, providerName, queueTickets, streamReason, ticketKey, triageSummary } from "../lib/format.js";
 import { Button, Field, Input, Slots, Check, Tag, Icon, Empty, Link, Section, Page, RelativeTime } from "../ui/index.js";
 import { QueuePage, TicketRow, RunNow, runSelected, startHold, openRun, StartOptions, startOptions, SectionSwitch } from "./Deck.js";
 import { useListFilters, useListOrder, TICKET_ORDERS, RunFilters, TicketSelection } from "./Runs.js";
@@ -62,8 +62,6 @@ export const outcomeText = (event) => {
 const PROMOTE = ["triaged", "promotion-blocked", "needs-owner"];
 // A spam verdict closes nothing until the owner confirms it, or sends the report back through triage with Not spam.
 const promoteLabel = { duplicate: "Not a duplicate", "already-exists": "Not in the code", "needs-owner": "Approve" }, closeLabel = { duplicate: "Confirm duplicate", "already-exists": "Confirm and close", spam: "Confirm spam" };
-// Why the owner closed a report; with confirmed feedback, the people following it are told.
-const CLOSE_REASONS = { label: "Reason", options: [["cannot_reproduce", "Can't reproduce"], ["out_of_scope", "Out of scope"], ["no_action", "Won't change"]] };
 export function decisions(d) {
   const key = d.ticket, state = d.outcome === "triaged" ? d.verdict : d.outcome, spam = state === "spam";
   const confirmation = state === "duplicate" && d.duplicateOf ? d.confirmation : undefined;
@@ -72,7 +70,7 @@ export function decisions(d) {
     run: () => confirmAction(confirmation
       ? { title: `Confirm ${key} as a duplicate of ${d.duplicateOf}?`, message: `This closes ${key}, links its feedback to ${d.duplicateOf} and adds what it reports there as a comment.`, label: "Confirm duplicate" }
       : spam ? { title: `Close ${key} as spam?`, message: `${key} is cancelled in its inbox${d.feedback ? " and anyone following it is told it was closed" : ""}.`, label: "Confirm spam" }
-      : { title: `Close ${key}?`, message: `${key} is cancelled in its inbox and leaves this page. Nothing is created from it.${d.feedback ? " Anyone following it is told the reason." : ""}`, label: "Close report", ...(d.feedback ? { choices: CLOSE_REASONS } : {}) },
+      : { title: `Close ${key}?`, message: `${key} is cancelled in its inbox and leaves this page. Nothing is created from it.${d.feedback ? " Anyone following it is told the reason." : ""}`, label: "Close report", ...(d.feedback ? { choices: { label: "Reason", options: CLOSE_REASONS } } : {}) },
     (reason) => send("close")(spam ? "no_action" : reason)) };
   if (spam) return [close, { id: "retry", icon: "sync", label: "Not spam", name: `${key} is not spam: triage it again`, run: send("retry") }];
   return [

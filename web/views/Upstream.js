@@ -1,11 +1,10 @@
 import { html, useState } from "../lib/h.js";
 import { config, statusSection, jobs, actions, operations, pendingReview } from "../lib/store.js";
-import { until, byNewest, githubRepoPattern, repoLink, releaseLink, span } from "../lib/format.js";
+import { until, byNewest, githubRepoPattern, repoLink, releaseLink, minutesSpan } from "../lib/format.js";
 import { Button, Field, Input, Select, Toggle, Range, Tag, Empty, Link, Dialog, Section, Page, RowBody, Icon, RelativeTime } from "../ui/index.js";
 import { requestStart, RunGroup, Operations, SectionSwitch } from "./Deck.js";
 import { follow } from "../lib/router.js";
 
-const minutes = (n) => span(n * 60);
 const nextCheck = (checkedAt, every, now) => {
   const at = Date.parse(checkedAt) + every * 60_000;
   return at > now ? until(at, now) : "due";
@@ -43,8 +42,8 @@ function WatchDialog({ edit, onClose }) {
       </div>
       <${Field} label="Already reviewed up to" hint="The release tag the project is current with. Anything newer gets a review."><${Input} mono value=${entry.firstBase} onChange=${patch("firstBase")} placeholder="v1.2.0" /><//>
       <${Toggle} label="Include pre-releases" checked=${entry.prereleases} onChange=${(e) => patch("prereleases")(e.target.checked)} />
-      <${Toggle} label="Own check interval" hint=${custom ? "For a repository that publishes too often to review every release." : `Checked every ${minutes(c.upstream?.checkMinutes ?? 360)} with the others.`} checked=${custom} onChange=${(e) => patch("checkMinutes")(e.target.checked ? c.upstream?.checkMinutes ?? 360 : undefined)} />
-      ${custom && html`<${Field} label="Check every"><${Range} label="Check interval" value=${entry.checkMinutes} onChange=${patch("checkMinutes")} min="15" max="2880" step="15" format=${minutes} /><//>`}
+      <${Toggle} label="Own check interval" hint=${custom ? "For a repository that publishes too often to review every release." : `Checked every ${minutesSpan(c.upstream?.checkMinutes ?? 360)} with the others.`} checked=${custom} onChange=${(e) => patch("checkMinutes")(e.target.checked ? c.upstream?.checkMinutes ?? 360 : undefined)} />
+      ${custom && html`<${Field} label="Check every"><${Range} label="Check interval" value=${entry.checkMinutes} onChange=${patch("checkMinutes")} min="15" max="2880" step="15" format=${minutesSpan} /><//>`}
     `}
   <//>`;
 }

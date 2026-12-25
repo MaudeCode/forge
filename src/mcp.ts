@@ -4,7 +4,7 @@
 // and the scheduler refuses them when that is inside an unfinished run's worktree (`refuseRunCaller`), so runs cannot lift limits for work they queue.
 // It sends the directory with an Epic too, and the scheduler refuses an Epic (but not its dry run) from inside an unfinished upstream review's worktree,
 // so Epics an upstream review files wait for the owner to start them.
-import { githubRepoPattern } from '../web/lib/format.js';
+import { boundedTicketKeyPattern, githubRepoPattern } from '../web/lib/format.js';
 import { createInterface } from 'node:readline';
 import type { IncomingHttpHeaders } from 'node:http';
 import { z } from 'zod';
@@ -20,7 +20,7 @@ type Tool = { permission: Permission; description: string; input: z.ZodObject; c
 const statusFields = ['enabled', 'concurrency', 'work', 'decision', 'upNext', 'plans', 'jobs', 'recent'] as const;
 const dispatchDescription = 'Queue Forge work now: one ticket (optionally with its dependency chain), an Epic plan, or an upstream review. Omit all targets to let Forge pick the next ticket.';
 const agentDispatchInput = z.object({
-  ticket: z.string().regex(/^[A-Za-z0-9]{1,32}-\d{1,9}$/).optional(),
+  ticket: z.string().regex(boundedTicketKeyPattern).optional(),
   epic: id.optional(),
   upstream: z.string().regex(githubRepoPattern).optional().describe('owner/repo'),
   chain: z.enum(['first', 'all']).optional().describe('With ticket: start its first blocker, or run the whole chain'),
@@ -40,7 +40,7 @@ export const tools: Record<string, Tool> = {
   get_ticket: {
     permission: 'read',
     description: 'Read a ticket in a configured project as Forge sees it, including readiness and its runs. Inbox reports are not readable here.',
-    input: z.object({ key: z.string().regex(/^[A-Za-z0-9]{1,32}-\d{1,9}$/) }).strict(),
+    input: z.object({ key: z.string().regex(boundedTicketKeyPattern) }).strict(),
     command: ({ key }) => ({ type: 'ticket', key: key.toUpperCase(), agent: true }),
   },
   dispatch: {

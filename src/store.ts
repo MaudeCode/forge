@@ -1,5 +1,5 @@
 import { canonicalPath } from './workspace.ts';
-import { startedWork } from '../web/lib/format.js';
+import { QUOTA_HOLDS, startedWork, streamReason } from '../web/lib/format.js';
 import type { CleanupAction } from './cleanup.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
@@ -126,19 +126,13 @@ export interface SessionThread {
 const STATE_TEXT: Record<Job['state'], string> = { dispatching: 'is starting', running: 'is running', waiting: 'needs you', complete: 'finished', dismissed: 'was dismissed' };
 // Every job state but complete and dismissed, as an SQL list; STATE_TEXT's record type keeps it exhaustive.
 const LIVE_STATES = Object.keys(STATE_TEXT).filter(state => !['complete', 'dismissed'].includes(state)).map(state => `'${state}'`).join(', ');
-const STREAM_TEXT: Record<string, string> = {
-  'provider-running': 'working', 'provider-disabled': 'automatic starts off', 'waiting-for-idle': 'waiting for idle time', 'quota-exhausted': 'allowance exhausted',
-  'quota-budget': 'waiting for budget', 'no-eligible-model': 'no automatic model', 'difficulty-limit': 'nothing within difficulty limits', 'label-limit': 'label limits are full',
-  'needs-classification': 'tickets need difficulty labels', 'no-eligible-ticket': 'watching the queue', dispatched: 'starting work', 'would-dispatch': 'ready to start',
-};
-const QUOTA_HOLDS = new Set(['quota-budget', 'quota-reserve', 'quota-exhausted']);
 export function decisionText(result: { reason: string } & Record<string, unknown>): string {
   if (result.reason === 'dispatched') return `Started ${startedWork(result)} on ${result.model}`;
   if (result.reason === 'error') return `Check failed: ${result.message}`;
   if (result.reason === 'disabled') return 'Automation paused';
   const streams = result.streams as { provider: string; reason: string }[] | undefined;
   if (!streams?.length) return '';
-  return streams.map(s => `${s.provider} ${STREAM_TEXT[s.reason] ?? s.reason.replaceAll('-', ' ')}`).join('; ');
+  return streams.map(s => `${s.provider} ${streamReason(s.reason)}`).join('; ');
 }
 export type Decision = { reason: string; at: string } & Record<string, unknown>;
 export type DecisionOrigin = { workKind: 'tickets' | 'upstream' | 'chains'; providerDriver?: string; manual?: boolean };
@@ -737,12 +731,12 @@ export class Store {
       if (!stream.driver || !stream.reason || (result.origin?.providerDriver && stream.driver !== result.origin.providerDriver)) continue;
       const key = `quotaHold:${stream.driver}`, held = this.get(key);
       // Quota is checked before the queue, so an empty queue still reports the quota reason.
-      if (QUOTA_HOLDS.has(stream.reason) && result.eligible === 0) { if (held) this.set(key, ''); }
-      else if (QUOTA_HOLDS.has(stream.reason)) {
+      if (QUOTA_HOLDS.includes(stream.reason) && result.eligible === 0) { if (held) this.set(key, ''); }
+      else if (QUOTA_HOLDS.includes(stream.reason)) {
         if (held || !(Number(result.eligible) > 0)) continue;
         const holdId = `${stream.driver}:${result.at}`;
         this.set(key, holdId);
-        this.record('quota.hold', `${stream.provider ?? stream.driver} work held for quota`, { driver: stream.driver, hold: stream.reason, reason: STREAM_TEXT[stream.reason] ?? stream.reason.replaceAll('-', ' '), holdId, state: 'held' });
+        this.record('quota.hold', `${stream.provider ?? stream.driver} work held for quota`, { driver: stream.driver, hold: stream.reason, reason: streamReason(stream.reason), holdId, state: 'held' });
       } else if (held && /^[a-z]+(-[a-z]+)*$/.test(stream.reason)) this.set(key, '');
     }
   }

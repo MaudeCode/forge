@@ -63,6 +63,10 @@ test('decisions are journaled only when their outcome changes', () => {
     ], 'dispatches are journaled by the job they create, not again as a check');
     assert.equal(JSON.parse(store.get('lastDecision')!).reason, 'error');
     assert.equal(decisionText({ reason: 'disabled' }), 'Automation paused');
+    assert.equal(decisionText({ reason: 'watching-streams', streams: [
+      { provider: 'Claude', reason: 'quota-reserve' }, { provider: 'Codex', reason: 'no-eligible-model' },
+      { provider: 'Antigravity', reason: 'difficulty-limit' }, { provider: 'Claude', reason: 'dispatched' },
+    ] }), 'Claude held by the quota reserve; Codex no automatic model available; Antigravity no tickets within difficulty limits; Claude working', 'the journal words a stream as the web app does');
     store.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -107,7 +111,7 @@ test('admission journals one quota hold per provider until that provider admits 
     check(codex, 'no-eligible-model', 'quota-budget');
     assert.deepEqual(store.events(50, undefined, 'quota.hold').toReversed().map(e => [e.text, e.data.holdId, e.data.reason]), [
       ['Codex work held for quota', 'codex:2026-01-01T00:00:00.000Z', 'waiting for budget'],
-      ['Codex work held for quota', 'codex:2026-01-01T00:08:00.000Z', 'quota reserve'],
+      ['Codex work held for quota', 'codex:2026-01-01T00:08:00.000Z', 'held by the quota reserve'],
       ['Codex work held for quota', 'codex:2026-01-01T00:11:00.000Z', 'waiting for budget'],
     ], 'another lane, a manual start or an unreadable quota neither starts nor ends a hold; an empty queue ends one and never starts one');
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }

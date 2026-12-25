@@ -139,7 +139,7 @@ test('addresses of pages that moved into Queue, Sources and Settings land on the
   assert.equal(match('/settings/unknown').page, '/', 'an unknown tab is not a page');
   for (const kept of ['/runs', '/runs?state=waiting', '/runs/abc', '/queue?view=epics', '/sources?view=discovery', '/', '/start?ticket=APP-1']) assert.equal(moved(kept), kept, `${kept} did not move`);
   // No navigation entry points at a page that no longer exists: each one resolves to itself.
-  for (const [path] of [...NAV.flatMap(([, pages]: [string, string[][]]) => pages), ...TABS]) assert.equal(match(moved(path)).page, path, `${path} is a page`);
+  for (const [path] of [...NAV.flatMap(([, pages]: any) => pages), ...TABS]) assert.equal(match(moved(path)).page, path, `${path} is a page`);
 });
 
 test('the iPhone app opens exactly the addresses the router has a page for', async () => {
@@ -264,7 +264,7 @@ test('manual submissions queue behind a deferred check with captured inputs and 
   store.startRun({ ticket: 'APP-3', model: 'auto', overrideLimits: false });
   second.ticket = 'APP-99'; second.model = 'changed'; second.overrideLimits = false;
   try {
-    const rows = store.operations?.value ?? [store.operation.value];
+    const rows = store.operations.value;
     assert.deepEqual(rows.map((op: any) => op.input.ticket), ['APP-1', 'APP-2', 'APP-3'], 'later submissions must be accepted while A is checking');
     assert.deepEqual(rows.map((op: any) => op.state), ['running', 'queued', 'queued']);
     assert.equal(calls.length, 1, 'only one check may be in flight');

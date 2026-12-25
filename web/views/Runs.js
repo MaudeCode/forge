@@ -3,7 +3,7 @@ import { html, useEffect, useMemo, useRef, useState } from "../lib/h.js";
 import { config, projectUse, noteProjectUse, status, jobs, journal, history, busy, loadHistory, loadRun, actions, message, runtimeName, runtimeShortName } from "../lib/store.js";
 import { useViewState, search, route, nativeFiltersEnabled, useRailCommand, backFromRun, follow, openTicket, runParentHref } from "../lib/router.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { duration, clockTime, PROVIDERS, stateLabel, toneOf, providerOf, providerName, providerIcon, isOpen, ticketLink, factoryTicket, projectLink, safeLink, prLabel, threadLink, modelName, projectOf, difficultyLabel, PENDING_KINDS, matchesRunFilters, projectsByUse, runsList, STOPS, stopOf, RUN_KINDS, runTitle } from "../lib/format.js";
+import { duration, clockTime, PROVIDERS, DIFFICULTIES, PRIORITIES, stateLabel, toneOf, providerOf, providerName, providerIcon, isOpen, ticketLink, factoryTicket, projectLink, safeLink, prLabel, threadLink, modelName, projectOf, difficultyLabel, PENDING_KINDS, matchesRunFilters, projectsByUse, runsList, STOPS, stopOf, RUN_KINDS, runTitle } from "../lib/format.js";
 import { Button, Select, Segmented, Field, Toggle, Dialog, Popover, Chips, Tag, Icon, Bars, Empty, Facts, Timeline, Page, Section, RelativeTime } from "../ui/index.js";
 import { RunList, OrderChoice, orderOptions } from "./Deck.js";
 
@@ -89,8 +89,6 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
     return { sessionOptions, tagOptions, projectOptions: projectOptions.map(p => [p.trackerProjectId, p.name]) };
   }
   const { sessionOptions, tagOptions, projectOptions } = catalog(filters);
-  const difficulties = [["low", "Low"], ["med", "Medium"], ["high", "High"]];
-  const priorities = [["urgent", "Urgent", "alert"], ["high", "High", "arrowUp"], ["medium", "Medium", "dash"], ["low", "Low", "arrowDown"], ["none", "No priority", "circleSlash"]];
   const drivers = PROVIDERS.map(p => [p.driver, p.name]);
   const tagModes = [["or", "ANY"], ["and", "ALL"]];
   const epicChoice = [["show", "Include Epic tickets"]];
@@ -118,8 +116,8 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
       field("tags", "Tags", options.tagOptions);
       field("tagsNot", "Without tags", options.tagOptions);
       if ((selection.tags ?? []).length > 1) field("tagMode", "Match tags", tagModes, [mode ?? "or"], false);
-      field("difficulties", "Difficulty", difficulties);
-      field("priorities", "Priority", priorities);
+      field("difficulties", "Difficulty", DIFFICULTIES);
+      field("priorities", "Priority", PRIORITIES);
       if (providers) field("providers", "Provider", drivers);
     }
     if (apply) {
@@ -179,8 +177,8 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
           <${Select} multiple placeholder="None" label="Without" value=${filters.tagsNot ?? []} options=${tagOptions} onChange=${value => change("tagsNot", value)} />
         </div>
       <//>
-      ${chips("difficulties", "Difficulty", difficulties.map(([value, name]) => [value, html`<${Bars} level=${value} /> ${name}`, name]))}
-      ${chips("priorities", "Priority", priorities.map(([id, title, icon]) => glyph(id, icon, title)))}
+      ${chips("difficulties", "Difficulty", DIFFICULTIES.map(([value, name]) => [value, html`<${Bars} level=${value} /> ${name}`, name]))}
+      ${chips("priorities", "Priority", PRIORITIES.map(([id, title, icon]) => glyph(id, icon, title)))}
       ${providers && chips("providers", "Provider", drivers.map(([id, title]) => glyph(id, providerIcon(id), title)))}
       `}
       ${badge > 0 && html`<${Button} variant="ghost" size="sm" icon="x" label="Clear all filters" onClick=${() => { onFilters({}); onQuery(""); }} />`}

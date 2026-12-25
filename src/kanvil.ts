@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createParser, type EventSourceMessage } from 'eventsource-parser';
 import { z } from 'zod';
-import { ticketStatuses } from './policy.ts';
+import { DIFFICULTIES, optionValues, TICKET_STATUSES, ticketKeyPattern } from '../web/lib/format.js';
 import type { Config, Project } from './config.ts';
 import { ReadContext, waitFor, readAll, readPhase } from './read-context.ts';
 import { ticketSchema, TicketNotFound, type FeedbackOutcome, type Ticket, type TicketRelation, type Tracker, type TrackerChange, type TrackerProject, type TrackerRules } from './tracker.ts';
@@ -15,7 +15,7 @@ class KanvilError extends Error {
 const readinessSchema = ticketSchema.shape.readiness.unwrap();
 type KanvilConfig = Config['tracker'];
 const nativeTicket = ticketSchema.omit({ labels: true, readiness: true }).extend({
-  status: z.enum(ticketStatuses), key: z.string(), labels: z.array(z.string()), difficulty: z.enum(['low', 'med', 'high']).nullable(),
+  status: z.enum(optionValues(TICKET_STATUSES)), key: z.string(), labels: z.array(z.string()), difficulty: z.enum(optionValues(DIFFICULTIES)).nullable(),
   automationReady: z.boolean(), holdReason: z.string().nullable(), archived: z.boolean(), parentId: z.string().nullable(),
   acceptanceCriteria: z.string(), version: z.number().int().positive(),
 });
@@ -169,7 +169,7 @@ export class Kanvil implements Tracker {
     return groups.flat().filter(p => !p.archivedAt).map(p => { if (!all) this.projectWorkspaces.set(p.id, p.workspaceId); return { ...p, slug: p.key }; });
   }
   async columns(projectId: string) {
-    const states = z.array(z.object({ category: z.enum(ticketStatuses), name: z.string(), position: z.number() })).parse(await this.request(`/projects/${encodeURIComponent(projectId)}/workflow`));
+    const states = z.array(z.object({ category: z.enum(optionValues(TICKET_STATUSES)), name: z.string(), position: z.number() })).parse(await this.request(`/projects/${encodeURIComponent(projectId)}/workflow`));
     // Forge selects native categories, including every custom state in the category.
     return [...new Map(states.map(s => [s.category, { slug: s.category, name: s.category.replaceAll('_', ' '), isFinal: ['done', 'cancelled'].includes(s.category), position: s.position }])).values()];
   }
@@ -342,7 +342,7 @@ export class Kanvil implements Tracker {
     }
     const revision = this.generations();
     projectId ??= this.tasksById.get(id)?.projectId;
-    if (!projectId || /^[A-Z0-9]+-\d+$/.test(id)) {
+    if (!projectId || ticketKeyPattern.test(id)) {
       const resolved = z.object({ ticket: nativeTicket }).parse(await this.request(`/tickets/resolve?ticketId=${encodeURIComponent(id)}`));
       if (projectId && resolved.ticket.projectId !== projectId) throw new Error('Kanvil ticket moved to another project');
       projectId = resolved.ticket.projectId; id = resolved.ticket.id;

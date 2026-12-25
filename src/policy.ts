@@ -1,9 +1,8 @@
+import { DIFFICULTIES, optionValues, PRIORITIES } from '../web/lib/format.js';
 import type { Ticket } from './tracker.ts';
 import { z } from 'zod';
 import type { RuntimeRun } from './runtime.ts';
 import type { Config, ModelPreset } from './config.ts';
-
-export const ticketStatuses = ['backlog', 'todo', 'in_progress', 'in_review', 'done', 'cancelled'] as const;
 
 /** Runs reachable from `rootId` through subagent lineage, transitively. Lineage cycles cannot repeat or include the root. */
 export function subagentDescendants(threads: readonly RuntimeRun[], rootId: string): RuntimeRun[] {
@@ -55,10 +54,11 @@ export function quotaDecision(raw: unknown, c: { maxAgeSeconds: number; claude: 
   ];
   return { allowed: windows.every(w => (ignoreWeeklyReserve && w.name === 'weekly') || w.remaining > w.reserved), capturedAt: entry.updatedAt, windows, weeklyReserveApplied: !ignoreWeeklyReserve };
 }
-export const priorities = ['urgent', 'high', 'medium', 'low', 'none'] as const;
-export type Difficulty = 'low' | 'med' | 'high';
+const priorities = optionValues(PRIORITIES);
+const difficulties = optionValues(DIFFICULTIES);
+export type Difficulty = typeof difficulties[number];
 export function ticketDifficulty(labels: { name: string }[]): Difficulty | undefined {
-  const found = [...new Set(labels.map(l => l.name).filter((s): s is Difficulty => ['low', 'med', 'high'].includes(s)))];
+  const found = [...new Set(labels.map(l => l.name).filter((s): s is Difficulty => (difficulties as string[]).includes(s)))];
   if (found.length > 1) throw new Error('Conflicting difficulty labels');
   return found[0];
 }
@@ -176,8 +176,7 @@ export function queueOrder(candidates: Candidate[], lastProject: string | null, 
   return [...selectionOrder(candidates, lastProject, projectOrder)];
 }
 export function acceptsDifficulty(model: Pick<ModelPreset, 'maxDifficulty'>, ticket: Candidate): boolean {
-  const levels = ['low', 'med', 'high'];
-  return ticket.difficulty !== undefined && levels.indexOf(ticket.difficulty) <= levels.indexOf(model.maxDifficulty);
+  return ticket.difficulty !== undefined && difficulties.indexOf(ticket.difficulty) <= difficulties.indexOf(model.maxDifficulty);
 }
 export function selectAssignment(candidates: Candidate[], models: { preset: ModelPreset; driver: string }[], busy: Set<string>, lastProject: string | null, projectOrder: string[]) {
   for (const tier of ticketTiers(candidates)) {

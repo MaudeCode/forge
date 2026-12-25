@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { ticketKeyPattern } from '../web/lib/format.js';
 import { ticketSchema, type Ticket } from './tracker.ts';
 
-const sourceSchema = z.object({ key: z.string().regex(/^[A-Z0-9]+-\d+$/), taskId: z.string().regex(/^[\w-]+$/), createdAt: z.iso.datetime() });
+const sourceSchema = z.object({ key: z.string().regex(ticketKeyPattern), taskId: z.string().regex(/^[\w-]+$/), createdAt: z.iso.datetime() });
 
 // Shared importer evidence: migration and historical collection must agree on identity and creation time.
 export function importedTicketSource(ticket: Ticket) {

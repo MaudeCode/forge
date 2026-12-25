@@ -1,10 +1,10 @@
 // Phone notifications: each Forge event type's Cowtail delivery, saved as `cowtail.events`.
 import { html } from "../lib/h.js";
 import { config, busy, actions } from "../lib/store.js";
+import { COWTAIL_DELIVERY } from "../lib/format.js";
 import { Button, Field, Section, Segmented, Page } from "../ui/index.js";
 
-// Each Forge event type's Cowtail delivery (`cowtail.events`); the test button ignores them.
-const DELIVERY = [["off", "Off"], ["whenever", "Whenever"], ["today", "Today"], ["now", "Now"]];
+// Each Forge event type (`cowtail.events`); the test button ignores them.
 const NOTIFICATIONS = [
   ["needsYou", "Run needs you", "A run is waiting for your answer."],
   ["failed", "Failures", "A launch or a dispatch failed."],
@@ -27,7 +27,7 @@ export function Notifications({ lead } = {}) {
       hint=${on ? "Sent to Cowtail. Whenever lands in the inbox only. Today is bundled within 5 minutes and held during quiet hours. Now pushes at once and repeats every 10 minutes, up to 3 times, until handled." : undefined}
       aside=${html`<${Button} size="sm" icon="bell" label="Send a test notification" disabled=${busy.value} onClick=${actions.testNotification} />`}>
       ${on
-        ? NOTIFICATIONS.map(([key, label, hint]) => html`<${Field} group key=${key} label=${label} hint=${hint}><${Segmented} label=${label} path=${["cowtail", "events", key]} options=${DELIVERY} /><//>`)
+        ? NOTIFICATIONS.map(([key, label, hint]) => html`<${Field} group key=${key} label=${label} hint=${hint}><${Segmented} label=${label} path=${["cowtail", "events", key]} options=${COWTAIL_DELIVERY} /><//>`)
         : html`<p class="hint">Off. Set <code>cowtail.url</code> in config.jsonc and <code>COWTAIL_TOKEN</code> in the Forge .env to send them to Cowtail.</p>`}
     <//>
   <//>`;
