@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 const saved = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', { value: {
@@ -139,6 +140,22 @@ test('addresses of pages that moved into Queue, Sources and Settings land on the
   for (const kept of ['/runs', '/runs?state=waiting', '/runs/abc', '/queue?view=epics', '/sources?view=discovery', '/', '/start?ticket=APP-1']) assert.equal(moved(kept), kept, `${kept} did not move`);
   // No navigation entry points at a page that no longer exists: each one resolves to itself.
   for (const [path] of [...NAV.flatMap(([, pages]: [string, string[][]]) => pages), ...TABS]) assert.equal(match(moved(path)).page, path, `${path} is a page`);
+});
+
+test('the iPhone app opens exactly the addresses the router has a page for', async () => {
+  const { match, moved, PAGES } = await import('../web/lib/router.js');
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const pattern = read('../ios/Factory/Factory.swift').match(/func isPagePath\(.*\n\s*path\.wholeMatch\(of: #\/(.+)\/#\)/)?.[1];
+  assert(pattern, 'isPagePath matches one regular expression');
+  const app = new RegExp(`^(?:${pattern})$`);
+  // An unknown address falls back to Now, so a page is an address that moved or that resolves to itself.
+  const web = (path: string) => moved(path) !== path || match(path).path === path;
+  const opens = { '/': true, '/start/new': true, '/runs/run-1': true, '/triage': true, '/settings/limits': true, '/settings/unknown': false, '/runs/run-1/log': false, '/api/state': false, '/auth/login': false };
+  assert.deepEqual(Object.fromEntries(Object.keys(opens).map(path => [path, app.test(path)])), opens);
+  // A page added to either side is a word in its source: try every word as a page and as a page under each page.
+  const words = new Set((pattern + read('../web/lib/router.js')).match(/[\w-]+/g));
+  const paths = ['', ...PAGES.map(([path]: string[]) => path).filter((path: string) => path !== '/')].flatMap(parent => [...words].map(word => `${parent}/${word}`));
+  assert.deepEqual(paths.filter(path => app.test(path) !== web(path)), []);
 });
 
 test('launch pairing preserves the ticket query without dispatching', async () => {
