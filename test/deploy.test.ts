@@ -5,8 +5,8 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeF
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// The deployer against a local remote that carries this checkout's install-release and installers that record
-// the version they install, with npm stubbed out.
+// The deployer against a local remote that carries this checkout's install-release and an installer that records
+// its arguments and the version it installs, with npm stubbed out.
 test('the deployer installs the newest release tag once and ignores prereleases', t => {
   const root = mkdtempSync(join(tmpdir(), 'factory-deploy-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -17,8 +17,7 @@ test('the deployer installs the newest release tag once and ignores prereleases'
   mkdirSync(bin);
   writeFileSync(join(bin, 'npm'), '#!/bin/sh\nexit 0\n');
   chmodSync(join(bin, 'npm'), 0o755);
-  for (const name of ['install', 'install-web'])
-    writeFileSync(join(remote, `scripts/${name}.ts`), `import { appendFileSync, readFileSync } from 'node:fs';\nappendFileSync(process.env.DEPLOY_LOG!, '${name} ' + readFileSync('VERSION', 'utf8'));\n`);
+  writeFileSync(join(remote, 'scripts/install.ts'), "import { appendFileSync, readFileSync } from 'node:fs';\nappendFileSync(process.env.DEPLOY_LOG!, [...process.argv.slice(2), readFileSync('VERSION', 'utf8')].join(' '));\n");
   for (const file of ['install-release', 'src/names.ts']) cpSync(join(import.meta.dirname, '..', file), join(remote, file));
   git('init', '-q', '-b', 'main');
   const release = (version: string) => {
@@ -30,13 +29,13 @@ test('the deployer installs the newest release tag once and ignores prereleases'
 
   release('0.1.0'); release('0.2.0'); release('0.3.0-rc.1');
   deploy();
-  assert.equal(installed(), 'install 0.2.0\ninstall-web 0.2.0\n');
+  assert.equal(installed(), '--with-web 0.2.0\n');
   assert.equal(readFileSync(tagFile, 'utf8'), 'v0.2.0\n');
 
   deploy();
-  assert.equal(installed(), 'install 0.2.0\ninstall-web 0.2.0\n', 'a deployed tag is not installed again');
+  assert.equal(installed(), '--with-web 0.2.0\n', 'a deployed tag is not installed again');
 
   release('0.10.0');
   deploy();
-  assert.equal(installed(), 'install 0.2.0\ninstall-web 0.2.0\ninstall 0.10.0\ninstall-web 0.10.0\n');
+  assert.equal(installed(), '--with-web 0.2.0\n--with-web 0.10.0\n');
 });

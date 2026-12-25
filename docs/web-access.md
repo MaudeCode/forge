@@ -133,7 +133,7 @@ node scripts/update-dns.ts
 node scripts/install-dns.ts
 ```
 
-Both commands accept an absolute configuration path as their first argument. The installer reads `.env` for the service label, reuses the existing launchd helpers, and installs a separate `.dns` LaunchAgent. It runs at login and checks every 30 seconds, including after wake. It does not restart the scheduler, website, or proxy. Logs are `~/Library/Logs/forge-dns.log` and `forge-dns-error.log`.
+Both commands accept an absolute configuration path as their first argument. The installer reads `.env` for the service label, replaces only the updater's own script in the installed runtime, and installs a separate `.dns` LaunchAgent. It runs at login and checks every 30 seconds, including after wake. It does not restart the scheduler, website, or proxy. Logs are `~/Library/Logs/forge-dns.log` and `forge-dns-error.log`.
 
 Each pass reads the current policy rather than trusting a saved address. It preserves the TTL, skips matching records, and confirms writes with another API read. It refuses a disabled record, a different hostname or record type, VPN addresses, and ambiguous interface aliases. With no active private LAN IPv4 address, or if the network changes during the read, it leaves DNS alone and retries on the next pass. Failures exit nonzero without logging credentials or response bodies. DNS caches can retain the previous address until its existing TTL expires; use a short TTL on this record if it must follow changes promptly.
 

@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
@@ -82,19 +82,11 @@ test('bootout fails rather than returning while the old service is still loaded'
   assert.ok(elapsed >= 15_000 && elapsed <= 16_000, `gave up after ${elapsed} ms`);
 });
 
-test('control-agent definitions retain one Interactive resource class without caller overrides', t => {
-  const root = mkdtempSync(join(tmpdir(), 'factory-agent-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const service of ['scheduler', 'web']) {
-    const path = join(root, service + '.plist');
-    launchd.writeControlAgent(path, `<key>Label</key><string>fixture.${service}</string>`);
-    const output = readFileSync(path, 'utf8');
-    assert.match(output, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
-    assert.equal([...output.matchAll(/<key>ProcessType<\/key>/g)].length, 1);
-    assert.equal(statSync(path).mode & 0o777, 0o600);
-    assert.throws(() => launchd.writeControlAgent(path, '<key>ProcessType</key><string>Background</string>'), /owns ProcessType/);
-    assert.equal(readFileSync(path, 'utf8'), output, 'a rejected duplicate cannot replace the previous definition');
-  }
+test('control-agent definitions retain one Interactive resource class without caller overrides', () => {
+  const { definition } = launchd.controlAgent('fixture.web', '<key>RunAtLoad</key><true/>');
+  assert.match(definition, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+  assert.equal([...definition.matchAll(/<key>ProcessType<\/key>/g)].length, 1);
+  assert.throws(() => launchd.controlAgent('fixture.web', '<key>ProcessType</key><string>Background</string>'), /owns ProcessType/);
 });
 
 test('the scheduler agent launches with a 1,024 MB V8 old-space limit', () => {
@@ -139,6 +131,22 @@ test('a copy that fails leaves the service loaded on its previous runtime', asyn
     assert.equal(unloads, 0, `the service was unloaded before the copy could fail without ${missing}`);
     assert.equal(readFileSync(join(app, 'src/index'), 'utf8'), 'old');
   }
+});
+
+test('a swap that fails partway puts the whole previous runtime back', async t => {
+  const { dir, root, app } = runtimeFixture(t);
+  for (const entry of launchd.runtimeEntries) { mkdirSync(join(app, entry), { recursive: true }); writeFileSync(join(app, entry, 'index'), 'old'); }
+  const rename = fs.renameSync;
+  let calls = 0;
+  t.mock.method(fs, 'renameSync', (from: string, to: string) => {
+    if (++calls === 2) throw Object.assign(new Error('fixture'), { code: 'EIO' });
+    rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  await assert.rejects(launchd.installRuntime(root, app, async () => {}), { code: 'EIO' });
+  for (const entry of launchd.runtimeEntries) assert.equal(readFileSync(join(app, entry, 'index'), 'utf8'), 'old', entry);
+  assert.deepEqual(readdirSync(dir).sort(), ['app', 'checkout'], 'the staged runtime was left behind');
 });
 
 test('an install records the checkout version in the runtime and drops one a checkout without Git cannot replace', async t => {
