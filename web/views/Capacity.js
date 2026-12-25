@@ -63,7 +63,7 @@ export function Capacity({ lead } = {}) {
     <div class="cols">
       <div>
         <${Schedule} />
-        <${Section} title="Runs at once" hint="Filled slots are running now. Runs waiting for you free their slot. A run you start by hand may exceed the limit.">
+        <${Section} title="Runs at once" hint="Filled slots are running now. Runs waiting for you or for pull request checks free their slot. A run you start by hand may exceed the limit.">
           ${PROVIDERS.map(
             (p) => html`<${Field} group key=${p.driver} label=${html`<${Icon} name=${providerIcon(p.driver)} /> ${p.name}: ${running[p.driver]} running`}><${Slots} label=${`${p.name} runs at once`} path=${["concurrency", p.concurrency]} running=${running[p.driver]} /><//>`,
           )}

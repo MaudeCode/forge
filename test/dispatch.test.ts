@@ -523,11 +523,12 @@ for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', '
     writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   }
   const addValidation = () => {
-    f.threads.push(v2Thread({ id: 'parked-thread', projectId: 'FIX', providerInstanceId: 'codex',
-      pendingBackgroundTasks: [{ taskId: 'validation', kind: 'command' }] }));
+    f.threads.push(v2Thread({ id: 'parked-thread', projectId: 'FIX', providerInstanceId: 'codex', updatedAt: new Date().toISOString(),
+      pendingBackgroundTasks: [{ taskId: 'pull-request-watch:1', kind: 'monitor' }],
+      pullRequests: [{ url: 'https://github.com/fixture/repo/pull/1', source: 'created', watch: { checksPending: true } }] }));
     f.store.save({ id: 'parked', kind: 'ticket', projectId: 'FIX', taskId: 'parked-task', ticketKey: 'FIX-99', threadId: 'parked-thread',
-      messageId: 'message', createdAt: new Date().toISOString(), state: 'running', reason: 'Waiting for background commands',
-      lastPersonalActivity: null, reportPath: join(f.dir, 'parked-report'), command: {}, prUrls: [], completedAt: null,
+      messageId: 'message', createdAt: new Date().toISOString(), state: 'running', reason: 'Waiting on pull request checks and review',
+      lastPersonalActivity: null, reportPath: join(f.dir, 'parked-report'), command: {}, prUrls: ['https://github.com/fixture/repo/pull/1'], completedAt: null,
       modelSelection: f.c.models[0].model, providerDriver: 'codex' });
   }
   if (change === 'validation-wake') addValidation();

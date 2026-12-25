@@ -516,7 +516,9 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
     else if (t.phase(c.monitoringTimeoutMinutes) === 'executing') {
       if (job.state === 'waiting') job.resumedAt = new Date().toISOString();
       job.state = 'running';
-      job.reason = t.phase(c.monitoringTimeoutMinutes, false) !== 'executing' && t.pullRequests.some(p => p.watching) ? 'Waiting on pull request checks and review' : 'Claude is executing';
+      job.reason = waitingOnChecks(t, c.monitoringTimeoutMinutes) ? 'Waiting on pull request checks and review'
+        : t.phase(c.monitoringTimeoutMinutes, false) !== 'executing' && t.backgroundWork.some(b => b.kind === 'command') ? 'Waiting for background commands'
+        : 'Claude is executing';
     }
     // An unfinished turn yielded to its commands; their notification resumes it. A current report is still verified below.
     else if (t.waitingForCommands(c.monitoringTimeoutMinutes) && !currentReport(job, t)) { job.state = 'running'; job.reason = 'Waiting for background commands'; }
@@ -1188,20 +1190,16 @@ type Queue = Omit<Awaited<ReturnType<typeof inventory>>, 'onHold'> & { onHold?: 
 type QueueRead = Pick<Queue, 'ready' | 'skipped' | 'onHold'>;
 
 const finished = (job: Pick<Job, 'state'>) => ['complete', 'dismissed'].includes(job.state);
-// A settled provider can leave validation running. Keep ownership and watches
-// intact, but count a queued or active wake immediately on the next snapshot.
-function validating(thread: RuntimeRun | undefined, timeout: number): boolean {
-  return !!thread && thread.phase(timeout, false) === 'settled' &&
-    (thread.waitingForCommands(timeout) || thread.phase(timeout) === 'executing');
+// Only a settled turn waiting exclusively on a watched pull request's checks and review frees its slot.
+// Local commands and other monitors still use this machine and resume the provider on their own.
+function waitingOnChecks(thread: RuntimeRun | undefined, timeout: number): boolean {
+  return !!thread && thread.phase(timeout, false) === 'settled' && thread.phase(timeout) === 'executing' &&
+    thread.pullRequests.some(p => p.watching) && thread.backgroundWork.length > 0 && thread.backgroundWork.every(b => b.kind === 'monitor');
 }
-// Only a watched pull request's checks run elsewhere; commands and other monitors are the run's own builds and simulators.
-const onlyWatchingChecks = (thread: RuntimeRun | undefined) =>
-  !!thread && thread.pullRequests.some(p => p.watching) && thread.backgroundWork.every(b => b.kind === 'monitor');
-// A provider slot is free once the turn ends. A label guards this machine, so its slot (`local`) is held through local work too.
-function holdsSlot(job: Pick<Job, 'state'>, thread: RuntimeRun | undefined, timeout: number, local = false): boolean {
+function holdsSlot(job: Pick<Job, 'state'>, thread: RuntimeRun | undefined, timeout: number): boolean {
   if (finished(job)) return false;
   if (job.state === 'dispatching') return true;
-  if (validating(thread, timeout)) return local && job.state === 'running' && !onlyWatchingChecks(thread);
+  if (waitingOnChecks(thread, timeout)) return false;
   return job.state === 'running' || thread?.phase(timeout) === 'executing';
 }
 // The first thread listed under an ID wins, as a linear search would find it.
@@ -1215,7 +1213,7 @@ function waitingGate(c: Config, jobs: Job[], threads: readonly RuntimeRun[]) {
   if (c.maxWaitingPRs != null && jobs.filter(j => j.state === 'waiting').length >= c.maxWaitingPRs) return 'waiting-cap';
   if (c.maxValidating == null) return;
   const byThread = threadsById(threads);
-  const waiting = jobs.filter(j => j.state === 'running' && validating(byThread.get(j.threadId), c.monitoringTimeoutMinutes));
+  const waiting = jobs.filter(j => j.state === 'running' && waitingOnChecks(byThread.get(j.threadId), c.monitoringTimeoutMinutes));
   if (waiting.length >= c.maxValidating) return 'validation-cap';
 }
 
@@ -1246,7 +1244,7 @@ function labelCapacity(c: Config, jobs: Pick<Job, 'state' | 'threadId' | 'projec
   const counts = new Map<string, Map<string, { running: number; full: number }>>();
   for (const job of jobs) {
     if (!counts.has(job.projectId)) counts.set(job.projectId, new Map());
-    const project = counts.get(job.projectId)!, running = holdsSlot(job, byThread.get(job.threadId), c.monitoringTimeoutMinutes, true), full = !finished(job);
+    const project = counts.get(job.projectId)!, running = holdsSlot(job, byThread.get(job.threadId), c.monitoringTimeoutMinutes), full = !finished(job);
     for (const label of new Set(job.labels)) {
       const usage = project.get(label) ?? { running: 0, full: 0 };
       usage.running += Number(running); usage.full += Number(full); project.set(label, usage);

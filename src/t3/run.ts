@@ -63,7 +63,7 @@ export function executing(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT
   if ((stoppedStatuses as readonly string[]).includes(t.status)) return false;
   return includeMonitoring && background(t) === 'monitoring' && !expiredMonitor(t, timeoutMinutes);
 }
-/** A settled turn whose local commands will resume it. The job retains its workspace while the provider is free. */
+/** A settled turn whose local commands will resume it. No provider turn is active; the running job retains its slot and workspace. */
 export function commandWait(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT_MINUTES): boolean {
   return t.pendingBackgroundTasks.some(task => task.kind === 'command') && !t.orphanedRun && !(stoppedStatuses as readonly string[]).includes(t.status) &&
     !waiting(t) && !executing(t, timeoutMinutes);
