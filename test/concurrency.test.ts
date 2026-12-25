@@ -89,7 +89,7 @@ test('full label blocks retain waiting resource reservations independently of pr
   assert.equal(fullLabel(c, jobs, [], ticket), undefined, 'only the same project counts');
 });
 
-test('a running label block releases a run only while its pull request checks run elsewhere', () => {
+test('provider and running label slots release a run only while its pull request checks run elsewhere', () => {
   const c = loadConfig(fileURLToPath(new URL('../config.example.jsonc', import.meta.url)));
   const projectId = c.projects[0].trackerProjectId;
   c.projects[0].labelLimits = { app: 1 };
@@ -104,7 +104,7 @@ test('a running label block releases a run only while its pull request checks ru
   ] as const) {
     const runs = projectRuns([v2Thread({ id: 'one', updatedAt: new Date().toISOString(), ...thread })]);
     assert.equal(fullLabel(c, jobs, runs, { projectId, labels: [{ name: 'app' }] }), held, name);
-    assert.equal(busyProviders(jobs, runs, new Map(), 30).has('codex'), false, `${name} leaves the provider free`);
+    assert.equal(busyProviders(jobs, runs, new Map(), 30).has('codex'), Boolean(held), `${name} matches provider occupancy`);
   }
 });
 
@@ -129,21 +129,23 @@ test('label block modes validate and persist alongside legacy numeric limits', (
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a passive validation frees its provider until T3 queues or resumes it', () => {
+test('only a watched pull request frees its provider until T3 queues or resumes it', () => {
   for (const driver of ['claudeAgent', 'codex', 'antigravity']) {
     const jobs = [{ id: 'job', threadId: 'owned', state: 'running', providerDriver: driver } as Job];
     const command = { taskId: 'validation', kind: 'command' };
     const watch = { taskId: 'pull-request-watch:1', kind: 'monitor' };
+    const watched = [{ url: 'https://github.com/fixture/repo/pull/1', source: 'explicit', watch: { checksPending: true } }];
     const blocked = (overrides = {}) => busyProviders(jobs, projectRuns([v2Thread({
-      id: 'owned', pendingBackgroundTasks: [command], ...overrides,
+      id: 'owned', pendingBackgroundTasks: [watch], pullRequests: watched, ...overrides,
     })]), new Map(), 30).has(driver);
-    assert.equal(blocked(), false, driver);
-    assert.equal(blocked({ pendingBackgroundTasks: [watch], pullRequests: [
-      { url: 'https://github.com/fixture/repo/pull/1', source: 'explicit', watch: { checksPending: true } },
-    ] }), false, 'pending CI can outlive the idle timeout without reserving an implementation slot');
+    assert.equal(blocked(), false, `${driver}: pending CI can outlive the idle timeout without reserving an implementation slot`);
+    assert.equal(blocked({ pendingBackgroundTasks: [command], pullRequests: [] }), true, `${driver}: local command holds the provider slot`);
+    assert.equal(blocked({ pendingBackgroundTasks: [command, watch] }), true, `${driver}: local command beside watched checks holds the slot`);
+    assert.equal(blocked({ pendingBackgroundTasks: [watch], pullRequests: [] }), true, `${driver}: non-PR monitor holds the slot`);
+    assert.equal(blocked({ pullRequests: [{ url: 'https://github.com/fixture/repo/pull/1', source: 'explicit', watch: { checksPending: false } }] }), true, `${driver}: expired watch holds the slot until reconciled`);
     assert.equal(blocked({ status: 'queued' }), true);
     assert.equal(blocked({ activeRunId: 'resumed' }), true);
-    assert.equal(blocked({ pendingBackgroundTasks: [command, { taskId: 'worker', kind: 'subagent' }] }), true);
+    assert.equal(blocked({ pendingBackgroundTasks: [watch, { taskId: 'worker', kind: 'subagent' }] }), true);
     assert.equal(blocked({ pendingBackgroundTasks: [] }), true, 'unconfirmed handoff');
     jobs[0].state = 'dispatching';
     assert.equal(blocked(), true, 'launch reservation');

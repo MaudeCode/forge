@@ -142,7 +142,7 @@ for (const variant of commandVariants) test(`command-only reconciliation: ${vari
     if (variant === 'invalid') assert.match(saved.reason, /invalid|expected/i);
     if (variant === 'mismatch') assert.equal(saved.reason, 'Completion report job ID mismatch');
     if (variant === 'unverified') assert.equal(saved.reason, 'Discovery report includes another project');
-    assert.equal(busyProviders(store.jobs(), projectRuns([thread]), new Map(), 30).size, ['worker', 'active', 'just-ended'].includes(variant) ? 1 : 0, 'only executing or uncertain work holds capacity');
+    assert.equal(busyProviders(store.jobs(), projectRuns([thread]), new Map(), 30).size, ['missing', 'worker', 'active', 'monitor', 'expired-monitor', 'just-ended'].includes(variant) ? 1 : 0, 'unfinished running jobs retain capacity during local command waits');
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -228,7 +228,12 @@ test('a settled turn watching its linked pull request is in CI with its PR befor
     assert.deepEqual(saved.prUrls, [pr]);
     assert.equal(saved.state, 'running');
     assert.equal(saved.reason, 'Waiting on pull request checks and review');
-    thread.status = 'running'; thread.activeRunId = 'run-2';
+    assert.equal(busyProviders(store.jobs(), projectRuns([thread]), new Map(), 30).size, 0, 'waiting only on PR checks frees the provider slot');
+    thread.pendingBackgroundTasks = [{ taskId: 'build', kind: 'command' }, ...thread.pendingBackgroundTasks];
+    await reconcile({ monitoringTimeoutMinutes: 30 } as Config, store, {} as T3, {} as Tracker, projectRuns([thread]), false);
+    assert.equal(store.job(job.id)!.reason, 'Waiting for background commands');
+    assert.equal(busyProviders(store.jobs(), projectRuns([thread]), new Map(), 30).size, 1, 'a local command beside a PR watch keeps the slot');
+    thread.status = 'running'; thread.activeRunId = 'run-2'; thread.pendingBackgroundTasks = [];
     await reconcile({ monitoringTimeoutMinutes: 30 } as Config, store, {} as T3, {} as Tracker, projectRuns([thread]), false);
     assert.deepEqual(store.job(job.id)!.prUrls, [pr], 'a linked PR is recorded once');
     assert.equal(store.job(job.id)!.reason, 'Claude is executing');
