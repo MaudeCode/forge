@@ -2,12 +2,13 @@
 // trusted working directory, a provider-specific environment and one JSON output.
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { providerDisplayName, type ProviderDriver } from './config.ts';
+import { commandOnPath } from './env.ts';
 
 const exec = promisify(execFile);
 const TRIAGE_TIMEOUT_MS = 300_000;
@@ -213,14 +214,8 @@ export async function triageCanary(options: RunOptions = {}) {
 export type SandboxCheck = Awaited<ReturnType<typeof triageCanary>> & { command?: string; verifiedAt?: number };
 
 function runningCli(driver: ProviderDriver) {
-  for (const dir of (process.env.PATH ?? '').split(delimiter).filter(isAbsolute)) {
-    try {
-      const path = realpathSync(join(dir, COMMANDS[driver]));
-      accessSync(path, constants.X_OK);
-      const stat = statSync(path);
-      if (stat.isFile()) return { path, identity: `${path}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` };
-    } catch { /* Try the next PATH entry. */ }
-  }
+  const cli = commandOnPath(COMMANDS[driver]);
+  return cli && { path: cli.real, identity: `${cli.real}:${cli.stat.ino}:${cli.stat.size}:${cli.stat.mtimeMs}:${cli.stat.ctimeMs}` };
 }
 
 export type SandboxVerification = (provider: ProviderDriver, model: string) => Promise<SandboxCheck>;

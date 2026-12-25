@@ -210,12 +210,14 @@ export function configuredModel(c: Pick<Config, 'models'>, id: string): ModelPre
   if (!selected) throw new Error(`Model ${id} is not configured`);
   return selected;
 }
-export function loadConfig(path = configPath()): Config {
+// Refuses malformed JSONC, which the parser otherwise reads as far as it can.
+export function parseJsonc(text: string): unknown {
   const errors: ParseError[] = [];
-  const data = parse(readFileSync(path, 'utf8'), errors, { allowTrailingComma: true });
+  const data = parse(text, errors, { allowTrailingComma: true });
   if (errors.length) throw new Error(`Invalid JSONC: ${errors.map(e => `${printParseErrorCode(e.error)} at ${e.offset}`).join(', ')}`);
-  return configSchema.parse(data);
+  return data;
 }
+export const loadConfig = (path = configPath()): Config => configSchema.parse(parseJsonc(readFileSync(path, 'utf8')));
 
 // Thresholds a manual start may skip. `true` skips all of them; a list skips only those named.
 export const overridableLimits = ['idle', 'reserve', 'labels', 'providers'] as const;
