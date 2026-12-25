@@ -110,7 +110,9 @@ with tempfile.TemporaryDirectory() as directory:
             (site / resource.name).symlink_to(resource)
     # Both the fixture and the app must import the same instances of the router and store.
     (site / "index.html").write_text((fixture / "ticket.html").read_text().replace("/web/style.css", "/style.css"))
-    (site / "ticket.js").write_text((fixture / "ticket.js").read_text().replace("../../web/", "/"))
+    # ticket.js imports helpers from its sibling scripts.
+    for script in fixture.glob("*.js"):
+        (site / script.name).write_text(script.read_text().replace("../../web/", "/"))
     handler = functools.partial(SignInFixture, directory=site)
     with ThreadingHTTPServer(("localhost", 0), handler) as server:
         Thread(target=server.serve_forever, daemon=True).start()
