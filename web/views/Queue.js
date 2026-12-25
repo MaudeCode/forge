@@ -1,16 +1,16 @@
 // Everything that can start: what the owner queued, the scheduler's Up next list, Epics, and the tickets that came
 // from T3 sessions and inbox reports. The automatic queue and the owner's own stay visibly apart.
 import { html, signal, useEffect, useLayoutEffect, useState } from "../lib/h.js";
-import { config, statusSection, needSection, sessionTicketCount, jobs, actions, busy, pendingEpic, pendingRun } from "../lib/store.js";
+import { config, statusSection, needSection, sessionTicketList, jobs, actions, busy, pendingEpic, pendingRun } from "../lib/store.js";
 import { isOpen, matchesRunFilters, hasRunFilters, overrideText, ticketStatusLabel, safeLink, orderBy, queueTickets, queueHeld, PROVIDERS } from "../lib/format.js";
 import { Button, Dialog, Segmented, Tag, Mark, Icon, Empty, Facts, Section, RowBody, Meta, Text, SortableList, RelativeTime } from "../ui/index.js";
 import { QueuePage, Fold, foldTo, swipeActions, requestStart, UpNext, Operations, StartOptions, OverrideChips, startOptions, forceStart, PlanRows, planProgress, CancelPlan, TicketRow, RowActions, PanelBar, ProviderModelFields, planChoice, startModel, planModel, planProviderIcon, planProviderBadge } from "./Deck.js";
 // How far through its tickets an Epic is, for its progress ring.
 const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tickets.filter((t) => t.done || epic.dismissed?.includes(t.id)).length) / epic.tickets.length) : 0);
-import { useListFilters, useListOrder, carryListFilters, QUEUE_ORDERS, EPIC_ORDERS, RunFilters } from "./Runs.js";
+import { useListFilters, useListOrder, carryListFilters, filtersIn, QUEUE_ORDERS, EPIC_ORDERS, RunFilters } from "./Runs.js";
 import { SessionTickets } from "./SessionTickets.js";
-import { ReadyReports, readyReportCount, InboxReports, inboxReportCount } from "./Triage.js";
-import { search, navigate, visitView, epicClick, epicPanel } from "../lib/router.js";
+import { ReadyReports, reportTickets, InboxReports, workingReports } from "./Triage.js";
+import { search, navigate, visitView, viewAddress, epicClick, epicPanel } from "../lib/router.js";
 
 // Every Epic the tab can list. A running Epic reads from its plan, which keeps finished members and notes;
 // the rest come from status.epics with the scheduler's answer on whether they can start.
@@ -251,10 +251,16 @@ export function Queue() {
     navigate(`/queue?${q}`, true, true);
   }, [search.value]);
   const start = startOptions(), epics = epicLists(), up = needSection("upNext").value;
-  // The open view counts what its filters leave, as its rows do; the others count everything they hold.
-  const totals = { next: queueTickets(up).length, epics: epics.open.length, sessions: sessionTicketCount(), reports: readyReportCount(), inbox: inboxReportCount() };
-  const tabs = (count) => html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v], carryListFilters)}
-    options=${[["next", "Up next"], ["epics", "Epics"], ["sessions", "Sessions"], ["reports", "Reports"], ["inbox", "Inbox"]].map(([id, name]) => [id, name, (id === view ? count : null) ?? totals[id]])} />`;
+  // Each tab counts the rows its view shows under the filters in the address it opens, so opening one never changes
+  // its number. Sessions holds the place with a dash until its rows arrive.
+  const held = { next: queueTickets(up), sessions: sessionTicketList()?.rows, reports: reportTickets(), inbox: workingReports() };
+  const count = (id) => {
+    const address = id === view ? search.value : viewAddress("queue." + id, VIEWS[id], carryListFilters).split("?")[1];
+    const { filters, query } = filtersIn(address);
+    return id === "epics" ? matchEpics(epics.open, filters, query).length : held[id]?.filter((row) => matchesRunFilters(row, filters, query)).length ?? "–";
+  };
+  const tabs = html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v], carryListFilters)}
+    options=${[["next", "Up next"], ["epics", "Epics"], ["sessions", "Sessions"], ["reports", "Reports"], ["inbox", "Inbox"]].map(([id, name]) => [id, name, count(id)])} />`;
   if (view === "sessions") return html`<${SessionTickets} lead=${tabs} />`;
   if (view === "reports") return html`<${ReadyReports} lead=${tabs} />`;
   if (view === "inbox") return html`<${InboxReports} lead=${tabs} />`;

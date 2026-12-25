@@ -19,14 +19,16 @@ function writeAddress(values) {
   window.history.replaceState(window.history.state, "", url);
   search.value = url.search;
 }
+// The filters and search in an address's query string.
+export function filtersIn(address) {
+  const params = new URLSearchParams(address);
+  const filters = Object.fromEntries(facetsInAddress.filter(k => params.has(k)).map(k => [k, params.getAll(k)]));
+  if (params.get("tagMode") === "and") filters.tagMode = "and";
+  return { filters, query: params.get("q") ?? "" };
+}
 export function useListFilters() {
-  const [filters, setFilters] = useState(() => {
-    const params = new URLSearchParams(location.search);
-    const initial = Object.fromEntries(facetsInAddress.filter(k => params.has(k)).map(k => [k, params.getAll(k)]));
-    if (params.get("tagMode") === "and") initial.tagMode = "and";
-    return initial;
-  });
-  const [query, setQuery] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
+  const [filters, setFilters] = useState(() => filtersIn(location.search).filters);
+  const [query, setQuery] = useState(() => filtersIn(location.search).query);
   return [filters, value => {
     setFilters(value);
     writeAddress({ ...Object.fromEntries(facetsInAddress.map(k => [k, value[k] ?? []])), tagMode: [value.tagMode] });

@@ -624,6 +624,40 @@ async function epicMembers() {
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); }
 }
+// Each tab's number is what its view shows, so opening a tab never changes it.
+const TAB_NAMES = ["Up next", "Epics", "Sessions", "Reports", "Inbox"];
+const tabCounts = () => TAB_NAMES.map(name => stateTab(name).querySelector("small")?.textContent ?? "none").join();
+async function countTabs() {
+  const oldUrl = location.href, oldFetch = window.fetch;
+  try {
+    const { epicState, sessionRow } = await showEpicMembers();
+    const at = new Date().toISOString(), { status } = epicState;
+    const report = (t) => ({ ...t, automationReady: true, labels: ["from-user-report"] });
+    const inboxReport = (n, projectId) => ({ id: 0, time: at, kind: "triage", text: `PIN-${n} waiting for triage`, data: { ticket: `PIN-${n}`, ticketId: `r${n}`, inboxId: "pin", projectId, stage: "working", outcome: "waiting" } });
+    const sessionTickets = { at, error: null, rows: [sessionRow("s8", "APP-8", "launch"), sessionRow("s9", "APP-9", null), { ...sessionRow("s10", "WEB-10", null), projectId: "q" }] };
+    Object.assign(status, { sessionTickets,
+      upNext: { ...status.upNext, tickets: status.upNext.tickets.map(t => ["WEB-2", "APP-6"].includes(t.key) ? report(t) : t) },
+      epics: [["launch", "p"], ["other", "q"]].map(([id, projectId]) => ({ id, title: `Epic ${id}`, restrictedCount: 0, planId: null, startBlock: null, tickets: [epicTicket(20, { id: `${id}-1`, projectId })] })),
+      triageReports: [inboxReport(1, "p"), inboxReport(2, "q")] });
+    applyState(epicState, true);
+    for (const [address, expected] of [["/queue", "3,2,2,1,2"], ["/queue?epicTickets=show", "4,2,3,2,2"], ["/queue?projects=p", "2,1,1,0,1"], ["/queue?q=APP-9", "0,0,1,0,0"]]) {
+      navigate(address, true); await pause();
+      assert(tabCounts() === expected, `${address} counts what each tab would show: ${tabCounts()}, not ${expected}`);
+      for (const name of [...TAB_NAMES.slice(1), "Up next"]) {
+        stateTab(name).click(); await pause();
+        assert(tabCounts() === expected, `opening ${name} from ${address} changes no count: ${tabCounts()}, not ${expected}`);
+      }
+    }
+    navigate("/queue?origin=sessions&sessions=thread-s9", true); await pause();
+    assert(tabCounts() === "3,2,1,1,2", `the Session facet narrows Sessions alone: ${tabCounts()}`);
+    stateTab("Up next").click(); await pause();
+    assert(tabCounts() === "3,2,1,1,2", `Sessions counts the facet its tab reopens with: ${tabCounts()}`);
+    status.sessionTickets = { at, error: null, total: 3 };
+    applyState(epicState, true); await pause();
+    assert(tabCounts() === "3,2,–,1,2", `Sessions has no number until its rows arrive: ${tabCounts()}`);
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); }
+}
 // A reload keeps each list as it was left: a tab's last address and a view's own state. The runner reloads the page
 // between keepViews and keptViews, so only what the browser stored can carry them.
 const runsState = () => [...root.querySelectorAll('[role="radiogroup"][aria-label="State"] [role="radio"]')];
@@ -1358,7 +1392,7 @@ async function manualOnly() {
   } finally { window.fetch = oldFetch; operations.value = []; window.history.replaceState(null, "", oldUrl); }
 }
 
-window.queueTests = { showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, countTabs, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

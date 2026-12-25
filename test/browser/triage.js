@@ -5,7 +5,7 @@ import '../../web/lib/theme.js';
 import { applyState, actions, config, notice, operations, issues, sessionOverrides } from '../../web/lib/store.js';
 import { confirmation, finishConfirmation } from '../../web/lib/confirmation.js';
 import { Confirmation } from '../../web/ui/overlay.js';
-import { Triage, ReadyReports, readyReportCount, InboxReports, TriageSettings } from '../../web/views/Triage.js';
+import { Triage, ReadyReports, reportTickets, InboxReports, TriageSettings } from '../../web/views/Triage.js';
 const root = document.querySelector('#root');
 const pause = () => new Promise(resolve => setTimeout(resolve, 60));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
@@ -176,7 +176,7 @@ async function run() {
 // The Queue page's Reports view: promoted tickets, their start path, search, filters and selection.
 async function ready() {
   await showReady();
-  assert(keys() === 'EX-40,EX-43,EX-41' && readyReportCount() === 3, 'Reports counts and lists ready user reports even without a promotion event, newest first and once each');
+  assert(keys() === 'EX-40,EX-43,EX-41' && reportTickets().length === 3, 'Reports counts and lists ready user reports even without a promotion event, newest first and once each');
   const direct = row('EX-43');
   assert(direct.textContent.includes('Adjust zoom on the current page') && button('Run EX-43 now') && !direct.querySelector('[aria-label^="Open the report"]') && !direct.textContent.includes('promoted'), 'a labelled ticket can start without inventing a promotion or inbox link');
   await checkTimesFollowClock('Reports', () => row('EX-40').textContent);
