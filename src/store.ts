@@ -735,8 +735,9 @@ export class Store {
       if (!stream.driver || !stream.reason || (result.origin?.providerDriver && stream.driver !== result.origin.providerDriver)) continue;
       const key = `quotaHold:${stream.driver}`, held = this.get(key);
       // Quota is checked before the queue, so an empty queue still reports the quota reason.
-      if (QUOTA_HOLDS.includes(stream.reason) && result.eligible === 0) { if (held) this.set(key, ''); }
-      else if (QUOTA_HOLDS.includes(stream.reason)) {
+      const quotaHold = QUOTA_HOLDS.some(reason => reason === stream.reason);
+      if (quotaHold && result.eligible === 0) { if (held) this.set(key, ''); }
+      else if (quotaHold) {
         if (held || !(Number(result.eligible) > 0)) continue;
         const holdId = `${stream.driver}:${result.at}`;
         this.set(key, holdId);

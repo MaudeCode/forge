@@ -102,7 +102,7 @@ export const moment = (date) => `${dayLabel(date).replace(/^(Today|Yesterday|Tom
 // An ISO time as the local value a datetime-local input takes.
 export const localInput = (date) => (date ? new Date(ms(date) - new Date(date).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : "");
 
-export const STREAM_REASONS = {
+export const STREAM_REASONS = /** @type {const} */ ({
   "provider-running": "working",
   "provider-disabled": "automatic starts off",
   "waiting-for-idle": "waiting for idle time",
@@ -116,7 +116,7 @@ export const STREAM_REASONS = {
   "no-eligible-ticket": "watching the queue",
   dispatched: "working",
   "would-dispatch": "ready to start",
-};
+});
 export const streamReason = (reason) => STREAM_REASONS[reason] ?? (reason ? reason.replaceAll("-", " ") : "watching the queue");
 // The words beside a code: a sentence cut to its first, or a bare reason code in words.
 const saidShort = (reason = "") => /^[a-z]+(-[a-z]+)+$/.test(reason) ? streamReason(reason) : reason.split(/(?<=[.;])\s/)[0].replace(/[.;]$/, "");
@@ -127,7 +127,7 @@ const noSlot = (hold) => hold.slot ? `no free ${hold.slot} slot` : "no free slot
 // Every reason a ticket is not starting, by the code the scheduler writes beside its sentence, with the few words a row
 // shows for it. The row keeps the full sentence as its tooltip and the ticket's own panel prints it. `said` is for a
 // reason whose sentence names this ticket's own state, a tracker's words or an error.
-export const HOLD_REASONS = {
+export const HOLD_REASONS = /** @type {const} */ ({
   // The ticket itself.
   "ticket-not-found": "Ticket was not found in its project",
   "ticket-status": said,
@@ -158,7 +158,7 @@ export const HOLD_REASONS = {
   "no-model-for-difficulty": "no model for this difficulty",
   "model-not-configured": "model no longer configured",
   "slot-busy": noSlot,
-  "label-limit": (hold) => hold.slot ? noSlot(hold) : "no free label slot",
+  "label-limit": (/** @type {{ slot?: string }} */ hold) => hold.slot ? noSlot(hold) : "no free label slot",
   "quota-exhausted": "no allowance left",
   "codex-quota-exhausted": "no allowance left",
   "quota-budget": "over budget",
@@ -188,7 +188,7 @@ export const HOLD_REASONS = {
   "disk-space-check-failed": said,
   // A start that threw, or ended for any other reason.
   "start-failed": said,
-};
+});
 /** @typedef {keyof typeof HOLD_REASONS} HoldCode */
 /** @type {(code: unknown) => code is HoldCode} */
 export const isHoldCode = (code) => typeof code === "string" && Object.hasOwn(HOLD_REASONS, code);
@@ -324,7 +324,7 @@ export const isActive = (job) => ["running", "dispatching"].includes(job.state);
 export const isOpen = (job) => !job.historyOnly && !["complete", "dismissed"].includes(job.state);
 export const isFinished = (job) => !isOpen(job);
 // A provider held back by its allowance: nothing starts on it until the window resets or the owner overrides.
-export const QUOTA_HOLDS = ["quota-exhausted", "quota-budget", "quota-reserve"];
+export const QUOTA_HOLDS = /** @type {const} */ (["quota-exhausted", "quota-budget", "quota-reserve"]);
 // The problems one source reports; an error saved without a list is one problem.
 export const issueProblems = (error) => error.problems ?? [{ title: error.message, raw: [], subjects: [] }];
 // What the Now page lists, by section. Needs you: waiting runs, inbox reports only the owner can move, background
@@ -521,7 +521,7 @@ const RECHECKED = cleanupNext("ready", "Rechecked with the current cleanup rules
 // Why a cleanup did not finish, by the code written beside its error. `row` is how a finished run's worktree shows when
 // its own maintenance recorded the code, and `removal` how a refused removal does; without one it says the error itself.
 // The first of several codes wins, so a refusal that can be answered comes before one that waits.
-export const CLEANUP_CODES = {
+export const CLEANUP_CODES = /** @type {const} */ ({
   // Refusals under rules that no longer apply are retried by the next delete.
   "ignored-files": { row: cleanupNext("ready", "Finished run · ignored files are included", "remove"), removal: RECHECKED },
   "scan-limit": { row: cleanupNext("ready", "Finished run · retry with the current cleanup rules", "remove"), removal: RECHECKED },
@@ -535,7 +535,7 @@ export const CLEANUP_CODES = {
   "check-incomplete": { row: cleanupNext("ready", "Previous check could not finish; merge and local changes will be checked", "remove") },
   "access-unverified": { row: cleanupNext("attention", "Cleanup could not verify access or connectivity", "inspect") },
   "check-failed": { row: cleanupNext("attention", "The last cleanup check needs attention", "inspect") },
-};
+});
 /** @typedef {keyof typeof CLEANUP_CODES} CleanupReasonCode */
 /** @type {(codes: (CleanupReasonCode | undefined)[]) => CleanupReasonCode} */
 export const firstCleanupCode = (codes) => /** @type {CleanupReasonCode[]} */ (Object.keys(CLEANUP_CODES)).find((code) => codes.includes(code)) ?? "check-failed";

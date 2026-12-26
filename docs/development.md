@@ -1,6 +1,8 @@
 # Development
 
-Use Node.js 24.13 or later. TypeScript runs directly in Node; `npm run check` checks types without emitting a build (`src/` takes the types of the browser modules it imports from the JavaScript itself, through `allowJs`), then runs the two source checks described under [Testing](#testing).
+Use Node.js 24.13 or later. TypeScript runs directly in Node. `npm run check` checks types without emitting a build, then runs the two source checks described under [Testing](#testing).
+
+Browser modules use `allowJs`. When TypeScript code starts using a formatter, declare its signature in `web/lib/format.d.ts`. Re-export typed helpers and literal tables there from `#format-runtime`, a type-checking alias for the JavaScript file itself. Runtime imports still use `web/lib/format.js`. The assertion in `test/format-types.ts` checks that declared values exist in JavaScript and flags untyped exports, arguments and results.
 
 ```sh
 npm ci
