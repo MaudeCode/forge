@@ -724,7 +724,7 @@ test('launch feedback excludes cleanup operations without dropping their recover
 test('a start refusal preserves earlier-work evidence for the ticket it named', async () => {
   const { ticketRefusal, evidenceLines, planLaunchBlock } = await import('../web/lib/format.js');
   const skipped = [{ key: 'APP-7', reason: 'Existing Git branch references this ticket', conflict: 'artifacts', evidence: { threads: ['t1'], refs: ['refs/heads/fix/APP-7-old', 'refs/remotes/origin/fix/APP-7-old'], openPR: true } }];
-  const op = (input: object, extra: object[] = skipped) => ({ state: 'done', input, result: { data: { skipped: extra } } });
+  const op = (input: { ticket: string; reconcile?: boolean }, extra: NonNullable<ReturnType<typeof ticketRefusal>>[] = skipped) => ({ state: 'done', input, result: { data: { skipped: extra } } });
   assert.equal(ticketRefusal(op({ ticket: 'app-7' }))?.key, 'APP-7');
   assert.equal(ticketRefusal(op({ ticket: 'APP-8' })), undefined, 'another ticket\'s hold is not this one\'s');
   assert.equal(ticketRefusal(op({ ticket: 'APP-7', reconcile: true })), undefined, 'a refused investigation offers no second one');

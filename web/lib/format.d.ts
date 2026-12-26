@@ -1,0 +1,120 @@
+// The paths entry points directly at the JS implementation, bypassing this sibling
+// declaration. Keep literal values, code unions and already typed helpers there.
+export {
+  PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, OVERRIDES, TICKET_STATUSES,
+  STREAM_REASONS, QUOTA_HOLDS, HOLD_REASONS, CLEANUP_CODES, optionValues, isHoldCode,
+  githubRepoPattern, ticketKeyPattern, boundedTicketKeyPattern,
+  cleanupOutcomePresentation, cleanupTextCode, firstCleanupCode,
+  type HoldCode, type CleanupNext, type CleanupReasonCode,
+} from '#format-runtime';
+
+import type { CleanupNext } from '#format-runtime';
+import type { CleanupAction, CleanupRequest } from '../../src/cleanup.ts';
+import type { Job, Plan, PlanTicket, ReconcileEvidence, TicketLaunchBlock } from '../../src/store.ts';
+
+export function ticketKey(value?: string | null): string;
+export function repoFromDescription(description?: string | null): string | null;
+export function formatBytes(bytes: number | null | undefined): string;
+export function span(seconds: number, compact?: boolean): string;
+export function minutesSpan(minutes: number): string;
+export function ago(date: string | number | null | undefined, now?: number, compact?: boolean): string;
+export function until(date: string | number, now?: number): string;
+export function streamReason(reason?: string | null): string;
+
+interface Dispatch {
+  reason?: string;
+  ticket?: string;
+  project?: string;
+  upstream?: Pick<NonNullable<Job['upstream']>, 'name' | 'candidate'>;
+  repair?: Pick<NonNullable<Job['repair']>, 'workflow' | 'runId'>;
+}
+export function startedWork(decision: Dispatch): string;
+export function decisionSentence(decision: (Dispatch & {
+  reason: string; message?: string; model?: string; eligible?: number; streams?: { provider: string; reason: string }[];
+}) | null | undefined): string;
+
+type Filters = Pick<Extract<CleanupRequest, { type: 'inventory' }>, 'repository' | 'ownership' | 'state' | 'query'>;
+type Target = CleanupAction['targets'][number];
+type Outcome = CleanupAction['outcomes'][number];
+type CleanupResult = {
+  code?: number;
+  data?: { state?: string; updatedAt?: string; outcomes?: (Partial<Outcome> & Pick<Outcome, 'path' | 'state'>)[] };
+};
+interface CleanupOperation {
+  id: string; createdAt?: string; completedAt?: string; state?: string;
+  input: { targets?: Target[] }; cleanupTargets?: Target[]; result?: CleanupResult;
+}
+interface InventoryRow extends Target {
+  state: string; repository?: string; ownership?: string; branch?: string; present?: boolean;
+  jobs?: readonly unknown[]; bindings?: readonly unknown[]; next?: { group: string };
+  lastOutcome?: Outcome & { actionId: string; updatedAt: string };
+}
+export function cleanupOperationState(result?: CleanupResult | null): 'uncertain' | 'failed' | 'pending' | 'done';
+export function cleanupMatches(item: InventoryRow, filters?: Filters): boolean;
+export function projectCleanupResults<T extends {
+  items: InventoryRow[]; checkedAt: string; resultsCheckedAt?: string; groups?: Partial<Record<CleanupNext['group'], number>>;
+}>(data: T, operations: readonly CleanupOperation[], filters?: Filters): T & {
+  groups: Partial<Record<CleanupNext['group'], number>>; staleResults: boolean;
+};
+export function cleanupResultSummary(operations: readonly CleanupOperation[]): Record<
+  'total' | 'processed' | 'removed' | 'absent' | 'failed' | 'pending' | 'uncertain' | 'cancelled', number
+>;
+
+interface RunFilters {
+  projects?: string[]; tags?: string[]; tagsNot?: string[]; tagMode?: 'and' | 'or';
+  difficulties?: string[]; priorities?: string[]; sessions?: string[]; providers?: string[]; epicTickets?: string[];
+}
+interface RunRow {
+  projectId?: string; difficulty?: string; priority?: string; labels?: string[]; epicId?: string | null;
+  sources?: { threadId: string }[]; key?: string; label?: string; title?: string;
+}
+export function matchesRunFilters(row: RunRow, filters?: RunFilters, query?: string): boolean;
+export function projectsByUse<T extends { trackerProjectId: string }>(
+  projects: readonly T[], used?: Record<string, number>, rows?: readonly { projectId: string }[]
+): T[];
+type Run = RunRow & { id: string; state: string; createdAt: string; historyOnly?: boolean; providerDriver?: string };
+export function runsList<T extends Run>(history: readonly T[] | null, jobs: readonly T[], options?: {
+  state?: string; filters?: RunFilters; query?: string; order?: string;
+}): { all: T[]; counts: Record<string, number>; list: T[] };
+export function threadLink(job: Partial<Pick<Job, 'threadId'>>): string;
+
+export function holdNote(hold: string | { reason: string; code?: string; slot?: string }): string;
+export function holdNote(hold: undefined): undefined;
+export function planLaunchBlock(ticket: Partial<PlanTicket>, plan?: Pick<Plan, 'dismissed'>): TicketLaunchBlock | undefined;
+export function evidenceLines(evidence?: Partial<ReconcileEvidence>): [string, string][];
+interface Refusal { key: string; reason: string; id?: string; conflict?: string; evidence?: ReconcileEvidence }
+export function ticketRefusal(op: {
+  state: string; input?: { ticket?: string; reconcile?: boolean }; choiceHandled?: boolean;
+  result?: { data?: { skipped?: Refusal[] } };
+}): Refusal | undefined;
+
+type NowJob = Omit<Run, 'createdAt'> & { taskId?: string; prUrls?: string[] };
+type NowPlan = Pick<Plan, 'id' | 'dismissed' | 'epic'> & { state: string; tickets: Partial<PlanTicket>[]; target?: Partial<PlanTicket> };
+type Request = { id: string; state: string; input: object };
+type Report = { data: { ticketId: string; stage: string } };
+type Problem = { title: string; op?: Request };
+type RunItem = { kind: 'run'; id: string; job: NowJob };
+type RequestItem = { kind: 'request'; id: string; op: Request };
+export function nowSections(sources: {
+  jobs?: NowJob[]; plans?: NowPlan[]; operations?: Request[]; reports?: Report[];
+  issues?: { source: string; href: string; error: { message?: string; problems?: Problem[] } }[];
+}): {
+  needs: (RunItem | RequestItem | { kind: 'report'; id: string; event: Report }
+    | { kind: 'blocked-ticket'; id: string; ticket: Partial<PlanTicket>; hold: TicketLaunchBlock; planIds: string[] }
+    | { kind: 'problem'; id: string; source: string; href: string; problem: Problem })[];
+  working: RunItem[]; ci: RunItem[];
+  queue: (RequestItem | { kind: 'plan' | 'epic'; id: string; plan: NowPlan })[];
+};
+
+export function coerce(kind: 'boolean', input: { checked: boolean }): boolean;
+export function coerce(kind: 'integer' | 'number', input: { value: string }): number;
+export function coerce(kind: 'list', input: { value: string }): string[];
+export function coerce(kind: 'text' | 'datetime', input: { value: string }): string;
+export function moveItem<T>(list: T[], from: number, to: number): T[];
+export function isBackdropClick(event: { target: unknown; clientX: number; clientY: number }, dialog: {
+  getBoundingClientRect(): Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>;
+}): boolean;
+export function selectPosition(trigger: Pick<DOMRect, 'left' | 'top' | 'bottom' | 'width'>,
+  viewport: { width: number; height: number; offsetLeft?: number; offsetTop?: number },
+  contentHeight: number, maxHeight?: number, contentWidth?: number
+): Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
