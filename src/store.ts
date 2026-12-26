@@ -1,12 +1,22 @@
 import { canonicalPath } from './workspace.ts';
-import { QUOTA_HOLDS, startedWork, streamReason, type CleanupReasonCode, type HoldCode } from '../web/lib/format.js';
-import type { CleanupAction } from './cleanup.ts';
+import { QUOTA_HOLDS, startedWork, streamReason } from '../web/lib/format.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { ModelSelection, OverrideLimits, DispatchProvider } from './config.ts';
-import type { Difficulty } from './policy.ts';
+import {
+  initializeSchema, decisionKeys, STATE_TEXT, LIVE_STATES, statusJobs, jobInstance, jobCreated, jobChanged,
+  planState, planFinished, excludedSession, refreshableSession, sessionProject, listedSessionTicket,
+} from './store-schema.ts';
+import type {
+  CheckDecision, CleanupAction, Decision, DecisionOrigin, FactoryEvent, Job, Plan, PlanTicket, Reservations, SessionThread, SessionTicket,
+} from './store-types.ts';
+
+export { UNCONFIRMED_LAUNCH } from './store-schema.ts';
+export type {
+  Decision, DecisionOrigin, FactoryEvent, Job, Plan, PlanTicket, ReconcileEvidence, Reservations, SessionRef, SessionSource,
+  SessionThread, SessionTicket, TicketLaunchBlock,
+} from './store-types.ts';
 
 // A batch's uncertainty protects only targets that have no confirmed or definitively failed outcome.
 export function cleanupActionPending(action: CleanupAction, path: string, canonical = canonicalPath): boolean {
@@ -16,119 +26,24 @@ export function cleanupActionPending(action: CleanupAction, path: string, canoni
     !action.outcomes.some(o => canonical(o.path) === target && ['confirmed', 'failed'].includes(o.state));
 }
 
-export interface Job {
-  historyOnly?: boolean;
-  sourceIdentity?: { backend: 'kaneo'; projectId: string; taskId: string | null; ticketKey: string | null };
-  requestId?: string;
-  id: string; kind: 'ticket' | 'discovery' | 'upstream' | 'repair' | 'reconcile'; projectId: string; taskId: string | null;
-  // An upstream review covers base..candidate of one watched repository; the commits are those the scheduler verified forward.
-  upstream?: { name: string; repo: string; base: string; candidate: string; baseCommit?: string; candidateCommit?: string };
-  // A repair covers one failed run of a watched workflow; its report fills in the failed jobs it repaired and those it did not.
-  repair?: { workflow: string; runId: number; runUrl: string; sha: string; failedJobs: string[]; repaired?: string[]; unrepaired?: string[] };
-  // A reconcile records the launch refusal and any earlier work the scheduler found.
-  reconcile?: ReconcileEvidence & { title: string; reason: string; investigateState?: true };
-  ticketKey: string | null; threadId: string; messageId: string; createdAt: string;
-  // The ticket's title when the run started, so a run list can say what each run is for.
-  title?: string;
-  state: 'dispatching' | 'running' | 'waiting' | 'complete' | 'dismissed'; reason: string;
-  // The launch command lives in job_commands: only a read by ID (`Store.job`) returns it. `branch` is the worktree branch it assigned.
-  lastPersonalActivity: string | null; reportPath: string; command?: unknown; branch?: string;
-  // The secret a run sends with mark_phase. Saved to job_phase_keys, never with the job: no read returns it, and the run prompt is its only carrier.
-  phaseKey?: string;
-  // A published user-feedback outcome points at this ticket when the run started; its prompt refuses a skip release note.
-  feedbackTarget?: true;
-  // The hold the owner answered to start this run, and the answer.
-  holdAnswer?: { reason: string | null; text: string };
-  lastExecutionAt?: string;
-  // When reconciliation last saw the job resume from waiting; an awaiting-human report written earlier has been answered.
-  resumedAt?: string;
-  reportMissing?: true;
-  automationMessageIds?: string[];
-  dismissedAt?: string;
-  dismissedHead?: string;
-  dismissedBranch?: string;
-  dismissedWorktreePath?: string;
-  modelSelection?: ModelSelection;
-  providerDriver?: string;
-  modelReason?: string;
-  difficulty?: Difficulty;
-  labels?: string[];
-  priority?: string;
-  prUrls: string[]; completedAt: string | null;
-  // Snapshot of the T3 thread from the last reconcile, for the web app.
-  thread?: { title: string; status: string; branch: string | null; worktreePath: string | null; updatedAt: string; pending: string | null; pendingId?: string; pendingAt?: string; background: string[] };
-  // A persisted request is never retried until T3 confirms its command roster is empty.
-  commandStop?: { status: 'requested' | 'uncertain' | 'confirmed'; requestedAt: string; confirmedAt?: string; error?: string };
-  workspaceCleanup?: { path: string; branch: string; head: string };
-  workspaceCleanedAt?: string;
-  workspaceCleanupError?: string;
-  // Why, for programs. It means nothing once the error is cleared, and jobs saved before codes have none.
-  workspaceCleanupCode?: CleanupReasonCode;
-  workspaceCleanupBlockedAt?: string;
-  workspaceCleanupAttemptedAt?: string;
-}
 // Jobs dispatched before protocol v2 stored a turn-start bootstrap; newer ones store the launch input. The migration in
-// the Store constructor reads the same two shapes, in the same order, to record `branch` on older rows.
+// store-schema.ts reads the same two shapes, in the same order, to record `branch` on older rows.
 const commandBranch = z.union([
   z.object({ bootstrap: z.object({ prepareWorktree: z.object({ branch: z.string() }) }) }).transform(c => c.bootstrap.prepareWorktree.branch),
   z.object({ workspaceStrategy: z.object({ branch: z.string() }) }).transform(c => c.workspaceStrategy.branch),
 ]);
-const commandBranchSql = (at: string) => `CASE WHEN json_type(data, '${at}.bootstrap.prepareWorktree.branch') = 'text' THEN json_extract(data, '${at}.bootstrap.prepareWorktree.branch')
-  WHEN json_type(data, '${at}.workspaceStrategy.branch') = 'text' THEN json_extract(data, '${at}.workspaceStrategy.branch') END`;
 export function assignedBranch(job: Pick<Job, 'branch' | 'command'>): string | undefined {
   if (job.branch) return job.branch;
   const parsed = commandBranch.safeParse(job.command);
   return parsed.success ? parsed.data : undefined;
 }
-// The earlier work that holds a ticket back: T3 threads that reference it, Git refs that name it, and whether an open PR mentions it.
-export interface ReconcileEvidence { threads: string[]; refs: string[]; openPR: boolean }
-// Plans saved before the scheduler wrote codes have only the sentence.
-export interface TicketLaunchBlock { reason: string; code?: HoldCode; slot?: string; conflict?: 'artifacts'; evidence?: ReconcileEvidence }
+
 export function jobLabel(job: Pick<Job, 'ticketKey' | 'upstream' | 'repair'>): string {
   return job.ticketKey ?? (job.upstream ? `${job.upstream.name} ${job.upstream.candidate}` : job.repair ? `${job.repair.workflow} run ${job.repair.runId}` : 'Discovery');
 }
-// A chain: the unfinished tickets that must finish before a target ticket, run in priority order as they unblock.
-// An Epic plan has no target: its tickets are the Epic's unfinished members and their blockers, re-read on every pass.
-export interface PlanTicket {
-  id: string; key: string; title: string; projectId: string; status: string; priority: string; createdAt: string;
-  difficulty?: Difficulty; automationReady?: boolean; labels?: string[]; labelRank?: number; runnable: boolean; blockedBy: string[]; done: boolean; note?: string; noteHold?: { code: HoldCode; slot?: string };
-  outside?: boolean; hold?: string; launchBlock?: TicketLaunchBlock; umbrella?: boolean; readiness?: { ready: boolean; reasons: { code: string; message: string }[] };
-}
-export interface Plan { queued?: boolean; agent?: true; requestId?: string; id: string; createdAt: string; target?: PlanTicket; epic?: { id: string; title: string; restrictedCount?: number; error?: string }; tickets: PlanTicket[]; dismissed?: string[]; model: string; provider?: DispatchProvider; overrideLimits: OverrideLimits; state: 'active' | 'done' | 'cancelled'; finishedAt?: string }
 // Every ticket of a plan, with any target last.
 export const planTickets = (plan: Pick<Plan, 'target' | 'tickets'>) => plan.target ? [...plan.tickets, plan.target] : plan.tickets;
-export interface FactoryEvent { id: number; time: string; kind: string; jobId: string | null; text: string; data: Record<string, unknown> }
-// A ticket that a T3 session reported creating, with every session and message that reported it.
-export interface SessionSource { threadId: string; messageId: string; projectId: string; title: string; at: string }
-export interface SessionTicket {
-  archived?: boolean;
-  // Hidden while Kanvil cannot resolve the identity; retain history and retry in case access returns.
-  missing?: boolean;
-  taskId: string; projectId: string; key: string; number: number; title: string; priority: string; status: string; labels: string[]; createdAt: string;
-  difficulty?: 'low' | 'med' | 'high' | null; automationReady?: boolean; holdReason?: string | null;
-  // The Epic the ticket belongs to, so the Queue can hide Epic members by default.
-  epicId?: string | null;
-  // `refreshedAt` is the last successful tracker read; `refreshAfter` is when the next read is due, later after a failure.
-  firstSeenAt: string; refreshedAt: string; refreshAfter?: string; refreshError?: string; sources: SessionSource[];
-  // Tombstones: a dismissed or consumed entry never returns to the list, whatever a rescan or refresh finds.
-  dismissedAt?: string; consumed?: { jobId: string; at: string };
-}
-// A ticket reference from a session message or Kanvil tool call, waiting for the tracker to confirm it.
-export interface SessionRef { kind: 'key' | 'task' | 'legacy-task' | 'tool'; value: string; messageId: string; at: string; attempts: number; error?: string; retryAfter?: string }
-// Scan progress through one session's conversation. `lastOrdinal` is the newest turn item fully processed;
-// `backfill` is an unfinished walk back through older history pages toward that mark.
-export interface SessionThread {
-  id: string; projectId: string; title: string; createdAt: string; updatedAt?: string; lastOrdinal?: number;
-  reportVersion?: number;
-  backfill?: { cursor: string; updatedAt: string; top: number }; pending: SessionRef[];
-  // Undefined until the session's own history has established whether it launches a release review.
-  upstreamReview?: boolean;
-  // A failed read leaves progress untouched and waits for this deadline before the session is read again.
-  retryAfter?: string; error?: string;
-}
-const STATE_TEXT: Record<Job['state'], string> = { dispatching: 'is starting', running: 'is running', waiting: 'needs you', complete: 'finished', dismissed: 'was dismissed' };
-// Every job state but complete and dismissed, as an SQL list; STATE_TEXT's record type keeps it exhaustive.
-const LIVE_STATES = Object.keys(STATE_TEXT).filter(state => !['complete', 'dismissed'].includes(state)).map(state => `'${state}'`).join(', ');
+
 export function decisionText(result: { reason: string } & Record<string, unknown>): string {
   if (result.reason === 'dispatched') return `Started ${startedWork(result)} on ${result.model}`;
   if (result.reason === 'error') return `Check failed: ${result.message}`;
@@ -137,71 +52,8 @@ export function decisionText(result: { reason: string } & Record<string, unknown
   if (!streams?.length) return '';
   return streams.map(s => `${s.provider} ${streamReason(s.reason)}`).join('; ');
 }
-export type Decision = { reason: string; at: string } & Record<string, unknown>;
-export type DecisionOrigin = { workKind: 'tickets' | 'upstream' | 'chains'; providerDriver?: string; manual?: boolean };
-type CheckDecision = Decision & { origin?: DecisionOrigin & { sequence: number; startedAt: string }; checks?: Record<string, CheckDecision> };
-const decisionKeys = ['lastDecision', 'upstreamDecision', 'chainDecision'] as const;
-// Metadata that automatic admission reads, beside jobs and plans: the prepared Up next list, plan order, project rotation, discovery cooldowns and upstream/repair source state.
-// Match the status readers' metadata dependencies. A trailing colon denotes a prefix.
-const STATUS_METADATA = {
-  ticketKeyRevision: ['ticketKeyRevision'], work: ['serviceWork'], streams: ['streams'],
-  decision: decisionKeys, upNext: ['upNext'], plans: ['planOrder'],
-  epics: ['epics', 'planOrder'], epicDetailsRevision: ['epicDetailsRevision'], epicsError: ['epicsError'],
-  triageStreams: ['triageStreams'], triageDecision: ['triageDecision'], triageReports: ['triageReports'], triageMatches: ['triageMatches'],
-  triageResults: ['triagePromoted'], sessionTickets: ['sessionCatalog', 'sessionTickets:'],
-  upstreams: ['upstreamReviewed:', 'upstreamLatest:', 'upstreamCandidate:', 'upstreamCheckedAt:', 'upstreamCheckError:'],
-  repairs: ['repairWatch:'], discovery: ['discoveryLast:', 'discoveryAfter:'],
-  cleanupRevision: ['cleanupCatalog', 'cleanupCatalogRefresh'],
-};
-const STATUS_TABLES = {
-  jobs: ['jobs', 'recent', 'upstreams', 'repairs', 'sessionTickets', 'triageResults'],
-  job_history: ['recent', 'sessionTickets'], plans: ['plans', 'epics', 'sessionTickets', 'triageResults'],
-  session_tickets: ['sessionTickets'], session_threads: ['sessionTickets'],
-  cleanup_actions: ['cleanupRevision'], events: ['journal', 'triageResults'],
-};
-const planState = "json_extract(data, '$.state')";
-const planFinished = "julianday(coalesce(json_extract(data, '$.finishedAt'), json_extract(data, '$.createdAt')))";
-const excludedSession = "json_extract(data,'$.upstreamReview') = 1 OR instr(lower(json_extract(data,'$.title')), 'factory discovery:') = 1";
-const refreshableSession = "coalesce(json_extract(data,'$.dismissedAt'),'') = '' AND json_extract(data,'$.consumed') IS NULL";
-const sessionProject = "json_extract(data,'$.projectId')";
-const listedSessionTicket = ["archived", "missing", "dismissedAt", "consumed"].map(key =>
-  `coalesce(json_extract(data, '$.${key}'), 0) IN (0, '')`).join(' AND ');
-export const UNCONFIRMED_LAUNCH = 'Dismissed because T3 could not confirm the launch';
-const statusJobs = {
-  capacity: `json_extract(data, '$.state') IN (${LIVE_STATES}) OR (json_extract(data, '$.state') = 'dismissed' AND json_extract(data, '$.reason') = '${UNCONFIRMED_LAUNCH}')`,
-  upstream: "json_extract(data, '$.upstream') IS NOT NULL",
-  repair: "json_extract(data, '$.kind') = 'repair'",
-  tickets: "json_extract(data, '$.taskId') IS NOT NULL",
-  // Jobs reconciliation and workspace cleanup still visit: all but those dismissed with their workspace cleaned up.
-  unsettled: "json_extract(data, '$.state') IS NOT 'dismissed' OR coalesce(json_extract(data, '$.workspaceCleanedAt'), '') = ''",
-};
-// The provider instance a job reserved quota on; jobs from before model selection ran on Claude.
-const jobInstance = "coalesce(json_extract(data, '$.modelSelection.instanceId'), 'claudeAgent')", jobCreated = "json_extract(data, '$.createdAt')";
-// A job's last change in milliseconds: the latest of its creation, completion and dismissal. Date.parse's order, so differently written timestamps still compare.
-// History deltas rely on writers taking these times in the same synchronous step as Store.save, so change times follow commit order.
-const jobChanged = `max(${['createdAt', 'completedAt', 'dismissedAt'].map(field => `coalesce(round(unixepoch(json_extract(data, '$.${field}'), 'subsec') * 1000), 0)`).join(', ')})`;
-/** Dispatches recorded on one provider instance: how many, and the newest one's `createdAt` in epoch milliseconds. */
-export type Reservations = { count: number; lastCreatedAt?: number };
-const jobValue = (row: string, key: string) => `json_extract(${row}.data, '$.${key}')`;
-function statusCondition(table: string, action: string, section: string) {
-  const rows = action === 'UPDATE' ? ['old', 'new'] : [action === 'DELETE' ? 'old' : 'new'];
-  const either = (condition: (row: string) => string) => rows.map(condition).join(' OR ');
-  if (table === 'events' && section === 'triageResults') return either(row => `${row}.kind = 'triage'`);
-  if (table !== 'jobs') return '1';
-  if (section === 'recent') return either(row => `${jobValue(row, 'state')} IN ('complete', 'dismissed')`);
-  if (section === 'upstreams') return either(row => `${jobValue(row, 'upstream')} IS NOT NULL`);
-  if (section === 'repairs') return either(row => `${jobValue(row, 'kind')} = 'repair'`);
-  if (section === 'sessionTickets' || section === 'triageResults') {
-    const started = (row: string) => `CASE WHEN ${jobValue(row, 'state')} <> 'dispatching' OR ${jobValue(row, 'reason')} = 'T3 accepted dispatch' THEN ${jobValue(row, 'taskId')} END`;
-    const sources = ['kind', 'threadId'].map(key => `${jobValue('old', key)} IS NOT ${jobValue('new', key)}`);
-    if (action !== 'UPDATE') return either(row => `${started(row)} IS NOT NULL OR ${jobValue(row, 'kind')} IN ('upstream', 'discovery')`);
-    return [`${started('old')} IS NOT ${started('new')}`, ...(section === 'sessionTickets' ? sources : [])].join(' OR ');
-  }
-  return '1';
-}
-const bumpStatus = (section: string, where = '1') =>
-  `INSERT INTO revisions SELECT '${section}', 1 WHERE ${where} ON CONFLICT(section) DO UPDATE SET n=n+1;`;
 
+// Metadata that automatic admission reads, beside jobs and plans: the prepared Up next list, plan order, project rotation, discovery cooldowns and upstream/repair source state.
 const ADMISSION_KEYS = /^(upNext|planOrder|lastProject)$|^(discoveryAfter|discoveryLast|repairWatch|repairExpect|upstreamReviewed|upstreamLatest|upstreamCandidate|upstreamCheckedAt|upstreamCheckError):/;
 // The parts of a job and a plan admission reads. Everything else on a job (reason, the thread snapshot, PR links, progress
 // timestamps, cleanup bookkeeping) and a plan's hold notes are display or maintenance: rows still persist them, but they
@@ -246,143 +98,7 @@ export class Store {
     const path = join(dir, 'state.sqlite');
     this.db = new DatabaseSync(path);
     chmodSync(path, 0o600);
-    // Setup waits as long as a migration another process may be running; ordinary writes go back to 1 s at the end.
-    this.db.exec(`PRAGMA busy_timeout=60000; PRAGMA journal_mode=WAL;
-      CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, task_id TEXT UNIQUE, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS job_history(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS cleanup_actions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, time TEXT NOT NULL, kind TEXT NOT NULL, job_id TEXT, text TEXT NOT NULL, data TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS events_job ON events(job_id);
-      CREATE TABLE IF NOT EXISTS milestones(job_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, occurred_at TEXT NOT NULL, request_id TEXT, run_id TEXT, outcome TEXT, PRIMARY KEY(job_id,id));
-      CREATE INDEX IF NOT EXISTS milestones_input ON milestones(job_id,request_id,kind);
-      CREATE INDEX IF NOT EXISTS milestones_turn ON milestones(job_id,run_id,kind);
-      CREATE TRIGGER IF NOT EXISTS events_retention AFTER INSERT ON events BEGIN DELETE FROM events WHERE id <= new.id - 5000; END;
-      CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS session_threads(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS session_tickets(task_id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS job_sources(id TEXT PRIMARY KEY, kind TEXT, thread_id TEXT);
-      CREATE INDEX IF NOT EXISTS job_sources_thread ON job_sources(thread_id);
-      CREATE TRIGGER IF NOT EXISTS jobs_source_insert AFTER INSERT ON jobs BEGIN
-        INSERT OR REPLACE INTO job_sources VALUES(new.id, json_extract(new.data, '$.kind'), json_extract(new.data, '$.threadId')); END;
-      CREATE TRIGGER IF NOT EXISTS history_source_insert AFTER INSERT ON job_history BEGIN
-        INSERT OR REPLACE INTO job_sources VALUES(new.id, json_extract(new.data, '$.kind'), json_extract(new.data, '$.threadId')); END;
-      CREATE INDEX IF NOT EXISTS jobs_recent ON jobs(coalesce(json_extract(data, '$.completedAt'), json_extract(data, '$.dismissedAt'), json_extract(data, '$.createdAt')) DESC) WHERE json_extract(data, '$.state') IN ('complete', 'dismissed');
-      CREATE INDEX IF NOT EXISTS history_recent ON job_history(coalesce(json_extract(data, '$.completedAt'), json_extract(data, '$.dismissedAt'), json_extract(data, '$.createdAt')) DESC) WHERE json_extract(data, '$.state') IN ('complete', 'dismissed');
-      CREATE TABLE IF NOT EXISTS job_commands(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS job_phase_keys(id TEXT PRIMARY KEY, key TEXT NOT NULL);`);
-    if (this.get('jobSourcesVersion') !== '2') {
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
-        const version = this.get('jobSourcesVersion');
-        if (version !== '2') {
-          if (version !== '1') this.db.exec(`
-            INSERT OR IGNORE INTO job_sources SELECT id, json_extract(data, '$.kind'), json_extract(data, '$.threadId') FROM job_history;
-            INSERT OR REPLACE INTO job_sources SELECT id, json_extract(data, '$.kind'), json_extract(data, '$.threadId') FROM jobs;`);
-          // The outer jobs upsert can override INSERT OR REPLACE in a trigger.
-          this.db.exec(`
-            DROP TRIGGER IF EXISTS jobs_source_update;
-            CREATE TRIGGER jobs_source_update AFTER UPDATE ON jobs
-            WHEN json_extract(new.data, '$.kind') IS NOT json_extract(old.data, '$.kind')
-              OR json_extract(new.data, '$.threadId') IS NOT json_extract(old.data, '$.threadId')
-            BEGIN
-              INSERT INTO job_sources VALUES(new.id, json_extract(new.data, '$.kind'), json_extract(new.data, '$.threadId'))
-              ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, thread_id = excluded.thread_id;
-            END;`);
-          this.set('jobSourcesVersion', '2');
-        }
-        this.db.exec('COMMIT');
-      } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error; }
-    }
-    // Older rows carry their command inside the job. Move it beside the job once, recording the branch it assigned.
-    // The web, MCP and scheduler processes can open an old database together; the first to take the write lock migrates,
-    // and the others wait for it, then see it done. No VACUUM: the freed pages are reused.
-    if (this.get('jobCommandsVersion') !== '1') {
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
-        if (this.get('jobCommandsVersion') !== '1') {
-          for (const table of ['jobs', 'job_history']) this.db.exec(`
-            INSERT OR IGNORE INTO job_commands SELECT id, json_quote(json_extract(data, '$.command')) FROM ${table} WHERE json_type(data, '$.command') IS NOT NULL;
-            UPDATE ${table} SET data = CASE WHEN json_extract(data, '$.branch') IS NULL AND (${commandBranchSql('$.command')}) IS NOT NULL
-              THEN json_set(json_remove(data, '$.command'), '$.branch', ${commandBranchSql('$.command')}) ELSE json_remove(data, '$.command') END
-              WHERE json_type(data, '$.command') IS NOT NULL;`);
-          this.set('jobCommandsVersion', '1');
-        }
-        this.db.exec('COMMIT');
-      } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error; }
-    }
-    this.db.exec('CREATE TABLE IF NOT EXISTS revisions(section TEXT PRIMARY KEY, n INTEGER NOT NULL)');
-    for (const action of ['INSERT', 'UPDATE', 'DELETE']) {
-      for (const [table, sections] of Object.entries(STATUS_TABLES)) {
-        const body = sections.map(section => bumpStatus(section, statusCondition(table, action, section))).join(' ');
-        this.db.exec(`CREATE TRIGGER IF NOT EXISTS status_${table}_${action} AFTER ${action} ON ${table} BEGIN ${body} END`);
-      }
-      // Runs within Store.set's write, including when an older scheduler still owns the database.
-      const row = action === 'DELETE' ? 'old' : 'new';
-      const body = Object.entries(STATUS_METADATA).map(([section, keys]) => bumpStatus(section, keys.map(key =>
-        key.endsWith(':') ? `substr(${row}.key, 1, ${key.length}) = '${key}'` : `${row}.key = '${key}'`).join(' OR '))).join(' ');
-      this.db.exec(`CREATE TRIGGER IF NOT EXISTS status_metadata_${action} AFTER ${action} ON metadata BEGIN ${body} END`);
-      // Count the metadata-only subset separately. Keep the original combined counter for older readers.
-      this.db.exec(`CREATE TRIGGER IF NOT EXISTS session_meta_${action} AFTER ${action} ON metadata
-        WHEN ${row}.key GLOB 'sessionTickets:*' BEGIN ${bumpStatus('sessionMeta', '1')} END`);
-    }
-    this.db.exec(`CREATE INDEX IF NOT EXISTS events_kind ON events(kind);
-      CREATE INDEX IF NOT EXISTS plans_state_finish ON plans(${planState}, ${planFinished});
-      CREATE INDEX IF NOT EXISTS session_refresh_project ON session_tickets(${sessionProject}) WHERE ${refreshableSession};
-      CREATE INDEX IF NOT EXISTS session_exclusions ON session_threads((${excludedSession}));
-      CREATE INDEX IF NOT EXISTS session_tickets_visible ON session_tickets((${listedSessionTicket}));
-      ${Object.entries(statusJobs).map(([kind, where]) => `CREATE INDEX IF NOT EXISTS jobs_status_${kind} ON jobs((${where}));`).join(' ')}
-      CREATE INDEX IF NOT EXISTS plans_request ON plans(json_extract(data,'$.requestId')) WHERE json_extract(data,'$.requestId') IS NOT NULL;
-      CREATE INDEX IF NOT EXISTS jobs_task_history ON jobs(json_extract(data,'$.taskId'));
-      CREATE INDEX IF NOT EXISTS archived_task_history ON job_history(json_extract(data,'$.taskId'));
-      CREATE INDEX IF NOT EXISTS jobs_request ON jobs(json_extract(data,'$.requestId')) WHERE json_extract(data,'$.requestId') IS NOT NULL;
-      CREATE INDEX IF NOT EXISTS jobs_instance ON jobs(${jobInstance}, ${jobCreated});
-      CREATE INDEX IF NOT EXISTS jobs_completed_at ON jobs(${jobCreated}) WHERE json_extract(data,'$.state')='complete';
-      CREATE INDEX IF NOT EXISTS jobs_changed ON jobs(${jobChanged});
-      CREATE INDEX IF NOT EXISTS history_changed ON job_history(${jobChanged});`);
-    // One position per changed identity, including deletions. No event history or payload copies.
-    // The sequence advances in the source write, including writes by another Store.
-    this.db.exec(`CREATE INDEX IF NOT EXISTS job_source_exclusions ON job_sources(kind,thread_id,id)
-        WHERE kind IN ('upstream','discovery');
-      CREATE TABLE IF NOT EXISTS session_changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        source TEXT NOT NULL, identity TEXT NOT NULL, UNIQUE(source,identity));`);
-    for (const [table, key] of [['session_threads', 'id'], ['session_tickets', 'task_id']]) {
-      for (const action of ['INSERT', 'UPDATE', 'DELETE']) {
-        const row = action === 'DELETE' ? 'old' : 'new';
-        this.db.exec(`CREATE TRIGGER IF NOT EXISTS track_${table}_${action} AFTER ${action} ON ${table}
-          BEGIN INSERT INTO session_changes(source,identity) VALUES('${table}',${row}.${key})
-          ON CONFLICT(source,identity) DO UPDATE SET seq=excluded.seq; END`);
-      }
-    }
-    // Live-job reads search this index instead of parsing every row. SQLite cannot add a STORED column to an existing
-    // table without rebuilding it; the index holds the extracted value either way.
-    // The web, MCP and scheduler processes can open an old database together; the first to take the write lock adds the column.
-    const hasState = () => this.db.prepare('PRAGMA table_xinfo(jobs)').all().some(column => column.name === 'state');
-    if (!hasState()) {
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
-        if (!hasState()) this.db.exec("ALTER TABLE jobs ADD COLUMN state TEXT GENERATED ALWAYS AS (json_extract(data, '$.state')) VIRTUAL");
-        this.db.exec('CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state); COMMIT');
-      } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error; }
-    }
-    // task_id is the live claim. Completed and dismissed history retain their ticket IDs in data.
-    // Store.save already clears these claims. A legacy writer can make repair necessary again.
-    if (this.get('finishedClaimsVersion') !== '1') {
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
-        if (this.get('finishedClaimsVersion') !== '1') {
-          for (const action of ['INSERT', 'UPDATE']) {
-            this.db.exec(`CREATE TRIGGER IF NOT EXISTS finished_claim_${action} AFTER ${action} ON jobs
-              WHEN new.task_id IS NOT NULL AND new.state IN ('complete', 'dismissed')
-              BEGIN DELETE FROM metadata WHERE key='finishedClaimsVersion'; END`);
-          }
-          this.db.exec("UPDATE jobs SET task_id = NULL WHERE task_id IS NOT NULL AND state IN ('complete', 'dismissed')");
-          this.set('finishedClaimsVersion', '1');
-        }
-        this.db.exec('COMMIT');
-      } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error; }
-    }
-    this.db.exec('PRAGMA busy_timeout=1000');
+    initializeSchema(this);
   }
   // List reads return jobs without their commands, which stay in job_commands; `job(id)` returns one with its command.
   jobs(): Omit<Job, 'command'>[] { return this.jobSummaries(); }

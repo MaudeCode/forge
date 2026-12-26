@@ -8,6 +8,7 @@ import { resolve, basename, sep } from 'node:path';
 import { z } from 'zod';
 import type { Config } from './config.ts';
 import type { Runtime, RuntimeRun } from './runtime.ts';
+import type { CleanupAction } from './store-types.ts';
 import type { Tracker } from './tracker.ts';
 import { assignedBranch, cleanupActionPending, type Store, type Job } from './store.ts';
 import { subagentDescendants } from './policy.ts';
@@ -25,13 +26,7 @@ export const cleanupRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('force'), id: z.uuid(), reviewId: z.uuid(), confirmation: z.string().max(4096), reason: z.string().trim().min(1).max(800) }).strict(),
 ]);
 export type CleanupRequest = z.infer<typeof cleanupRequestSchema>;
-export interface CleanupAction {
-  id: string; input: unknown; operator: string; requestedAt: string; updatedAt: string;
-  state: 'requested' | 'confirmed' | 'failed' | 'uncertain' | 'pending';
-  targets: { projectId: string; path: string }[]; reason: string; reviewId?: string;
-  outcomes: { path: string; state: string; message: string; code?: CleanupReasonCode; physicalRemoval?: boolean; freeSpaceChange?: number | null }[];
-  overridden?: string[]; identity?: string;
-}
+export type { CleanupAction } from './store-types.ts';
 // `idleMs` is automatic maintenance's retention: the executor enforces it on its own fresh readings.
 type Boundary = { processes?: typeof processWorkspaces; signal?: AbortSignal; idleMs?: number };
 // T3 leaves idle setup shells open in worktrees; removal closes them and looks again.

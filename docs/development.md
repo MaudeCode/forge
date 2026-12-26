@@ -69,12 +69,17 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `src/read-context.ts` | Deadlines, cancellation and phase-labelled failures for external reads |
 | `src/models.ts`, `src/policy.ts` | Quota and eligibility decisions |
 | `src/runtime.ts`, `src/runtimes.ts` | Agent runtime contract and the registry that selects its implementation |
-| `src/t3/` | T3 Code HTTP, RPC, run state and milestone integration |
+| `src/t3/clients.ts`, `src/t3/rpc.ts` | T3 Code client lifecycle, authentication, HTTP and RPC |
+| `src/t3/shell-projection.ts`, `src/t3/run.ts` | Shell snapshots, live updates, admission revisions and mapping threads to runtime runs |
+| `src/t3/conversation.ts` | Session, message, history and turn item reads |
+| `src/t3/milestones.ts`, `src/t3/milestone-grant.ts` | T3 milestone integration |
 | `src/tracker.ts` | The tracker boundary: `Tracker`, its optional capabilities, and the tracker-neutral `Ticket` |
 | `src/kanvil.ts`, `src/trackers.ts` | The Kanvil tracker, and the registry that opens the configured tracker and supplies its prompt rules |
 | `src/ticket-detail.ts` | The allowlisted ticket and Epic reads behind the side panel, `forge ticket` and `forge epic` |
 | `src/github-client.ts` | Service-owned GitHub connection: open PR reads and a PR's check, status, comment and review timeline |
-| `src/store.ts` | SQLite ownership and job history |
+| `src/store.ts` | SQLite connection ownership, queries and writes |
+| `src/store-types.ts` | Persisted jobs, plans, events, sessions, decisions, operations and cleanup records |
+| `src/store-schema.ts` | SQLite setup, migrations, triggers and indexed expressions shared with queries |
 | `src/prompts.ts`, `src/codex-approval.ts` | Agent reporting and merge authorization |
 | `src/workspace.ts`, `src/cleanup.ts` | Worktree inspection and removal, completed job cleanup, the cleanup catalog and operator actions |
 | `src/session-tickets.ts` | Collection of tickets that T3 sessions report creating, and the Session tickets list |
