@@ -10,6 +10,10 @@ import { createReadStream, existsSync, realpathSync, promises as fsp } from 'nod
 import { dirname, basename, join, resolve, sep } from 'node:path';
 
 const exec = promisify(execFile);
+export async function git(path: string, args: string[], signal?: AbortSignal): Promise<string> {
+  return readPhase('git.read', async scoped => (await exec('git', ['-C', path, ...args], { timeout: 20_000, maxBuffer: 2_000_000, signal: signal && scoped ? AbortSignal.any([signal, scoped]) : signal ?? scoped })).stdout.trim());
+}
+
 // An error that says, for programs, why a cleanup could not go on. The field is not `code`, which `safeError` prints.
 export const cleanupError = (cleanupCode: CleanupReasonCode, message: string) => Object.assign(new Error(message), { cleanupCode });
 // The code to save beside a failed cleanup's text. An error that carries none came from Git, T3, the tracker or the network, and is read by its text.

@@ -39,6 +39,7 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 - [Triage tests](triage-internals.md#triage-tests) never run a live model.
 - `npm test` runs test files side by side but the tests inside a file one after another, so give a slow area its own file. A fixture that needs a Git repository builds it once per file with `gitTemplate` (`test/git-template.ts`) and copies it for each test.
 - Set up a scheduler test with the helpers in `test/test-env.ts`, which `test/dispatch-fixture.ts` re-exports: `createTempDir`, `createTempGitRepo`, `createTestConfig`, `installTestConfig`, `installFakeGh`, `setEnv` and `quotaWindows`. Each undoes itself when the test ends, passed or failed. Close a store or service with `onCleanup` instead of `t.after`, so it closes before its directory is removed. A new required setting needs its test default only in `createTestConfig`.
+- `test/runtime-boundary.test.ts` checks that runtime imports under `src/` are acyclic and only the registry and adapter import T3 protocol code.
 - `test/docs.test.ts` checks every relative link and heading anchor in the root and `docs/` Markdown files, and that `config.example.jsonc` shows every setting and stays valid.
 
 ## Source layout
@@ -49,14 +50,17 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `src/env.ts`, `src/names.ts` | Loading `.env` before anything else runs; Forge's folder, service, log, command, setting and token names, the check for an installation from before v0.45.0, and the retired token prefix that logs still hide |
 | `src/version.ts` | The running version, from the runtime's `VERSION` file or Git |
 | `src/config.ts`, `src/settings.ts` | Configuration validation and edits |
-| `src/migration.ts`, `src/imported-tickets.ts` | Old configuration keys, the Kaneo state migration, and the import footer that identifies a migrated ticket |
+| `src/config-migration.ts` | Legacy configuration keys shared by loading and editing |
+| `src/migration.ts`, `src/imported-tickets.ts` | Kaneo state migration and the import footer that identifies a migrated ticket |
 | `src/scheduler.ts` | Inventory, reconciliation, and dispatch |
+| `src/completion.ts` | Completion reports and verification of delivered or untouched work for reconciliation, duplicate detection and cleanup |
+| `src/log.ts` | Event logging, quiet decisions and error redaction |
 | `src/service.ts`, `src/control.ts` | The long-lived scheduler, its triggers, and the control socket |
 | `src/manual-request.ts`, `src/operations.ts` | Manual requests, their recovery after a restart, and the saved request record that the web app, CLI and scheduler share |
 | `src/hold-answer.ts` | The owner's answer to a ticket's hold, from dialog to run |
 | `src/read-context.ts` | Deadlines, cancellation and phase-labelled failures for external reads |
 | `src/models.ts`, `src/policy.ts` | Quota and eligibility decisions |
-| `src/runtime.ts` | Agent runtime contract and implementation selection |
+| `src/runtime.ts`, `src/runtimes.ts` | Agent runtime contract and the registry that selects its implementation |
 | `src/t3/` | T3 Code HTTP, RPC, run state and milestone integration |
 | `src/tracker.ts` | The tracker boundary: `Tracker`, its optional capabilities, and the tracker-neutral `Ticket` |
 | `src/kanvil.ts`, `src/trackers.ts` | The Kanvil tracker, and the registry that opens the configured tracker and supplies its prompt rules |

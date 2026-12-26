@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Config } from './config.ts';
-import type { FactoryEvent, Store } from './store.ts';
-import { log, safeError, UNCONFIRMED_LAUNCH } from './scheduler.ts';
+import { UNCONFIRMED_LAUNCH, type FactoryEvent, type Store } from './store.ts';
+import { log, safeError } from './log.ts';
 
 // The body of Cowtail's POST /actions/api/items (its HTTP actions sit under /actions on the public origin): a source token sets the source, so the item does not name one.
 export interface CowtailItem {

@@ -1,6 +1,6 @@
 import type { Project } from './config.ts';
 import { pullRequestRef, type GitHub, type PrTimeline } from './github-client.ts';
-import { safeError } from './scheduler.ts';
+import { safeError } from './log.ts';
 import { subagentDescendants } from './policy.ts';
 import type { ConversationItem, Runtime } from './runtime.ts';
 import type { Job, Store } from './store.ts';

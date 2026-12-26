@@ -19,7 +19,7 @@ import { classifyMatch, NO_RELEASES, readReleases, reportedDevice, reportedVersi
 import { stableRequestId, TicketNotFound, type CloseReason, type Ticket, type Tracker } from './tracker.ts';
 import { readModelQuota } from './models.ts';
 import type { Reservations } from './store.ts';
-import { log, safeError } from './scheduler.ts';
+import { log, safeError } from './log.ts';
 import { runtimeVersion } from './version.ts';
 import { runSandboxed, triageCanary, type SandboxVerification } from './triage-sandbox.ts';
 

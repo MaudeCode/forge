@@ -8,7 +8,7 @@ import type { Runtime, RuntimeSession } from './runtime.ts';
 import { TicketNotFound, ticketSchema, type Ticket, type Tracker } from './tracker.ts';
 import { Store, type Job, type SessionRef, type SessionSource, type SessionThread, type SessionTicket } from './store.ts';
 import { compareTicketPriority, ticketDifficulty } from './policy.ts';
-import { log, safeError } from './scheduler.ts';
+import { log, safeError } from './log.ts';
 import type { Config, Project } from './config.ts';
 import { importedTickets, importedTicketSource } from './imported-tickets.ts';
 

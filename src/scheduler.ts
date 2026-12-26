@@ -1,24 +1,26 @@
-import { ReadContext, independentOperation, waitFor, readAll, readContext, readPhase, readFailure, backgroundCheckpoint, backgroundRead } from './read-context.ts';
+import { ReadContext, independentOperation, waitFor, readAll, readContext, readPhase, backgroundCheckpoint, backgroundRead } from './read-context.ts';
 export { readAll } from './read-context.ts';
 import { inboxes, triageDoctor, type TriageRow } from './triage.ts';
-import { cleanupCodeOf, cleanupError, inspectWorkspace, removeWorkspace, processWorkspaces, reapOrphans, dirtyEntries, canonicalPath, worktrees, availableBytes } from './workspace.ts';
-// Cleanup builds on this module; the cycle is safe because neither module calls the other while loading.
-import { reclaimUnusedWorkspace } from './cleanup.ts';
+import { git, canonicalPath, availableBytes } from './workspace.ts';
+import { cleanupCompletedWorkspace, reclaimUnusedWorkspace } from './cleanup.ts';
+import { currentReport, historicalArtifacts, jobProject, readCompletionReport, untouchedHead, verifyCompletionReport, waitForReport, type CompletionReport } from './completion.ts';
+import { log, safeError, type Outcome } from './log.ts';
+export { log, safeError } from './log.ts';
 import { DIFFICULTIES, formatBytes, isHoldCode, githubRepoPattern, optionValues, PROVIDERS, QUOTA_HOLDS, ticketKeyPattern, type HoldCode } from '../web/lib/format.js';
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { join, sep } from 'node:path';
-import { execFile } from 'node:child_process';
-import { isDeepStrictEqual, promisify } from 'node:util';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { automationHold, taskDifficulty, taskHold, withoutHold, type Hold } from './policy.ts';
 import { answerFor, clearHold, dropAnswer, dropAnswersHeldAgain, answerByRequest, holdAnswerSchema, type HoldAnswer } from './hold-answer.ts';
-import { openRuntime, DEFAULT_MONITORING_TIMEOUT_MINUTES, type Runtime, type RuntimeRun, type RuntimeSnapshot, type RuntimeProvider } from './runtime.ts';
+import { openRuntime } from './runtimes.ts';
+import { DEFAULT_MONITORING_TIMEOUT_MINUTES, type Runtime, type RuntimeRun, type RuntimeSnapshot, type RuntimeProvider } from './runtime.ts';
 import { TicketNotFound, epicCatalog, listTickets, relationsSchema, stableRequestId, type Ticket, type Epic, type Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
 import { writeAtomic } from './operations.ts';
-import { subagentDescendants, ticketDifficulty, ticketLabelRank, branchKind, compareTicketPriority, mentionsTicket, threadsReferencingTicket, selectTicket, queueOrder, acceptsDifficulty, selectAssignment, type Candidate, type TicketPriority } from './policy.ts';
-import { Store, UNCONFIRMED_LAUNCH, assignedBranch, jobLabel, planTickets, cleanupActionPending, type Job, type Plan, type PlanTicket, type Decision, type TicketLaunchBlock } from './store.ts';
+import { ticketDifficulty, ticketLabelRank, branchKind, compareTicketPriority, mentionsTicket, threadsReferencingTicket, selectTicket, queueOrder, acceptsDifficulty, selectAssignment, type Candidate, type TicketPriority } from './policy.ts';
+import { Store, UNCONFIRMED_LAUNCH, jobLabel, planTickets, type Job, type Plan, type PlanTicket, type Decision, type TicketLaunchBlock } from './store.ts';
 import { feedbackTarget } from './triage-feedback.ts';
 import { promptFor } from './prompts.ts';
 import { jobPhases, type ControlCommand, type ControlResult } from './control.ts';
@@ -26,80 +28,15 @@ import { loadConfig, overridableLimits, providerDisplayName, providerKey, provid
 
 import { modelQuota, liveModelQuota, readModelQuota, readModelQuotas } from './models.ts';
 import { startedTickets, projectUnavailable, sessionTicketMetadata, sessionTicketStatus } from './session-tickets.ts';
-import { pullRequestRef, pullRequestsSchema, type GitHub } from './github-client.ts';
-import { redactTokens } from './tokens.ts';
+import { gh, pullRequestsSchema, type GitHub } from './github-client.ts';
 
-const exec = promisify(execFile);
+const TURN_END_GRACE_MS = 60_000;
 // Blocked cleanups wait for something outside the scheduler to change, so retrying every cycle only repeats their cost.
 const CLEANUP_RETRY_MINUTES = 15;
 // An unrecorded or unreadable block time retries now.
 const cleanupDue = (job: Job) => !(Date.now() - Date.parse(job.workspaceCleanupBlockedAt ?? '') < CLEANUP_RETRY_MINUTES * 60_000);
 const cleanupPending = (job: Job) => (job.state === 'complete' || job.state === 'dismissed' || !!job.workspaceCleanup) && !job.workspaceCleanedAt && cleanupDue(job);
-const reportSchema = z.object({
-  jobId: z.string(), status: z.enum(['complete', 'awaiting-human', 'no-work']), reason: z.string(),
-  prUrls: z.array(z.url()).default([]), createdTaskIds: z.array(z.string()).default([]),
-  supersededBy: z.url().optional(),
-  // Repair runs name the failed jobs of their run they repaired and those they left for a person.
-  repairedJobs: z.array(z.string()).default([]), unrepairedJobs: z.array(z.string()).default([]),
-  // An upstream review that covered a different range than it was given names it.
-  range: z.object({ base: z.string().min(1), candidate: z.string().min(1) }).strict().optional(),
-}).strict();
-function projectFor(c: Config, job: Job): Project {
-  const p = c.projects.find(p => p.trackerProjectId === job.projectId);
-  if (!p) throw new Error(`Keep project ${job.projectId} configured while its jobs are unfinished; disable it instead of removing it`);
-  return p;
-}
-/** `FORGE_LOG_VERBOSE=1` also logs every operation, every pass and decisions that changed nothing. */
-export const verboseLog = () => process.env.FORGE_LOG_VERBOSE === '1';
-// Outcomes that start, change and fail nothing; known holds and reasons a quiet pass reports per stream, model and dispatch.
-const QUIET = new Set(['disabled', 'plans-checked', 'watching-streams', 'autonomous-job-running', 'no-eligible-ticket', 'no-eligible-model', 'label-limit', 'difficulty-limit', 'needs-classification',
-  'waiting-for-idle', 'provider-running', 'provider-disabled', ...QUOTA_HOLDS, 'personal-provider-running', 'personal-provider-recently-active']);
-type Outcome = { reason?: unknown; streams?: unknown; dispatches?: unknown };
-/** A pass that ends here decides the same again until its inputs change or a time policy's deadline passes. Any error or unknown reason is not quiet. */
-export function quietDecision(d: Outcome): boolean {
-  const streams = (d.streams ?? []) as { reason: string; models?: { reason: string }[] }[];
-  const held = (reason: string) => reason === 'ready' || QUIET.has(reason); // a ready model or stream that had nothing to start
-  return QUIET.has(String(d.reason)) && streams.every(s => held(s.reason) && (s.models ?? []).every(m => held(m.reason))) && ((d.dispatches ?? []) as Outcome[]).every(quietDecision);
-}
-export function log(event: string, fields: Record<string, unknown> = {}) {
-  if (event === 'decision') {
-    if (!fields.dryRun && !verboseLog() && quietDecision(fields)) return;
-    const streams = fields.streams as { driver: string; reason: string }[] | undefined, skipped = fields.skipped as { key: string; reason: string }[] | undefined;
-    fields = { reason: fields.reason, at: fields.at, ticket: fields.ticket, jobId: fields.jobId, threadId: fields.threadId, message: fields.message,
-      eligible: fields.eligible, streams: streams?.map(({ driver, reason }) => ({ driver, reason })), skippedCount: skipped?.length,
-      skipped: skipped?.slice(0, 5).map(({ key, reason }) => ({ key, reason })), triageSandbox: fields.triageSandbox,
-      dryRun: fields.dryRun, wouldStart: fields.wouldStart, wouldWait: fields.wouldWait };
-  }
-  console.log(redactTokens(JSON.stringify({ time: new Date().toISOString(), event, ...fields })));
-}
-export function safeError(error: unknown): string {
-  // Read only diagnostic fields, never headers, bodies, stacks or socket/SDK objects.
-  const redact = (text: string) => redactTokens(text).replace(/(?:https?|wss?):\/\/[^\s"'<>]+/gi, '[redacted URL]')
-    .replace(/(?:Bearer\s+|sk-)[^\s"']+/gi, '[redacted]')
-    .replace(/((?:api[_-]?key|access[_-]?token|wsTicket|token|password|secret)["']?\s*[:=]\s*)(["']?)[^&\s"']+\2/gi, '$1$2[redacted]$2');
-  const parts: string[] = [], seen = new Set<unknown>();
-  let value = error;
-  for (let depth = 0; depth < 4 && !seen.has(value); depth++) {
-    seen.add(value);
-    if (value === null || typeof value !== 'object') { parts.push(redact(String(value)).slice(0, 180)); break; }
-    const fields = value as Record<string, unknown>;
-    const type = value instanceof Error ? value.name === 'Error' ? undefined : value.name : fields._tag;
-    const code = typeof fields.code === 'string' || typeof fields.code === 'number' ? `[${fields.code}]` : undefined;
-    const message = value instanceof Error ? value.message : fields.message ?? fields.detail;
-    const text = [type, code, message].filter(v => typeof v === 'string' && v).join(': ') || 'Unknown error';
-    parts.push(redact(text).slice(0, 180));
-    if (fields.cause === undefined) break;
-    value = fields.cause;
-  }
-  const read = readFailure(error), prefix = read ? `${read.stage} failed after ${read.elapsedMs}ms: ` : '';
-  return (prefix + parts.join('; caused by ')).slice(0, 800);
-}
-async function git(path: string, args: string[], signal?: AbortSignal): Promise<string> {
-  return readPhase('git.read', async scoped => (await exec('git', ['-C', path, ...args], { timeout: 20_000, maxBuffer: 2_000_000, signal: signal && scoped ? AbortSignal.any([signal, scoped]) : signal ?? scoped })).stdout.trim());
-}
-async function gh(args: string[]): Promise<unknown> {
-  return readPhase('github.read', async signal => JSON.parse((await exec('gh', args, { timeout: 30_000, maxBuffer: 3_000_000, signal })).stdout));
-}
+
 const releasesSchema = z.array(z.object({ tagName: z.string().min(1), publishedAt: z.string() }));
 const comparisonSchema = z.object({ data: z.object({ repository: z.record(z.string(), z.object({ compare: z.object({
   status: z.enum(['AHEAD', 'BEHIND', 'DIVERGED', 'IDENTICAL']), baseTarget: z.object({ oid: z.string() }), headTarget: z.object({ oid: z.string() }),
@@ -173,7 +110,7 @@ export async function pendingReviews(c: Config, store: Store, jobs: Job[], now =
 }
 // The watermark moves only over a forward range that was reviewed: the dispatched range when the scheduler verified it,
 // or the range the report names instead, which must start at the watermark and is verified now.
-async function reviewedCandidate(job: Job, report: z.infer<typeof reportSchema>): Promise<string | undefined> {
+async function reviewedCandidate(job: Job, report: CompletionReport): Promise<string | undefined> {
   const u = job.upstream!, range = report.range ?? u;
   if (range.base !== u.base) throw new Error(`Upstream review reported ${range.base}..${range.candidate}, which does not start at the watermark ${u.base}`);
   if (!report.range && u.candidateCommit) return u.candidate;
@@ -254,161 +191,9 @@ export async function pendingRepairs(c: Config, store: Store, jobs: RepairJobs, 
   }));
   return pending.filter((row): row is PendingReview => !!row);
 }
-async function readMergedPullRequest(project: Project, ref: ReturnType<typeof pullRequestRef>, allowSupporting = false) {
-  const primary = ref?.repo === project.githubRepo.toLowerCase();
-  if (!ref) throw new Error('Completion report PR is not a GitHub pull request URL');
-  if (!primary && !allowSupporting) throw new Error('Completion report PR belongs to the wrong repository');
-  const pr = z.object({
-    state: z.enum(['OPEN', 'CLOSED', 'MERGED']), baseRefName: z.string(), headRefName: z.string().min(1).optional(),
-    mergeCommit: z.object({ oid: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/) }).nullable(),
-  }).parse(await gh(['pr', 'view', ref.number, '--repo', primary ? project.githubRepo : ref.repo, '--json', 'state,baseRefName,headRefName,mergeCommit']));
-  if (pr.state !== 'MERGED' || !pr.mergeCommit) {
-    throw new Error(`Completion report PR is not merged${primary ? '' : `: ${ref.repo}#${ref.number}`}`);
-  }
-  if (primary && pr.baseRefName !== project.baseBranch) throw new Error('Completed PR targets the wrong release branch');
-  return { headBranch: pr.headRefName, mergeCommit: pr.mergeCommit.oid };
-}
-async function verifyMerged(project: Project, urls: string[], allowSupporting = false) {
-  const refs = urls.map(pullRequestRef);
-  if (allowSupporting && !refs.some(ref => ref?.repo === project.githubRepo.toLowerCase())) {
-    throw new Error(`Completion report must include a PR in ${project.githubRepo}`);
-  }
-  for (const ref of refs) await readMergedPullRequest(project, ref, allowSupporting);
-}
-async function released(project: Project, head: string, release = `refs/remotes/origin/${project.baseBranch}`, signal?: AbortSignal): Promise<boolean> {
-  const repo = project.repoPath;
-  if (await git(repo, ['merge-base', '--is-ancestor', head, release], signal).then(() => true, () => false)) return true;
-  // A squash merge leaves no ancestry. The branch's whole tree committed once onto its merge base has the same
-  // patch-id as the squash commit, so `git cherry` can find it in the release branch.
-  try {
-    const base = await git(repo, ['merge-base', head, release], signal);
-    const tree = await git(repo, ['rev-parse', `${head}^{tree}`], signal);
-    if (tree === await git(repo, ['rev-parse', `${base}^{tree}`], signal)) return true;
-    const squashed = await git(repo, ['-c', 'user.name=forge', '-c', 'user.email=cleanup@forge.invalid', 'commit-tree', tree, '-p', base, '-m', 'squash-merge check'], signal);
-    const cherry = await git(repo, ['cherry', release, squashed, base], signal);
-    return cherry.split('\n').filter(Boolean).every(line => line.startsWith('-'));
-  } catch { return false; }
-}
-// Verify against the remote release tip without mutating branch refs or trusting an old tracking ref.
-async function remoteReleaseTip(project: Project, signal?: AbortSignal): Promise<string> {
-  const ref = `refs/heads/${project.baseBranch}`;
-  const remote = await git(project.repoPath, ['ls-remote', '--exit-code', 'origin', ref], signal);
-  const fields = remote.split(/\s+/);
-  if (fields.length !== 2 || fields[1] !== ref || !/^[a-f0-9]{40,64}$/.test(fields[0])) throw new Error('Remote release branch could not be verified');
-  // The tip is only comparable once its commit is local.
-  if (!await git(project.repoPath, ['cat-file', '-e', `${fields[0]}^{commit}`], signal).then(() => true, () => false)) await git(project.repoPath, ['fetch', '--quiet', 'origin', ref], signal);
-  return fields[0];
-}
-export async function verifyReleasedWorkspaceHead(project: Project, head: string, signal?: AbortSignal): Promise<string> {
-  const tip = await remoteReleaseTip(project, signal);
-  if (!await released(project, head, tip, signal)) throw cleanupError('unmerged', 'Workspace HEAD is not verified merged into the remote release branch');
-  return tip;
-}
-async function branchTip(project: Project, branch: string): Promise<string> {
-  return git(project.repoPath, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).catch(() => '');
-}
-// Every commit a ref has pointed at, newest first, with how it got there; empty when Git keeps no reflog for it.
-async function refHistory(path: string, ref: string): Promise<{ head: string; action: string }[]> {
-  return (await git(path, ['reflog', 'show', '--format=%H %gs', ref]).catch(() => '')).split('\n').filter(Boolean)
-    .map(line => { const [head, ...action] = line.split(' '); return { head, action: action.join(' ') }; });
-}
-// Entries that only moved a ref to a commit that already existed. Any other entry may have made the commit here.
-const checkout = /^(?:reset: moving to |checkout: moving from |branch: (?:Created from|Reset to) |(?:merge|pull)\b[^:]*: Fast-forward$)/;
-// Only the creation commit or a verified independent merge can be the final head. A released reflog entry is
-// work published straight to the release branch, unless the checkout only visited it: a commit made here never is.
-async function untouchedHead(project: Project, branch: string, worktreePath?: string | null, supersession?: { head: string; tip: string }): Promise<string> {
-  const history = await refHistory(project.repoPath, `refs/heads/${branch}`), created = history.at(-1)?.head;
-  if (!created) return '';
-  const tips = [await branchTip(project, branch)];
-  // A leftover directory without its .git link is no checkout; only the branch refs can speak for it.
-  if (worktreePath && existsSync(join(worktreePath, '.git'))) { tips.push(await git(worktreePath, ['rev-parse', 'HEAD'])); history.push(...await refHistory(worktreePath, 'HEAD')); }
-  const expected = supersession?.head ?? created;
-  if (!tips.every(head => head === expected) || !await released(project, created, supersession?.tip)) return '';
-  const made = new Set(history.filter(entry => !checkout.test(entry.action)).map(entry => entry.head));
-  for (const head of made) {
-    if (head !== created && head !== supersession?.head && await released(project, head, supersession?.tip)) return '';
-  }
-  return expected;
-}
-// A delivered ticket is closed in a done status. One closed without delivery may also be cancelled (a duplicate,
-// superseded, or cancelled by the owner) whatever the project's done statuses say.
-const ticketClosed = (project: Project, task: Ticket, delivered: boolean) => project.doneStatuses.includes(task.status) || !delivered && task.status === 'cancelled';
-// A hold is unfinished work, even when the agent removed the ticket from the ready queue.
-// A reconcile that cleared abandoned leftovers leaves its ticket open so it can start again.
-async function verifyClosedWithoutDelivery(project: Project, task: Ticket, job: Job, thread: RuntimeRun, mayStayOpen: boolean, supersededBy?: string) {
-  if ((!mayStayOpen || supersededBy) && !ticketClosed(project, task, false)) {
-    throw new Error('Ticket remains unfinished; keep this job awaiting-human until the blocker is resolved');
-  }
-  const unmerged = cleanupError('unmerged', 'Unmerged work remains; deliver it through a PR or report awaiting-human');
-  const branch = assignedBranch(job), worktree = thread.worktreePath && existsSync(thread.worktreePath) ? thread.worktreePath : null;
-  if (worktree && (await git(worktree, ['status', '--porcelain']) || await git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']) !== branch)) throw unmerged;
-  if (!branch || !await branchTip(project, branch)) throw new Error('Workspace head cannot be verified; inspect the work in T3 or report awaiting-human');
-  let supersession: { head: string; tip: string } | undefined;
-  if (supersededBy) {
-    const pr = await readMergedPullRequest(project, pullRequestRef(supersededBy));
-    if (!pr.headBranch || pr.headBranch === branch) throw new Error('Superseding PR must come from a different branch');
-    const head = pr.mergeCommit, tip = await remoteReleaseTip(project);
-    if (!await git(project.repoPath, ['merge-base', '--is-ancestor', head, tip]).then(() => true, () => false)) {
-      throw cleanupError('unmerged', 'Superseding PR merge commit is not on the release branch');
-    }
-    supersession = { head, tip };
-  }
-  if (!await untouchedHead(project, branch, worktree, supersession)) throw unmerged;
-}
-// A report describes the current wait unless it is an awaiting-human report answered since it was written.
-function currentReport(job: Job, t: RuntimeRun): boolean {
-  if (!existsSync(job.reportPath)) return false;
-  const answeredAt = Math.max(0, ...[job.resumedAt, t.latestUserMessageAt].map(at => Date.parse(at ?? '') || 0));
-  if (statSync(job.reportPath).mtimeMs > answeredAt) return true;
-  try { return JSON.parse(readFileSync(job.reportPath, 'utf8')).status !== 'awaiting-human'; } catch { return true; }
-}
-class MissingCompletionReport extends Error {}
-const TURN_END_GRACE_MS = 60_000;
-function waitForReport(job: Job, thread: RuntimeRun, store: Store, error: unknown) {
-  job.state = 'waiting';
-  job.reason = safeError(error);
-  if (error instanceof MissingCompletionReport) {
-    job.reportMissing = true;
-    const outcome = thread.latestTurnId && store.turnOutcome(job.id, thread.latestTurnId);
-    if (outcome) job.reason = `T3 turn ${outcome} without a completion report; inspect in T3`;
-  }
-}
-export function readCompletionReport(job: Job) {
-  if (!existsSync(job.reportPath)) throw new MissingCompletionReport('Turn ended without a completion report; inspect in T3');
-  const report = reportSchema.parse(JSON.parse(readFileSync(job.reportPath, 'utf8')));
-  if (report.jobId !== job.id) throw new Error('Completion report job ID mismatch');
-  return report;
-}
-export async function verifyCompletionReport(c: Config, tracker: Tracker, job: Job, t: RuntimeRun, report: z.infer<typeof reportSchema>) {
-  const project = projectFor(c, job);
-  const ticketJob = job.kind === 'ticket' || job.kind === 'reconcile';
-  if (report.supersededBy && (!ticketJob || report.status !== 'no-work' || report.prUrls.length)) {
-    throw new Error('Superseding PR evidence requires a ticket no-work report with empty prUrls');
-  }
-  if (ticketJob) {
-    if (report.status !== 'complete' && report.prUrls.length) throw new Error('Ticket cannot finish as no-work');
-    const task = await tracker.task(job.taskId!, project.trackerProjectId);
-    if (!report.prUrls.length) await verifyClosedWithoutDelivery(project, task, job, t, job.kind === 'reconcile', report.supersededBy);
-    else {
-      if (!ticketClosed(project, task, true)) throw new Error('Ticket not yet verified Done in Kanvil');
-      await verifyMerged(project, report.prUrls, true);
-    }
-  } else {
-    // A repair's pull requests are verified merged like a ticket's; it may also end without one.
-    if (job.kind === 'repair') await verifyMerged(project, report.prUrls);
-    // A failure a repair leaves is recorded in the tracker, so a run that gave up never ends without a trace.
-    if (job.kind === 'repair' && report.status === 'complete' && report.unrepairedJobs.length && !report.createdTaskIds.length) throw new Error('Repair left failed jobs unrepaired without a ticket; file one and list it in createdTaskIds');
-    // An upstream review that created nothing reports no-work, so a truncated report cannot mark a release reviewed.
-    if (job.kind === 'upstream' && report.status === 'complete' && !report.createdTaskIds.length) throw new Error('Upstream review reported complete without created tickets; report no-work if none were needed');
-    for (const id of report.createdTaskIds) {
-      const task = await tracker.task(id, project.trackerProjectId);
-      if (task.projectId !== project.trackerProjectId) throw new Error(`${job.kind === 'upstream' ? 'Upstream review' : job.kind === 'repair' ? 'Repair' : 'Discovery'} report includes another project`);
-      if (job.kind === 'upstream' && Date.parse(task.createdAt) < Date.parse(job.createdAt)) throw new Error('Upstream review report lists a ticket created before the review started');
-    }
-  }
-}
+
 // What a verified report records, whether its run completes or the owner settled its thread first.
-async function recordVerifiedReport(c: Config, store: Store, job: Job, report: z.infer<typeof reportSchema>) {
+async function recordVerifiedReport(c: Config, store: Store, job: Job, report: CompletionReport) {
   // Its merge starts a run of each watched workflow, so the next pass reads them.
   if (report.prUrls.length) store.set(`repairExpect:${job.projectId}`, new Date().toISOString());
   if (job.kind === 'repair') job.repair = { ...job.repair!, repaired: report.repairedJobs, unrepaired: report.unrepairedJobs };
@@ -567,190 +352,6 @@ export async function cleanupNextWorkspace(c: Config, store: Store, runtime: Run
   return true;
 }
 
-export async function verifyCleanupHead(c: Config, store: Store, tracker: Tracker, job: Job, threads: readonly RuntimeRun[], branch: string, path: string): Promise<string> {
-  const project = projectFor(c, job);
-  let head: string;
-  if (job.kind === 'ticket' && job.prUrls.length) {
-    const task = await tracker.task(job.taskId!, project.trackerProjectId);
-    if (!ticketClosed(project, task, true)) throw cleanupError('check-incomplete', 'Ticket is no longer Done');
-    const history = await historicalArtifacts(project, [{ ...job, state: 'complete' }], threads, branch, store);
-    if (!history.branches.has(branch)) throw cleanupError('unmerged', 'Workspace head is not verified merged');
-    head = history.branches.get(branch)!;
-  } else {
-    // Discovery and tickets closed without delivery verify their head against the release branch.
-    head = job.workspaceCleanup?.head ?? await git(path, ['rev-parse', 'HEAD']);
-    if (!await released(project, head)) {
-      // The superseding merge may already be on the remote while the local tracking ref is still stale.
-      if (!existsSync(job.reportPath) || !readCompletionReport(job).supersededBy) throw cleanupError('unmerged', 'Workspace head is not part of the release branch');
-      await verifyReleasedWorkspaceHead(project, head);
-    }
-  }
-  return head;
-}
-
-export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime: Runtime, tracker: Tracker, job: Job, boundary: { processes?: typeof processWorkspaces; actionId?: string } = {}) {
-  let mutationUncertain = false;
-  const mutate = async (work: () => Promise<unknown>) => { mutationUncertain = true; await work(); mutationUncertain = false; };
-  const identity = (j: Job) => JSON.stringify([j.threadId, j.projectId, j.taskId, j.messageId, j.command, j.reportPath, j.state, j.createdAt]);
-  job.workspaceCleanupAttemptedAt = new Date().toISOString(); store.save(job);
-  // Ownership compares the launch command, which only a read by ID returns.
-  const ownership = identity(store.job(job.id) ?? job);
-  const maintenance = (patch: Record<string, unknown>) => store.set('cleanupMaintenance', JSON.stringify({ ...JSON.parse(store.get('cleanupMaintenance') ?? '{}'), lastAttempt: job.workspaceCleanupAttemptedAt, jobId: job.id, error: undefined, ...patch }));
-  maintenance({ state: 'inspecting' });
-  const checkOwner = () => {
-    const current = store.job(job.id);
-    if (!current || identity(current) !== ownership) throw cleanupError('check-failed', 'Forge ownership changed before command stop');
-  };
-  try {
-    if (store.cleanupActions().some(a => a.id !== boundary.actionId && [job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].some(p => p && cleanupActionPending(a, p)))) throw cleanupError('check-failed', 'Operator cleanup outcome is uncertain; preserve workspace pending inspection');
-    // A recorded workspace that is neither on disk nor registered leaves nothing to clean; verifying it every retry only churns.
-    const recorded = [...new Set([job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].filter((p): p is string => !!p).map(canonicalPath))];
-    const configured = c.projects.find(p => p.trackerProjectId === job.projectId);
-    const registered = recorded.length && configured ? (await worktrees(configured.repoPath)).map(t => canonicalPath(t.path)) : [];
-    if (recorded.length && recorded.every(p => !existsSync(p) && !registered.includes(p))) {
-      store.record('cleanup.confirmed', 'Already-absent workspace finalized', { path: recorded[0], outcome: 'already-absent', physicalRemoval: false }, job.id);
-      job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
-      maintenance({ state: 'complete', lastSuccess: job.workspaceCleanedAt });
-      return;
-    }
-    // A worktree of a project that is no longer configured cannot be verified; keep it quietly instead of alarming every retry.
-    if (!configured) { job.workspaceCleanupError = 'Project is no longer configured; worktree kept'; job.workspaceCleanupCode = 'check-failed'; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job); return; }
-    const project = projectFor(c, job), fresh = await runtime.snapshot(true), thread = fresh.runs.find(t => t.id === job.threadId);
-    if (!thread) throw cleanupError('check-incomplete', 'Completion thread is unavailable; use explicit deletion review');
-    if (thread.projectId !== project.runtimeProjectId) throw cleanupError('check-failed', 'Thread no longer belongs to its Forge project');
-    const commands = thread.backgroundWork.some(t => t.kind === 'command');
-    let reportText: string | undefined, reportWrittenAt = Infinity;
-    if (commands || job.commandStop || !job.completedAt) {
-      reportText = readFileSync(job.reportPath, 'utf8');
-      reportWrittenAt = statSync(job.reportPath).mtimeMs;
-      const report = readCompletionReport(job);
-      if (report.status === 'awaiting-human') throw cleanupError('check-failed', 'Completion is awaiting human input');
-      await verifyCompletionReport(c, tracker, job, thread, report);
-      if (job.kind === 'ticket') {
-        const task = await tracker.task(job.taskId!, project.trackerProjectId);
-        if (!ticketClosed(project, task, report.prUrls.length > 0)) throw cleanupError('check-incomplete', 'Ticket is no longer Done');
-      }
-      checkOwner();
-      job.prUrls = report.prUrls;
-      job.completedAt ??= job.dismissedAt ?? new Date().toISOString();
-      store.save(job);
-    }
-    const snapshotAt = thread.updatedAt;
-    const completedAt = Date.parse(job.completedAt!);
-    const userCompletedAt = Math.min(completedAt, reportWrittenAt);
-    const busy = (t: RuntimeRun) => t.phase(c.monitoringTimeoutMinutes, false) === 'executing' || t.phase() === 'waiting-on-human' || !!t.orphaned || t.backgroundWork.some(task => task.kind !== 'monitor' && !(t.id === job.threadId && task.kind === 'command'));
-    const resumed = (t: RuntimeRun) => Date.parse(t.latestUserMessageAt ?? job.createdAt) > userCompletedAt || Date.parse(t.latestRunCompletedAt ?? job.createdAt) > completedAt;
-    // T3 could still recover an orphaned run, so its workspace stays until T3 ends the run.
-    if (thread.orphaned) throw cleanupError('in-use', 'Thread has an orphaned T3 run; settle it in T3 before workspace cleanup');
-    if (busy(thread)) throw cleanupError('in-use', 'Workspace still has active or pending work');
-    if (resumed(thread)) throw cleanupError('resumed', 'Completed thread has resumed since completion');
-    const pending = job.workspaceCleanup, workspace = pending?.path ?? thread.worktreePath;
-    if (!workspace && commands) throw cleanupError('check-failed', 'Command workspace ownership cannot be verified');
-    if (!workspace) { job.workspaceCleanedAt = new Date().toISOString(); store.save(job); return; }
-    const path = canonicalPath(workspace);
-    // The job's own record of this path is the evidence that lets a leftover directory count as removable.
-    const physical = await inspectWorkspace(project.repoPath, path, false, undefined, true);
-    if ((physical.present || physical.registered) && !physical.removable) throw cleanupError('check-failed', 'Preserve unregistered, locked or primary workspace');
-    if (physical.tracked || physical.untracked) throw cleanupError('local-changes', `Preserve workspace changes: ${physical.tracked} tracked, ${physical.untracked} untracked`);
-    const assigned = assignedBranch(job);
-    if (!assigned) throw cleanupError('check-incomplete', 'Workspace was not assigned by a Forge launch');
-    const checkout = physical.present && !physical.leftover;
-    const checkoutBranch = checkout ? await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) : null;
-    const branch = pending?.branch ?? (checkoutBranch && checkoutBranch !== 'HEAD' ? checkoutBranch : thread.branch ?? assigned);
-    if (thread.worktreePath && canonicalPath(thread.worktreePath) !== path) throw cleanupError('check-failed', 'Thread workspace changed during cleanup');
-    if (path === canonicalPath(project.repoPath)) throw cleanupError('check-failed', 'Preserve the primary checkout');
-    const bound = (t: RuntimeRun) => t.worktreePath != null && (canonicalPath(t.worktreePath) === path || canonicalPath(t.worktreePath).startsWith(path + sep));
-    // T3 binds subagents to their parent's worktree. They belong to the job, but only once idle.
-    const shared = (threads: readonly RuntimeRun[], subagents: RuntimeRun[]) => threads.some(t => t.id !== thread.id && !subagents.some(s => s.id === t.id) && bound(t));
-    const subagents = subagentDescendants(fresh.runs, thread.id);
-    if (shared(fresh.runs, subagents)) throw cleanupError('check-failed', 'Workspace is shared with another thread');
-    if (subagents.some(t => busy(t) || resumed(t))) throw cleanupError('in-use', 'Workspace is shared with an active subagent');
-    const head = await verifyCleanupHead(c, store, tracker, job, fresh.runs, branch, path);
-    if (pending && pending.head !== head) throw cleanupError('check-failed', 'Verified workspace head changed');
-    if (checkout) {
-      if ((await dirtyEntries(path)).length || await git(path, ['rev-parse', 'HEAD']) !== head || (checkoutBranch !== branch && checkoutBranch !== 'HEAD')) throw cleanupError('local-changes', 'Preserve dirty or changed workspace');
-    }
-    if (commands) {
-      if (job.commandStop && job.commandStop.status !== 'confirmed') throw cleanupError('command-stopping', `Command stop ${job.commandStop.status}; awaiting T3 confirmation`);
-      await runtime.stopCommands(thread, completedAt, userCompletedAt, async () => {
-        await verifyCompletionReport(c, tracker, job, thread, readCompletionReport(job));
-        if (readFileSync(job.reportPath, 'utf8') !== reportText || (await dirtyEntries(path)).length || await git(path, ['rev-parse', 'HEAD']) !== head || await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) !== checkoutBranch) throw cleanupError('check-failed', 'Completion report or workspace changed before command stop');
-        const latest = await runtime.snapshot(true), confirmed = latest.runs.find(t => t.id === thread.id), children = subagentDescendants(latest.runs, thread.id);
-        checkOwner();
-        if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.projectId !== thread.projectId || confirmed.worktreePath !== thread.worktreePath || confirmed.branch !== thread.branch || busy(confirmed) || resumed(confirmed) || confirmed.hasActiveRun || confirmed.pendingInput || confirmed.backgroundWork.some(t => t.kind !== 'command') || shared(latest.runs, children) || children.some(t => busy(t) || resumed(t) || t.backgroundWork.length)) throw cleanupError('check-failed', 'Thread or workspace changed before command stop');
-        job.commandStop = { status: 'requested', requestedAt: new Date().toISOString() };
-        job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
-        log('job-command-stop-requested', { jobId: job.id, threadId: thread.id });
-      });
-      const confirmation = (await runtime.snapshot(true)).runs.find(t => t.id === thread.id);
-      checkOwner();
-      if (!confirmation || confirmation.backgroundWork.length || busy(confirmation) || resumed(confirmation)) throw cleanupError('command-stopping', 'Command stop requested; awaiting T3 confirmation');
-      // Even immediate confirmation advances removal only on a subsequent maintenance pass.
-      job.commandStop!.status = 'confirmed'; job.commandStop!.confirmedAt = new Date().toISOString(); store.save(job);
-      return;
-    }
-    if (job.commandStop && job.commandStop.status !== 'confirmed') {
-      job.commandStop.status = 'confirmed'; job.commandStop.confirmedAt = new Date().toISOString();
-      job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
-      log('job-command-stop-confirmed', { jobId: job.id, threadId: thread.id });
-    }
-    const monitored = [thread, ...subagents].filter(t => t.backgroundWork.length);
-    if (monitored.length) {
-      for (const t of monitored) await mutate(() => runtime.stop(t.id));
-      return;
-    }
-    const boundSubagents = subagents.filter(bound);
-    if (boundSubagents.length) {
-      for (const t of boundSubagents) await mutate(() => runtime.detachWorkspace(t));
-      return; // Detach owned subagents before the job thread, one step per cycle.
-    }
-    if (thread.worktreePath) {
-      job.workspaceCleanup = { path, branch, head }; job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
-      await mutate(() => runtime.detachWorkspace(thread));
-      return; // Let T3 detach the idle provider session before removing its directory.
-    }
-    // T3 can leave this thread's idle setup shell open in the workspace. Close only its idle terminals; the process check stays authoritative.
-    const terminals = (await runtime.terminals()).filter(t => t.threadId === thread.id && (t.status === 'starting' || t.status === 'running'));
-    if (terminals.some(t => t.status === 'starting' || t.hasRunningSubprocess)) throw cleanupError('in-use', 'A T3 terminal for this thread is still running a command');
-    if (terminals.length) {
-      for (const t of terminals) await mutate(() => runtime.closeTerminal(thread.id, t.terminalId));
-      return; // Let the shells exit before checking running processes.
-    }
-    const removal = await removeWorkspace(project.repoPath, path, false, async () => {
-      if (!boundary.processes) await reapOrphans(path);
-      const cwds = await (boundary.processes ?? processWorkspaces)();
-      if (cwds.some(cwd => cwd === path || cwd.startsWith(path + sep))) throw cleanupError('in-use', 'A running process is still using the workspace');
-      const latest = await runtime.snapshot(true), confirmed = latest.runs.find(t => t.id === thread.id), latestSubagents = subagentDescendants(latest.runs, thread.id);
-      if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.worktreePath !== null || confirmed.phase(c.monitoringTimeoutMinutes) === 'executing' || confirmed.phase() === 'waiting-on-human' || confirmed.backgroundWork.length || shared(latest.runs, latestSubagents) || latestSubagents.some(t => bound(t) || busy(t) || resumed(t) || t.backgroundWork.length)) throw cleanupError('check-failed', 'Thread or workspace changed before removal');
-      await runtime.verifyIdle(confirmed, job.commandStop?.status === 'confirmed');
-      for (const child of latestSubagents) await runtime.verifyIdle(child);
-      if (checkout && (await git(path, ['rev-parse', 'HEAD']) !== head || (await dirtyEntries(path)).length || await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) !== checkoutBranch)) throw cleanupError('check-failed', 'Workspace changed before removal');
-      checkOwner();
-    }, () => { mutationUncertain = true; }, true);
-    mutationUncertain = false;
-    store.record('cleanup.confirmed', removal.outcome === 'removed' ? 'Worktree physically removed' : 'Already-absent workspace finalized', { path, ...removal }, job.id);
-    job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
-    maintenance({ state: 'complete', lastSuccess: job.workspaceCleanedAt });
-    log('job-workspace-cleaned', { jobId: job.id, threadId: job.threadId, path });
-  } catch (error) {
-    const reason = safeError(error), code = cleanupCodeOf(error, reason);
-    maintenance({ state: 'blocked', error: reason });
-    const current = store.job(job.id);
-    if (!current) { log('job-workspace-cleanup-blocked', { jobId: job.id, reason }); return; }
-    if (identity(current) !== ownership) {
-      current.workspaceCleanupError = reason; current.workspaceCleanupCode = code; current.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(current); return;
-    }
-    if (job.commandStop?.status === 'requested' && code !== 'command-stopping') {
-      job.commandStop.status = 'uncertain'; job.commandStop.error = reason;
-    }
-    if (job.workspaceCleanupError !== reason) log('job-workspace-cleanup-blocked', { jobId: job.id, reason });
-    job.workspaceCleanupError = reason; job.workspaceCleanupCode = code; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job);
-    return { uncertain: mutationUncertain };
-  } finally {
-    if (JSON.parse(store.get('cleanupMaintenance') ?? '{}').state === 'inspecting') maintenance({ state: 'pending' });
-  }
-}
-
 // The owner used this provider too recently for ticket and discovery work; reviews ignore it.
 const idleBlocked = (c: Config, activity: { active: boolean; idleMinutes: number }) => activity.active || activity.idleMinutes < c.idleMinutes;
 const activityClock = (driver: string) => driver === 'claudeAgent' ? 'lastPersonalActivity.v3' : `lastPersonalActivity.${driver}.v3`;
@@ -838,67 +439,6 @@ export async function pruneActivityMarkers(runtime: Runtime, store: Store) {
   const listed = (await backgroundRead(() => runtime.inventorySnapshot())).runs.map(thread => thread.id);
   for (const prefix of ['seenOwned:', 'seenPersonal.v3:']) store.deleteUnlisted(prefix, listed);
   store.set('activityMarkersPrunedAt', new Date().toISOString());
-}
-
-const mergedSchema = z.object({ state: z.string(), headRefName: z.string(), headRefOid: z.string().regex(/^[0-9a-f]{40,64}$/) });
-// A merged pull request is immutable, so its head is remembered and never read from GitHub twice.
-async function mergedPullRequest(project: Project, url: string, store?: Store, persist = true) {
-  const key = `prMerged:${url}`, known = store?.get(key);
-  if (known) return mergedSchema.parse(JSON.parse(known));
-  const pr = mergedSchema.parse(await gh(['pr', 'view', url, '--repo', project.githubRepo, '--json', 'state,headRefName,headRefOid']));
-  if (persist && pr.state === 'MERGED') store?.set(key, JSON.stringify(pr));
-  return pr;
-}
-async function historicalArtifacts(project: Project, history: Job[], threads: readonly RuntimeRun[], expectedBranch?: string, store?: Store, persist = true) {
-  const branches = new Map<string, string>(), inactiveThreads = new Set<string>();
-  for (const job of history) {
-    const thread = threads.find(t => t.id === job.threadId);
-    const branch = expectedBranch ?? job.workspaceCleanup?.branch ?? job.dismissedBranch ?? assignedBranch(job) ?? thread?.branch;
-    if (!branch) continue;
-    if (job.state === 'dismissed') {
-      if (!job.dismissedAt) continue;
-      // Settled after cleanup unbound the thread: the head cleanup verified as released stands in for the one dismissal could not read.
-      // T3 can also delete the thread with its worktree before dismissal reads it; the branch untouched at its released creation commit then speaks for itself.
-      const dismissedHead = job.dismissedHead ?? job.workspaceCleanup?.head ?? await untouchedHead(project, branch, thread?.worktreePath ?? job.dismissedWorktreePath);
-      if (!dismissedHead) continue;
-      const cleanedBinding = (job.workspaceCleanedAt || job.workspaceCleanup) && thread?.branch === null && thread.worktreePath === null;
-      if (thread && (thread.settlement !== 'settled' || thread.phase() === 'executing' || (thread.branch !== branch && !cleanedBinding) || Date.parse(thread.latestUserMessageAt ?? job.createdAt) > Date.parse(job.dismissedAt) || Date.parse(thread.latestRunCompletedAt ?? job.createdAt) > Date.parse(job.dismissedAt))) continue;
-      const worktreePath = thread?.worktreePath ?? job.dismissedWorktreePath ?? job.workspaceCleanup?.path;
-      if (worktreePath && existsSync(join(worktreePath, '.git'))) {
-        const [head, changes] = await readAll([git(worktreePath, ['rev-parse', 'HEAD']), dirtyEntries(worktreePath)]);
-        if (head !== dismissedHead || changes.length) continue;
-      }
-      branches.set(branch, dismissedHead); if (thread) inactiveThreads.add(thread.id); continue;
-    }
-    // The completed thread is inactive while idle, unresumed, and clean at its verified head.
-    const release = async (head: string) => {
-      if (!thread || thread.phase() === 'executing' || thread.phase() === 'waiting-on-human' || !(thread.branch === branch || (thread.branch === null && thread.worktreePath === null)) || !job.completedAt ||
-          Date.parse(thread.latestUserMessageAt ?? job.createdAt) > Date.parse(job.completedAt) ||
-          Date.parse(thread.latestRunCompletedAt ?? job.createdAt) > Date.parse(job.completedAt)) return;
-      if (thread.worktreePath && existsSync(join(thread.worktreePath, '.git'))) {
-        const [current, changes] = await readAll([git(thread.worktreePath, ['rev-parse', 'HEAD']), dirtyEntries(thread.worktreePath)]);
-        if (current !== head || changes.length) return;
-      }
-      inactiveThreads.add(thread.id);
-    };
-    if (!job.prUrls.length) {
-      // Closed without delivery: the branch must still be untouched at its released creation commit.
-      const tip = await untouchedHead(project, branch, thread?.worktreePath);
-      if (tip) { branches.set(branch, tip); await release(tip); }
-      continue;
-    }
-    for (const url of job.prUrls) {
-      if (pullRequestRef(url)?.repo !== project.githubRepo.toLowerCase()) continue;
-      const pr = await mergedPullRequest(project, url, store, persist);
-      if (pr.state !== 'MERGED') continue;
-      // Agents may push the Forge branch under another name; the local branch tip then identifies the delivered PR.
-      if (pr.headRefName !== branch && await branchTip(project, branch) !== pr.headRefOid) continue;
-      branches.set(branch, pr.headRefOid); branches.set(pr.headRefName, pr.headRefOid);
-      await release(pr.headRefOid);
-      break;
-    }
-  }
-  return { branches, inactiveThreads };
 }
 
 async function openPullRequests(project: Project, store?: Store, fresh = false) {
@@ -2000,7 +1540,7 @@ export async function dismissDeletedJob(c: Config, store: Store, runtime: Runtim
 }
 // The ticket goes back before the run is dismissed, so a failure leaves the run and its claim for a retry.
 async function returnTicketToReady(c: Config, tracker: Tracker, job: Job, reason = 'Dismissed because its T3 thread was deleted') {
-  const project = projectFor(c, job), ready = project.readyStatuses[0], key = job.ticketKey ?? job.taskId!;
+  const project = jobProject(c, job), ready = project.readyStatuses[0], key = job.ticketKey ?? job.taskId!;
   if (!(await tracker.columns(project.trackerProjectId)).some(column => column.slug === ready)) throw new Error(`${project.name} has no ${ready} column; fix its ready statuses before resetting ${key}`);
   const task = await tracker.task(job.taskId!, project.trackerProjectId);
   if (task.status === ready) return { key, status: ready, changed: false };

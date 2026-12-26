@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runtimeMilestones } from "./runtime.ts";
+import { runtimeMilestones } from "./runtimes.ts";
 import { cookie, oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
 import { buildDispatchCommand } from "./control.ts";

@@ -2,9 +2,13 @@ import { githubRepoPattern } from '../web/lib/format.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { readContext, waitFor } from './read-context.ts';
+import { readContext, readPhase, waitFor } from './read-context.ts';
 
 const exec = promisify(execFile);
+export async function gh(args: string[]): Promise<unknown> {
+  return readPhase('github.read', async signal => JSON.parse((await exec('gh', args, { timeout: 30_000, maxBuffer: 3_000_000, signal })).stdout));
+}
+
 export const pullRequestsSchema = z.array(z.object({ title: z.string(), headRefName: z.string() }));
 const pageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
 const pageSchema = z.object({ repository: z.object({ pullRequests: z.object({ nodes: pullRequestsSchema, pageInfo }) }) });
