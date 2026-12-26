@@ -106,9 +106,7 @@ export class FactoryService {
       if (['running', 'uncertain'].includes(operation.state)) recoverOperation(this.stateDir, this.store, operation);
       if (operation.state === 'uncertain') this.uncertainRequests.add(operation.id);
     }
-    this.store.onCleanupChange = projectIds => {
-      this.scheduleInventory();
-    };
+    this.store.onCleanupChange = () => this.scheduleInventory();
     this.cowtail = cowtailSettings(c);
     this.store.onEvent = new CowtailNotifier(this.store, () => this.cowtail).notify;
     this.connectRuntime(c);
@@ -299,7 +297,6 @@ export class FactoryService {
   }
 
   private async drainWork() { while (this.operations.size || this.lanes.size) await Promise.allSettled([...this.operations.values()].map(item => item.done).concat([...this.lanes.values()].map(lane => lane.done))); }
-  private get idle() { return this.drainWork(); }
   // Age is live: `health` passes the current time, while the stored view leaves it out so it only changes when an operation does.
   private workView(now?: number) {
     const operations = [...this.operations.values()].map(item => ({ reason: item.reason, requestId: item.id, queuedAt: item.queuedAt, startedAt: item.startedAt, ...(now === undefined ? {} : { ageMs: now - Date.parse(item.startedAt) }), stage: item.context.stage }));
@@ -422,7 +419,10 @@ export class FactoryService {
     // Stamped on receipt, not behind a pass in the queue: one synchronous check and journal write.
     if (command.type === 'job-phase') return markPhase(this.store, command);
     if (command.type === 'job-stop') {
-      const result = await this.enqueue(() => this.store.exclusive([`job:${command.jobId}`], () => stopJob(this.configure(), this.store, this.runtime, command.jobId)), true, { reason: 'job-stop' });
+      const result = await this.enqueue(() => this.store.exclusive([`job:${command.jobId}`], () => {
+        this.configure();
+        return stopJob(this.store, this.runtime, command.jobId);
+      }), true, { reason: 'job-stop' });
       this.wake('job-stop');
       return { code: 0, data: result };
     }

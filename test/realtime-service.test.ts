@@ -27,7 +27,7 @@ test('idle scheduler does not schedule tracker inventory polling', async t => {
   const runLane = internal.runLane.bind(internal);
   t.mock.method(internal, 'runLane', (name: string, work: () => Promise<void>) => { if (name === 'tickets:codex') runLane(name, work); });
   try {
-    await service.start(); await internal.idle;
+    await service.start(); await internal.drainWork();
     assert.deepEqual(intervals, [], 'ticket changes must use the event feed instead of a periodic inventory poll');
   } finally { await service.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -55,16 +55,16 @@ test('duplicate config notifications do not enqueue unchanged scheduler work', a
   const runLane = internal.runLane.bind(internal);
   t.mock.method(internal, 'runLane', (name: string, work: () => Promise<void>) => { if (name === 'tickets:codex') runLane(name, work); });
   try {
-    await service.start(); await internal.idle;
-    notify('change', 'config.jsonc'); await internal.idle;
+    await service.start(); await internal.drainWork();
+    notify('change', 'config.jsonc'); await internal.drainWork();
     assert.deepEqual(passes, ['start'], 'an unchanged filesystem notification must not become another scheduler pass');
     writeFileSync(path, JSON.stringify({ ...config, enabled: !config.enabled }));
-    notify('change', 'config.jsonc'); notify('change', 'config.jsonc'); await internal.idle;
+    notify('change', 'config.jsonc'); notify('change', 'config.jsonc'); await internal.drainWork();
     assert.deepEqual(passes, ['start', 'config'], 'a real configuration edit still wakes exactly one pass');
-    writeFileSync(path, '{'); notify('change', 'config.jsonc'); await internal.idle;
+    writeFileSync(path, '{'); notify('change', 'config.jsonc'); await internal.drainWork();
     assert.deepEqual(passes, ['start', 'config', 'config'], 'invalid configuration must still reach the diagnostic pass');
     writeFileSync(path, JSON.stringify({ ...config, enabled: !config.enabled }));
-    notify('change', 'config.jsonc'); await internal.idle;
+    notify('change', 'config.jsonc'); await internal.drainWork();
     assert.deepEqual(passes, ['start', 'config', 'config', 'config'], 'restoring the previous valid configuration must wake again after an error');
   } finally { await service.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -88,7 +88,7 @@ test('a T3 thread event wakes every lane but inbox triage; tracker, timer, confi
   t.mock.method(internal, 'wake', (reason: string) => { wake(reason); woke(reason); });
   const started = async (act: () => unknown) => { lanes.length = 0; await act(); return [...lanes]; };
   try {
-    await service.start(); await internal.idle;
+    await service.start(); await internal.drainWork();
     const threadWake = new Promise<string>(resolve => { woke = resolve; });
     const t3 = await started(async () => { emit({ kind: 'thread.updated', thread: { id: 'thread-1', title: 'Work' } }); assert.equal(await threadWake, 't3'); });
     assert.ok(t3.includes('reconcile') && t3.includes('tickets:codex'), 'a thread event still reconciles and admits');

@@ -166,7 +166,7 @@ if (command === 'web') {
   finally { await tracker?.close().catch(() => {}); store?.close(); }
 } else if (command === 'job-stop') {
   // The running scheduler stops the thread and reconciles at once; otherwise stop it here and leave reconciliation to the next pass.
-  await forwardOrFallback('job-stop', 'job-stop JOB_ID', (c, owner) => withStore(c, store => stopJob(c, store, openRuntime(c), owner.jobId)));
+  await forwardOrFallback('job-stop', 'job-stop JOB_ID', (c, owner) => withStore(c, store => stopJob(store, openRuntime(c), owner.jobId)));
 } else if (command === 'phase') {
   // Only the running scheduler stamps a phase, with its own clock; there is no local fallback.
   await forwardOrFallback('job-phase', 'phase JOB_ID PHASE_KEY PHASE', () => { throw new Error('The Forge scheduler is not running'); });

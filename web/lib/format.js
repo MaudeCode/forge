@@ -312,7 +312,6 @@ export const difficultyLabel = (value) => DIFFICULTIES.find(([v]) => v === value
 export const STATES = ["dispatching", "running", "waiting", "complete", "dismissed"];
 export const STATE_LABELS = { dispatching: "Starting", running: "Running", waiting: "Needs you", complete: "Done", dismissed: "Settled", pending: "Pending", blocked: "Blocked", active: "In use", missing: "Missing path", "stale-registration": "Stale registration", review: "Needs review", unknown: "Unknown", primary: "Primary checkout", eligible: "Eligible", confirmed: "Confirmed", failed: "Failed", uncertain: "Uncertain", requested: "Requested" };
 export const finishedAt = (job) => job.completedAt ?? job.dismissedAt ?? job.createdAt;
-export const byFinished = (a, b) => String(finishedAt(b)).localeCompare(String(finishedAt(a)));
 export const stateLabel = (state) => STATE_LABELS[state] ?? state;
 export const TICKET_STATUSES = /** @type {const} */ ([["backlog", "Backlog"], ["todo", "To do"], ["in_progress", "In progress"], ["in_review", "In review"], ["done", "Done"], ["cancelled", "Cancelled"]]);
 export const ticketStatusLabel = (status) => TICKET_STATUSES.find(([value]) => value === status)?.[1] ?? status;
@@ -322,7 +321,6 @@ export const stopOf = (state) => ({ dispatching: 1, running: 2, waiting: 3, comp
 export const toneOf = (state) => ({ dispatching: "on", running: "on", waiting: "attention", complete: "ok", dismissed: "", pending: "on", active: "on", eligible: "ok", confirmed: "ok", blocked: "attention", failed: "attention", uncertain: "attention", unknown: "attention", "stale-registration": "attention" })[state] ?? "";
 export const isActive = (job) => ["running", "dispatching"].includes(job.state);
 export const isOpen = (job) => !job.historyOnly && !["complete", "dismissed"].includes(job.state);
-export const isFinished = (job) => !isOpen(job);
 // A provider held back by its allowance: nothing starts on it until the window resets or the owner overrides.
 export const QUOTA_HOLDS = /** @type {const} */ (["quota-exhausted", "quota-budget", "quota-reserve"]);
 // The problems one source reports; an error saved without a list is one problem.

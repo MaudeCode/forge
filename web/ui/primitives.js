@@ -1,5 +1,5 @@
 import { html, useLayoutEffect } from "../lib/h.js";
-import { ICONS } from "../vendor/icons.js?v=cdb3fdbf76b9";
+import { ICONS } from "../vendor/icons.js?v=2a818b838991";
 
 // An inline glyph from the vendored set. With a `label` it is announced; without one it is decoration.
 export const Icon = ({ name, label }) => {

@@ -429,7 +429,7 @@ for (const change of ['blocker', 'child', 'automation', 'difficulty', 'status', 
 test('a failed final read drains other reads before closing the dispatch phase', async t => {
   const f = dispatchFixture(t), release = deferred(), started = deferred(), failure = deferred();
   f.hooks.quota = async refresh => { if (refresh) { started.resolve(); await release.promise; } };
-  f.hooks.read = async (name, _id, final) => { if (name === 'ticket' && _id === 'root') { failure.resolve(); throw new Error('Task unavailable'); } };
+  f.hooks.read = async (name, id) => { if (name === 'ticket' && id === 'root') { failure.resolve(); throw new Error('Task unavailable'); } };
   let ended = false;
   const pending = f.run().then(() => { ended = true; }, e => { ended = true; throw e; });
   const rejected = assert.rejects(pending, /Task unavailable/);

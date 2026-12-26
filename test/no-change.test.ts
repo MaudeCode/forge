@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { reconcile } from '../src/scheduler.ts';
 import { Store, type Job } from '../src/store.ts';
 import type { Config } from '../src/config.ts';
-import type { T3 } from '../src/t3/clients.ts';
 import type { Tracker } from '../src/tracker.ts';
 
 // A reconcile run may also clear abandoned leftovers and leave its ticket open for a new start.

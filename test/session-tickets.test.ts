@@ -12,7 +12,7 @@ import { readStatus } from '../src/scheduler.ts';
 import { Store } from '../src/store.ts';
 import { createTempDir, createTestConfig, onCleanup } from './test-env.ts';
 import { v2Thread } from './v2-fixture.ts';
-import { ReadContext, readPhase } from '../src/read-context.ts';
+import { ReadContext } from '../src/read-context.ts';
 
 // Synthetic T3 conversation and Kanvil fixtures. No live sessions, tickets, or dispatches.
 const AT = { threadStart: '2026-03-01T10:00:00.000Z', created: '2026-03-01T10:05:00.000Z', reported: '2026-03-01T10:06:00.000Z', threadEnd: '2026-03-01T10:10:00.000Z' };
@@ -686,7 +686,7 @@ test('missing session ticket references retire and missing saved tickets leave t
   // Persisted failures from before the client could distinguish absence from an outage.
   rec.pending = [{ kind: 'key', value: 'FIX-404' }, { kind: 'task', value: 'missing-task' }].map(ref => ({ ...ref, kind: ref.kind as 'key' | 'task', messageId: 'missing', at: AT.reported, attempts: 4, error: 'Old generic connection error', retryAfter: '2000-01-01T00:00:00Z' }));
   f.store.saveSessionThread(rec);
-  await httpTracker(t, f, url => { throw new TicketNotFound('Kanvil ticket not found or inaccessible'); });
+  await httpTracker(t, f, () => { throw new TicketNotFound('Kanvil ticket not found or inaccessible'); });
   await f.collect();
   assert.deepEqual(f.keys(), ['FIX-7'], 'existing rows survive absent creation references');
   assert.equal(f.store.sessionThread('s1')!.pending.length, 0, 'explicitly missing task and key references are retired');
@@ -984,7 +984,7 @@ test('failed refreshes back off instead of looping, and rows behind them still g
   assert.equal(f.keys().length, 12);
   for (const row of f.store.sessionTickets()) f.store.saveSessionTicket({ ...row, refreshedAt: '2000-01-01T00:00:00.000Z', refreshAfter: '2000-01-01T00:00:00.000Z' });
   const failing = () => { f.failing.add('ticket'); };
-  mockTracker(t, f.kanvil, async (name: string, args: Record<string, unknown>) => { f.calls.push(name); if (name === 'ticket') throw new Error('Kanvil ticket failed; check its authenticated connection'); if (name === 'labels') return []; throw new Error(name); });
+  mockTracker(t, f.kanvil, async (name: string) => { f.calls.push(name); if (name === 'ticket') throw new Error('Kanvil ticket failed; check its authenticated connection'); if (name === 'labels') return []; throw new Error(name); });
   failing();
   const reads = () => f.calls.filter(x => x === 'ticket').length;
   assert.equal(await f.collect(), true, 'two rows remain due after the first ten failures');

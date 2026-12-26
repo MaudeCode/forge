@@ -7,7 +7,6 @@ import { pruneActivityMarkers } from '../src/scheduler.ts';
 import { Store } from '../src/store.ts';
 import { ReadContext } from '../src/read-context.ts';
 import { T3 } from '../src/t3/clients.ts';
-import { Kanvil } from '../src/kanvil.ts';
 import { executing, providerExecuting } from '../src/t3/run.ts';
 import { publicStopCommand, v2Shell, v2Thread } from './v2-fixture.ts';
 import { fixtureSocket } from './rpc-fixture.ts';

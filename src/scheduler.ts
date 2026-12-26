@@ -19,7 +19,7 @@ import { DEFAULT_MONITORING_TIMEOUT_MINUTES, type Runtime, type RuntimeRun, type
 import { TicketNotFound, epicCatalog, listTickets, relationsSchema, stableRequestId, type Ticket, type Epic, type Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
 import { writeAtomic } from './operations.ts';
-import { ticketDifficulty, ticketLabelRank, branchKind, compareTicketPriority, mentionsTicket, threadsReferencingTicket, selectTicket, queueOrder, acceptsDifficulty, selectAssignment, type Candidate, type TicketPriority } from './policy.ts';
+import { ticketLabelRank, branchKind, compareTicketPriority, mentionsTicket, threadsReferencingTicket, selectTicket, queueOrder, acceptsDifficulty, selectAssignment, type Candidate, type TicketPriority } from './policy.ts';
 import { Store, UNCONFIRMED_LAUNCH, jobLabel, planTickets, type Job, type Plan, type PlanTicket, type Decision, type TicketLaunchBlock } from './store.ts';
 import { feedbackTarget } from './triage-feedback.ts';
 import { promptFor } from './prompts.ts';
@@ -1508,7 +1508,7 @@ export function markPhase(store: Store, command: Extract<ControlCommand, { type:
 }
 
 // Ask T3 to stop a run's thread; the next pass reconciles the job from T3.
-export async function stopJob(c: Config, store: Store, runtime: Runtime, jobId: string) {
+export async function stopJob(store: Store, runtime: Runtime, jobId: string) {
   const job = store.job(jobId);
   if (!job || job.historyOnly || ['complete', 'dismissed'].includes(job.state)) throw new Error('That run is not active');
   try { await runtime.stop(job.threadId); }

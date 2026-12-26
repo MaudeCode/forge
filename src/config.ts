@@ -23,25 +23,6 @@ const preset = z.object({
   automatic: z.boolean().default(false), maxDifficulty: z.enum(optionValues(DIFFICULTIES)).default('high'), quotaWindowId: z.string().min(1).optional(),
 }).strict();
 
-function migrateLegacy(value: unknown): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || 'models' in value) return value;
-  const { model: oldModel, fable, codex, manualModels, ...rest } = value as Record<string, unknown>;
-  if (!oldModel) return value;
-  const fallback = model.parse(oldModel);
-  const preferred = z.object({ enabled: z.boolean(), model, quotaWindowId: z.string().default('seven_day_fable'), minRemainingPercent: z.number().min(0).max(100).default(5) }).strict().optional().parse(fable);
-  const oldCodex = z.object({ sol: model, astra: model }).strict().optional().parse(codex);
-  const manual = manualModels === undefined ? [
-    { id: 'sol', name: 'Sol', model: oldCodex?.sol ?? { instanceId: 'codex', model: 'gpt-5.6-sol', options: [{ id: 'reasoningEffort', value: 'high' }] }, preferHard: false },
-    { id: 'astra', name: 'Astra', model: oldCodex?.astra ?? { instanceId: 'codex', model: 'gpt-6-astra', options: [{ id: 'reasoningEffort', value: 'high' }] }, preferHard: true },
-  ] : z.array(z.object({ id: z.string(), name: z.string(), model, preferHard: z.boolean().optional(), quotaWindowId: z.string().optional() }).strict()).parse(manualModels);
-  return { ...rest, models: [
-    ...(preferred ? [{ id: 'fable', name: 'Fable', model: preferred.model, preferHard: true, quotaWindowId: preferred.quotaWindowId }] : []),
-    { id: 'opus', name: 'Opus', model: fallback, preferHard: false }, ...manual,
-  ], routing: {
-    automaticModel: preferred?.enabled ? 'fable' : 'opus', fallbackModel: preferred?.enabled ? 'opus' : null,
-    discoveryModel: 'opus', fallbackAtRemainingPercent: preferred?.minRemainingPercent ?? 15,
-  } };
-}
 export type ProviderDriver = typeof PROVIDERS[number]['driver'];
 export type ProviderConfigKey = typeof PROVIDERS[number]['concurrency'];
 export const SUPPORTED_DRIVERS = PROVIDERS.map(p => p.driver);
@@ -52,23 +33,7 @@ export function providerDisplayName(driver: string): string { return providerMet
 const delivery = (urgency: 'whenever' | 'today') => z.enum(optionValues(COWTAIL_DELIVERY)).default(urgency);
 const budget = z.object({ reservePercent: z.number().min(0).max(100), minRemainingPercent: z.number().min(0).max(100).default(0) }).strict();
 const antigravityBudget = z.object({ reservePercent: z.number().min(0).max(100).default(50), minRemainingPercent: z.number().min(0).max(100).default(10) }).strict().prefault({});
-export const configSchema = z.preprocess(input => {
-  const value = migrateConfigKeys(migrateLegacy(input));
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('routing' in value)) return value;
-  const { routing, models, quota, ...rest } = value as Record<string, unknown>;
-  const oldRouting = z.object({ automaticModel: z.string(), fallbackModel: z.string().nullable(), discoveryModel: z.string(), fallbackAtRemainingPercent: z.number().min(0).max(100) }).strict().parse(routing);
-  const oldQuota = z.object({ maxAgeSeconds: positive, fiveHourReservePercent: z.number().min(0).max(100), weeklyReservePercent: z.number().min(0).max(100) }).strict().parse(quota);
-  const oldModels = z.array(z.object({ id: z.string(), name: z.string(), model, preferHard: z.boolean().optional(), quotaWindowId: z.string().optional(), automatic: z.boolean().optional(), maxDifficulty: z.enum(optionValues(DIFFICULTIES)).optional() }).strict()).parse(models);
-  return { ...rest, models: oldModels.map(({ preferHard, ...p }) => ({ ...p, automatic: p.automatic ?? true, maxDifficulty: p.maxDifficulty ?? 'high' })), quota: {
-    maxAgeSeconds: oldQuota.maxAgeSeconds,
-    claude: {
-      fiveHour: { reservePercent: oldQuota.fiveHourReservePercent, minRemainingPercent: 0 },
-      weekly: { reservePercent: oldQuota.weeklyReservePercent, minRemainingPercent: 0 },
-      fable: { reservePercent: 0, minRemainingPercent: oldRouting.fallbackAtRemainingPercent },
-    },
-    codex: { weekly: { reservePercent: oldQuota.weeklyReservePercent, minRemainingPercent: 0 } },
-  } };
-}, z.object({
+export const configSchema = z.preprocess(migrateConfigKeys, z.object({
   enabled: z.boolean(), pollSeconds: positive.min(15), idleMinutes: positive,
   // What the owner queued (runs waiting for a slot, chains, Epic runs) starts only while this is on. A hold keeps it queued.
   queue: z.object({ enabled: z.boolean().default(true) }).strict().prefault({}),

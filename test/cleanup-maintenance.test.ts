@@ -16,9 +16,10 @@ test('automatic maintenance finalizes a finished job whose worktree is gone inst
     const absent = join(f.dir, 'absent'), noShell = mockT3({ shell: async () => { throw new Error('Nothing to verify for a vanished worktree'); } });
     const ghost = { ...f.job(), id: 'ghost', state: 'dismissed' as const, dismissedAt: '2026-01-02T00:00:00Z', thread: { ...f.job().thread!, worktreePath: absent } };
     const orphaned = { ...ghost, id: 'orphaned', projectId: 'removed-project' };
-    f.store.save(ghost); f.store.save(orphaned);
-    for (const job of [ghost, orphaned]) assert.equal(await cleanupNextWorkspace(f.c, f.store, noShell, f.kanvil, new Set()), true);
-    assert.ok(f.store.job('ghost')!.workspaceCleanedAt); assert.ok(f.store.job('orphaned')!.workspaceCleanedAt);
+    const missing = [ghost, orphaned];
+    for (const job of missing) f.store.save(job);
+    for (let i = 0; i < missing.length; i++) assert.equal(await cleanupNextWorkspace(f.c, f.store, noShell, f.kanvil, new Set()), true);
+    for (const job of missing) assert.ok(f.store.job(job.id)!.workspaceCleanedAt);
     assert.equal(await cleanupNextWorkspace(f.c, f.store, noShell, f.kanvil, new Set()), false, 'nothing is left to retry');
     rmSync(f.path, { recursive: true });
     const registered = { ...ghost, id: 'registered', thread: { ...ghost.thread, worktreePath: f.path } }; f.store.save(registered);
