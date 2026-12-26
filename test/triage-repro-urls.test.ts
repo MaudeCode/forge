@@ -28,6 +28,13 @@ test('checkReproUrl refuses each unsafe URL with its fixed reason', async () => 
   for (const [url, reason, host] of cases) assert.deepEqual(await checkReproUrl(url, REPRO, stubs), { ok: false, host, reason }, url);
 });
 
+for (const address of ['64:ff9b:1::7f00:1', '::ffff:0:127.0.0.1', '2001::1', '2001:1f::1', '2001:2f::1', 'feff::1']) {
+  test(`checkReproUrl rejects a mixed DNS answer with non-public IPv6 ${address}`, async () => {
+    const host = 'shop.example.com', stubs = lookups({ [host]: ['93.184.216.34', address] });
+    assert.deepEqual(await checkReproUrl(SHOP, REPRO, stubs), { ok: false, host, reason: 'non-public-address' });
+  });
+}
+
 test('checkReproUrl drops the query and fragment and looks up the registrable domain', async () => {
   const stubs = lookups();
   const checked = await checkReproUrl('https://Shop.Example.co.uk/p/1?session=x#top', REPRO, stubs);
@@ -111,6 +118,27 @@ test('a proposal may name a site the page\'s address links to once that site pas
   }
 });
 
+for (const reason of ['user-content', 'looks-like-phishing']) {
+  test(`a proposal naming a questionable linked site needs the owner for ${reason}`, async t => {
+    const f = fixture(t), c = reproConfig(f, { enabled: true });
+    const proposalText = proposal({ title: 'The cookie banner for maker.example.org stays open' });
+    f.mode({ stdout: reply(promotable({ reproUrl: SIGN_IN, proposal: proposalText })), review: safe, urlReview: reply({ verdict: 'questionable', reason }) });
+    await pass(f, {}, c);
+    const [result] = await pass(f, { reproLookups: lookups() }, c);
+    assert.deepEqual([result.outcome, result.reason], ['needs-owner', `linked reproUrl: maker.example.org ${reason}`]);
+  });
+}
+
+test('owner approval cannot exempt an invalid reproduction host from proposal lint', async t => {
+  const f = fixture(t), c = reproConfig(f, { enabled: true });
+  await resolveReport(c, f.store, f.kanvil, current(f, 'TALIN-5').id, 'promote');
+  f.mode({ stdout: reply(namingSite({ reproUrl: 'https://shop.example.com:8443/' })), review: safe });
+  await pass(f, {}, c);
+  const [result] = await pass(f, {}, c);
+  assert.equal(result.outcome, 'promotion-blocked');
+  assert.match(result.reason!, /^lint: .* in title .*example\.com/);
+});
+
 test('the owner\'s approval takes a URL with no lookups and no review, but not past the credential check', async t => {
   for (const [url, rendered] of [[SHOP, true], ['https://user:pw@shop.example.com/', false]] as const) {
     const f = fixture(t), c = reproConfig(f, { enabled: true }), stubs = lookups();
@@ -119,6 +147,8 @@ test('the owner\'s approval takes a URL with no lookups and no review, but not p
     await pass(f, {}, c);
     assert.equal((await pass(f, { reproLookups: stubs }, c))[0].outcome, 'promoted');
     assert.equal(current(f, 'TAL-100').description!.includes('<https://shop.example.com/products/42>'), rendered, url);
+    const safety = f.calls().find(call => call.stdin.startsWith('You review a ticket'))!;
+    assert.equal(safety.stdin.includes('reproducing or checking the behaviour there is normal work'), rendered, url);
     assert.deepEqual([stubs.calls, urlCalls(f).length], [[], 0]);
   }
 });

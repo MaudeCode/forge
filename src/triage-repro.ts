@@ -19,12 +19,14 @@ type ReproFacts = { host: string; registrableDomain?: string; domainAgeDays?: nu
 export type ReproCheck = { ok: true; url: string; host: string; facts: ReproFacts } | { ok: false; host: string | null; reason: string };
 
 const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|lan|home\.arpa)$/;
-// Private, loopback, link-local, CGNAT, unique-local, documentation, multicast and reserved ranges, and the NAT64 and 6to4
-// forms that embed an IPv4 address. BlockList matches an IPv4-mapped IPv6 address against the IPv4 rules itself.
+// Exclude non-public ranges and IPv4 translation and tunnelling prefixes.
+// BlockList matches an IPv4-mapped IPv6 address against the IPv4 rules itself.
 const NON_PUBLIC = new BlockList();
 for (const [net, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
   ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) NON_PUBLIC.addSubnet(net, prefix, 'ipv4');
-for (const [net, prefix] of [['::', 127], ['64:ff9b::', 96], ['100::', 64], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) NON_PUBLIC.addSubnet(net, prefix, 'ipv6');
+for (const [net, prefix] of [['::', 127], ['::ffff:0:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64],
+  ['2001::', 32], ['2001:10::', 28], ['2001:20::', 28], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7],
+  ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]] as const) NON_PUBLIC.addSubnet(net, prefix, 'ipv6');
 const publicAddress = (address: string) => { const family = isIP(address); return family !== 0 && !NON_PUBLIC.check(address, family === 4 ? 'ipv4' : 'ipv6'); };
 
 const RDAP_BOOTSTRAP = 'https://data.iana.org/rdap/dns.json';
@@ -67,7 +69,7 @@ export function cleanReproUrl(raw: string): ReproCheck {
 /** Where the report's page is: its host and registrable domain, the names a proposal may use for the site. */
 export function reproSites(raw: string) {
   const clean = cleanReproUrl(raw);
-  if (!clean.host || isIP(clean.host.replace(/^\[|\]$/g, ''))) return [];
+  if (!clean.ok || !clean.host || isIP(clean.host.replace(/^\[|\]$/g, ''))) return [];
   return union([clean.host.toLowerCase(), parseHost(clean.host, { allowPrivateDomains: true }).domain ?? ''].filter(Boolean));
 }
 /**
@@ -152,9 +154,9 @@ type ReportedPage = ReturnType<typeof reportedPage>;
  * lookups or the review, but not past the scheme, credential and port checks. `failed` says why its review run gave no
  * answer. Admission comes before the lookups, so a pass that may not run a review makes none.
  */
-export async function clearPage({ raw, settings }: ReportedPage, approved: boolean, ticket: Ticket, options: TriageOptions, now: number): Promise<{ value: ReproOutcome; failed?: string } | { wait: Partial<Result> }> {
+export async function clearPage({ raw, settings }: Pick<ReportedPage, 'raw' | 'settings'>, approved: boolean, ticket: Ticket, options: TriageOptions, now: number): Promise<{ value: ReproOutcome; failed?: string } | { wait: Partial<Result> }> {
   const known = approved ? cleanReproUrl(raw!) : publicSite(raw!);
-  if (!known.ok) return { value: { approved, dropped: reproReason(known), site: approved } };
+  if (!known.ok) return { value: { approved, dropped: reproReason(known), site: false } };
   if (approved) return { value: { approved, url: known.url } };
   const cleared = await admitted(ticket, options, async (o): Promise<{ value: ReproOutcome; failed?: string }> => {
     const check = await checkReproUrl(raw!, settings, o.reproLookups, now);
@@ -165,17 +167,15 @@ export async function clearPage({ raw, settings }: ReportedPage, approved: boole
   });
   return 'wait' in cleared ? cleared : cleared.value;
 }
-/** Why the text may not name a site it names: the page's own once its domain failed, or a linked one that fails the page's checks, which are admitted like the page's. */
-export async function unclearedSite(fields: Prose, { own, linked, settings }: ReportedPage, outcome: ReproOutcome | undefined, approved: boolean, ticket: Ticket, options: TriageOptions, now: number): Promise<{ value: string | null } | { wait: Partial<Result> }> {
+/** A named linked address needs a clear verdict even when only its path is questionable. */
+export async function unclearedSite(fields: Prose, { own, linked, settings }: ReportedPage, outcome: ReproOutcome | undefined, approved: boolean, ticket: Ticket, options: TriageOptions, now: number): Promise<{ value: string | null; failed?: string } | { wait: Partial<Result> }> {
   if (outcome && 'dropped' in outcome && !outcome.site && namesSite(fields, own)) return { value: outcome.dropped };
-  // The owner's approval takes a linked site as it takes the page.
-  const named = approved ? [] : linked.filter(url => namesSite(fields, reproSites(url).filter(name => !own.includes(name))));
-  if (!named.length) return { value: null };
-  return admitted(ticket, options, async o => {
-    for (const url of named) {
-      const check = await checkReproUrl(url, settings, o.reproLookups, now);
-      if (!check.ok) return `linked ${reproReason(check)}`;
-    }
-    return null;
-  });
+  if (approved) return { value: null };
+  for (const raw of linked) {
+    if (!namesSite(fields, reproSites(raw))) continue;
+    const cleared = await clearPage({ raw, settings }, false, ticket, options, now);
+    if ('wait' in cleared) return cleared;
+    if ('dropped' in cleared.value) return { value: `linked ${cleared.value.dropped}`, failed: cleared.failed };
+  }
+  return { value: null };
 }

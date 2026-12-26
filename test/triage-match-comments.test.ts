@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { matchedReports } from '../src/triage.ts';
+import { matchedReports, type Admission } from '../src/triage.ts';
 import { git, DAY, version, nextVersion, task, reply, safe, current, lookups, SIGN_IN, matchFixture, adds, noteFixture } from './triage-fixture.ts';
 
 test('a confirmed match adds one comment with the rewrite, the checked facts, the page and the count, and leaves the ticket itself alone', async t => {
@@ -192,11 +192,28 @@ for (const [part, modes, reason, comment] of [
   assert.match(f.comments()[0][1], comment);
 });
 
+const admitRuns = (runs: number) => async (): Promise<Admission> => runs-- > 0 ? {} : { blocked: 'quota-budget' };
+
+test('a linked review failure waits and a questionable linked site then leaves the details out', async t => {
+  const f = noteFixture(t);
+  await f.match({ reproUrl: SIGN_IN, adds: adds({ details: 'The banner for maker.example.org stays open.' }) }); await f.confirm();
+  // Clear the main page before the linked review gets a turn.
+  await f.settle({ budget: admitRuns(1) });
+  f.mode({ review: safe, urlReview: 'not json' });
+  const [waiting] = await f.settle();
+  assert.equal(waiting.outcome, 'waiting');
+  assert.deepEqual(f.comments(), []);
+  f.mode({ review: safe, urlReview: reply({ verdict: 'questionable', reason: 'user-content' }) });
+  const [result] = await f.settle();
+  assert.equal(result.reason, 'details: linked reproUrl: maker.example.org user-content');
+  assert.match(f.comments()[0][1], /Its details were left out\.[\s\S]*- Page: <https:\/\/shop\.example\.com\/sign-in>/);
+  assert.doesNotMatch(f.comments()[0][1], /maker\.example\.org/);
+});
+
 test('a pass that may not run a review looks up neither the page nor the sites it links to', async t => {
-  const f = noteFixture(t), stubs = lookups(), blocked = { blocked: 'quota-budget' };
+  const f = noteFixture(t), stubs = lookups();
   await f.match({ reproUrl: SIGN_IN, adds: adds({ details: 'The cookie banner on the sign-in for maker.example.org stays open.' }) }); await f.confirm();
-  // Admits the first `runs` requests of a pass.
-  const settle = (runs: number) => f.settle({ reproLookups: stubs, budget: async () => runs-- > 0 ? {} : blocked });
+  const settle = (runs: number) => f.settle({ reproLookups: stubs, budget: admitRuns(runs) });
   for (let i = 0; i < 2; i++) await settle(0);
   assert.deepEqual(stubs.calls, []);
   await settle(1); await settle(0);
