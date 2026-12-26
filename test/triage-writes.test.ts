@@ -27,7 +27,7 @@ test('a report closed while triage ran is left closed, with no failure and no sa
   assert.equal(updates.length, 1, 'no retry onto a closed ticket');
   assert.ok(!updates.some(e => ((e.args[3] as { labels?: string[] }).labels ?? []).includes('triage-failed')));
   assert.equal(current(f, 'TALIN-5').status, 'cancelled');
-  assert.equal(f.store.get(`triagePlan:${f.report.id}`), '');
+  assert.equal(f.store.get(`triagePlan:${f.report.id}`), null);
 });
 
 test('a report edited while triage ran is written once more on its fresh version, keeping the edit', async t => {
@@ -99,7 +99,7 @@ test('a report whose text changed while triage ran keeps no stale verdict and is
   assert.deepEqual(result, { ticket: 'TALIN-5', outcome: 'waiting', reason: 'report changed during triage' });
   assert.equal(named(f, 'updateTicket').length, 1, 'the old verdict is not written onto the changed report');
   assert.deepEqual([current(f, 'TALIN-5').status, labelsOf(current(f, 'TALIN-5'))], ['todo', ['intake']]);
-  assert.equal(f.store.get(`triagePlan:${f.report.id}`), '');
+  assert.equal(f.store.get(`triagePlan:${f.report.id}`), null);
   f.mode({ stdout: reply(output()) });
   assert.equal((await f.run(current(f, 'TALIN-5'))).outcome, 'triaged');
   assert.equal(f.calls().length, 2, 'the changed report gets its own session');
@@ -113,7 +113,7 @@ test('a promotion outcome is not written onto a report whose text changed meanwh
   const [result] = await pass(f);
   assert.deepEqual(result, { ticket: 'TALIN-5', outcome: 'waiting', reason: 'report changed during triage' });
   assert.ok(!labelsOf(current(f, 'TALIN-5')).includes('promotion-blocked'));
-  assert.equal(f.store.get(`triageOutput:${f.report.id}`), '', 'the old output is dropped, so the report is triaged again');
+  assert.equal(f.store.get(`triageOutput:${f.report.id}`), null, 'the old output is dropped, so the report is triaged again');
 });
 
 // Stale pass reads ---------------------------------------------------------------
@@ -160,7 +160,7 @@ test('an apply refused for a reused request ID drops its plan and labels nothing
   f.kanvil.addComment = async (...args) => { f.log.push({ name: 'addComment', args }); throw conflict('idempotency_conflict'); };
   const result = await triageTicket(f.c, f.store, f.kanvil, f.tal, f.report, { command: join(f.bin, 'claude') }).catch(error => ({ outcome: 'error', reason: String(error) }));
   assert.equal(result, undefined);
-  assert.equal(f.store.get(`triagePlan:${f.report.id}`), '', 'the next pass has no plan to replay');
+  assert.equal(f.store.get(`triagePlan:${f.report.id}`), null, 'the next pass has no plan to replay');
   assert.equal(named(f, 'updateTicket').length, 0, 'no triage-failed label');
 });
 

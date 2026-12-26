@@ -88,6 +88,12 @@ const copyCheckout = gitTemplate(dir => {
   commit = git(checkout, 'rev-parse', 'origin/main');
 }, ['checkout/.git/config']);
 
+export const triageMetadata = (values: Map<string, string>) => ({
+  get: (key: string) => values.get(key) ?? null,
+  set: (key: string, value: string) => { values.set(key, value); },
+  delete: (key: string) => { values.delete(key); },
+});
+
 export function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'factory-triage-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -142,7 +148,7 @@ export function fixture(t: TestContext) {
     addRelation: async (...args: unknown[]) => { log.push({ name: 'addRelation', args }); return {}; },
   };
   const values = new Map<string, string>(), journal: { kind: string; text: string; data?: Record<string, unknown> }[] = [];
-  const store = { get: (key: string) => values.get(key) ?? null, set: (key: string, value: string) => { values.set(key, value); }, record: (kind: string, text: string, data?: Record<string, unknown>) => { journal.push({ kind, text, data }); } };
+  const store = { ...triageMetadata(values), record: (kind: string, text: string, data?: Record<string, unknown>) => { journal.push({ kind, text, data }); } };
   const [tal, oth] = inboxes(c);
   const run = async (ticket = report, timeoutMs?: number, into = tal) => {
     const result = await triageTicket(c, store, kanvil, into, ticket, { command: join(bin, 'claude'), timeoutMs });

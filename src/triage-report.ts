@@ -144,7 +144,7 @@ export async function reopenReport(store: Store, tracker: TriageTracker, target:
     sameReport: false, allowClosed: !!canUndo, still: canUndo ?? (fresh => open(fresh, inbox)),
     decision: { store, target, feedback: { outcome: null } },
   });
-  store.set(planKey(ticket), '');
-  store.set(failedKey(ticket), '');
+  store.delete(planKey(ticket));
+  store.delete(failedKey(ticket));
   return state;
 }

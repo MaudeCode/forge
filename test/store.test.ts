@@ -306,3 +306,44 @@ test('request recovery ranks only matching plans, including saved plan IDs', t =
   const plan = store.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...Array(sql.split('?').length - 1).fill(id));
   assert.match(plan.map(row => row.detail).join(' '), /SEARCH plans USING .*INDEX/);
 });
+
+test('completion order breaks ties by newest row using a partial index without sorting history', t => {
+  const store = new Store(fixture(t));
+  t.after(() => store.close());
+  for (const id of ['first', 'second', 'third']) store.save(job(id));
+  store.save({ ...job('earlier'), completedAt: '2026-01-01T12:00:00Z' });
+  const prepared = t.mock.method(store.db, 'prepare');
+  assert.deepEqual(store.finishedJobs(2, 'completed').map(j => j.id), ['second', 'third']);
+  const sql = prepared.mock.calls[0].arguments[0];
+  const plan = store.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(2).map(r => r.detail).join(' ');
+  assert.doesNotMatch(plan, /TEMP B-TREE|SCAN jobs(?! USING INDEX)/);
+  const partial = store.db.prepare("PRAGMA index_list('jobs')").all().filter(row => row.partial);
+  assert.ok(partial.some(index => plan.includes('USING INDEX ' + index.name)), plan);
+});
+
+test('metadata lookup and pruning search the key range and keep literal suffixes', t => {
+  const store = new Store(fixture(t));
+  t.after(() => store.close());
+  const prefix = 'a%_🦊:';
+  for (const key of [prefix, prefix + 'keep', prefix + '🦊', 'a%_🦊;', 'abc🦊:']) store.set(key, key);
+  const prepared = t.mock.method(store.db, 'prepare');
+  assert.deepEqual(store.values(prefix).sort(), [prefix, prefix + 'keep', prefix + '🦊']);
+  store.deleteUnlisted(prefix, ['keep']);
+  assert.deepEqual(store.values(prefix), [prefix + 'keep']);
+  assert.equal(store.get('a%_🦊;'), 'a%_🦊;');
+  const queries = prepared.mock.calls.map(c => c.arguments[0]).slice(0, 2);
+  const plans = queries.map(sql => store.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(prefix, ...sql.startsWith('DELETE') ? ['[]'] : []).map(row => row.detail).join(' '));
+  assert.equal(plans.filter(plan => /SEARCH metadata USING .*INDEX .*key>.*key</.test(plan)).length, 2, plans.join('\n'));
+});
+
+test('opening an older ledger prunes empty per-report markers without dropping feedback or unrelated sentinels', t => {
+  const dir = fixture(t), db = new DatabaseSync(join(dir, 'state.sqlite'));
+  db.exec(`CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO metadata VALUES('feedback:p:closed', ''), ('triagePlan:old', ''), ('feedback:p:live', '{"version":2}'), ('epicsError', '');`);
+  db.close();
+  const store = new Store(dir);
+  t.after(() => store.close());
+  assert.deepEqual(store.values('feedback:'), ['{"version":2}']);
+  assert.equal(store.get('triagePlan:old'), null);
+  assert.equal(store.get('epicsError'), '');
+});

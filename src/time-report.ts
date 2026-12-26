@@ -48,16 +48,28 @@ export function buildTimeReport(job: Pick<Job, 'id' | 'createdAt' | 'completedAt
   const from = Date.parse(job.createdAt), to = Math.max(from, Date.parse(job.completedAt));
   const spans = intervals.map(interval => ({ interval, bucket: bucketOf(interval), start: Math.max(from, Date.parse(interval.start)), end: Math.min(to, Date.parse(interval.end)) }))
     .filter(entry => entry.end > entry.start);
-  const firstAgent = Math.min(...spans.filter(entry => entry.interval.kind === 'agent').map(entry => entry.start));
-  const edges = [...new Set([from, to, ...spans.flatMap(entry => [entry.start, entry.end])])].sort((a, b) => a - b);
+  // One counter per bucket, including simultaneous commands of the same kind. Only
+  // the fixed priority table is searched between edges, never the list of intervals.
+  const order = buckets(), waits = order.indexOf('awaiting-human');
+  const active = new Map<string, number>(), unknown = new Map<string, number>();
+  const edges = spans.flatMap(({ bucket, start, end }) => [{ at: start, bucket, delta: 1 }, { at: end, bucket, delta: -1 }]);
   const wall = new Map<string, number>();
-  // ponytail: edges × intervals; a run has hundreds of intervals. Sweep with an active set if that grows.
-  for (let k = 0; k + 1 < edges.length; k++) {
-    const [a, b] = [edges[k], edges[k + 1]];
-    const active = spans.filter(entry => entry.start <= a && entry.end >= b).map(entry => entry.bucket);
-    const bucket = active.length ? active.reduce((best, next) => rank(next) < rank(best) ? next : best) : a < firstAgent ? 'dispatch' : 'idle';
-    wall.set(bucket, (wall.get(bucket) ?? 0) + b - a);
+  let cursor = from, gap = 'dispatch';
+  const credit = (until: number) => {
+    if (until <= cursor) return;
+    const priority = order.findIndex(bucket => active.has(bucket));
+    const bucket = unknown.size && (priority < 0 || priority >= waits) ? unknown.keys().next().value! : order[priority] ?? gap;
+    wall.set(bucket, (wall.get(bucket) ?? 0) + until - cursor);
+    cursor = until;
+  };
+  for (const { at, bucket, delta } of edges.sort((a, b) => a.at - b.at)) {
+    credit(at);
+    if (bucket.startsWith('agent:')) gap = 'idle';
+    const counts = order.includes(bucket) ? active : unknown;
+    const count = (counts.get(bucket) ?? 0) + delta;
+    if (count) counts.set(bucket, count); else counts.delete(bucket);
   }
+  credit(to);
   const totals = new Map<string, { ms: number; count: number }>(), ci = new Map<string, { runs: number; failures: number }>();
   const reviews = new Map<string, { rounds: number; completed: number; timedOut: number; rateLimited: number }>();
   const localTests = { runs: 0, failures: 0 };
@@ -130,6 +142,8 @@ export function timingDetail(job: Pick<Job, 'reportPath' | 'completedAt'>) {
 const writeTiming = (job: Pick<Job, 'reportPath'>, timing: TimingFile) => writeAtomic(timingPath(job), JSON.stringify(timing) + '\n');
 
 const MAX_ATTEMPTS = 3;
+// One window per open store. Restarting still checks the durable reports.
+const reported = new WeakMap<Store, Map<string, string>>();
 // No GitHub client (a GitHub Enterprise host): every PR the run names becomes an `errors` entry.
 const noGitHub: Pick<GitHub, 'prTimeline'> = { prTimeline: async () => { throw new Error('GitHub is not available'); } };
 
@@ -150,12 +164,19 @@ async function build(c: Config, store: Store, runtime: Runtime, github: Pick<Git
  * per completion, and the last partial report stands. Job state is never written.
  */
 export async function sweepTimeReports(c: Config, store: Store, runtime: Runtime, tracker: Pick<Tracker, 'addComment'>, github: Pick<GitHub, 'prTimeline'> = noGitHub) {
-  for (const job of store.finishedJobs(30, 'completed')) {
-    if (!job.completedAt) continue;
+  const jobs = store.finishedJobs(30, 'completed'), settled = reported.get(store) ?? new Map<string, string>();
+  reported.set(store, settled);
+  const window = new Set(jobs.map(job => job.id));
+  for (const id of settled.keys()) if (!window.has(id)) settled.delete(id);
+  for (const job of jobs) {
+    if (!job.completedAt || settled.get(job.id) === job.completedAt) continue;
     const existing = readTiming(job), current = existing?.completedAt === job.completedAt ? existing : undefined;
-    if (current && !current.errors.length && (current.commentPostedAt || !job.taskId)) continue;
+    if (current && !current.errors.length && (current.commentPostedAt || !job.taskId)) {
+      settled.set(job.id, job.completedAt);
+      continue;
+    }
     const attempts = store.events(Number.MAX_SAFE_INTEGER, job.id).filter(event => event.kind === 'job.timing-failed' && event.data.completedAt === job.completedAt).length;
-    if (attempts >= MAX_ATTEMPTS) continue;
+    if (attempts >= MAX_ATTEMPTS) { settled.set(job.id, job.completedAt); continue; }
     const attempt = attempts + 1;
     try {
       let timing: TimingFile = current && !current.errors.length ? current : { ...await build(c, store, runtime, github, job), ...current?.commentPostedAt ? { commentPostedAt: current.commentPostedAt } : {} };
@@ -172,10 +193,12 @@ export async function sweepTimeReports(c: Config, store: Store, runtime: Runtime
         timing = { ...timing, commentPostedAt: new Date().toISOString() };
         writeTiming(job, timing);
       }
-      if (timing.errors.length) store.record('job.timing-failed', `${jobLabel(job)} time report is partial`, { completedAt: job.completedAt, attempt, errors: timing.errors }, job.id);
+      if (!timing.errors.length) settled.set(job.id, job.completedAt);
+      else store.record('job.timing-failed', `${jobLabel(job)} time report is partial`, { completedAt: job.completedAt, attempt, errors: timing.errors }, job.id);
     } catch (error) {
       log('timing-failed', { jobId: job.id, attempt, error: safeError(error) });
       store.record('job.timing-failed', `${jobLabel(job)} time report failed`, { completedAt: job.completedAt, attempt, reason: safeError(error) }, job.id);
     }
+    if (attempt === MAX_ATTEMPTS) settled.set(job.id, job.completedAt);
   }
 }

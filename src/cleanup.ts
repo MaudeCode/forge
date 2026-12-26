@@ -299,7 +299,7 @@ async function scanCleanupInventory(c: Config, store: Store, runtime: Runtime, p
       const tree = treesByPath.get(path), present = existsSync(path), primary = primaryPath === path;
       const active = bindings.some(t => t.hasActiveRun || t.pendingInput || t.backgroundWork.length || t.hasQueuedWork) || owned.some(j => !['complete', 'dismissed'].includes(j.state));
       const state = primary ? 'primary' : active ? 'active' : !shellKnown ? 'unknown' : unresolved.has(path) ? 'blocked' : !present ? tree ? 'stale-registration' : confirmed.has(path) || owned.some(j => j.workspaceCleanedAt) ? 'complete' : 'missing' : owned.some(j => j.workspaceCleanupError) ? 'blocked' : owned.some(j => !j.workspaceCleanedAt) ? 'pending' : 'review';
-      const cached = JSON.parse(store.get(`cleanupSize:${digest([project.trackerProjectId, path])}`) ?? 'null');
+      const cached = JSON.parse(store.get(`cleanupSize:${pathDigest(project.trackerProjectId, path)}`) ?? 'null');
       const size = cached ? { state: cached.state === 'error' ? 'error' : Date.now() - Date.parse(cached.checkedAt) < 300_000 && cached.head === tree?.head ? 'known' : 'stale', bytes: cached.bytes, checkedAt: cached.checkedAt } : { state: 'unknown', bytes: null };
       items.push({ projectId: project.trackerProjectId, repository: project.repoPath, path, branch: tree?.branch ?? bindings[0]?.branch ?? '', head: tree?.head ?? '', present, registered: !!tree,
         ownership: !shellKnown ? 'unknown' : owned.length > 1 || bindings.length > 1 ? 'shared' : owned.length ? 'factory' : bindings.length ? 't3-only' : 'orphan',
@@ -316,6 +316,7 @@ async function scanCleanupInventory(c: Config, store: Store, runtime: Runtime, p
 
 type CleanupSnapshot = Awaited<ReturnType<typeof discoverCleanupInventory>>;
 type InventoryFilters = { query?: string; repository?: string; ownership?: string; state?: string; view?: string; sort?: string };
+const pathDigest = (projectId: string, path: string) => digest([projectId, path]);
 const catalogIdentity = (c: Config) => digest([c.stateDir, c.projects.map(p => [p.trackerProjectId, p.runtimeProjectId, p.repoPath, p.baseBranch]), c.runtime]);
 function savedCatalog(c: Config, store: Store): CleanupSnapshot | null {
   try {
@@ -348,6 +349,8 @@ export async function cleanupInventory(c: Config, store: Store, runtime: Runtime
 
 export async function refreshCleanupCatalog(c: Config, store: Store, runtime: Runtime, signal?: AbortSignal) {
   const data = await discoverCleanupInventory(c, store, runtime, signal), previous = savedCatalog(c, store);
+  // An incomplete scan cannot tell us which worktrees have disappeared.
+  store.pruneCleanup(new Date().toISOString(), data.errors.length ? undefined : data.items.filter(item => item.present).map(item => pathDigest(item.projectId, item.path)));
   if (data.errors.length && previous) {
     store.set('cleanupCatalogRefresh', JSON.stringify({ refreshing: false, errors: data.errors }));
     return;
@@ -425,7 +428,7 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
     if (input.type === 'inspect') {
       const detail = await inspectCleanup(c, store, runtime, tracker, { ...input, policy: "unused" }, boundary);
       confirmAbsentActions(store, detail);
-      if (input.size) store.set(`cleanupSize:${digest([input.projectId, detail.path])}`, JSON.stringify({ ...detail.size, head: detail.workspace?.head }));
+      if (input.size) store.set(`cleanupSize:${pathDigest(input.projectId, detail.path)}`, JSON.stringify({ ...detail.size, head: detail.workspace?.head }));
       return detail;
     }
     if (input.type === 'review') {
@@ -553,7 +556,7 @@ export const cleanupPending = (job: Job) => (job.state === 'complete' || job.sta
 // intermediate steps resume on the next pass, even after a service restart. Forge jobs go first;
 // then the catalog's merged unused worktrees, one removal per step.
 export async function cleanupNextWorkspace(c: Config, store: Store, runtime: Runtime, tracker: Tracker, visited: Set<string>, boundary: Boundary = {}): Promise<boolean> {
-  const job = store.jobSummaries('unsettled').find(job => !visited.has(job.id) && cleanupPending(job));
+  const job = store.uncleanedJobs().find(job => !visited.has(job.id) && cleanupPending(job));
   if (!job) return reclaimUnusedWorkspace(c, store, runtime, tracker, visited, boundary);
   visited.add(job.id);
   const path = job.workspaceCleanup?.path ?? job.thread?.worktreePath ?? job.dismissedWorktreePath;
@@ -570,7 +573,7 @@ export async function reclaimUnusedWorkspace(c: Config, store: Store, runtime: R
   // manageCleanup rechecks pending outcomes under the path lock; this read only skips known holds cheaply.
   const catalog = savedCatalog(c, store), actions = store.cleanupActions();
   for (const item of catalog?.items ?? []) {
-    const key = `path:${item.path}`, checked = `cleanupReclaimChecked:${digest([item.projectId, item.path])}`;
+    const key = `path:${item.path}`, checked = `cleanupReclaimChecked:${pathDigest(item.projectId, item.path)}`;
     if (visited.has(key)) continue;
     visited.add(key);
     // Finished jobs whose own verification can no longer complete (missing report or ticket, interrupted removal) fall back to the

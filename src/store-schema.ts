@@ -1,5 +1,15 @@
+import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './store.ts';
 import type { Job } from './store-types.ts';
+
+export function statementCache(db: DatabaseSync) {
+  const statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+  return (sql: string) => {
+    let statement = statements.get(sql);
+    if (!statement) { statement = db.prepare(sql); statements.set(sql, statement); }
+    return statement;
+  };
+}
 
 const commandBranchSql = (at: string) => `CASE WHEN json_type(data, '${at}.bootstrap.prepareWorktree.branch') = 'text' THEN json_extract(data, '${at}.bootstrap.prepareWorktree.branch')
   WHEN json_type(data, '${at}.workspaceStrategy.branch') = 'text' THEN json_extract(data, '${at}.workspaceStrategy.branch') END`;
@@ -35,13 +45,16 @@ export const sessionProject = "json_extract(data,'$.projectId')";
 export const listedSessionTicket = ["archived", "missing", "dismissedAt", "consumed"].map(key =>
   `coalesce(json_extract(data, '$.${key}'), 0) IN (0, '')`).join(' AND ');
 export const UNCONFIRMED_LAUNCH = 'Dismissed because T3 could not confirm the launch';
+export const uncleaned = "coalesce(json_extract(data, '$.workspaceCleanedAt'), '') = ''";
+export const unsettled = `json_extract(data, '$.state') NOT IN ('complete', 'dismissed') OR ${uncleaned}`;
+export const jobThread = "json_extract(data, '$.threadId')";
+export const jobCompleted = "json_extract(data, '$.completedAt')";
+export const complete = "json_extract(data, '$.state') = 'complete'";
 export const statusJobs = {
   capacity: `json_extract(data, '$.state') IN (${LIVE_STATES}) OR (json_extract(data, '$.state') = 'dismissed' AND json_extract(data, '$.reason') = '${UNCONFIRMED_LAUNCH}')`,
   upstream: "json_extract(data, '$.upstream') IS NOT NULL",
   repair: "json_extract(data, '$.kind') = 'repair'",
   tickets: "json_extract(data, '$.taskId') IS NOT NULL",
-  // Jobs reconciliation and workspace cleanup still visit: all but those dismissed with their workspace cleaned up.
-  unsettled: "json_extract(data, '$.state') IS NOT 'dismissed' OR coalesce(json_extract(data, '$.workspaceCleanedAt'), '') = ''",
 };
 // The provider instance a job reserved quota on; jobs from before model selection ran on Claude.
 export const jobInstance = "coalesce(json_extract(data, '$.modelSelection.instanceId'), 'claudeAgent')", jobCreated = "json_extract(data, '$.createdAt')";
@@ -151,7 +164,13 @@ export function initializeSchema(store: Pick<Store, 'db' | 'get' | 'set'>) {
     db.exec(`CREATE TRIGGER IF NOT EXISTS session_meta_${action} AFTER ${action} ON metadata
       WHEN ${row}.key GLOB 'sessionTickets:*' BEGIN ${bumpStatus('sessionMeta', '1')} END`);
   }
-  db.exec(`CREATE INDEX IF NOT EXISTS events_kind ON events(kind);
+  // SQLite appends rowid to each index key. A reverse scan gives completedAt DESC, rowid DESC.
+  db.exec(`DROP INDEX IF EXISTS jobs_status_unsettled;
+    CREATE INDEX IF NOT EXISTS jobs_unsettled ON jobs((${unsettled}), id) WHERE (${unsettled}) = 1;
+    CREATE INDEX IF NOT EXISTS jobs_thread ON jobs(${jobThread}, id);
+    CREATE INDEX IF NOT EXISTS jobs_uncleaned ON jobs((${uncleaned})) WHERE (${uncleaned}) = 1;
+    CREATE INDEX IF NOT EXISTS jobs_completion_order ON jobs(${jobCompleted}) WHERE ${complete};
+    CREATE INDEX IF NOT EXISTS events_kind ON events(kind);
     CREATE INDEX IF NOT EXISTS plans_state_finish ON plans(${planState}, ${planFinished});
     CREATE INDEX IF NOT EXISTS session_refresh_project ON session_tickets(${sessionProject}) WHERE ${refreshableSession};
     CREATE INDEX IF NOT EXISTS session_exclusions ON session_threads((${excludedSession}));
@@ -165,6 +184,14 @@ export function initializeSchema(store: Pick<Store, 'db' | 'get' | 'set'>) {
     CREATE INDEX IF NOT EXISTS jobs_completed_at ON jobs(${jobCreated}) WHERE json_extract(data,'$.state')='complete';
     CREATE INDEX IF NOT EXISTS jobs_changed ON jobs(${jobChanged});
     CREATE INDEX IF NOT EXISTS history_changed ON job_history(${jobChanged});`);
+  if (!store.get('triageTombstonesRemoved')) {
+    // Limit the one-time purge to per-report markers. Other settings can legitimately store empty text.
+    const remove = db.prepare("DELETE FROM metadata WHERE key GLOB ? AND value = ''");
+    for (const prefix of ['triageFailed', 'triagePlan', 'triageOutput', 'triageRecheck', 'ownerApproval', 'matchNote', 'feedback', 'feedbackMatch']) {
+      remove.run(prefix + ':*');
+    }
+    store.set('triageTombstonesRemoved', '1');
+  }
   // One position per changed identity, including deletions. No event history or payload copies.
   // The sequence advances in the source write, including writes by another Store.
   db.exec(`CREATE INDEX IF NOT EXISTS job_source_exclusions ON job_sources(kind,thread_id,id)

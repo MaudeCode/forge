@@ -43,14 +43,14 @@ export const linkedTicket = (store: TriageStore, report: Ticket) => reportLink(s
  */
 export type MatchNote = { targetId: string; version: number; withdraw?: true };
 export const matchNote = <T extends MatchNote>(store: TriageStore, ticket: Ticket) => JSON.parse(store.get(noteKey(ticket)) || 'null') as T | null;
-export const saveMatchNote = (store: TriageStore, ticket: Ticket, note: MatchNote | null) => store.set(noteKey(ticket), note ? JSON.stringify(note) : '');
+export const saveMatchNote = (store: TriageStore, ticket: Ticket, note: MatchNote | null) => note ? store.set(noteKey(ticket), JSON.stringify(note)) : store.delete(noteKey(ticket));
 export const match = (store: TriageStore, ticket: Ticket) =>
   JSON.parse(store.get(matchKey(ticket)) || 'null') as Match | null;
 export const saveMatch = (store: TriageStore, ticket: Ticket, found: Match) => store.set(matchKey(ticket), JSON.stringify(found));
 const receiptVersion = (receipt: unknown) => receipt && typeof receipt === 'object' && 'version' in receipt && typeof receipt.version === 'number' ? receipt.version : undefined;
 const conflict = (error: unknown) => error instanceof Error && 'code' in error && ['version_conflict', 'idempotency_conflict'].includes(String(error.code));
 const load = (store: TriageStore, ticket: Ticket) => JSON.parse(store.get(key(ticket)) || 'null') as Handoff | null;
-const save = (store: TriageStore, ticket: Ticket, pending: Handoff | null) => store.set(key(ticket), pending ? JSON.stringify(pending) : '');
+const save = (store: TriageStore, ticket: Ticket, pending: Handoff | null) => pending ? store.set(key(ticket), JSON.stringify(pending)) : store.delete(key(ticket));
 const locked = <T>(store: TriageStore, ticket: Ticket, work: () => Promise<T>) =>
   store.exclusive ? store.exclusive([key(ticket)], work) : work();
 
@@ -86,7 +86,7 @@ async function deliver(store: TriageStore, tracker: TriageTracker, target: Inbox
     if (pending.remove && tracker.removeRelation) {
       try { await tracker.removeRelation(projectId, pending.remove, stableRequestId(`reject:${id}:${pending.remove}`)); }
       catch (error) { if (!(error instanceof TicketNotFound)) throw error; }
-      if (match(store, ticket)?.relationId === pending.remove) store.set(matchKey(ticket), '');
+      if (match(store, ticket)?.relationId === pending.remove) store.delete(matchKey(ticket));
       delete pending.remove;
       save(store, ticket, pending);
     }

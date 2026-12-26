@@ -19,7 +19,7 @@ const save = (store: Store, answer: SavedAnswer) => { store.set(PREFIX + answer.
 const savedAnswer = (store: Store, ticketId: string): SavedAnswer | undefined => JSON.parse(store.get(PREFIX + ticketId) ?? 'null') ?? undefined;
 const savedAnswers = (store: Store): SavedAnswer[] => store.values(PREFIX).map(value => JSON.parse(value));
 export const answerByRequest = (store: Store, requestId: string) => savedAnswers(store).find(answer => answer.requestId === requestId);
-export const dropAnswer = (store: Store, ticketId: string) => store.deleteUnlisted(PREFIX + ticketId, []);
+export const dropAnswer = (store: Store, ticketId: string) => store.delete(PREFIX + ticketId);
 
 // The answer a run of this ticket receives. A ticket put on hold again since its hold was answered drops it.
 export function answerFor(store: Store, task: Ticket): SavedAnswer | undefined {

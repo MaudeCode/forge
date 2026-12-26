@@ -18,8 +18,8 @@ import type { Inbox, TriageOptions, TriageOutput, TriageStore as Store, TriageTr
 /** An actionable report's triage output, kept until promotion decides; tied to the report text it judged. */
 export type Triaged = { report: string; output: TriageOutput; evidence: Evidence; commit: string; validationReviewed?: boolean; ownerApproved?: boolean; original?: Original; review?: { safe: boolean; reason: string; provider?: ProviderDriver }; repro?: ReproOutcome };
 const triagedKey = (ticket: Ticket) => `triageOutput:${ticket.id}`;
-export const rememberTriage = (store: Pick<Store, 'set'>, ticket: Ticket, triage: Pick<Triaged, 'output' | 'evidence' | 'commit' | 'validationReviewed' | 'ownerApproved' | 'original'> | null) =>
-  store.set(triagedKey(ticket), triage ? JSON.stringify({ report: reportHash(ticket), output: triage.output, evidence: triage.evidence, commit: triage.commit, validationReviewed: triage.validationReviewed, ownerApproved: triage.ownerApproved, original: triage.original } satisfies Triaged) : '');
+export const rememberTriage = (store: Pick<Store, 'set' | 'delete'>, ticket: Ticket, triage: Pick<Triaged, 'output' | 'evidence' | 'commit' | 'validationReviewed' | 'ownerApproved' | 'original'> | null) =>
+  triage ? store.set(triagedKey(ticket), JSON.stringify({ report: reportHash(ticket), output: triage.output, evidence: triage.evidence, commit: triage.commit, validationReviewed: triage.validationReviewed, ownerApproved: triage.ownerApproved, original: triage.original } satisfies Triaged)) : store.delete(triagedKey(ticket));
 export const savedTriage = (store: Store, ticket: Ticket) => {
   const saved = JSON.parse(store.get(triagedKey(ticket)) || 'null') as Triaged | null;
   return saved?.report === reportHash(ticket) ? saved : null;
@@ -124,7 +124,7 @@ export async function promoteTicket(store: Store, tracker: TriageTracker, target
       still: fresh => !target.inbox.feedbackOutcomes || (label === 'promoted' ? open(fresh, target.inbox) : awaitingPromotion(fresh, target.inbox)),
       decision: label === 'promoted' && done.promotedId ? { store, target, feedback: { outcome: { disposition: 'promoted', targetId: done.promotedId }, candidate } } : undefined,
     });
-    if (label !== 'promotion-queued' || state !== 'written') store.set(triagedKey(ticket), '');
+    if (label !== 'promotion-queued' || state !== 'written') rememberTriage(store, ticket, null);
     return state === 'written' || label === 'promoted' ? done : unwritten(ticket, state);
   };
   const block = async (reason: string) => {

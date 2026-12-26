@@ -3,6 +3,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
+import { statementCache } from './store-schema.ts';
 import { retiredTokenPrefix, tokenPrefix } from './names.ts';
 
 export const PERMISSIONS = ['read', 'dispatch', 'stop', 'dismiss', 'plans'] as const;
@@ -29,10 +30,10 @@ const view = (row: Row): Token => ({ id: row.id, name: row.name, permissions: JS
 const columns = 'id, name, permissions, created_at, last_used_at';
 
 export class Tokens {
-  private readonly db: DatabaseSync;
+  private readonly statement: ReturnType<typeof statementCache>;
   private readonly now: () => number;
   constructor(db: DatabaseSync, now = Date.now) {
-    this.db = db;
+    this.statement = statementCache(db);
     this.now = now;
     // Revoked rows stay, so a name is unique only among active tokens.
     db.exec(`CREATE TABLE IF NOT EXISTS api_tokens(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, permissions TEXT NOT NULL,
@@ -41,51 +42,51 @@ export class Tokens {
   }
   private time() { return new Date(this.now()).toISOString(); }
   private get(id: string) {
-    const row = this.db.prepare(`SELECT ${columns} FROM api_tokens WHERE id = ? AND revoked_at IS NULL`).get(id) as Row | undefined;
+    const row = this.statement(`SELECT ${columns} FROM api_tokens WHERE id = ? AND revoked_at IS NULL`).get(id) as Row | undefined;
     return row && view(row);
   }
   private parse(body: unknown, id?: string) {
     const parsed = input.safeParse(body);
     if (!parsed.success) throw new TokenError(Object.fromEntries(parsed.error.issues.map(i => [String(i.path[0] ?? 'token'), i.message])));
     const { name, permissions } = parsed.data;
-    if (this.db.prepare('SELECT 1 FROM api_tokens WHERE name = ? AND revoked_at IS NULL AND id IS NOT ?').get(name, id ?? null))
+    if (this.statement('SELECT 1 FROM api_tokens WHERE name = ? AND revoked_at IS NULL AND id IS NOT ?').get(name, id ?? null))
       throw new TokenError({ name: 'Another token has this name' });
     return { name, permissions: JSON.stringify([...new Set(permissions)]) };
   }
   list() {
-    return (this.db.prepare(`SELECT ${columns} FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at, rowid`).all() as Row[]).map(view);
+    return (this.statement(`SELECT ${columns} FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at, rowid`).all() as Row[]).map(view);
   }
   create(body: unknown) {
     const { name, permissions } = this.parse(body), id = randomUUID(), secret = newSecret();
-    this.db.prepare('INSERT INTO api_tokens(id, name, hash, permissions, created_at) VALUES(?, ?, ?, ?, ?)').run(id, name, hash(secret), permissions, this.time());
+    this.statement('INSERT INTO api_tokens(id, name, hash, permissions, created_at) VALUES(?, ?, ?, ?, ?)').run(id, name, hash(secret), permissions, this.time());
     return { token: this.get(id)!, secret };
   }
   update(id: string, body: unknown) {
     if (!this.get(id)) return undefined;
     const { name, permissions } = this.parse(body, id);
-    this.db.prepare('UPDATE api_tokens SET name = ?, permissions = ? WHERE id = ? AND revoked_at IS NULL').run(name, permissions, id);
+    this.statement('UPDATE api_tokens SET name = ?, permissions = ? WHERE id = ? AND revoked_at IS NULL').run(name, permissions, id);
     return this.get(id);
   }
   // A new secret for the same token: the old one stops working at once.
   regenerate(id: string) {
     const secret = newSecret();
-    if (!this.db.prepare('UPDATE api_tokens SET hash = ? WHERE id = ? AND revoked_at IS NULL').run(hash(secret), id).changes) return undefined;
+    if (!this.statement('UPDATE api_tokens SET hash = ? WHERE id = ? AND revoked_at IS NULL').run(hash(secret), id).changes) return undefined;
     return { token: this.get(id)!, secret };
   }
   revoke(id: string) {
-    return this.db.prepare('UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(this.time(), id).changes > 0;
+    return this.statement('UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(this.time(), id).changes > 0;
   }
   // The active token a secret belongs to. Use is recorded at most once a minute per token.
   authenticate(secret: string) {
     if (!wholeSecret.test(secret)) return undefined;
     const presented = digest(secret);
-    const row = this.db.prepare(`SELECT ${columns}, hash FROM api_tokens WHERE hash = ? AND revoked_at IS NULL`).get(presented.toString('hex')) as (Row & { hash: string }) | undefined;
+    const row = this.statement(`SELECT ${columns}, hash FROM api_tokens WHERE hash = ? AND revoked_at IS NULL`).get(presented.toString('hex')) as (Row & { hash: string }) | undefined;
     if (!row) return undefined;
     const stored = Buffer.from(row.hash, 'hex');
     if (stored.length !== presented.length || !timingSafeEqual(stored, presented)) return undefined;
     if (!row.last_used_at || this.now() - Date.parse(row.last_used_at) >= 60_000) {
       row.last_used_at = this.time();
-      this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(row.last_used_at, row.id);
+      this.statement('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(row.last_used_at, row.id);
     }
     return view(row);
   }

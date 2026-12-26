@@ -24,7 +24,7 @@ import {
 import { admissionWait, modelOptions } from './triage-review.ts';
 import { TicketNotFound, type CloseReason, type Ticket, type Tracker } from './tracker.ts';
 import { readModelQuota } from './models.ts';
-import type { Reservations } from './store.ts';
+import type { Reservations, Store as Ledger } from './store.ts';
 import { log, safeError } from './log.ts';
 import { runtimeVersion } from './version.ts';
 import { runSandboxed, triageCanary, type SandboxVerification } from './triage-sandbox.ts';
@@ -77,7 +77,7 @@ export interface TriageOptions { force?: boolean; /** Inboxes held by the tracke
 export type Inbox = { project: Project; inbox: NonNullable<Project['inbox']>; scopes: string[] };
 export const inboxes = (c: Pick<Config, 'projects'>): Inbox[] => c.projects.flatMap(project => project.inbox ? [{ project, inbox: project.inbox, scopes: project.scopes ?? [] }] : []);
 export type { Store as TriageStore };
-type Store = { exclusive?<T>(keys: string[], work: () => Promise<T>): Promise<T>; get(key: string): string | null; set(key: string, value: string): void; record?(kind: string, text: string, data?: Record<string, unknown>): void };
+type Store = Pick<Ledger, 'get' | 'set' | 'delete'> & { exclusive?<T>(keys: string[], work: () => Promise<T>): Promise<T>; record?(kind: string, text: string, data?: Record<string, unknown>): void };
 
 // One journal entry per finished report, so the Triage and Activity pages can show what happened.
 const outcomeTexts: Record<string, (r: Result) => string> = {
@@ -185,12 +185,12 @@ const keptFailure = (store: Pick<Store, 'get'>, ticket: Ticket) => {
   const kept = JSON.parse(store.get(failedKey(ticket)) || 'null') as Failure | null;
   return kept?.report === reportHash(ticket) ? kept : null;
 };
-async function fail(store: Pick<Store, 'set'>, tracker: TriageTracker, ticket: Ticket, reason: string, provider?: ProviderDriver, still?: (fresh: Ticket) => boolean): Promise<Result> {
+async function fail(store: Pick<Store, 'set' | 'delete'>, tracker: TriageTracker, ticket: Ticket, reason: string, provider?: ProviderDriver, still?: (fresh: Ticket) => boolean): Promise<Result> {
   log('triage-failed', { ticket: ticket.key, reason });
   store.set(failedKey(ticket), JSON.stringify({ report: reportHash(ticket), reason, provider } satisfies Failure));
   const state = await updateWithReconcile(tracker, ticket, 'failed', current => ({ labels: union(names(current), ['triage-failed']) }), { still });
   // Once the tracker took the write, the report carries the failure as it always did.
-  store.set(failedKey(ticket), '');
+  store.delete(failedKey(ticket));
   return state === 'written' ? { ticket: ticket.key, outcome: 'triage-failed', reason, ...provider && { provider } } : unwritten(ticket, state);
 }
 
@@ -245,15 +245,15 @@ async function applyPlan(store: Store, tracker: TriageTracker, target: Inbox, ti
   try { state = await apply(store, target, tracker, ticket, plan); }
   catch (error) {
     // A request ID reused with another body: a different plan already triaged this version, so this one is dropped.
-    if (kanvilCode(error, 'idempotency_conflict')) { store.set(planKey(ticket), ''); return undefined; }
+    if (kanvilCode(error, 'idempotency_conflict')) { store.delete(planKey(ticket)); return undefined; }
     plan.attempts = (plan.attempts ?? 0) + 1;
     if (plan.attempts < APPLY_ATTEMPTS) { store.set(planKey(ticket), JSON.stringify(plan)); throw error; }
-    store.set(planKey(ticket), '');
+    store.delete(planKey(ticket));
     return fail(store, tracker, ticket, `Applying triage failed: ${safeError(error)}`, plan.provider);
   }
   // Promotion, or a confirmed match's comment, reads this output in a later pass, while the report text is unchanged.
   if (state === 'written') rememberTriage(store, ticket, !plan.ownerReason && (plan.output.verdict === 'actionable' || target.inbox.feedbackOutcomes && plan.duplicateId) ? plan : null);
-  store.set(planKey(ticket), '');
+  store.delete(planKey(ticket));
   if (state !== 'written') return unwritten(ticket, state);
   const provider = plan.provider && { provider: plan.provider };
   if (plan.ownerReason) return { ticket: ticket.key, outcome: 'needs-owner', reason: plan.ownerReason, ...provider };
@@ -266,7 +266,7 @@ async function applyPlan(store: Store, tracker: TriageTracker, target: Inbox, ti
 function applyConcluded(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, concluded: Concluded) {
   if ('recheck' in concluded) {
     store.set(recheckKey(ticket), JSON.stringify({ report: reportHash(ticket), original: concluded.recheck }));
-    store.set(planKey(ticket), '');
+    store.delete(planKey(ticket));
     return { ticket: ticket.key, outcome: 'waiting', reason: `waiting for a source check against ${concluded.recheck.key}`, recheck: true } satisfies Result;
   }
   store.set(planKey(ticket), JSON.stringify(concluded.plan));
@@ -282,7 +282,7 @@ async function settleWait(store: Store, tracker: TriageTracker, target: Inbox, t
   if (other && !settledReport(other)) {
     const { chain, circular } = waitChain(store, reports, ticket);
     if (!circular || chain.toSorted(oldestFirst)[0] !== ticket) return { ticket: ticket.key, outcome: 'waiting', reason: waitText(on!.key) };
-    store.set(planKey(ticket), '');
+    store.delete(planKey(ticket));
     return undefined;
   }
   // A report promoted before confirmed feedback was on has only its relation. One closed plainly can keep a rejected match's.
@@ -739,9 +739,10 @@ export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, t
         ? { disposition: 'confirmed_duplicate', targetId: confirmation.targetId } : { disposition: 'closed', reason } } },
     }) : await reopenReport(store, tracker, target, ticket, step, undo ? canUndo : undefined);
     // Not a duplicate rules out the finished ticket too, so the new ticket is not related to it.
-    if (state === 'written' && action === 'promote' && names(ticket).includes('verdict:duplicate') && !names(ticket).includes('needs-owner')) store.set(recheckKey(ticket), '');
+    if (state === 'written' && action === 'promote' && names(ticket).includes('verdict:duplicate') && !names(ticket).includes('needs-owner')) store.delete(recheckKey(ticket));
     // The approval is for the text the owner was shown.
-    store.set(approvalKey(ticket), state === 'written' && action === 'promote' ? reportHash(ticket) : '');
+    if (state === 'written' && action === 'promote') store.set(approvalKey(ticket), reportHash(ticket));
+    else store.delete(approvalKey(ticket));
     log(`triage-${by}`, { ticket: ticket.key, action, state });
     // A report archived, closed or moved out of the inbox since the projection was read is no longer the owner's to decide here.
     return state === 'written' ? { ticket: ticket.key, action, state } : null;

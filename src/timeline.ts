@@ -22,13 +22,15 @@ const DEFAULT_COMMANDS: [RegExp, IntervalKind][] = [
 ];
 
 /** A project's `timing.test` and `timing.build` patterns take precedence over the built-in table. */
-function classifyCommand(input: string, timing?: Project['timing']): IntervalKind {
-  const parts = [input.trim(), ...input.split(/&&|\|\||[;|\n]/).map(part => part.trim())];
-  const rules: [RegExp, IntervalKind][] = [
+function commandRules(timing?: Project['timing']): typeof DEFAULT_COMMANDS {
+  return [
     ...(timing?.test ?? []).map((source): [RegExp, IntervalKind] => [new RegExp(source), 'local-test']),
     ...(timing?.build ?? []).map((source): [RegExp, IntervalKind] => [new RegExp(source), 'local-build']),
     ...DEFAULT_COMMANDS,
   ];
+}
+function classifyCommand(input: string, rules: typeof DEFAULT_COMMANDS): IntervalKind {
+  const parts = [input.trim(), ...input.split(/&&|\|\||[;|\n]/).map(part => part.trim())];
   return rules.find(([pattern]) => parts.some(part => pattern.test(part)))?.[1] ?? 'command';
 }
 
@@ -58,7 +60,7 @@ async function readAll(runtime: Runtime, threadId: string) {
  * (now while it runs). Each interval carries the `job.phase` mark in effect at its start, or `unmarked` before the first.
  */
 export async function collectTimeline(runtime: Runtime, store: Store, job: Job, timing?: Project['timing']): Promise<LocalInterval[]> {
-  const window = jobWindow(job), windowEnd = window.end;
+  const window = jobWindow(job), windowEnd = window.end, rules = commandRules(timing);
   const raw: { kind: IntervalKind; start: number; end: number; label?: string; threadId: string; exitCode?: number }[] = [];
   const threads = [job.threadId, ...subagentDescendants((await runtime.snapshot(true)).runs, job.threadId).map(run => run.id)];
   for (const threadId of threads) {
@@ -73,7 +75,7 @@ export async function collectTimeline(runtime: Runtime, store: Store, job: Job, 
         const last = work ? end : Date.parse(item.completedAt ?? item.updatedAt ?? item.startedAt), turn = turns.get(item.runId);
         turns.set(item.runId, turn ? { start: Math.min(turn.start, start), end: Math.max(turn.end, last) } : { start, end: last });
       }
-      if (item.command) raw.push({ kind: classifyCommand(item.command.input, timing), start, end, label: item.command.input, threadId, ...item.command.exitCode != null ? { exitCode: item.command.exitCode } : {} });
+      if (item.command) raw.push({ kind: classifyCommand(item.command.input, rules), start, end, label: item.command.input, threadId, ...item.command.exitCode != null ? { exitCode: item.command.exitCode } : {} });
       else if (item.tool) raw.push({ kind: 'tool', start, end, label: item.tool.server ?? item.tool.name ?? undefined, threadId });
     }
     for (const turn of turns.values()) raw.push({ kind: 'agent', ...turn, threadId });

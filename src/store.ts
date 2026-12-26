@@ -5,7 +5,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
-  initializeSchema, decisionKeys, STATE_TEXT, LIVE_STATES, statusJobs, jobInstance, jobCreated, jobChanged,
+  initializeSchema, statementCache, uncleaned, unsettled, jobThread, jobCompleted, complete, decisionKeys, STATE_TEXT, LIVE_STATES, statusJobs, jobInstance, jobCreated, jobChanged,
   planState, planFinished, excludedSession, refreshableSession, sessionProject, listedSessionTicket,
 } from './store-schema.ts';
 import type {
@@ -79,14 +79,16 @@ function selectDecision(checks: CheckDecision[]): CheckDecision | undefined {
     ?? checks.filter(check => check.origin?.manual || !check.origin).sort(newestDecision)[0]
     ?? checks.sort(newestDecision)[0];
 }
+// With SQLite's BINARY collation, FF sorts after every byte of a valid UTF-8 suffix.
+const metadataRange = "key >= ?1 AND key < ?1 || x'ff'";
+
 export class Store {
   db: DatabaseSync;
   /** Changes with every write admission decides from: a job, a plan, an admission key, or a ticket preparation ending. Status, caches and other lanes' state leave it alone. */
   revision = 0;
   private closed = false;
   private claimed = false;
-  private readonly statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
-  private statement(sql: string) { if (!this.statements.has(sql)) this.statements.set(sql, this.db.prepare(sql)); return this.statements.get(sql)!; }
+  private readonly statement: ReturnType<typeof statementCache>;
   private readonly locks = new Map<string, Promise<void>>();
   // Ticket locks an admission read found held. Only those move the revision when they go away.
   private readonly observedLocks = new Set<string>();
@@ -99,6 +101,7 @@ export class Store {
     mkdirSync(join(dir, 'reports'), { recursive: true, mode: 0o700 });
     const path = join(dir, 'state.sqlite');
     this.db = new DatabaseSync(path);
+    this.statement = statementCache(this.db);
     chmodSync(path, 0o600);
     initializeSchema(this);
   }
@@ -107,6 +110,16 @@ export class Store {
   jobSummaries(...filters: (keyof typeof statusJobs)[]): Omit<Job, 'command'>[] {
     const source = filters.length ? 'jobs WHERE ' + filters.map(filter => `(${statusJobs[filter]}) = 1`).join(' OR ') : 'jobs';
     return this.statement(`SELECT data FROM ${source} ORDER BY rowid`).all().map(row => JSON.parse(row.data as string));
+  }
+  // Fetch only the lock identities. The job itself is read once under its lock. UNION keeps
+  // a listed thread with unfinished cleanup from being processed twice.
+  reconcileJobIds(threadIds: Iterable<string>): string[] {
+    return this.statement(`SELECT rowid, id FROM jobs WHERE (${unsettled}) = 1
+      UNION SELECT rowid, id FROM jobs WHERE ${jobThread} IN (SELECT value FROM json_each(?))
+      ORDER BY rowid`).all(JSON.stringify([...threadIds])).map(row => row.id as string);
+  }
+  uncleanedJobs(): Omit<Job, 'command'>[] {
+    return this.statement(`SELECT data FROM jobs WHERE (${uncleaned}) = 1 ORDER BY rowid`).all().map(row => JSON.parse(row.data as string));
   }
   // Jobs that are not complete or dismissed, from the state index. `IN` searches the index; `NOT IN` would scan the table.
   activeJobs(): Omit<Job, 'command'>[] { return this.statement(`SELECT data FROM jobs WHERE state IN (${LIVE_STATES}) ORDER BY rowid`).all().map(row => JSON.parse(row.data as string)); }
@@ -128,8 +141,8 @@ export class Store {
   }
   // The newest completed (not dismissed) jobs, oldest first: newest by start, or by completion for a job that ran long.
   finishedJobs(limit = 30, by: 'started' | 'completed' = 'started'): Omit<Job, 'command'>[] {
-    const order = by === 'completed' ? "json_extract(data, '$.completedAt') DESC, rowid DESC" : 'rowid DESC';
-    return this.statement(`SELECT data FROM jobs WHERE state = 'complete' ORDER BY ${order} LIMIT ?`).all(limit).map(row => JSON.parse(row.data as string)).toReversed();
+    const source = by === 'completed' ? `WHERE ${complete} ORDER BY ${jobCompleted} DESC, rowid DESC` : "WHERE state = 'complete' ORDER BY rowid DESC";
+    return this.statement(`SELECT data FROM jobs ${source} LIMIT ?`).all(limit).map(row => JSON.parse(row.data as string)).toReversed();
   }
   statusRevisions(): Record<string, number> {
     const revisions: Record<string, number> = Object.fromEntries(this.statement('SELECT section, n FROM revisions').all().map(row => [row.section, row.n]));
@@ -469,9 +482,16 @@ export class Store {
   hasValue(key: string) { return !!this.statement('SELECT 1 FROM metadata WHERE key=? AND octet_length(value)>0').get(key); }
   get(key: string): string | null { return this.statement('SELECT value FROM metadata WHERE key=?').get(key)?.value as string ?? null; }
   set(key: string, value: string) { if (this.statement('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE metadata.value != excluded.value').run(key, value).changes && ADMISSION_KEYS.test(key)) this.revision++; }
-  values(prefix: string): string[] { return this.statement('SELECT value FROM metadata WHERE substr(key, 1, length(?1)) = ?1').all(prefix).map(row => row.value as string); }
-  // Delete the keys under a prefix whose remainder is not in `keep`, in one statement.
-  deleteUnlisted(prefix: string, keep: string[]) { this.statement('DELETE FROM metadata WHERE substr(key, 1, length(?1)) = ?1 AND substr(key, length(?1) + 1) NOT IN (SELECT value FROM json_each(?2))').run(prefix, JSON.stringify(keep)); }
+  delete(key: string) { if (this.statement('DELETE FROM metadata WHERE key=?').run(key).changes && ADMISSION_KEYS.test(key)) this.revision++; }
+  values(prefix: string): string[] { return this.statement(`SELECT value FROM metadata WHERE ${metadataRange}`).all(prefix).map(row => row.value as string); }
+  // Compare whole keys, so the suffix may contain any characters, including SQL wildcards.
+  deleteUnlisted(prefix: string, keep: string[]) {
+    this.statement(`DELETE FROM metadata WHERE ${metadataRange} AND key NOT IN (SELECT ?1 || value FROM json_each(?2))`).run(prefix, JSON.stringify(keep));
+  }
+  pruneCleanup(now: string, paths?: string[]) {
+    this.statement(`DELETE FROM metadata WHERE key GLOB 'cleanupReview:*' AND json_valid(value) AND json_extract(value, '$.expiresAt') <= ?`).run(now);
+    if (paths) for (const prefix of ['cleanupSize:', 'cleanupReclaimChecked:']) this.deleteUnlisted(prefix, paths);
+  }
   claim(): boolean {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -487,7 +507,7 @@ export class Store {
   close() {
     if (this.closed) return;
     this.onClose?.();
-    if (this.claimed && Number(this.get('ownerPid')) === process.pid) this.statement("DELETE FROM metadata WHERE key='ownerPid'").run();
+    if (this.claimed && Number(this.get('ownerPid')) === process.pid) this.delete('ownerPid');
     this.db.close();
     this.closed = true;
   }
