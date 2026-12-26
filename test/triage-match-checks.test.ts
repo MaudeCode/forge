@@ -2,7 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { matchedReports, resolveReport, triagePass } from '../src/triage.ts';
-import { git, nextVersion, reply, named, current, labelsOf, feedback, checks, conflict, adds, noteFixture } from './triage-fixture.ts';
+import { git, nextVersion, reply, named, current, labelsOf, feedback, checks, conflict, conflictOn, seen, adds, noteFixture } from './triage-fixture.ts';
 
 // Confirming a match without the owner ----------------------------------------
 const same = reply({ same: true, reason: 'Both describe a cart that empties when the network changes.' });
@@ -123,11 +123,43 @@ test('a ticket that shipped, was cancelled or was held after the match was offer
   for (const f of [shipped, cancelled, held]) assert.deepEqual([checks(f).length, feedback(f).filter(Boolean)], [0, []]);
 });
 
-test('Not a duplicate on a confirmed report takes the confirmation back and makes it a ticket', async t => {
+test('undo leaves a confirmed report alone if the fresh read finds it archived', async t => {
+  const f = await offered(t);
+  await f.settle();
+  assert.deepEqual(f.by(), ['forge']);
+  const read = f.kanvil.task;
+  f.kanvil.task = async (...args) => ({ ...await read(...args), archived: true });
+  assert.equal(await f.undo(), null);
+  assert.equal(current(f, 'TALIN-5').status, 'cancelled');
+});
+
+for (const change of ['moved', 'unlinked'] as const) test(`undo stops if a confirmed report is ${change} during a version conflict`, async t => {
+  const f = await offered(t);
+  await f.settle();
+  assert.deepEqual(f.by(), ['forge']);
+  conflictOn(f, 'TALIN-5', () => {
+    if (change === 'moved') return { projectId: 'OTHIN' };
+    // Withdraw the link on the conflict read, after the failed write restores the previous decision.
+    const read = f.kanvil.task;
+    f.kanvil.task = async (...args) => {
+      f.store.set('feedback:TALIN:id-TALIN-5', '');
+      return read(...args);
+    };
+    return {};
+  });
+  assert.equal(await f.undo(), null);
+  assert.equal(current(f, 'TALIN-5').status, 'cancelled');
+  assert.deepEqual(feedback(f), [{ disposition: 'confirmed_duplicate', targetId: 'id-TAL-10' }]);
+});
+
+test('Not a duplicate reopens a confirmed report across a version conflict and makes it a ticket', async t => {
   const f = await offered(t);
   await f.settle(); await f.settle();
   assert.equal(f.comments().length, 1);
+  assert.equal(current(f, 'TALIN-5').status, 'cancelled');
+  conflictOn(f, 'TALIN-5', seen);
   assert.equal((await f.undo())?.state, 'written');
+  assert.ok(labelsOf(current(f, 'TALIN-5')).includes('seen'));
   assert.deepEqual([current(f, 'TALIN-5').status, feedback(f).at(-1), named(f, 'removeRelation').map(e => e.args[1]), f.by()], ['todo', null, ['edge-id-TAL-10'], []]);
   f.says(f.defect);
   await f.settle();

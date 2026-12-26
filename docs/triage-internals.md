@@ -31,6 +31,10 @@ Summaries and match comments share a plain-text renderer. Removing markup can re
 
 `openReports` keeps active triage and promotion workers under In progress while their inbox projection is refreshing or disconnected. Only the pass-owned active list supplies these fallback rows; settled workers leave it. A fresh projection, including an empty inbox or a report closed, archived, moved or relabelled during the run, remains authoritative. This display fallback does not relax the fresh-projection requirements for scheduling or snapshot export. The existing open-report owner test in `test/triage-promotion.test.ts` covers refresh, concurrent siblings, separate inboxes, recovery and authoritative removal.
 
+After Forge releases a verified delivery ticket, a concurrent edit to the open inbox report no longer prevents Forge from marking it promoted and publishing the link. Other promotion outcomes still require the same report text on retry.
+
+When the owner takes back a confirmed duplicate, Forge checks the current report before reopening it and again if the write conflicts. The report must still be closed, carry the inbox label, belong to the same inbox, and retain its confirmed match. Archived reports stay closed.
+
 ### Triage tests
 
 `test/triage-fixture.ts` holds the synthetic inboxes, tracker, checkout and model CLI. Each area has its own file, so they run side by side:

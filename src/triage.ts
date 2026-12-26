@@ -717,10 +717,13 @@ export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, t
   for (const target of inboxes(c)) {
     const { inbox } = target;
     const listed = (await tickets(inbox.trackerProjectId)).find(t => t.id === ticketId);
-    const undo = !!listed && action === 'promote' && !!inbox.feedbackOutcomes && CLOSED.includes(listed.status) && open({ ...listed, status: 'todo' }, inbox) && reportLink(store, listed)?.disposition === 'confirmed_duplicate';
+    const canUndo = (report: Ticket) => CLOSED.includes(report.status) && open({ ...report, status: 'todo' }, inbox)
+      && reportLink(store, report)?.disposition === 'confirmed_duplicate';
+    const undo = !!listed && action === 'promote' && !!inbox.feedbackOutcomes && canUndo(listed);
     if (!listed || !open(listed, inbox) && !undo) continue;
     // Publishing the match moved the closed report's version, perhaps after the projection was read.
     const ticket = undo ? await tracker.task(listed.id, listed.projectId) : listed;
+    if (undo && !canUndo(ticket)) return null;
     if (confirmation) {
       const candidate = match(store, ticket);
       if (action !== 'close' || !inbox.feedbackOutcomes || !names(ticket).includes('verdict:duplicate')
@@ -734,7 +737,7 @@ export async function resolveReport(c: Pick<Config, 'projects'>, store: Store, t
       sameReport: false, still: fresh => !confirmation && open(fresh, inbox),
       decision: { store, target, feedback: { by, outcome: confirmation
         ? { disposition: 'confirmed_duplicate', targetId: confirmation.targetId } : { disposition: 'closed', reason } } },
-    }) : await reopenReport(store, tracker, target, ticket, step);
+    }) : await reopenReport(store, tracker, target, ticket, step, undo ? canUndo : undefined);
     // Not a duplicate rules out the finished ticket too, so the new ticket is not related to it.
     if (state === 'written' && action === 'promote' && names(ticket).includes('verdict:duplicate') && !names(ticket).includes('needs-owner')) store.set(recheckKey(ticket), '');
     // The approval is for the text the owner was shown.

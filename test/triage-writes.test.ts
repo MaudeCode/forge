@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Ticket } from '../src/tracker.ts';
 import { resolveReport, triageTicket, triageRulesVersion } from '../src/triage.ts';
-import { promptFile, nextVersion, task, output, reply, fixture, promotable, safe, pass, named, current, labelsOf, seed, withLimits, conflict, conflictOn, seen } from './triage-fixture.ts';
+import { promptFile, nextVersion, task, output, reply, fixture, feedbackFixture, feedback, promotable, safe, pass, named, current, labelsOf, seed, withLimits, conflict, conflictOn, seen } from './triage-fixture.ts';
 
 test('an owner decision is dropped when the report left the inbox after the projection was read', async t => {
   const f = fixture(t), failed = { labels: [{ name: 'intake' }, { name: 'triage-failed' }] };
@@ -73,16 +73,21 @@ test('a failure label written over a concurrent edit is retried on the fresh ver
   assert.deepEqual(labelsOf(current(f, 'TALIN-5')), ['intake', 'seen', 'triage-failed']);
 });
 
-test('a promotion outcome written over a concurrent edit is retried on the fresh version', async t => {
-  const f = fixture(t);
+test('a released promotion settles an edited report and publishes its feedback', async t => {
+  const f = feedbackFixture(t);
   f.mode({ stdout: reply(promotable()), review: safe });
   await pass(f);
-  conflictOn(f, 'TALIN-5', seen);
+  conflictOn(f, 'TALIN-5', () => {
+    assert.equal(current(f, 'TAL-100').automationReady, true);
+    return { description: 'Updated crash steps', labels: [{ name: 'intake' }, { name: 'seen' }] };
+  });
   const [result] = await pass(f);
   assert.equal(result.outcome, 'promoted');
   const inbox = current(f, 'TALIN-5');
   assert.equal(inbox.status, 'done');
+  assert.equal(inbox.description, 'Updated crash steps');
   assert.ok(labelsOf(inbox).includes('promoted') && labelsOf(inbox).includes('seen'));
+  assert.deepEqual(feedback(f), [{ disposition: 'promoted', targetId: 'id-TAL-100' }]);
   assert.equal(f.created.size, 1);
 });
 
