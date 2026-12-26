@@ -392,6 +392,7 @@ test('former ticket keys resolve to the verified current project and ID before r
 });
 
 test('project access revocation invalidates cached tickets even while the unscoped feed stays connected', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let global!: ReadableStreamDefaultController<Uint8Array>, scoped: ReadableStreamDefaultController<Uint8Array> | undefined, revoked = false, errors = 0;
   const encode = (event: string, id: string, data: unknown) => new TextEncoder().encode(`event: ${event}\nid: ${id}\ndata: ${JSON.stringify(data)}\n\n`);
   const f = fixture(t, url => {
@@ -411,8 +412,11 @@ test('project access revocation invalidates cached tickets even while the unscop
   scoped?.enqueue(encode('error', '6', {status:404,code:'not_found',message:'Project was not found'}));
   global.enqueue(encode('checkpoint', '6', {cursor:'6'})); await turn();
   if (scoped) await until(() => errors > 0);
-  await assert.rejects(f.client.tasks('project'), /not_found|synchronized|unavailable/i, 'revoked project data cannot remain trusted behind global checkpoints');
-  await assert.rejects(f.client.eligibleTask(row), /not_found|synchronized|unavailable/i);
+  // The scoped feed reconnects, but both reads must revalidate access with the server.
+  const inventory = f.client.tasks('project');
+  t.mock.timers.tick(1000);
+  await assert.rejects(inventory, TicketNotFound, 'revoked project data cannot remain trusted behind global checkpoints');
+  await assert.rejects(f.client.eligibleTask(row), TicketNotFound);
   await f.client.close(); await stream;
 });
 

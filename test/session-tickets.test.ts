@@ -996,7 +996,10 @@ test('failed refreshes back off instead of looping, and rows behind them still g
   assert.ok(f.store.sessionTickets().every(r => r.refreshError && r.refreshedAt === '2000-01-01T00:00:00.000Z'), 'failed rows keep their honest last read and the error');
 });
 
-test('a tracker outage stops the batch at its first failure and stays quiet until it outlasts the grace period', async t => {
+for (const cause of [
+  'kanvil.read failed after 62ms: [unclassified]: Kanvil request failed (HTTP 503, unclassified)',
+  'Kanvil connection failed', 'Kanvil project stream is not synchronized', 'Kanvil event stream unavailable',
+]) test(`a tracker outage stops the batch and stays quiet through the grace period: ${cause}`, async t => {
   const f = collectorFixture(t);
   const keys = Array.from({ length: 12 }, (_, i) => i + 1);
   for (const n of keys) f.tasks.push(task(`task-${n}`, n));
@@ -1004,7 +1007,7 @@ test('a tracker outage stops the batch at its first failure and stays quiet unti
   f.bounded.set('s1', { items: [message('a1', 'assistant_message', `Created ${keys.map(n => `FIX-${n}`).join(', ')}.`, 1, AT.reported, 's1')], cursor: null, more: false });
   await f.drain();
   for (const row of f.store.sessionTickets()) f.store.saveSessionTicket({ ...row, refreshedAt: '2000-01-01T00:00:00.000Z', refreshAfter: '2000-01-01T00:00:00.000Z' });
-  mockTracker(t, f.kanvil, async (name: string) => { f.calls.push(name); if (name === 'ticket') throw new Error('kanvil.read failed after 62ms: [unclassified]: Kanvil request failed (HTTP 503, unclassified)'); if (name === 'labels') return []; throw new Error(name); });
+  mockTracker(t, f.kanvil, async (name: string) => { f.calls.push(name); if (name === 'ticket') throw new Error(cause); if (name === 'labels') return []; throw new Error(name); });
   const reads = () => f.calls.filter(x => x === 'ticket').length;
   assert.equal(await f.collect(), false, 'an outage does not schedule another batch straight away');
   assert.equal(reads(), 1, 'the remaining rows are not read into the same outage');
@@ -1013,7 +1016,8 @@ test('a tracker outage stops the batch at its first failure and stays quiet unti
   f.longOutage();
   await f.collect();
   assert.equal(reads(), 2);
-  assert.match(errorText(f.status().error), /Couldn't refresh 1 listed ticket: .*HTTP 503/, 'an outage past the grace period is shown');
+  assert.match(errorText(f.status().error), /Couldn't refresh 1 listed ticket:/);
+  assert.ok(errorText(f.status().error).includes(cause), 'an outage past the grace period is shown with its original cause');
 });
 
 test('a collection batch that cannot start still records the failure for the page', { timeout: 20000 }, async t => {

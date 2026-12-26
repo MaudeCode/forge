@@ -31,10 +31,16 @@ const EPIC_READ_MS = 60_000;
 const projectSchema = z.object({ id: z.string(), workspaceId: z.string(), name: z.string(), key: z.string(), description: z.string().optional(), archivedAt: z.string().nullish(), quarantined: z.boolean().default(false) }).passthrough();
 const snapshotSchema = z.object({ project: projectSchema, tickets: z.array(nativeTicket), cursor: z.string().regex(/^\d+$/) });
 type Snapshot = z.infer<typeof snapshotSchema>;
-type SnapshotRead = { pending: Promise<Snapshot>; value?: Snapshot };
+type ProjectionRead<T> = { pending: Promise<T>; value?: T };
 const eventSchema = z.object({ id: z.string().regex(/^\d+$/), projectId: z.string(), ticketId: z.string().nullable(), type: z.string(), data: z.record(z.string(), z.unknown()).optional() });
 type Change = z.infer<typeof eventSchema> & TrackerChange;
 type ProjectStream = { connected: boolean; ready: PromiseWithResolvers<void>; done?: Promise<void> };
+function streamReady() {
+  const ready = Promise.withResolvers<void>();
+  // A retry can fail even when nobody is waiting for this attempt.
+  void ready.promise.catch(() => {});
+  return ready;
+}
 const normalized = (ticket: z.infer<typeof nativeTicket>): Ticket => ({ ...ticket, labels: ticket.labels.map(name => ({ name })) });
 
 // HTTP and the durable SSE feed share the same project-scoped bearer credential. No subprocess or device login.
@@ -62,8 +68,8 @@ export class Kanvil implements Tracker {
   private readonly projectStreams = new Map<string, ProjectStream>();
   private readonly tasksById = new Map<string, Ticket>();
   private readonly relationCache = new Map<string, Map<boolean, Promise<TicketRelation[]>>>();
-  private readonly snapshots = new Map<string, SnapshotRead>();
-  private readonly eligibility = new Map<string, Promise<Ticket[]>>();
+  private readonly snapshots = new Map<string, ProjectionRead<Snapshot>>();
+  private readonly eligibility = new Map<string, ProjectionRead<Ticket[]>>();
   // Epic records change on the workspace feed this client does not follow, so a reading also expires.
   private readonly epicReads = new Map<string, { pending: Promise<unknown>; at: number; revision: number; epoch: number }>();
   private readonly projectVersions = new Map<string, number>();
@@ -297,11 +303,12 @@ export class Kanvil implements Tracker {
         for (const task of tasks) this.tasksById.set(task.id, task);
         return tasks;
       });
-      if (this.watching) this.eligibility.set(projectId, pending);
-      else return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
-      void pending.catch(() => { if (this.eligibility.get(projectId) === pending) this.eligibility.delete(projectId); });
+      if (!this.watching) return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
+      const entry: ProjectionRead<Ticket[]> = { pending };
+      this.eligibility.set(projectId, entry);
+      void pending.then(value => { entry.value = value; }, () => { if (this.eligibility.get(projectId) === entry) this.eligibility.delete(projectId); });
     }
-    const pending = this.eligibility.get(projectId)!;
+    const { pending } = this.eligibility.get(projectId)!;
     return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
   }
   async findTask(key: string, projectId: string) { await this.ownedProject(projectId); return this.task(key, projectId); }
@@ -318,7 +325,7 @@ export class Kanvil implements Tracker {
     if (!this.connected) throw new Error('Kanvil event stream is not synchronized');
     await this.ensureProjectStream(projectId);
     if (!this.snapshots.has(projectId)) {
-      const entry: SnapshotRead = { pending: new ReadContext().run(read) };
+      const entry: ProjectionRead<Snapshot> = { pending: new ReadContext().run(read) };
       entry.pending = entry.pending.then(value => { entry.value = value; return value; }).catch(error => { if (this.snapshots.get(projectId) === entry) this.snapshots.delete(projectId); throw error; });
       this.snapshots.set(projectId, entry);
     }
@@ -353,7 +360,19 @@ export class Kanvil implements Tracker {
     if (result.ticket.projectId !== projectId || (result.ticket.id !== id && result.ticket.key !== id)) throw new Error('Kanvil ticket identity mismatch');
     const task = { ...normalized(result.ticket), readiness: result.readiness, claim: result.claim };
     if (this.watching) await this.ensureProjectStream(task.projectId);
-    if (!this.watching || this.connected && this.unchanged(revision, [task.projectId])) this.tasksById.set(task.id, task);
+    if (!this.watching) this.tasksById.set(task.id, task);
+    else if (this.connected && this.unchanged(revision, [task.projectId])) {
+      const { id: ticketId, version } = result.ticket;
+      const previous = this.tasksById.get(ticketId)?.version;
+      if (previous && previous > version) return task;
+      // A write readback can beat the feed. Publish it without advancing the SSE cursor.
+      if (!this.dirty.get(projectId)?.has(ticketId) && (previous && previous < version || !this.projectionsHold(task, version))) {
+        this.invalidateReadiness(projectId, ticketId);
+        this.revision++;
+        this.updateSnapshot(projectId, ticketId, result.ticket);
+      }
+      this.tasksById.set(task.id, task);
+    }
     return task;
   }
   async eligibleTask(task: Ticket): Promise<Ticket> {
@@ -412,20 +431,17 @@ export class Kanvil implements Tracker {
     if (!this.connected) throw new Error('Kanvil event stream is not synchronized');
     let entry = this.projectStreams.get(projectId);
     if (!entry) {
-      entry = { connected: false, ready: Promise.withResolvers<void>() };
+      entry = { connected: false, ready: streamReady() };
       this.projectStreams.set(projectId, entry);
-      const pending = entry;
-      const timer = setTimeout(() => pending.ready.reject(new Error('Kanvil project stream unavailable')), 30_000);
-      void entry.ready.promise.then(() => clearTimeout(timer), () => clearTimeout(timer));
       entry.done = new ReadContext().run(() => this.follow(this.changed!, this.streamSignal!, this.streamError, projectId));
     }
-    const pending = entry;
-    if (!pending.connected) await readPhase('kanvil.project-stream', signal => new Promise<void>((resolve, reject) => {
-      const abort = () => { signal?.removeEventListener('abort', abort); reject(signal?.reason); };
-      signal?.addEventListener('abort', abort, { once: true });
-      void pending.ready.promise.then(() => { signal?.removeEventListener('abort', abort); resolve(); }, error => { signal?.removeEventListener('abort', abort); reject(error); });
-      if (signal?.aborted) abort();
-    }));
+    const pending = entry.ready.promise;
+    if (!entry.connected) await readPhase('kanvil.project-stream', async signal => {
+      const timeout = new AbortController();
+      const timer = setTimeout(() => timeout.abort(new Error('Kanvil project stream unavailable')), 30_000);
+      try { await waitFor(pending, AbortSignal.any([timeout.signal, this.streamSignal!, ...signal ? [signal] : []])); }
+      finally { clearTimeout(timer); }
+    });
     if (!this.projectSynchronized(projectId)) throw new Error('Kanvil project stream is not synchronized');
   }
   private invalidateProject(projectId: string) {
@@ -434,16 +450,44 @@ export class Kanvil implements Tracker {
     for (const [id, task] of this.tasksById) if (task.projectId === projectId) this.tasksById.delete(id);
     for (const id of this.relationCache.keys()) if (!this.tasksById.has(id) || this.tasksById.get(id)?.projectId === projectId) this.relationCache.delete(id);
   }
+  private updateSnapshot(projectId: string, ticketId: string, ticket?: z.infer<typeof nativeTicket>) {
+    const snapshot = this.snapshots.get(projectId)?.value;
+    if (!snapshot) return;
+    const index = snapshot.tickets.findIndex(t => t.id === ticketId);
+    if (index < 0) { if (ticket) snapshot.tickets.push(ticket); }
+    else if (ticket) snapshot.tickets[index] = ticket;
+    else snapshot.tickets.splice(index, 1);
+  }
+  // A pending projection cannot vouch for a version. A completed eligibility list excludes archived tickets.
+  private projectionsHold(task: Ticket, version: number) {
+    const snapshot = this.snapshots.get(task.projectId), eligibility = this.eligibility.get(task.projectId);
+    if (snapshot && (snapshot.value?.tickets.find(t => t.id === task.id)?.version ?? 0) < version) return false;
+    if (!eligibility) return true;
+    const listed = eligibility.value?.find(t => t.id === task.id);
+    return listed ? (listed.version ?? 0) >= version : !!eligibility.value && !!task.archived;
+  }
+  private invalidateReadiness(projectId: string, ticketId: string | null) {
+    this.touchProject(projectId); this.eligibility.delete(projectId);
+    if (ticketId) this.ticketVersions.set(ticketId, (this.ticketVersions.get(ticketId) ?? 0) + 1);
+    else this.metadataVersions.set(projectId, (this.metadataVersions.get(projectId) ?? 0) + 1);
+    const dependents = ticketId ? this.dependents.get(ticketId) : undefined;
+    for (const id of dependents ?? []) { this.touchProject(id); this.eligibility.delete(id); }
+    // Chains can reuse individual readiness even after the bulk list is gone.
+    const clearProject = !this.snapshots.get(projectId)?.value;
+    if (clearProject || dependents) for (const [id, task] of this.tasksById) {
+      if (task.readiness && (clearProject && task.projectId === projectId || dependents?.has(task.projectId))) {
+        this.tasksById.set(id, { ...task, readiness: undefined });
+      }
+    }
+  }
   private applyChange(change: Change) {
     const cached = change.ticketId ? this.tasksById.get(change.ticketId) : undefined;
-    const relations = () => { for (const id of this.relationCache.keys()) if (this.tasksById.get(id)?.projectId === change.projectId) this.relationCache.delete(id); };
     // A held version can still have changed a parent or blocker that cached relations were read before.
-    if (change.type === 'ticket.updated' && typeof change.data?.version === 'number' && cached?.version && cached.version >= change.data.version) { relations(); return false; }
-    this.touchProject(change.projectId); this.eligibility.delete(change.projectId);
-    if (change.ticketId) this.ticketVersions.set(change.ticketId, (this.ticketVersions.get(change.ticketId) ?? 0) + 1);
-    else this.metadataVersions.set(change.projectId, (this.metadataVersions.get(change.projectId) ?? 0) + 1);
-    for (const id of change.ticketId ? this.dependents.get(change.ticketId) ?? [] : []) { this.touchProject(id); this.eligibility.delete(id); }
-    relations();
+    for (const id of this.relationCache.keys()) if (this.tasksById.get(id)?.projectId === change.projectId) this.relationCache.delete(id);
+    if (change.type === 'ticket.updated' && typeof change.data?.version === 'number' && cached?.version && cached.version >= change.data.version
+      && cached.projectId === change.projectId && this.projectionsHold(cached, change.data.version)
+      && ![...this.dependents.get(cached.id) ?? []].some(id => this.eligibility.has(id))) return false;
+    this.invalidateReadiness(change.projectId, change.ticketId);
     if (change.ticketId) this.tasksById.delete(change.ticketId);
     const snapshot = this.snapshots.get(change.projectId)?.value;
     if (!change.ticketId || /^(project|workspace|workflow)\./.test(change.type)) {
@@ -451,12 +495,11 @@ export class Kanvil implements Tracker {
     }
     if (!snapshot) {
       this.snapshots.delete(change.projectId);
-      for (const [id, task] of this.tasksById) if (task.projectId === change.projectId) this.tasksById.set(id, { ...task, readiness: undefined });
       return;
     }
     if (BigInt(change.id) <= BigInt(snapshot.cursor)) return;
     if (['ticket.deleted', 'ticket.moved_away'].includes(change.type)) {
-      snapshot.tickets = snapshot.tickets.filter(t => t.id !== change.ticketId);
+      this.updateSnapshot(change.projectId, change.ticketId);
       this.dirty.get(change.projectId)?.delete(change.ticketId);
     } else {
       if (!this.dirty.has(change.projectId)) this.dirty.set(change.projectId, new Map());
@@ -472,11 +515,7 @@ export class Kanvil implements Tracker {
           let task: Ticket | undefined;
           try { task = await this.task(change.ticketId!, projectId); } catch (error) { if (!(error instanceof TicketNotFound)) throw error; }
           if (this.dirty.get(projectId)?.get(change.ticketId!) !== change) return;
-          const snapshot = this.snapshots.get(projectId)?.value;
-          if (snapshot) {
-            snapshot.tickets = snapshot.tickets.filter(ticket => ticket.id !== change.ticketId);
-            if (task) snapshot.tickets.push(nativeTicket.parse({ ...task, labels: task.labels?.map(label => label.name) }));
-          }
+          this.updateSnapshot(projectId, change.ticketId!, task && nativeTicket.parse({ ...task, labels: task.labels?.map(label => label.name) }));
           this.dirty.get(projectId)?.delete(change.ticketId!);
         }));
       });
@@ -543,7 +582,6 @@ export class Kanvil implements Tracker {
       } catch (error) {
         if (signal.aborted) break;
         if (error instanceof KanvilError && error.status === 410) cursor = undefined;
-        if (projectId) this.projectStreams.get(projectId)?.ready.reject(new Error('Kanvil project stream is not synchronized'));
         onError?.(error);
       } finally {
         signal.removeEventListener('abort', cancel);
@@ -551,6 +589,7 @@ export class Kanvil implements Tracker {
           const entry = this.projectStreams.get(projectId)!;
           const wasConnected = entry.connected;
           entry.connected = false; entry.ready.reject(new Error('Kanvil project stream is not synchronized'));
+          if (!signal.aborted) entry.ready = streamReady();
           this.revision++; this.touchProject(projectId); this.metadataVersions.set(projectId, (this.metadataVersions.get(projectId) ?? 0) + 1); this.invalidateProject(projectId);
           await reader?.cancel().catch(() => {});
           if (wasConnected && !signal.aborted) onChange({ id: cursor ?? '0', projectId, ticketId: null, type: 'stream.disconnected' });

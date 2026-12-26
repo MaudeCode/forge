@@ -454,7 +454,7 @@ const STEPS = {
 // A stream that is reconnecting is not something the operator can fix; say what it is.
 const plainCause = (cause: string) => /^Kanvil (?:project |event )?stream (?:is not synchronized|unavailable)$/.test(cause) ? 'Kanvil live updates are reconnecting' : cause;
 // Outages, timeouts and stream reconnects clear on their own; rejections, bad data and configuration errors do not.
-const transient = (cause: string) => /HTTP 5\d\d\b|TimeoutError|Tracker connection failed|Tracker (?:project |event )?stream (?:is not synchronized|unavailable)|UND_ERR_|ECONNRE(?:SET|FUSED)|ETIMEDOUT|EHOSTUNREACH|EAI_AGAIN/.test(cause);
+const transient = (cause: string) => /HTTP 5\d\d\b|TimeoutError|(?:Kanvil|Tracker) (?:connection failed|(?:project |event )?stream (?:is not synchronized|unavailable))|UND_ERR_|ECONNRE(?:SET|FUSED)|ETIMEDOUT|EHOSTUNREACH|EAI_AGAIN/.test(cause);
 const confirmFailure = (ref: SessionRef): SessionTicketsFailure => ({ step: 'confirm', subject: ref.value, cause: ref.error! });
 
 export function sessionTicketsError(at: string, failures: SessionTicketsFailure[]): SessionTicketsError {
