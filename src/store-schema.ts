@@ -48,6 +48,8 @@ export const UNCONFIRMED_LAUNCH = 'Dismissed because T3 could not confirm the la
 export const uncleaned = "coalesce(json_extract(data, '$.workspaceCleanedAt'), '') = ''";
 export const unsettled = `json_extract(data, '$.state') NOT IN ('complete', 'dismissed') OR ${uncleaned}`;
 export const jobThread = "json_extract(data, '$.threadId')";
+export const workspacePaths = ["json_extract(data, '$.workspaceCleanup.path')", "json_extract(data, '$.dismissedWorktreePath')", "json_extract(data, '$.thread.worktreePath')"];
+export const hasWorkspace = workspacePaths.map(path => `${path} IS NOT NULL`).join(' OR ');
 export const jobCompleted = "json_extract(data, '$.completedAt')";
 export const complete = "json_extract(data, '$.state') = 'complete'";
 export const statusJobs = {
@@ -168,6 +170,7 @@ export function initializeSchema(store: Pick<Store, 'db' | 'get' | 'set'>) {
   db.exec(`DROP INDEX IF EXISTS jobs_status_unsettled;
     CREATE INDEX IF NOT EXISTS jobs_unsettled ON jobs((${unsettled}), id) WHERE (${unsettled}) = 1;
     CREATE INDEX IF NOT EXISTS jobs_thread ON jobs(${jobThread}, id);
+    CREATE INDEX IF NOT EXISTS jobs_workspaces ON jobs(${workspacePaths.join(', ')}, id) WHERE ${hasWorkspace};
     CREATE INDEX IF NOT EXISTS jobs_uncleaned ON jobs((${uncleaned})) WHERE (${uncleaned}) = 1;
     CREATE INDEX IF NOT EXISTS jobs_completion_order ON jobs(${jobCompleted}) WHERE ${complete};
     CREATE INDEX IF NOT EXISTS events_kind ON events(kind);

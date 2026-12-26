@@ -290,14 +290,14 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
     const tree = await blockerTree(c, tracker, blocked.id);
     const count = tree.tickets.length;
     // Every ticket ahead already runs or waits in an active plan: there is nothing to choose, so the ticket queues behind them.
-    const owners = taskOwners(store.activeJobs()), plans = store.plans('active');
+    const jobs = store.activeJobs(), owners = taskOwners(jobs), plans = store.plans('active');
     const planned = (id: string) => plans.some(plan => !plan.dismissed?.includes(id) && planTickets(plan).some(t => t.id === id));
     const behind = !options.chain && !fromPlan && count > 0 && !planned(tree.target.id) && tree.tickets.every(t => owners.has(t.id) || planned(t.id));
     if (behind) options = { ...options, chain: 'all' };
     if (!options.chain) return decision('blocked-ticket-plan-required', { ticket: ticketKey, tree, ...(options.dryRun && planPreview(tree, [])), message: `${ticketKey} waits on ${plural(count, 'unfinished ticket')}. Run the first one that can start, or the whole chain and then ${ticketKey}.` });
     const run = (opts: CycleOptions): Promise<Decision> => opts.model && opts.model !== 'auto' ? dispatchOne(c, store, opts, undefined, { runtime, tracker, currentConfig, decide }) : cycle(c, store, opts, { runtime, tracker, currentConfig, decide });
     if (options.chain === 'first') {
-      const pick = chainReady(tree, store.jobs()).find(t => t.runnable && t.id !== tree.target.id);
+      const pick = chainReady(tree, jobs).find(t => t.runnable && t.id !== tree.target.id);
       if (!pick) return decision('chain-nothing-runnable', { ticket: ticketKey, tree, ...(options.dryRun && planPreview(tree, [])), message: `Nothing in the chain to ${ticketKey} can start right now.` });
       const result = await run({ ...options, chain: undefined, ticket: pick.key });
       return { ...result, ...(options.dryRun && planPreview(tree, result.reason === 'would-dispatch' ? [pick.key] : [])), chain: { target: ticketKey, picked: pick.key } };
