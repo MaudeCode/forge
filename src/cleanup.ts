@@ -10,7 +10,7 @@ import type { Config } from './config.ts';
 import type { Runtime, RuntimeRun } from './runtime.ts';
 import type { CleanupAction } from './store-types.ts';
 import type { Tracker } from './tracker.ts';
-import { assignedBranch, cleanupActionPending, type Store, type Job } from './store.ts';
+import { assignedBranch, cleanupActionPending, cleanupTargetResolved, type Store, type Job } from './store.ts';
 import { subagentDescendants } from './policy.ts';
 import { log, safeError } from './log.ts';
 import { jobProject, ticketClosed, verifyCleanupHead, verifyReleasedWorkspaceHead, verifyCompletionReport, readCompletionReport } from './completion.ts';
@@ -127,7 +127,7 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
   });
   let processes: string[] = [], processKnown = false;
   await check('Process working directories', false, async () => {
-    processes = (await (boundary.processes ?? processWorkspaces)(signal)).filter(cwd => usesWorkspace(cwd, path));
+    processes = (await (boundary.processes ?? processWorkspaces)(signal)).filter(cwd => usesWorkspace(cwd, path, 'lsof'));
     processKnown = true;
     if (processes.length) throw cleanupError('in-use', 'A running process is using the worktree');
     return 'No process working directory uses this worktree';
@@ -400,7 +400,8 @@ function confirmAbsentActions(store: Store, detail: Awaited<ReturnType<typeof in
     action.outcomes = action.outcomes.filter(o => canonicalPath(o.path) !== detail.path);
     action.outcomes.push({ path: detail.path, state: 'confirmed', message: 'Already-absent finalization after pending or uncertain cleanup; removal attribution unknown', physicalRemoval: false, freeSpaceChange: null });
     action.updatedAt = new Date().toISOString();
-    action.state = action.targets.every(t => action.outcomes.some(o => o.path === t.path && ['confirmed', 'failed'].includes(o.state))) ? action.outcomes.some(o => o.state === 'failed') ? 'failed' : 'confirmed' : 'uncertain';
+    const resolved = action.targets.every(t => cleanupTargetResolved(action, canonicalPath(t.path)));
+    action.state = !resolved ? 'uncertain' : action.outcomes.some(o => o.state === 'failed') ? 'failed' : 'confirmed';
     store.saveCleanupAction(action);
     store.record('cleanup.confirmed', 'Verified already-absent outcome after uncertain response', { actionId: action.id, path: detail.path, physicalRemoval: false, fingerprint: detail.fingerprint });
     for (const job of store.jobs().filter(j => detail.jobs.some(o => o.id === j.id))) { job.workspaceCleanedAt = action.updatedAt; job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job); }
@@ -414,7 +415,7 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
   const paths: string[] = 'path' in input ? [input.path] : 'targets' in input ? input.targets.map(target => target.path)
     : input.type === 'force' ? [JSON.parse(store.get(`cleanupReview:${input.reviewId}`) ?? 'null')?.input?.path].filter(Boolean) : [];
   const canonical = paths.map(canonicalPath);
-  const jobs = store.jobSummaries().filter(job => [job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].some(path => path && canonical.includes(canonicalPath(path))));
+  const jobs = store.jobSummaries().filter(job => jobPaths(job).some(path => canonical.includes(canonicalPath(path))));
   return store.exclusive([...canonical.map(path => `path:${path}`), ...jobs.map(job => `job:${job.id}`), ...'id' in input ? [`cleanup:${input.id}`] : []], async () => {
     boundary.signal?.throwIfAborted();
     if (input.type === 'inventory') {
@@ -579,14 +580,18 @@ export async function reclaimUnusedWorkspace(c: Config, store: Store, runtime: R
     if (store.isLocked(key) || actions.some(a => cleanupActionPending(a, item.path))) continue;
     if (Date.now() - (Date.parse(store.get(checked) ?? '') || 0) < RECLAIM_RETRY_MS || await recentlyActive(item.path, item.bindings)) continue;
     const target = { projectId: item.projectId, path: item.path };
-    const detail = await inspectCleanup(c, store, runtime, tracker, { ...target, policy: 'unused' }, boundary);
-    store.set(checked, new Date().toISOString());
-    // Forge completion verification keeps owning its workspace until it records the cleanup.
-    if (detail.ownership === 'shared' || await recentlyActive(detail.path, detail.bindings)) return true;
-    if (detail.state !== 'eligible' && !(detail.workspace?.present && onlyLeftovers(detail))) return true;
-    // A process that is not an orphaned daemon keeps the worktree; recording a refusal every sweep would only add noise.
-    if (detail.processCount && !(await reapOrphans(detail.path, boundary.signal)).length) return true;
-    await manageCleanup(c, store, runtime, tracker, { type: 'remove', id: randomUUID(), targets: [target], reason: 'Automatic maintenance: merged, clean, unused worktree' }, 'automatic maintenance', { ...boundary, idleMs: RECLAIM_IDLE_MS });
+    const eligible = await store.exclusive([key], async () => {
+      // A foreground command may have finished while we waited. Check its outcome before touching processes.
+      if (store.cleanupActions().some(a => cleanupActionPending(a, item.path))) return false;
+      const detail = await inspectCleanup(c, store, runtime, tracker, { ...target, policy: 'unused' }, boundary);
+      store.set(checked, new Date().toISOString());
+      if (detail.ownership === 'shared' || await recentlyActive(detail.path, detail.bindings)) return false;
+      if (detail.state !== 'eligible' && !(detail.workspace?.present && onlyLeftovers(detail))) return false;
+      // A non-orphan process keeps the worktree without recording a refusal every sweep.
+      return !detail.processCount || (!boundary.processes && (await reapOrphans(detail.path, boundary.signal)).length > 0);
+    });
+    // The executor takes the path and job locks together and rechecks live evidence before removal.
+    if (eligible) await manageCleanup(c, store, runtime, tracker, { type: 'remove', id: randomUUID(), targets: [target], reason: 'Automatic maintenance: merged, clean, unused worktree' }, 'automatic maintenance', { ...boundary, idleMs: RECLAIM_IDLE_MS });
     return true;
   }
   return false;
@@ -606,20 +611,23 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     if (!current || identity(current) !== ownership) throw cleanupError('check-failed', 'Forge ownership changed before command stop');
   };
   try {
-    if (store.cleanupActions().some(a => a.id !== boundary.actionId && [job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].some(p => p && cleanupActionPending(a, p)))) throw cleanupError('check-failed', 'Operator cleanup outcome is uncertain; preserve workspace pending inspection');
+    const recorded = [...new Set(jobPaths(job).map(canonicalPath))];
+    if (store.cleanupActions().some(a => a.id !== boundary.actionId && recorded.some(p => cleanupActionPending(a, p)))) throw cleanupError('check-failed', 'Operator cleanup outcome is uncertain; preserve workspace pending inspection');
     // A recorded workspace that is neither on disk nor registered leaves nothing to clean; verifying it every retry only churns.
-    const recorded = [...new Set([job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].filter((p): p is string => !!p).map(canonicalPath))];
     const configured = c.projects.find(p => p.trackerProjectId === job.projectId);
     const registered = recorded.length && configured ? (await worktrees(configured.repoPath)).map(t => canonicalPath(t.path)) : [];
-    if (recorded.length && recorded.every(p => !existsSync(p) && !registered.includes(p))) {
+    // A dismissed launch may never have acquired a workspace. Check even archived runs before finalizing it.
+    const dismissedSnapshot = !recorded.length && job.state === 'dismissed' ? await runtime.snapshot(true) : undefined;
+    const threadAbsent = dismissedSnapshot && !dismissedSnapshot.runs.some(t => t.id === job.threadId);
+    if (threadAbsent || (recorded.length && recorded.every(p => !existsSync(p) && !registered.includes(p)))) {
       store.record('cleanup.confirmed', 'Already-absent workspace finalized', { path: recorded[0], outcome: 'already-absent', physicalRemoval: false }, job.id);
-      job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
+      job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = job.workspaceCleanupCode = undefined; store.save(job);
       maintenance({ state: 'complete', lastSuccess: job.workspaceCleanedAt });
       return;
     }
     // A worktree of a project that is no longer configured cannot be verified; keep it quietly instead of alarming every retry.
     if (!configured) { job.workspaceCleanupError = 'Project is no longer configured; worktree kept'; job.workspaceCleanupCode = 'check-failed'; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job); return; }
-    const project = jobProject(c, job), fresh = await runtime.snapshot(true), thread = fresh.runs.find(t => t.id === job.threadId);
+    const project = jobProject(c, job), fresh = dismissedSnapshot ?? await runtime.snapshot(true), thread = fresh.runs.find(t => t.id === job.threadId);
     if (!thread) throw cleanupError('check-incomplete', 'Completion thread is unavailable; use explicit deletion review');
     if (thread.projectId !== project.runtimeProjectId) throw cleanupError('check-failed', 'Thread no longer belongs to its Forge project');
     const commands = thread.backgroundWork.some(t => t.kind === 'command');
@@ -723,7 +731,7 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     const removal = await removeWorkspace(project.repoPath, path, false, async () => {
       if (!boundary.processes) await reapOrphans(path);
       const cwds = await (boundary.processes ?? processWorkspaces)();
-      if (cwds.some(cwd => cwd === path || cwd.startsWith(path + sep))) throw cleanupError('in-use', 'A running process is still using the workspace');
+      if (cwds.some(cwd => usesWorkspace(cwd, path, 'lsof'))) throw cleanupError('in-use', 'A running process is still using the workspace');
       const latest = await runtime.snapshot(true), confirmed = latest.runs.find(t => t.id === thread.id), latestSubagents = subagentDescendants(latest.runs, thread.id);
       if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.worktreePath !== null || confirmed.phase(c.monitoringTimeoutMinutes) === 'executing' || confirmed.phase() === 'waiting-on-human' || confirmed.backgroundWork.length || shared(latest.runs, latestSubagents) || latestSubagents.some(t => bound(t) || busy(t) || resumed(t) || t.backgroundWork.length)) throw cleanupError('check-failed', 'Thread or workspace changed before removal');
       await runtime.verifyIdle(confirmed, job.commandStop?.status === 'confirmed');

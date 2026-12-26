@@ -18,12 +18,14 @@ export type {
   SessionThread, SessionTicket, TicketLaunchBlock,
 } from './store-types.ts';
 
+export function cleanupTargetResolved(action: CleanupAction, canonicalTarget: string, canonical = canonicalPath): boolean {
+  return action.outcomes.some(o => canonical(o.path) === canonicalTarget && ['confirmed', 'failed'].includes(o.state));
+}
 // A batch's uncertainty protects only targets that have no confirmed or definitively failed outcome.
 export function cleanupActionPending(action: CleanupAction, path: string, canonical = canonicalPath): boolean {
   if (!['requested', 'uncertain'].includes(action.state)) return false;
   const target = canonical(path);
-  return action.targets.some(t => canonical(t.path) === target) &&
-    !action.outcomes.some(o => canonical(o.path) === target && ['confirmed', 'failed'].includes(o.state));
+  return action.targets.some(t => canonical(t.path) === target) && !cleanupTargetResolved(action, target, canonical);
 }
 
 // Jobs dispatched before protocol v2 stored a turn-start bootstrap; newer ones store the launch input. The migration in
@@ -102,8 +104,8 @@ export class Store {
   }
   // List reads return jobs without their commands, which stay in job_commands; `job(id)` returns one with its command.
   jobs(): Omit<Job, 'command'>[] { return this.jobSummaries(); }
-  jobSummaries(filter?: keyof typeof statusJobs): Omit<Job, 'command'>[] {
-    const source = filter ? `jobs WHERE (${statusJobs[filter]}) = 1` : 'jobs';
+  jobSummaries(...filters: (keyof typeof statusJobs)[]): Omit<Job, 'command'>[] {
+    const source = filters.length ? 'jobs WHERE ' + filters.map(filter => `(${statusJobs[filter]}) = 1`).join(' OR ') : 'jobs';
     return this.statement(`SELECT data FROM ${source} ORDER BY rowid`).all().map(row => JSON.parse(row.data as string));
   }
   // Jobs that are not complete or dismissed, from the state index. `IN` searches the index; `NOT IN` would scan the table.

@@ -8,8 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { manageCleanup } from '../src/cleanup.ts';
-import { inspectWorkspace, removeWorkspace, usesWorkspace } from '../src/workspace.ts';
+import { manageCleanup, reclaimUnusedWorkspace, refreshCleanupCatalog } from '../src/cleanup.ts';
+import { canonicalPath, inspectWorkspace, removeWorkspace, usesWorkspace } from '../src/workspace.ts';
 import { fixture } from './cleanup-fixture.ts';
 
 test('workspace checks preserve path membership when a sampled process directory disappears', t => {
@@ -33,6 +33,44 @@ test('workspace checks preserve path membership when a sampled process directory
     syncBuiltinESMExports();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+for (const code of ['EACCES', 'EPERM', 'ENOTDIR', 'ELOOP']) test(`sampled cwd ${code} preserves only matching workspaces`, async t => {
+  const f = fixture(), realpath = fs.realpathSync;
+  const unrelated = join(f.dir, 'other'), child = join(f.path, 'child');
+  try {
+    t.mock.method(fs, 'realpathSync', (path: string) => {
+      if (path === unrelated || path === child) throw Object.assign(new Error(code), { code });
+      return realpath(path);
+    });
+    syncBuiltinESMExports();
+    f.boundary.processes = async () => [unrelated, child];
+    const detail = await f.inspect();
+    assert.equal(detail.processCount, 1, detail.checks.find(check => check.name === 'Process working directories')?.detail);
+    assert.throws(() => canonicalPath(child), { code });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    f.close();
+  }
+});
+
+test('unused reclaim excludes a competing cleanup during process inspection', async () => {
+  const f = fixture(); try {
+    fs.utimesSync(f.path, 1, 1);
+    await refreshCleanupCatalog(f.c, f.store, f.t3);
+    const acquired: boolean[] = [];
+    f.boundary.processes = async () => {
+      const release = f.store.tryLock(`path:${f.path}`);
+      acquired.push(!!release);
+      release?.();
+      return ['/unrelated'];
+    };
+    await reclaimUnusedWorkspace(f.c, f.store, f.t3, f.kanvil, new Set(), f.boundary);
+    assert.ok(acquired.length > 0);
+    assert.equal(acquired.includes(true), false, 'foreground cleanup acquired the path during inspection');
+    assert.equal(f.calls[0], 1);
+  } finally { f.close(); }
 });
 
 for (const scenario of ['dirty', 'ignored', 'unmerged', 'orphan', 'shared', 'missing', 'resumed'] as const) test(`force review and confirmed removal: ${scenario}`, async () => {

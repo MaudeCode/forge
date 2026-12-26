@@ -43,7 +43,8 @@ async function dismissJob(store: Store, job: Job, reason: string, at?: { branch:
 export async function reconcile(c: Config, store: Store, runtime: Runtime, tracker: Tracker, threads: readonly RuntimeRun[], allowMonitorStop = true, allowCleanup = true) {
   let listed: Promise<readonly RuntimeRun[]> | undefined;
   const byId = new Map(threads.map(t => [t.id, t]));
-  await readAll(store.jobSummaries('unsettled').map(original => store.exclusive([`job:${original.id}`], async () => {
+  // Capacity also tracks unconfirmed launches that may appear after cleanup found no workspace.
+  await readAll(store.jobSummaries('unsettled', 'capacity').map(original => store.exclusive([`job:${original.id}`], async () => {
     await backgroundCheckpoint();
     const job = store.job(original.id, 'branch')!;
     delete job.reportMissing;
