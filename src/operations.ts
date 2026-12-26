@@ -2,13 +2,10 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import type { Operation } from './store-types.ts';
 
-export type Operation = {
-  id: string; input: unknown; state: 'running' | 'done' | 'failed' | 'pending' | 'uncertain'; createdAt: string;
-  result?: { code: number; data: any };
-  command?: Record<string, unknown>;
-  progress?: { phase: 'queued' | 'checking' | 'launching'; stage: string; acceptedAt: string; updatedAt: string; deadlineAt: string; controlReceivedAt?: string; schedulerAcceptedAt?: string; jobId?: string; threadId?: string; planId?: string };
-};
+export type { Operation } from './store-types.ts';
+
 function operationPath(stateDir: string, id: string) {
   if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Error('Invalid request ID');
   return join(stateDir, 'web-requests', `${id}.json`);

@@ -1,46 +1,20 @@
 import { readFileSync, statSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { threadSchema, humanRequest, projectRuns, checksRunning, ORPHANED_RUN_GRACE_MINUTES, type Thread } from './run.ts';
 import type { Config } from '../config.ts';
-import type { ConversationItem, PreparedRun, Runtime, RuntimeRun, RuntimeToolCall } from '../runtime.ts';
+import type { PreparedRun, Runtime, RuntimeRun } from '../runtime.ts';
 import { callT3Rpc, subscribeT3Shell, T3Rpc, type RpcAction } from './rpc.ts';
-import { ReadContext, readContext, waitFor, readAll, readPhase } from '../read-context.ts';
+import { ReadContext, readContext, waitFor, readPhase } from '../read-context.ts';
 import { cleanupError } from '../workspace.ts';
+import { ShellProjection, projectSnapshot } from './shell-projection.ts';
+import { ConversationReader, projectConversationItem, projectToolCall, parseTurnItem } from './conversation.ts';
+
+export type { Session, TurnItem } from './conversation.ts';
 
 /** T3 orchestration protocol this client speaks; T3 rejects other versions. */
 export const ORCHESTRATION_PROTOCOL = 2;
 const ORCHESTRATION_PROTOCOL_HEADER = 'x-t3-orchestration-protocol', ORCHESTRATION_PROTOCOL_QUERY_PARAM = 'orchestrationProtocol';
 
-const sessionSchema = z.object({
-  id: z.string(), projectId: z.string(), title: z.string(), createdAt: z.string(), updatedAt: z.string(), deletedAt: z.string().nullish(),
-  lineage: z.object({ relationshipToParent: z.string().nullish() }).passthrough().nullish(),
-}).passthrough();
-export type Session = z.infer<typeof sessionSchema>;
-const turnItemSchema = z.object({
-  id: z.string(), threadId: z.string(), type: z.string(), ordinal: z.number(), startedAt: z.string(), updatedAt: z.string().nullish(),
-  completedAt: z.string().nullish(), runId: z.string().nullish(), messageId: z.string().nullish(), text: z.string().nullish(),
-}).passthrough();
-const commandSchema = z.object({ input: z.string(), exitCode: z.number().int().nullish() });
-// A command T3 has not started yet has no time to report.
-const conversationItem = (i: { type: string; startedAt?: unknown }) =>
-  i.type === 'assistant_message' || i.type === 'user_message' || i.type === 'dynamic_tool' || (i.type === 'command_execution' && typeof i.startedAt === 'string');
-export type TurnItem = z.infer<typeof turnItemSchema>;
-
-const toolCallSchema = z.object({ status: z.string().nullish(), toolName: z.string().nullish(), toolSource: z.object({ key: z.string() }).nullish(), output: z.unknown().optional() });
-function projectToolCall(item: unknown): RuntimeToolCall | undefined {
-  const call = toolCallSchema.safeParse(item).data;
-  if (!call) return;
-  let output = call.output;
-  // Codex returns the result object; Claude wraps it as JSON text in `content`.
-  const wrapped = z.object({ content: z.string() }).safeParse(output).data;
-  if (wrapped) { try { output = JSON.parse(wrapped.content); } catch { output = undefined; } }
-  const state = call.status === 'completed' ? 'completed' : ['idle', 'pending', 'running', 'waiting'].includes(call.status ?? '') ? 'pending' : 'other';
-  const key = call.toolSource?.key;
-  return { state, name: call.toolName, server: key?.startsWith('mcp:') ? key.slice(4) : undefined, output };
-}
-
-const shellSchema = z.object({ threads: z.array(threadSchema), archivedThreads: z.array(threadSchema).default([]), projects: z.array(z.object({ id: z.string(), title: z.string(), workspaceRoot: z.string() }).passthrough()) });
 const providerPayloadSchema = z.object({ providers: z.array(z.object({
       instanceId: z.string(), driver: z.string(), status: z.string(), installed: z.boolean(), enabled: z.boolean(),
       models: z.array(z.object({ slug: z.string(), aliases: z.array(z.string()).optional() }).passthrough()),
@@ -48,22 +22,7 @@ const providerPayloadSchema = z.object({ providers: z.array(z.object({
         id: z.string(), usedPercent: z.number(), resetsAt: z.string().optional(), windowDurationMins: z.number().optional(),
       }).passthrough()) }).passthrough().optional(),
     }).passthrough()) });
-// Wire values are JSON. Freeze each new node once, retaining already-frozen entities
-// across shell versions so readers can share them without copying the global state.
-function immutableProjection<T>(value: T): T {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) immutableProjection(child);
-    Object.freeze(value);
-  }
-  return value;
-}
 type Provider = z.infer<typeof providerPayloadSchema>['providers'][number];
-// The thread fields admission classifies jobs, slots and owner activity by. Message content, token counts, updatedAt and
-// latestUserMessageAt move with every streamed event and stay out: the idle-window deadline and recheck interval cover time.
-const admissionThread = (t: Thread) => [t.id, t.projectId, t.title, t.branch, t.worktreePath, t.providerInstanceId, t.modelSelection.instanceId, t.modelSelection.model,
-  t.archivedAt, t.deletedAt ?? null, t.status, t.activeRunId, t.latestRunCompletedAt ?? null, t.pendingRuntimeRequest && [t.pendingRuntimeRequest.kind, t.pendingRuntimeRequest.createdAt],
-  t.pendingBackgroundTasks.map(task => [task.taskId, task.kind, task.childThreadId ?? null]), t.pullRequests.map(pr => [pr.url, pr.source, pr.watch != null, checksRunning(pr)]),
-  t.lineage?.parentThreadId ?? null, t.lineage?.relationshipToParent ?? null, t.settledOverride, t.pinnedAt ?? null, t.autoSettleDisabledAt ?? null, !!t.orphanedRun, t.activeProviderThreadId ?? null];
 const ASYNC_USAGE_WAIT_MS = 10_000;
 const ASYNC_USAGE_POLL_MS = 200;
 
@@ -105,26 +64,17 @@ const launchReceipt = z.object({
 const threadNotFoundSchema = z.object({ _tag: z.literal('EnvironmentResourceNotFoundError'), code: z.literal('not_found'), reason: z.literal('thread_not_found') }).passthrough();
 export class T3 implements Runtime {
   readonly config: Omit<Config['runtime'], 'kind'>;
-  private readonly orphanVerdicts = new Map<string, boolean>();
   private readonly providerSnapshots = new Map<string, { generation: number; at: number; pending: ReturnType<T3['readProviders']>; settled: boolean }>();
   private credential?: { stamp: string; token: string; expiresAt?: string };
   private readonly rpc: T3Rpc;
   private readonly persistent: boolean;
   private readonly readLifetime = new ReadContext();
-  private shellEpoch = 0;
-  // Admission rows of the live shell, keyed `location:threadId`, and its project list; the counter moves only when one differs.
-  private admissionRows = new Map<string, string>();
-  private admissionProjects = '';
-  private admissionCount = 0;
-  private readonly inventories = new WeakMap<z.infer<typeof shellSchema>, readonly Thread[]>();
-  private shellView?: { archiveComplete: boolean; epoch: number; sequence: number; value: z.infer<typeof shellSchema> };
+  private readonly projection: ShellProjection;
+  private readonly history: ConversationReader;
   private providerView?: { epoch: number; value: z.infer<typeof providerPayloadSchema>['providers'] };
   private streams?: Promise<void>;
   private connectionCredentialStamp?: string;
   private credentialGeneration = 0;
-  private orphanProbe?: Promise<void>;
-  private projectionChanged?: (item: unknown) => void;
-  private shellRead?: { at: number; epoch: number; fresh: boolean; settled: boolean; pending: ReturnType<T3['readShell']> };
   private readonly drivers = new Map<string, string>();
   private readonly observedUsage = new Map<string, string | null>();
   private readonly quotaReadings = new Map<string, { generation: number; provider: Provider }>();
@@ -133,6 +83,15 @@ export class T3 implements Runtime {
   onQuota?: (instanceId: string, healthy: boolean) => void;
   constructor(config: Omit<Config['runtime'], 'kind'>, options: { persistent?: boolean } = {}) {
     this.config = config; this.persistent = !!options.persistent; this.rpc = new T3Rpc(() => this.socketUrl());
+    const reads = {
+      persistent: this.persistent,
+      lifetime: this.readLifetime,
+      request: (path: string) => this.request(path),
+      authenticate: () => { this.authenticateRpc(); return this.credentialGeneration; },
+      isLive: (epoch: number) => this.rpc.isLive(epoch),
+    };
+    this.projection = new ShellProjection(reads);
+    this.history = new ConversationReader(reads, this.projection);
   }
   private readCredential() {
     const stat = statSync(this.config.credentialFile), stamp = `${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
@@ -142,55 +101,24 @@ export class T3 implements Runtime {
   }
   private authenticateRpc() {
     const stamp = this.readCredential().stamp;
-    if (this.connectionCredentialStamp && this.connectionCredentialStamp !== stamp) { this.credentialGeneration++; this.shellView = undefined; this.providerView = undefined; this.shellRead = undefined; this.shellEpoch++; this.providerSnapshots.clear(); this.observedUsage.clear(); this.orphanVerdicts.clear(); this.notifyProviderWaiters(); this.rpc.reset(); }
+    if (this.connectionCredentialStamp && this.connectionCredentialStamp !== stamp) {
+      this.credentialGeneration++;
+      this.projection.reset();
+      this.providerView = undefined;
+      this.providerSnapshots.clear();
+      this.observedUsage.clear();
+      this.notifyProviderWaiters();
+      this.rpc.reset();
+    }
     this.connectionCredentialStamp = stamp;
   }
   private rpcCall(action: RpcAction) { if (this.persistent) this.authenticateRpc(); return this.persistent ? this.rpc.call(action) : this.socketUrl().then(url => callT3Rpc(url, action)); }
-  async close() { this.readLifetime.controller.abort(new Error('T3 client closed')); this.notifyProviderWaiters(); await this.rpc.close(); await Promise.allSettled([this.streams, this.orphanProbe]); }
+  async close() { this.readLifetime.controller.abort(new Error('T3 client closed')); this.notifyProviderWaiters(); await this.rpc.close(); await Promise.allSettled([this.streams, this.projection.pendingProbe]); }
   get liveProviders() { if (!this.persistent) return false; this.authenticateRpc(); return !!this.providerView && this.rpc.isLive(this.providerView.epoch); }
   peekProvider(instanceId: string) { return this.liveProviders ? structuredClone(this.providerView!.value.find(provider => provider.instanceId === instanceId)) : undefined; }
-  invalidateShell(applied = false) {
-    this.shellEpoch++;
-    if (!applied && this.shellView) this.shellView.archiveComplete = false;
-  }
+  invalidateShell(applied = false) { this.projection.invalidateShell(applied); }
   /** Changes when a live shell or provider field admission reads changes, not on every streamed event; undefined unless both views are live. */
-  admissionRevision() {
-    if (!this.liveProviders) return;
-    const view = this.shellView;
-    if (!view || !this.rpc.isLive(view.epoch)) return;
-    this.probeOrphans(view.value.threads);
-    // The epoch keeps a reconnect from repeating an earlier connection's revision.
-    return `${view.epoch}:${this.admissionCount}`;
-  }
-  // Like peekShell, only an active thread carries its orphan verdict.
-  private admissionRow(location: 'active' | 'archive', t: Thread) {
-    return JSON.stringify(admissionThread(location === 'active' && this.orphanVerdicts.get(`${t.id}:${t.updatedAt}`) ? { ...t, orphanedRun: true } : t));
-  }
-  private trackRow(key: string, row: string | undefined) {
-    if (this.admissionRows.get(key) === row) return;
-    if (row === undefined) this.admissionRows.delete(key); else this.admissionRows.set(key, row);
-    this.admissionCount++;
-  }
-  private trackThread(id: string, location?: 'active' | 'archive', thread?: Thread) {
-    this.trackRow(`active:${id}`, location === 'active' ? this.admissionRow('active', thread!) : undefined);
-    this.trackRow(`archive:${id}`, location === 'archive' ? this.admissionRow('archive', thread!) : undefined);
-  }
-  private trackProjects(projects: z.infer<typeof shellSchema>['projects']) {
-    const next = JSON.stringify(projects.map(p => [p.id, p.title, p.workspaceRoot]).sort());
-    if (next !== this.admissionProjects) { this.admissionProjects = next; this.admissionCount++; }
-  }
-  // A snapshot rebuilds every row and counts a change only when its admission content differs.
-  private trackShell(value: z.infer<typeof shellSchema>) {
-    const rows = new Map<string, string>();
-    for (const t of value.threads) rows.set(`active:${t.id}`, this.admissionRow('active', t));
-    for (const t of value.archivedThreads) rows.set(`archive:${t.id}`, this.admissionRow('archive', t));
-    if (rows.size !== this.admissionRows.size || [...rows].some(([key, row]) => this.admissionRows.get(key) !== row)) { this.admissionRows = rows; this.admissionCount++; }
-    this.trackProjects(value.projects);
-  }
-  // An orphan verdict changed: re-derive the live active thread it describes.
-  private trackVerdict(key: string) {
-    for (const t of this.shellView?.value.threads ?? []) if (`${t.id}:${t.updatedAt}` === key) this.trackRow(`active:${t.id}`, this.admissionRow('active', t));
-  }
+  admissionRevision() { return this.liveProviders ? this.projection.admissionRevision() : undefined; }
   async request(path: string, body?: unknown): Promise<unknown> {
     return readPhase(path === '/api/orchestration/shell' ? 't3.shell' : path === '/api/auth/websocket-ticket' ? 't3.socket-ticket' : 't3.thread', async signal => {
       const credential = this.readCredential();
@@ -238,24 +166,14 @@ export class T3 implements Runtime {
   }
   get autonomousRunIds() { return this.config?.autonomousThreadIds; }
   async snapshot(includeArchived = false, fresh = false) {
-    const shell = await this.shell(includeArchived, fresh);
-    return { runs: projectRuns(shell.threads), projects: shell.projects };
+    return projectSnapshot(await this.shell(includeArchived, fresh));
   }
-  async inventorySnapshot() {
-    const live = this.shellView?.archiveComplete ? this.peekShell() : undefined;
-    if (!live) return this.snapshot(true, true);
-    let threads = this.inventories.get(live);
-    if (!threads) {
-      threads = Object.freeze(this.withArchive(live));
-      this.inventories.set(live, threads);
-    }
-    return { runs: projectRuns(threads), projects: live.projects };
-  }
+  async inventorySnapshot() { return this.projection.inventorySnapshot() ?? this.snapshot(true, true); }
   peekSnapshot() {
     const shell = this.peekShell();
-    return shell && { runs: projectRuns(shell.threads), projects: shell.projects };
+    return shell && projectSnapshot(shell);
   }
-  async projects() { return z.object({ projects: shellSchema.shape.projects }).parse(await this.request('/api/orchestration/shell')).projects; }
+  projects() { return this.projection.projects(); }
   runLink(id: string) { return this.threadLink(id); }
   runMissing(id: string) { return this.threadMissing(id); }
   async settleRun({ id, updatedAt }: RuntimeRun) {
@@ -265,202 +183,18 @@ export class T3 implements Runtime {
     return this.dispatch({ type: 'thread.metadata.update', commandId: randomUUID(), threadId: id, expectedWorktreePath: worktreePath, worktreePath: null, branch: null });
   }
 
-  async shell(includeArchived = false, fresh = false): Promise<z.infer<typeof shellSchema>> {
-    const live = !includeArchived ? this.peekShell() : undefined;
-    if (live) return live;
-    if (this.persistent) this.authenticateRpc();
-    const generation = this.credentialGeneration;
-    let entry = this.shellRead;
-    if (!entry || entry.epoch !== this.shellEpoch || (!this.persistent && entry.settled) || (fresh ? entry.settled || !entry.fresh || entry.at < (readContext()?.startedAt ?? Date.now()) : entry.settled && Date.now() - entry.at > 1000)) {
-      const pending = this.readLifetime.run(() => this.readShell());
-      entry = { at: Date.now(), epoch: this.shellEpoch, fresh, settled: false, pending }; this.shellRead = entry;
-      const owned = entry;
-      void pending.then(() => { owned.settled = true; }, () => { if (this.shellRead === owned) this.shellRead = undefined; });
-    }
-    const pending = entry.pending;
-    // Every caller shares this frozen reading, like the live view; the archived merge builds its own list.
-    const shell = await readPhase('t3.shell', signal => waitFor(pending, signal));
-    if (this.persistent) { this.authenticateRpc(); if (generation !== this.credentialGeneration) return this.shell(includeArchived, fresh); }
-    if (!includeArchived) return shell;
-    return { ...shell, threads: this.withArchive(shell) };
-  }
-  private withArchive(shell: z.infer<typeof shellSchema>) {
-    const active = new Set(shell.threads.map(thread => thread.id));
-    return [...shell.threads, ...shell.archivedThreads.filter(thread => !active.has(thread.id))];
-  }
-  peekShell() {
-    if (!this.persistent) return;
-    this.authenticateRpc();
-    const view = this.shellView;
-    if (!view || !this.rpc.isLive(view.epoch)) return;
-    this.probeOrphans(view.value.threads);
-    if (!view.value.threads.some(thread => this.orphanVerdicts.get(`${thread.id}:${thread.updatedAt}`))) return view.value;
-    const threads = view.value.threads.map(thread => this.orphanVerdicts.get(`${thread.id}:${thread.updatedAt}`) ? immutableProjection({ ...thread, orphanedRun: true }) : thread);
-    return immutableProjection({ ...view.value, threads });
-  }
-  private async readShell() {
-    const shell = shellSchema.parse(await this.request('/api/orchestration/shell'));
-    const candidates = new Set<string>();
-    // Probe concurrently so slow reads cost one request timeout, not one per stale thread.
-    await readAll(shell.threads.map(async t => {
-      if (t.activeRunId == null || (t.pendingRuntimeRequest != null && humanRequest(t.pendingRuntimeRequest.kind)) || Date.now() - Date.parse(t.updatedAt) < ORPHANED_RUN_GRACE_MINUTES * 60_000) return;
-      const key = `${t.id}:${t.updatedAt}`;
-      candidates.add(key);
-      if (!this.orphanVerdicts.has(key)) {
-        const verdict = await this.orphaned(t);
-        if (verdict !== undefined) { this.orphanVerdicts.set(key, verdict); this.trackVerdict(key); }
-        else if (!this.persistent) this.shellRead = undefined;
-      }
-      if (this.orphanVerdicts.get(key)) t.orphanedRun = true;
-    }));
-    for (const key of this.orphanVerdicts.keys()) if (!candidates.has(key)) { this.orphanVerdicts.delete(key); this.trackVerdict(key); }
-    return immutableProjection(shell);
-  }
-  private probeOrphans(threads: Thread[]) {
-    if (this.orphanProbe) return;
-    const candidates = threads.filter(thread => thread.activeRunId != null && !(thread.pendingRuntimeRequest && humanRequest(thread.pendingRuntimeRequest.kind)) && Date.now() - Date.parse(thread.updatedAt) >= ORPHANED_RUN_GRACE_MINUTES * 60_000 && !this.orphanVerdicts.has(`${thread.id}:${thread.updatedAt}`));
-    if (!candidates.length) return;
-    this.orphanProbe = this.readLifetime.run(async () => {
-      let changed = false;
-      for (let at = 0; at < candidates.length; at += 6) {
-        this.readLifetime.check();
-        await readAll(candidates.slice(at, at + 6).map(async thread => {
-          const verdict = await this.orphaned(thread);
-          if (verdict !== undefined && this.shellView?.value.threads.some(current => current.id === thread.id && current.updatedAt === thread.updatedAt)) {
-            this.orphanVerdicts.set(`${thread.id}:${thread.updatedAt}`, verdict); this.trackVerdict(`${thread.id}:${thread.updatedAt}`); changed ||= verdict;
-          }
-        }));
-      }
-      if (changed) this.projectionChanged?.({ kind: 'runtime.probed' });
-    }).catch(() => {}).finally(() => { this.orphanProbe = undefined; });
-  }
-  private applyShell(item: unknown, epoch: number) {
-    if (!this.rpc.isLive(epoch)) return;
-    const event = z.object({ kind: z.string() }).passthrough().parse(item);
-    if (event.kind === 'synchronized') return;
-    if (event.kind === 'snapshot') {
-      const value = shellSchema.extend({ snapshotSequence: z.number().int().nonnegative() }).parse(event.snapshot);
-      if (event.resolvedRepositoryIdentityRoots !== undefined) {
-        const roots = z.array(z.string()).parse(event.resolvedRepositoryIdentityRoots), view = this.shellView;
-        // Native enrichment is a marked, partial project snapshot, not a new shell.
-        // Its high-water mark cannot skip application events still arriving on the feed.
-        if (view?.epoch === epoch && value.snapshotSequence >= view.sequence) {
-          const enriched = new Map(value.projects.filter(project => roots.includes(project.workspaceRoot)).map(project => [project.id, project]));
-          const projects = view.value.projects.map(current => {
-            const project = enriched.get(current.id);
-            return project?.workspaceRoot === current.workspaceRoot ? project : current;
-          });
-          view.value = immutableProjection({ ...view.value, projects });
-          this.trackProjects(projects);
-        }
-        return;
-      }
-      if (!this.shellView || this.shellView.epoch !== epoch || value.snapshotSequence >= this.shellView.sequence) {
-        const archiveComplete = Array.isArray(Reflect.get(event.snapshot as object, 'archivedThreads'));
-        this.shellView = { archiveComplete, epoch, sequence: value.snapshotSequence, value: immutableProjection(value) };
-        this.trackShell(value);
-      }
-      return;
-    }
-    const sequence = z.number().int().nonnegative().parse(event.sequence), view = this.shellView;
-    if (!view || view.epoch !== epoch) return;
-    if (sequence < view.sequence) return;
-    if (sequence > view.sequence + 1) view.archiveComplete = false;
-    const next = { ...view.value };
-    if (event.kind === 'thread.updated' || event.kind === 'thread.removed') {
-      const thread = event.kind === 'thread.updated' ? threadSchema.parse(event.thread) : undefined;
-      const id = thread ? thread.id : z.string().parse(event.threadId);
-      const location = thread ? z.enum(['active', 'archive']).parse(event.location) : undefined;
-      // Admission already indexes both locations. Copy only a list we remove from or append to.
-      if (location === 'active' || this.admissionRows.has('active:' + id)) next.threads = next.threads.filter(t => t.id !== id);
-      if (location === 'archive' || this.admissionRows.has('archive:' + id)) next.archivedThreads = next.archivedThreads.filter(t => t.id !== id);
-      if (thread) (location === 'active' ? next.threads : next.archivedThreads).push(thread);
-      this.trackThread(id, location, thread);
-    } else if (event.kind === 'project.updated') {
-      const project = shellSchema.shape.projects.element.parse(event.project); next.projects = [...next.projects.filter(current => current.id !== project.id), project];
-      this.trackProjects(next.projects);
-    } else if (event.kind === 'project.removed') {
-      const id = z.string().parse(event.projectId); next.projects = next.projects.filter(project => project.id !== id); next.threads = next.threads.filter(thread => thread.projectId !== id); next.archivedThreads = next.archivedThreads.filter(thread => thread.projectId !== id);
-      this.trackShell(next);
-    } else { this.shellView = undefined; throw new Error('Unsupported T3 shell stream event'); }
-    view.sequence = sequence; view.value = immutableProjection(next);
-  }
-  /** T3 can leave a run active after its provider session stopped. Any doubt keeps the run executing. */
-  private async orphaned(t: Thread): Promise<boolean | undefined> {
-    try {
-      const { projection } = z.object({ projection: z.object({
-        runs: z.array(z.object({ id: z.string(), status: z.string() }).passthrough()),
-        providerSessions: z.array(z.object({ status: z.string() }).passthrough()),
-      }).passthrough() }).parse(await this.request(`/api/orchestration/threads/${encodeURIComponent(t.id)}/bounded`));
-      const run = projection.runs.find(r => r.id === t.activeRunId);
-      return !!run && ['preparing', 'starting', 'running', 'waiting'].includes(run.status) &&
-        projection.providerSessions.length > 0 && projection.providerSessions.every(s => ['stopped', 'error'].includes(s.status));
-    } catch { return undefined; }
-  }
-  // Only activity and recent history may share a capture. Control and ownership checks always read directly.
-  private readonly recentReads = new Map<string, Promise<unknown>>();
-  private async recentProjection(id: string): Promise<unknown> {
-    const path = `/api/orchestration/threads/${encodeURIComponent(id)}/bounded`;
-    if (!this.persistent) return this.request(path);
-    readContext()?.check();
-    this.authenticateRpc();
-    const generation = this.credentialGeneration;
-    const key = JSON.stringify([id, generation, this.shellEpoch, this.shellView?.epoch, this.shellView?.sequence]);
-    let pending = this.recentReads.get(key);
-    if (!pending) {
-      pending = this.readLifetime.run(() => this.request(path));
-      this.recentReads.set(key, pending);
-      const remove = () => this.recentReads.delete(key);
-      void pending.then(remove, remove);
-    }
-    const shared = pending;
-    const result = await readPhase('t3.thread', signal => waitFor(shared, signal));
-    this.authenticateRpc();
-    return generation === this.credentialGeneration ? result : this.recentProjection(id);
-  }
-  async detail(id: string) {
-    // The bounded snapshot keeps every runtime request and the recent conversation window.
-    const { projection } = z.object({ projection: z.object({
-      messages: z.array(z.object({ id: z.string(), role: z.string(), text: z.string(), createdAt: z.string() }).passthrough()),
-      runtimeRequests: z.array(z.object({ kind: z.string(), status: z.string(), resolvedAt: z.string().nullable() }).passthrough()),
-    }).passthrough() }).parse(await this.recentProjection(id));
-    // Tool calls and auth refreshes resolve without a person; approvals and questions need one.
-    const responses = projection.runtimeRequests.filter(r => r.status === 'resolved' && r.resolvedAt && humanRequest(r.kind)).map(r => ({ createdAt: r.resolvedAt! }));
-    return { messages: projection.messages, responses };
-  }
-  /** Every top-level session T3 still exposes, including settled and archived ones; subagent and deleted threads are not sessions. */
-  async sessions(): Promise<Session[]> {
-    // A persistent client's shell was validated when it arrived; only the one-shot path reads raw JSON.
-    const shell = this.persistent ? await this.shell() : z.object({ threads: z.array(sessionSchema), archivedThreads: z.array(sessionSchema).default([]) }).passthrough().parse(await this.request('/api/orchestration/shell'));
-    return [...shell.threads, ...shell.archivedThreads].filter(t => !t.deletedAt && t.lineage?.relationshipToParent !== 'subagent');
-  }
-  /** Message, tool-call and command turn items, oldest first: the recent bounded window without a cursor, else the older page behind `cursor`. */
-  async conversation(id: string, cursor?: string): Promise<{ items: TurnItem[]; cursor: string | null; more: boolean }> {
-    const base = `/api/orchestration/threads/${encodeURIComponent(id)}`;
-    // Only message, tool-call and command items are parsed; other turn item kinds may carry any shape.
-    const messages = (items: unknown[]) => z.array(z.object({ type: z.string() }).passthrough()).parse(items).filter(conversationItem).map(i => turnItemSchema.parse(i)).filter(i => i.threadId === id);
-    if (cursor === undefined) {
-      const page = z.object({ historyCursor: z.string().nullable(), hasMoreHistory: z.boolean(), projection: z.object({ turnItems: z.array(z.unknown()) }).passthrough() }).passthrough().parse(await this.recentProjection(id));
-      return { items: messages(page.projection.turnItems), cursor: page.historyCursor, more: page.hasMoreHistory };
-    }
-    const page = z.object({ items: z.array(z.object({ sourceThreadId: z.string(), item: z.unknown() }).passthrough()), nextCursor: z.string().nullable(), hasMoreHistory: z.boolean() }).passthrough()
-      .parse(await this.request(`${base}/history?cursor=${encodeURIComponent(cursor)}&view=activity`));
-    // Entries inherited from another thread keep their source; a fork's copies are not this session's own reports.
-    return { items: messages(page.items.filter(e => e.sourceThreadId === id).map(e => e.item)), cursor: page.nextCursor, more: page.hasMoreHistory };
-  }
+  shell(includeArchived = false, fresh = false) { return this.projection.shell(includeArchived, fresh); }
+  peekShell() { return this.projection.peekShell(); }
+  detail(id: string) { return this.history.detail(id); }
+  sessions() { return this.history.sessions(() => this.shell()); }
+  conversation(id: string, cursor?: string) { return this.history.conversation(id, cursor); }
   /** One full turn item; snapshots and history pages omit tool output. */
   async turnItem(threadId: string, itemId: string) {
-    return z.object({ item: z.unknown().nullable() }).passthrough().parse(await this.rpcCall({ type: 'turn-item', threadId, itemId })).item;
+    return parseTurnItem(await this.rpcCall({ type: 'turn-item', threadId, itemId }));
   }
   async readConversation(id: string, cursor?: string) {
     const page = await this.conversation(id, cursor);
-    return { ...page, items: page.items.map(({ id, type, ordinal, startedAt, updatedAt, completedAt, runId, messageId, text, ...tool }): ConversationItem => ({
-      id, type, ordinal, startedAt, updatedAt, completedAt, runId, messageId, text,
-      role: type === 'user_message' ? 'user' : type === 'assistant_message' ? 'assistant' : undefined,
-      tool: type === 'dynamic_tool' ? projectToolCall(tool) : undefined,
-      // A malformed command keeps its timestamps but loses its detail, so it never fails the page other readers need.
-      command: type === 'command_execution' ? commandSchema.safeParse(tool).data : undefined,
-    })) };
+    return { ...page, items: page.items.map(projectConversationItem) };
   }
   async readToolCall(id: string, itemId: string) { return projectToolCall(await this.turnItem(id, itemId)); }
   async socketUrl() {
@@ -630,9 +364,9 @@ export class T3 implements Runtime {
   subscribe(onItem: (item: unknown) => void, signal: AbortSignal, onError?: (error: unknown) => void) {
     if (!this.persistent) return subscribeT3Shell(() => this.socketUrl(), onItem, signal, onError);
     if (this.streams) throw new Error('T3 streams already active');
-    this.authenticateRpc(); this.projectionChanged = onItem;
+    this.authenticateRpc(); this.projection.onChange = onItem;
     this.streams = Promise.all([
-      this.rpc.follow('shell', (item, epoch) => { this.applyShell(item, epoch); onItem(item); }, epoch => { if (this.shellView?.epoch === epoch) this.shellView = undefined; }, signal, onError),
+      this.rpc.follow('shell', (item, epoch) => { this.projection.applyShell(item, epoch); onItem(item); }, epoch => this.projection.disconnected(epoch), signal, onError),
       this.rpc.follow('config', (item, epoch) => {
         if (!this.rpc.isLive(epoch)) return;
         const event = z.object({ type: z.string() }).passthrough().parse(item);
@@ -642,7 +376,7 @@ export class T3 implements Runtime {
           const changed = JSON.stringify(this.providerView?.value) !== JSON.stringify(providers);
           this.providerView = { epoch, value: providers };
           this.notifyProviderWaiters();
-          if (changed) { this.admissionCount++; onItem({ kind: 'providers.updated' }); }
+          if (changed) { this.projection.providersChanged(); onItem({ kind: 'providers.updated' }); }
         }
       }, epoch => { if (this.providerView?.epoch === epoch) { this.providerView = undefined; this.notifyProviderWaiters(); } }, signal, onError),
     ]).then(() => {});
@@ -730,7 +464,7 @@ export class T3 implements Runtime {
     }
     this.observeProviders(providers);
     if (refreshInstance && view && this.providerView === view && this.rpc.isLive(view.epoch)) {
-      if (JSON.stringify(view.value) !== JSON.stringify(providers)) this.admissionCount++;
+      if (JSON.stringify(view.value) !== JSON.stringify(providers)) this.projection.providersChanged();
       this.providerView = { epoch: view.epoch, value: providers };
     }
     return providers;
