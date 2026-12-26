@@ -230,6 +230,7 @@ export class Store {
   /** Changes with every write admission decides from: a job, a plan, an admission key, or a ticket preparation ending. Status, caches and other lanes' state leave it alone. */
   revision = 0;
   private closed = false;
+  private claimed = false;
   private readonly statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
   private statement(sql: string) { if (!this.statements.has(sql)) this.statements.set(sql, this.db.prepare(sql)); return this.statements.get(sql)!; }
   private readonly locks = new Map<string, Promise<void>>();
@@ -756,17 +757,18 @@ export class Store {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const owner = Number(this.get('ownerPid'));
-      if (owner && owner !== process.pid) {
+      // Offline web requests share a PID, but only the connection holding the claim may reuse or release it.
+      if (owner && (owner !== process.pid || !this.claimed)) {
         try { process.kill(owner, 0); this.db.exec('ROLLBACK'); return false; }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
       }
-      this.set('ownerPid', String(process.pid)); this.db.exec('COMMIT'); return true;
+      this.set('ownerPid', String(process.pid)); this.db.exec('COMMIT'); this.claimed = true; return true;
     } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error; }
   }
   close() {
     if (this.closed) return;
     this.onClose?.();
-    if (Number(this.get('ownerPid')) === process.pid) this.statement("DELETE FROM metadata WHERE key='ownerPid'").run();
+    if (this.claimed && Number(this.get('ownerPid')) === process.pid) this.statement("DELETE FROM metadata WHERE key='ownerPid'").run();
     this.db.close();
     this.closed = true;
   }

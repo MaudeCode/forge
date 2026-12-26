@@ -77,7 +77,7 @@ A new token can do nothing until it is granted permissions. Every token can list
 
 Edit, Regenerate and Revoke are on each token's row. An edit applies on the token's next request. Regenerate keeps the token's ID, name and permissions and stops the old secret at once. Revoke stops the token at once; its name can be used again.
 
-Remote dispatch uses automatic model selection and honors the scheduler's limits. Owner-only model, provider and limit overrides are available through the local stdio server with its worktree checks. If the connection drops after sending a dispatch, check Forge status before submitting it again.
+Remote dispatch uses automatic model selection and honors the scheduler's limits. HTTP MCP clients can start tickets, dependency chains and upstream reviews. For an Epic, send `{"epic":"epic-1","dryRun":true}` to preview it. Start the Epic from Forge because HTTP callers cannot prove their worktree. Owner-only model, provider and limit overrides are available through the local stdio server with its worktree checks. If the connection drops after sending a dispatch, check Forge status before submitting it again.
 
 ### Token API
 

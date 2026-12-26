@@ -23,6 +23,16 @@ const fixture = (t: test.TestContext) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
+test('an offline web dispatch keeps its claim across other requests in the same process', t => {
+  const dir = fixture(t), writer = new Store(dir), reader = new Store(dir), next = new Store(dir);
+  t.after(() => { writer.close(); reader.close(); next.close(); });
+  assert.ok(writer.claim());
+  reader.close();
+  assert.equal(next.claim(), false, 'another request must wait for the dispatch');
+  writer.close();
+  assert.ok(next.claim());
+});
+
 // A database as the previous schema wrote it: each command inside its job row and no job_commands table.
 function oldDatabase(dir: string) {
   const store = new Store(dir);

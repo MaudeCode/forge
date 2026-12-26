@@ -9,7 +9,7 @@ import { Store, jobLabel } from './store.ts';
 import { cycle, stopJob, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, readStatus, readCachedStatus } from './scheduler.ts';
 import { log, safeError } from './log.ts';
 import { FactoryService } from './service.ts';
-import { callControl, commandFor, dispatchOptions, readAnswer, refuseRunCaller, type ControlCommand } from './control.ts';
+import { callControl, commandFor, dispatchOptions, localCommand, readAnswer, refuseRunCaller, type ControlCommand } from './control.ts';
 import { codexApprovalCommand } from './codex-approval.ts';
 import { dismissSessionTicket } from './session-tickets.ts';
 import { saveSettings, editConfig, modelCatalog, sourceCatalog } from './settings.ts';
@@ -51,16 +51,58 @@ const switches: Record<string, { path: string[]; value: boolean; message: string
 // a request the scheduler took and never answered is reported, never repeated here.
 async function forwardOrFallback<T extends ControlCommand['type']>(type: T, usage: string, fallback: (c: Config, owner: Extract<ControlCommand, { type: T }>) => unknown) {
   try {
-    const c = loadConfig(configPath), owner = commandFor(process.argv.slice(2));
-    if (owner?.type !== type) throw new Error(`Usage: forge ${usage}`);
+    const c = loadConfig(configPath), parsed = commandFor(process.argv.slice(2));
+    if (parsed?.type !== type) throw new Error(`Usage: forge ${usage}`);
+    const owner = localCommand(parsed);
     const forwarded = await callControl(c.stateDir, owner);
     if (forwarded) process.exitCode = forwarded.code;
     console.log(JSON.stringify(forwarded ? forwarded.data : await fallback(c, owner as Extract<ControlCommand, { type: T }>)));
   } catch (e) { console.error(safeError(e)); process.exitCode = 1; }
 }
+async function checkLocalCaller(c: Config, store: Store, request: ControlCommand) {
+  const refused = await refuseRunCaller(request, () => store.activeJobs(), async () => (await openRuntime(c).snapshot(true, true)).runs);
+  if (refused) throw new Error((refused.data as { message: string }).message);
+}
 async function withStore<T>(c: Config, work: (store: Store) => T | Promise<T>) {
   const store = new Store(c.stateDir);
   try { return await work(store); } finally { store.close(); }
+}
+// Keep authenticated web requests as control commands even without a scheduler. Sending them through
+// the CLI would check the web server's worktree, and trusting JSON on stdin would let a CLI caller opt out.
+async function offlinePlan(c: Config, command: Extract<ControlCommand, { type: 'plan-override' | 'plan-provider' }>) {
+  return withStore(c, async store => {
+    await checkLocalCaller(c, store, command);
+    return command.type === 'plan-override' ? setPlanOverrides(store, command.planId, command.overrideLimits)
+      : setPlanProvider(c, store, command.planId, { provider: command.provider, model: command.model });
+  });
+}
+async function offlineCycle(request: Extract<ControlCommand, { type: 'dispatch' | 'once' }>, stopped: () => boolean) {
+  const options = request.options as CycleOptions;
+  let store: Store | undefined;
+  let decide: ReturnType<Store['decisionRecorder']> | undefined;
+  try {
+    const c = loadConfig(configPath);
+    store = new Store(c.stateDir);
+    let claimed = store.claim();
+    for (let retry = 0; !claimed && options.manual && retry < 20 && !stopped(); retry++) {
+      await delay(500); claimed = store.claim();
+    }
+    if (!claimed) { store.close(); store = undefined; throw new Error('The scheduler is busy and not answering on its control socket. Try again shortly.'); }
+    await checkLocalCaller(c, store, request);
+    if (!(options.manual && options.dryRun)) decide = store.decisionRecorder({ workKind: 'tickets', manual: options.manual });
+    if (options.manual) return await runManualRequest(c, store, options, async (work, _foreground, meta) => {
+      await meta.context.run(() => work(0));
+    }, opts => cycle(c, store!, opts, { decide }));
+    const data = await cycle(c, store, options, { decide });
+    const failed = options.doctor && (data as { triageSandbox?: { ok: boolean } }).triageSandbox?.ok === false;
+    return { code: failed ? 1 : 0, data };
+  } catch (e) {
+    const message = safeError(e);
+    if (store && !(options.manual && options.dryRun)) {
+      (decide ?? store.decisionRecorder({ workKind: 'tickets', manual: options.manual }))({ reason: 'error', message, at: new Date().toISOString() });
+    }
+    return { code: 1, data: { message }, error: true };
+  } finally { store?.close(); }
 }
 // A section switch needs its section; the message names what is missing.
 // Sections that need a prompt in the file before their switch means anything. Repairs default theirs, so they are not here.
@@ -89,6 +131,11 @@ if (command === 'web') {
   store.onEvent = new CowtailNotifier(store, () => cowtailSettings(loadConfig(configPath))).notify;
   const server = createFactoryWeb({ config, secret, milestone: hooks.receive, oidc: oidc ? await createOidc(oidc, config.publicOrigin, undefined, Date.now, join(c.stateDir, "web-sessions.json")) : undefined, dataDir: c.stateDir,
     mcp: mcp ? { config: () => loadConfig(configPath) } : undefined, tokens: new Tokens(store.db),
+    offlineOwner: async command => {
+      if (command.type === 'dispatch') return offlineCycle(command, () => leases.signal.aborted);
+      try { return { code: 0, data: await offlinePlan(loadConfig(configPath), command) }; }
+      catch (error) { return { code: 1, data: { message: safeError(error) } }; }
+    },
     readState: () => {
       refreshRequested = true;
       const current = loadConfig(configPath), serialized = JSON.stringify(current);
@@ -188,10 +235,10 @@ if (command === 'web') {
   await forwardOrFallback('plan-order', 'plan-order PLAN_ID...', (c, owner) => withStore(c, store => orderPlans(store, owner.planIds)));
 } else if (command === 'plan-override') {
   // Change the limits an active chain or Epic overrides; no flag means it respects them all from here on.
-  await forwardOrFallback('plan-override', 'plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers]', (c, owner) => withStore(c, store => setPlanOverrides(store, owner.planId, owner.overrideLimits)));
+  await forwardOrFallback('plan-override', 'plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers]', offlinePlan);
 } else if (command === 'plan-provider') {
   // Change the provider or model an active queued run, chain or Epic runs on; no flag sets Auto.
-  await forwardOrFallback('plan-provider', 'plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity]', (c, owner) => withStore(c, store => setPlanProvider(c, store, owner.planId, { provider: owner.provider, model: owner.model })));
+  await forwardOrFallback('plan-provider', 'plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity]', offlinePlan);
 } else if (command === 'session-dismiss') {
   await forwardOrFallback('session-dismiss', 'session-dismiss TASK_ID', (c, owner) => withStore(c, store => dismissSessionTicket(store, owner.taskId)));
 } else if (command === 'triage-run') {
@@ -275,43 +322,18 @@ if (command === 'web') {
 } else if (['doctor', 'once', 'dispatch'].includes(command)) {
   const options: CycleOptions = command === 'dispatch' ? readAnswer(dispatchOptions(process.argv.slice(3))) : { dryRun: process.argv.includes('--dry-run'), doctor: command === 'doctor' };
   // A running scheduler runs dispatches, checks, dry runs, and diagnostics itself, so they never wait on its store claim.
-  const request: ControlCommand = command === 'dispatch' ? { type: 'dispatch', options: { ...options }, ...options.answer ? { callerCwd: process.cwd() } : {} } : { type: 'once', options: { ...options } };
+  const request = command === 'dispatch' ? localCommand({ type: 'dispatch', options: { ...options } }) : { type: 'once' as const, options: { ...options } };
   const forwarded = await callControl(loadConfig(configPath).stateDir, request);
   if (forwarded) {
     log('decision', forwarded.data as Record<string, unknown>);
     process.exitCode = forwarded.code;
   } else {
-  let stop = false;
-  process.once('SIGTERM', () => { stop = true; });
-  process.once('SIGINT', () => { stop = true; });
-  let store: Store | undefined;
-  let decide: ReturnType<Store['decisionRecorder']> | undefined;
-  try {
-    const c = loadConfig(configPath);
-    store = new Store(c.stateDir);
-    let claimed = store.claim();
-    for (let retry = 0; !claimed && options.manual && retry < 20 && !stop; retry++) {
-      await delay(500); claimed = store.claim();
-    }
-    if (!claimed) { store.close(); store = undefined; throw new Error('The scheduler is busy and not answering on its control socket. Try again shortly.'); }
-    const refused = await refuseRunCaller(request, () => store!.activeJobs(), async () => (await openRuntime(c).snapshot()).runs);
-    if (refused) throw new Error((refused.data as { message: string }).message);
-    if (!(options.manual && options.dryRun)) decide = store.decisionRecorder({ workKind: 'tickets', manual: options.manual });
-    const result = options.manual
-      ? (await runManualRequest(c, store, options, async (work, _foreground, meta) => { await meta.context.run(() => work(0)); }, opts => cycle(c, store!, opts, { decide }))).data
-      : await cycle(c, store, options, { decide });
-    if (options.doctor && (result as { triageSandbox?: { ok: boolean } }).triageSandbox?.ok === false) process.exitCode = 1;
-    if (options.manual) {
-      log('decision', result as Record<string, unknown>);
-      if (!['dispatched', 'would-dispatch', 'plan-started'].includes((result as { reason: string }).reason)) process.exitCode = 1;
-    }
-  } catch (e) {
-    const message = safeError(e); log('error', { message });
-    if (store && !(options.manual && options.dryRun)) {
-      (decide ?? store.decisionRecorder({ workKind: 'tickets', manual: options.manual }))({ reason: 'error', message, at: new Date().toISOString() });
-    }
-    process.exitCode = 1;
-  } finally { store?.close(); }
+    let stop = false;
+    process.once('SIGTERM', () => { stop = true; });
+    process.once('SIGINT', () => { stop = true; });
+    const result = await offlineCycle(request, () => stop);
+    if ('error' in result || options.manual) log('error' in result ? 'error' : 'decision', result.data as Record<string, unknown>);
+    process.exitCode = result.code;
   }
 } else {
   console.error('Usage: forge status | doctor | once [--dry-run] | run | pause | resume | queue-pause | queue-resume | upstream-pause | upstream-resume | repair-pause | repair-resume | triage-pause | triage-resume | triage-run [TICKET_ID] | triage-retry TICKET_ID [--override-limits] | triage-promote TICKET_ID [--override-limits] | triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action] | ticket KEY | epic EPIC_ID | config-get | config-save | model-catalog | sources | cowtail-test | web | web-pair | mcp | job-stop JOB_ID | phase JOB_ID PHASE_KEY PHASE | job-dismiss JOB_ID [--reset-ticket] | plan-cancel PLAN_ID | plan-dismiss PLAN_ID TASK_ID | plan-order PLAN_ID... | plan-override PLAN_ID [--override-limits | --override idle,reserve,labels,providers] | plan-provider PLAN_ID [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] | session-dismiss TASK_ID | cleanup [OPERATOR] < REQUEST_JSON | cleanup-cancel INSPECTION_ID | approval-record OWNER/REPO PR_NUMBER PROOF_FILE | approval-check OWNER/REPO PR_NUMBER PROOF_FILE | dispatch [--ticket KEY [--answer-file PATH] | --reconcile KEY | --upstream OWNER/REPO | --epic EPIC_ID] [--model auto|MODEL_ID] [--provider codex|claudeAgent|antigravity] [--override-limits | --override idle,reserve,labels,providers] [--chain first|all] [--dry-run]');
