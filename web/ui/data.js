@@ -2,9 +2,9 @@
 import { Skyline } from "./skyline.js";
 import { markdown } from "../lib/markdown.js";
 import { html, Component, useEffect, useState } from "../lib/h.js";
-import { clockTime, dayLabel, stateLabel, toneOf, formatBytes, ago, brief, duration, until } from "../lib/format.js";
+import { clockTime, dayLabel, stateLabel, toneOf, prLabel, formatBytes, ago, brief, duration, until } from "../lib/format.js";
 import { serverNow } from "../lib/store.js";
-import { Help, Icon } from "./primitives.js";
+import { Help, Icon, Progress } from "./primitives.js";
 
 export { Icon };
 
@@ -26,9 +26,9 @@ export const Meter = ({ label, value, marker, note, lowBelow }) => {
     low = n < (lowBelow ?? marker ?? 20);
   return html`<div class=${`meter ${low ? "meter-low" : ""}`}>
     <span class="meter-label">${label}</span>
-    <i style=${`--p:${n}%`} role="progressbar" aria-label=${label} aria-valuenow=${Math.round(n)}>
+    <${Progress} label=${label} value=${n}>
       ${marker != null && html`<u style=${`left:${pct(marker)}%`} title=${`Reserve ${Math.round(marker)}%`}></u>`}
-    </i>
+    <//>
     <em>${Math.round(n)}<small>%</small></em>
     <span class="meter-note">${note}</span>
   </div>`;
@@ -75,16 +75,17 @@ export const Bars = ({ level }) => html`<span class="bars" data-n=${{ low: 1, me
 export const Meta = ({ project, kind, model, priority, difficulty, difficultyTitle, automationReady, labels: every = [], highlight = [], class: extra, children, all }) => {
   const listed = every.filter((l) => !(difficulty && (l === difficulty || l === SAME_LEVEL[difficulty]))).sort((a, b) => highlight.includes(b) - highlight.includes(a));
   const labels = listed.slice(0, LABELS), rest = listed.slice(LABELS);
+  const more = `More labels: ${rest.join(", ")}`;
   return html`<span class=${`meta ${extra ?? ""}`}>
   ${children}
   ${project && html`<span class="meta-project" title="Project">${project}</span>`}
   ${automationReady === true && html`<${Tag} tone="ok" class="meta-ready" title="Automation ready"><${Icon} name="zap" label="Automation ready" /><//>`}
   ${model}
   ${kind && html`<${Tag} title="Kind of run">${kind}<//>`}
-  ${priority && priority !== "none" && (all || priority !== "medium") && html`<${Tag} class=${`facet${priority === "urgent" ? " tag-attention" : ""}`} title=${`Priority: ${priority}`}>${PRIORITY_ICONS[priority] && html`<${Icon} name=${PRIORITY_ICONS[priority]} />`}${priority}<//>`}
-  ${difficulty ? html`<${Tag} class="facet" title=${difficultyTitle ?? `Difficulty: ${difficulty}`}><${Bars} level=${difficulty} /><span class="meta-level">${difficulty}</span><//>` : difficulty === false ? html`<${Tag} tone="attention" title="Needs a difficulty label before it can run">no difficulty<//>` : null}
+  ${priority && priority !== "none" && (all || priority !== "medium") && html`<${Tag} class=${`facet${priority === "urgent" ? " tag-attention" : ""}`} title=${`Priority: ${priority}`}>${PRIORITY_ICONS[priority] && html`<${Icon} name=${PRIORITY_ICONS[priority]} />`}<span class="visually-hidden">Priority: </span>${priority}<//>`}
+  ${difficulty ? html`<${Tag} class="facet" title=${difficultyTitle ?? `Difficulty: ${difficulty}`}><${Bars} level=${difficulty} /><span class="meta-level"><span class="visually-hidden">Difficulty: </span>${difficulty}</span><//>` : difficulty === false ? html`<${Tag} tone="attention" title="Needs a difficulty label before it can run">no difficulty<//>` : null}
   ${labels.map((l) => html`<${Tag} key=${l} class="label" tone=${highlight.includes(l) ? "on" : "label"} title=${highlight.includes(l) ? "Priority label: moves the ticket up the queue" : "Label"}>${l}<//>`)}
-  ${rest.length > 0 && html`<${Tag} class="more-labels" title=${`More labels: ${rest.join(", ")}`}>+${rest.length}<//>`}
+  ${rest.length > 0 && html`<${Tag} class="more-labels" title=${more}><span class="visually-hidden">${more}</span><span aria-hidden="true">+${rest.length}</span><//>`}
 </span>`;
 };
 
@@ -136,8 +137,11 @@ export const Table = ({ head, rows, stack = true }) =>
     </tbody>
   </table>`;
 
-export const Link = ({ href, children, class: extra, title }) =>
-  href ? html`<a class=${extra} href=${href} title=${title} target="_blank" rel="noopener noreferrer">${children}</a>` : null;
+export const Link = ({ href, children, class: extra, title, compactPR }) => {
+  if (!href) return null;
+  const label = compactPR ? prLabel(href) : undefined;
+  return html`<a class=${extra} href=${href} title=${label ?? title} aria-label=${label} target="_blank" rel="noopener noreferrer">${children}${label && html`<span>${label.replace(/^PR /, "")}</span>`}</a>`;
+};
 
 // Label and value pairs as a property list: the label in a quiet column, the value beside it.
 export const Facts = ({ items }) =>
@@ -148,7 +152,7 @@ export const Facts = ({ items }) =>
 const TONES = { "job.state": (e) => ({ waiting: "attention", complete: "ok", dismissed: "" })[e.data.state] ?? "on", "job.created": () => "on", "job.pr": () => "ok", "job.stop": () => "attention", decision: (e) => (e.data.reason === "error" ? "attention" : "") };
 
 // Journal entries grouped by day, newest first.
-export const Timeline = ({ events = [], actions, renderText }) => {
+export const Timeline = ({ events = [], actions, renderText, heading = "h3" }) => {
   if (actions) events = actions.map(a => ({ id: a.id, time: a.updatedAt, kind: "cleanup." + a.state, data: a, text: `${a.state} · ${a.operator} · ${a.reason}. ${a.outcomes.map(o => `${o.path}: ${o.message}${o.freeSpaceChange == null ? "" : `; measured free-space change ${formatBytes(o.freeSpaceChange)}`}`).join("; ")}` }));
   const groups = [];
   for (const e of events) {
@@ -160,7 +164,7 @@ export const Timeline = ({ events = [], actions, renderText }) => {
   return html`<div class="timeline">
     ${groups.map(
       (g) => html`<section key=${g.day}>
-        <h3>${g.day}</h3>
+        <${heading}>${g.day}<//>
         ${g.items.map(
           (e) => html`<div class="event" key=${e.id}>
             <time datetime=${e.time}>${clockTime(e.time)}</time>

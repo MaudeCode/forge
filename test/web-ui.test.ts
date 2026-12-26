@@ -829,7 +829,7 @@ test('tracker Markdown becomes elements, with HTML left as text and unsafe link 
   assert.equal(render('## Outcome\nOne **bold `code`** and *em* in src/*.ts and web/*.js.\nSecond line.\n\n#### Deep'),
     '<h5>Outcome</h5><p>One <strong>bold <code>code</code></strong> and <em>em</em> in src/*.ts and web/*.js.\nSecond line.</p><h6>Deep</h6>');
   assert.equal(render('- one\n  - nested\n- [x] done\n\n2. two\n3. three'),
-    '<ul><li>one<ul><li>nested</li></ul></li><li><input checked></input>done</li></ul><ol><li>two</li><li>three</li></ol>');
+    '<ul><li>one<ul><li>nested</li></ul></li><li><label><input checked></input>done</label></li></ul><ol><li>two</li><li>three</li></ol>');
   assert.equal(render('```ts\nconst a = "<b>";\n# not a heading\n```\n> quoted\n\n---\n| Key | State |\n| --- | --- |\n| A-1 | *open* |'),
     '<pre><code>const a = "<b>";\n# not a heading</code></pre><blockquote><p>quoted</p></blockquote><hr></hr>'
     + '<div><table><thead><tr><th>Key</th><th>State</th></tr></thead><tbody><tr><td>A-1</td><td><em>open</em></td></tr></tbody></table></div>');

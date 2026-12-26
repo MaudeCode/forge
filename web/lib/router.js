@@ -138,7 +138,7 @@ export function visitTab(path) {
     else closeEpic();
     return;
   }
-  if (from === path) return listPane().scrollTo({ top: 0, behavior: "smooth" });
+  if (from === path) return listPane().scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   visitView(TABS.some(([key]) => key === from) ? from : null, path);
 }
 

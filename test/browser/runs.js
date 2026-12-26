@@ -118,7 +118,7 @@ async function run() {
   const d = detail();
   assert(visible(d) && d.textContent.includes("APP-1") && d.textContent.includes("Synthetic ticket 1") && (!wide || rowLink("APP-1").getAttribute("aria-current") === "true"), "a run address shows that run, selected in the list when the list is beside it");
   const actions = [...d.querySelectorAll(".run-actions a, .run-actions button")].map((el) => el.getAttribute("aria-label") ?? el.textContent.trim());
-  assert(actions.join() === "Open in T3 Code,#7,Ticket,Cleanup review" && d.querySelector('.run-actions a[data-tip="PR #7"]'), `one row of icon actions, a pull request by its number: ${actions}`);
+  assert(actions.join() === "Open in T3 Code,PR #7,Ticket,Cleanup review" && d.querySelector('.run-actions a[data-tip="PR #7"]').textContent === "#7", `one row of icon actions, a pull request by its number: ${actions}`);
   assert([...d.querySelectorAll(".facts a")].some((a) => a.textContent === "Example"), "the run's project links from its facts");
   assert(d.querySelector(".run-actions a").getAttribute("href") === "/api/threads/th1/open", "Open in T3 Code opens the run's thread");
   const track = d.querySelector(".run-track");

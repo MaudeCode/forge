@@ -1,8 +1,7 @@
 // Serve the repository root, then call await toastTests.run() in a browser.
 import { html, render } from "../../web/lib/h.js";
 import "../../web/lib/theme.js";
-import { Toast } from "../../web/ui/overlay.js";
-import { Button } from "../../web/ui/controls.js";
+import { SaveBar, Toast } from "../../web/ui/overlay.js";
 import { settle } from "./search.js";
 
 const root = document.querySelector("#root");
@@ -17,9 +16,7 @@ const toast = () => root.querySelector(".toast");
 
 async function show(kind = "long", save = false, error = true, ttl) {
   const notice = { text: texts[kind] ?? kind, error, at: ++sequence };
-  render(html`${save && html`<div class="save-bar" role="region" aria-label="Unsaved changes">
-    <span>1 unsaved change</span><${Button}>Discard<//><${Button} variant="primary">Save changes<//>
-  </div>`}<${Toast} notice=${notice} ttl=${ttl} onDone=${() => { dismissed++; render(null, root); }} />`, root);
+  render(html`${save && html`<${SaveBar} count=${1} />`}<${Toast} notice=${notice} ttl=${ttl} onDone=${() => { dismissed++; render(null, root); }} />`, root);
   await settle();
   return notice;
 }

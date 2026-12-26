@@ -48,8 +48,7 @@ function lists(lines, depth) {
   return found.map(({ ordered, start, items }) => h(ordered ? "ol" : "ul", ordered ? { start } : null, items.map(({ text, rest }) => {
     const task = TASK.exec(text), indent = Math.min(...rest.filter((l) => l.trim()).map((l) => l.search(/\S/)));
     return h("li", task ? { class: "task" } : null,
-      task && h("input", { type: "checkbox", checked: task[1] !== " ", disabled: true }),
-      inline(task ? task[2] : text),
+      task ? h("label", null, h("input", { type: "checkbox", checked: task[1] !== " ", disabled: true }), inline(task[2])) : inline(text),
       blocks(rest.map((l) => l.slice(indent)), depth + 1));
   })));
 }
@@ -90,7 +89,7 @@ function blocks(lines, depth = 0) {
     else if (ROW.test(line) && DIVIDER.test(lines[i + 1] ?? "")) {
       const [head, , ...body] = take((l) => ROW.test(l));
       // The wrapper scrolls a table wider than the text column, so its columns keep their words whole.
-      out.push(h("div", { class: "table-scroll" }, h("table", null,
+      out.push(h("div", { class: "table-scroll", tabindex: 0, role: "region", "aria-label": "Table" }, h("table", null,
         h("thead", null, h("tr", null, cells(head).map((cell) => h("th", null, inline(cell))))),
         h("tbody", null, body.map((row) => h("tr", null, cells(row).map((cell) => h("td", null, inline(cell)))))))));
     } else {

@@ -136,6 +136,27 @@ export function Confirmation() {
   <//>`;
 }
 
+export function SaveBar({ count, busy, onDiscard, onSave }) {
+  const ref = useRef();
+  useEffect(() => {
+    let frame;
+    const measure = () => {
+      const style = document.documentElement.style, height = `${ref.current.getBoundingClientRect().height}px`;
+      if (style.getPropertyValue("--save-bar-height") !== height) style.setProperty("--save-bar-height", height);
+    };
+    // The height changes page padding; apply it outside observer delivery to avoid a resize feedback loop.
+    const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); });
+    measure();
+    observer.observe(ref.current);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); document.documentElement.style.removeProperty("--save-bar-height"); };
+  }, []);
+  return html`<div ref=${ref} class="save-bar" role="region" aria-label="Unsaved changes">
+  <span>${count} unsaved ${count === 1 ? "change" : "changes"}</span>
+  <${Button} variant="ghost" icon="x" label="Discard changes" disabled=${busy} onClick=${onDiscard} />
+  <${Button} variant="primary" icon="check" label="Save changes" disabled=${busy} onClick=${onSave} />
+</div>`;
+}
+
 export function Toast({ notice, onDone, ttl = 4000 }) {
   useEffect(() => {
     if (!notice || notice.error) return;

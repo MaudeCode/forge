@@ -44,6 +44,8 @@ Views and the iPhone rail import the store through `web/lib/store.js`. Its [modu
 
 ## Routes and live state
 
+The shell’s first Tab stop skips navigation and focuses the visible main region, including when the run composer covers its parent. Selecting the active tab again returns the list to the top immediately when the user prefers reduced motion. Keep accessible names independent of hover hints. Compact pull request links announce the full PR number, and ticket metadata names priority, difficulty and any labels folded into a count.
+
 Pages are real paths (`/runs`, `/runs/<id>`, `/settings/models`, and so on) handled by `web/lib/router.js`; the server returns `index.html` for any extensionless path. Server state enters through `applyState` in `web/lib/state.js`. The page opens `/api/events`, a server-sent event stream that pushes the full state whenever the scheduler writes to the state database or the config file changes. While at least one page is subscribed, the web process checks SQLite's `PRAGMA data_version` on its own connection at most once a second (`Store.watch`); with no page open it polls nothing.
 
 Every state read goes through `readStatus` in `src/status.ts`, which queries the Store on demand: live jobs come from the indexed `state` column (`Store.activeJobs`), plus the last 30 completed jobs. Nothing writes a status file; the scheduler persists only its in-memory operations view (`serviceWork`), at most once a second. If the stream is unavailable, the existing top-bar indicator shows Retrying.

@@ -92,7 +92,8 @@ function CleanupRow({ item, selection, onRemove, refreshing }) {
   return html`<div class=${`cleanup-row-group ${open ? "is-current" : ""}`}>
     <div class="cleanup-row">
       ${selectable(item) ? html`<${SelectionCheck} selection=${selection} id=${keyOf(item)} name=${item.path} disabled=${pending} />` : selection.selecting && html`<span class="cleanup-spacer"></span>`}
-      <button type="button" class="cleanup-open" aria-label=${`Details ${item.path}`} aria-expanded=${open} onClick=${toggle}>
+      <button type="button" class="cleanup-open" aria-expanded=${open} onClick=${toggle}>
+        <span class="visually-hidden">Details for </span>
         <${RowBody} title=${html`<b class="key">${folder}</b>${item.branch && item.branch !== "HEAD" && html`<span class="muted">${item.branch}</span>`}`}>
           <${Meta} project=${projectOf(item)}><${Tag} tone=${tone} title=${next.reason}>${groupLabel}<//><//>
         <//>

@@ -3,8 +3,8 @@ import { Skyline } from "../ui/skyline.js";
 import { html } from "../lib/h.js";
 import { config, statusSection, dashboard, connection, busy, runtimeName } from "../lib/store.js";
 import { follow, ticketClick, useViewState, ticketPanel } from "../lib/router.js";
-import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, prLabel, ticketKey } from "../lib/format.js";
-import { Icon, RelativeTime } from "../ui/index.js";
+import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, ticketKey } from "../lib/format.js";
+import { Icon, Link, RelativeTime } from "../ui/index.js";
 import { Machine } from "../components/Machine.js";
 import { CancelPlan, DismissPlanTicket, planProgress } from "../components/QueueShell.js";
 import { decide, reportRow } from "../components/Reports.js";
@@ -34,7 +34,7 @@ function Run({ job, needs }) {
   // The run's newest pull request, one tap from the row.
   const pr = (job.prUrls ?? []).map(safeLink).filter(Boolean).at(-1);
   return html`<${Row} ...${runIcon(job)} tone=${needs ? "attention" : "ok"} id=${job.label} title=${runTitle(job)} note=${note} href=${`/runs/${job.id}`} onClick=${ticketClick(factoryTicket(config.value, job)) ?? follow}
-    end=${html`${pr && html`<a class="now-pr" href=${pr} target="_blank" rel="noopener noreferrer" title=${prLabel(pr)}>${prLabel(pr).replace(/^PR /, "")}</a>`}${needs && job.threadId
+    end=${html`<${Link} compactPR class="now-pr" href=${pr} />${needs && job.threadId
       ? html`<a class="btn btn-sm btn-icon btn-primary" href=${threadLink(job)} aria-label=${`Open ${job.label} in ${runtimeName()}`} title=${`Open ${job.label} in ${runtimeName()}`}><${Icon} name="commentDiscussion" /></a>`
       : html`<${RelativeTime} class="now-time" at=${needs ? waited : job.createdAt} form="for" title=${(now) => needs ? `Waiting for you since ${ago(waited, now)}` : `Running for ${duration(job.createdAt, now)}`} />`}`} />`;
 }

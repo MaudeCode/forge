@@ -20,6 +20,7 @@
   color: var(--muted);
   margin-bottom: var(--space-4);
 }
+.login h1 + .btn { margin-top: var(--space-3); }
 .login .btn {
   width: 100%;
   min-height: 44px;
@@ -229,6 +230,7 @@ body,
   margin-left: auto;
 }
 /* Keep text available to assistive technology while clipping it visually. */
+.skip-link:not(:focus),
 .visually-hidden,
 .start-btn > span,
 .conn-label {
@@ -241,6 +243,15 @@ body,
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+.skip-link:focus {
+  position: fixed;
+  top: calc(var(--space-3) + env(safe-area-inset-top));
+  left: calc(var(--space-3) + env(safe-area-inset-left));
+  z-index: 30;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border-radius: var(--radius);
 }
 .shell.rail .side {
   align-items: center;

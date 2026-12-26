@@ -1,8 +1,8 @@
 import { useRef, html, useState, useEffect } from "../lib/h.js";
-import { threadLink, projectOf, safeLink, ticketLink, stopOf, factoryTicket, RUN_KINDS, toneOf, stateLabel, runTitle, isOpen, prLabel, STOPS, waitingReason, projectLink, providerIcon, providerOf, providerName, modelName, difficultyLabel, clockTime, duration } from "../lib/format.js";
+import { threadLink, projectOf, safeLink, ticketLink, stopOf, factoryTicket, RUN_KINDS, toneOf, stateLabel, runTitle, isOpen, STOPS, waitingReason, projectLink, providerIcon, providerOf, providerName, modelName, difficultyLabel, clockTime, duration } from "../lib/format.js";
 import { useRailCommand, route, runParentHref, follow, backFromRun, openTicket } from "../lib/router.js";
 import { runtimeName, jobs, journal, loadRun, config, runtimeShortName } from "../lib/store.js";
-import { Icon, Section, Tag, Facts, Page, Empty, Button, RelativeTime, Timeline } from "../ui/index.js";
+import { Icon, Link, Section, Tag, Facts, Page, Empty, Button, RelativeTime, Timeline } from "../ui/index.js";
 import { StopRunButton } from "./Rows.js";
 
 function ThreadAction({ job, embedded }) {
@@ -72,7 +72,7 @@ export function RunDetail({ id, embedded }) {
     actions=${isOpen(job) && html`<${StopRunButton} job=${job} />`}>
     <div class="run-actions">
       ${job.threadId && html`<${ThreadAction} job=${job} embedded=${embedded} />`}
-      ${prs.map((href) => html`<a key=${href} class="btn btn-sm" href=${href} target="_blank" rel="noopener noreferrer" title=${prLabel(href)}><${Icon} name="pullRequest" /><span>${prLabel(href).replace(/^PR /, "")}</span></a>`)}
+      ${prs.map((href) => html`<${Link} key=${href} compactPR class="btn btn-sm" href=${href}><${Icon} name="pullRequest" /><//>`)}
       ${ticket && !embedded && (inFactory ? html`<${Button} size="sm" icon="tag" label="Ticket" onClick=${() => openTicket(inFactory)} />` : html`<a class="btn btn-sm btn-icon" href=${ticket} target="_blank" rel="noopener noreferrer" aria-label="Ticket" title="Ticket"><${Icon} name="tag" /></a>`)}
       <a class="btn btn-sm btn-icon" href=${`/cleanup?query=${encodeURIComponent(job.id)}`} onClick=${follow} aria-label="Cleanup review" title="Cleanup review"><${Icon} name="trash" /></a>
     </div>

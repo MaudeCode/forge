@@ -1,7 +1,7 @@
 import { html, signal, useState, useEffect, useRef } from "../lib/h.js";
 import { authenticated, auth, version, connection, unavailable, retryConnection, reconnecting, config, statusSection, live, waitingCount, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issueCount, issuesOpen } from "../lib/store.js";
 import { route, search, NAV, PAGES, TABS, MORE_PAGES, CONTROLS, tabBadge, follow, isModifiedClick, visitTab, forgetViews } from "../lib/router.js";
-import { Page as PageFrame, Contain, useTooltips, Button, Dialog, Confirmation, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
+import { Page as PageFrame, Contain, useTooltips, Button, Dialog, Confirmation, SaveBar, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
 import { ago, brief, until, moment, issueProblems } from "../lib/format.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { THEMES, APPEARANCES, theme, choose, appearance } from "../lib/theme.js";
@@ -229,6 +229,11 @@ function Shell() {
   const account = html`<${Button} variant="ghost" icon="paintbrush" label="Appearance" onClick=${() => setPicking(true)} />
     <${Button} variant="ghost" icon="signOut" label=${signOut} onClick=${leave} />`;
   return html`<div data-page=${page} class=${`shell${phone ? " phone" : rail.value ? " rail" : ""}`}>
+    <a class="skip-link" href="#main" tabindex="0" onClick=${(e) => {
+      // A new fragment entry would lose the run or composer parent in history.state.
+      e.preventDefault();
+      document.getElementById("main").focus();
+    }}>Skip to main content</a>
     ${phone
       ? !controls && html`<header class="top">${wordmark}<span class="right"><${Updates} /><${Automation} bare /><${Start} /></span></header>`
       : html`<aside class="side" aria-label="Sidebar">
@@ -239,14 +244,14 @@ function Shell() {
       </aside>`}
     <div class="content">
       <div ref=${ptr} class="ptr" aria-live="polite"></div>
-      <main hidden=${!!composerParent} key=${underlying.startsWith("/runs") ? "/runs" : underlying === "/settings" ? underlying : underlying + (param ?? "")}>${controls ? html`<${PageFrame} title="Controls" tools=${account}>
+      <main id=${composerParent ? undefined : "main"} tabindex="-1" hidden=${!!composerParent} key=${underlying.startsWith("/runs") ? "/runs" : underlying === "/settings" ? underlying : underlying + (param ?? "")}>${controls ? html`<${PageFrame} title="Controls" tools=${account}>
         <div class="factory-control-row"><${Automation} named /><${Updates} /><${Start} /></div>
         <nav class="more-list" aria-label="Forge controls">${MORE_PAGES.map(item => link(item))}</nav>
         ${version.value && html`<p class="more-version">Version ${version.value}</p>`}
       <//>` : html`<${Contain} at=${route.value.path + search.value} fallback=${html`<${LoadFailed} title=${PAGES.findLast(([path]) => underlying.startsWith(path))[1]} />`}>
         <${Page} id=${param} initialTicket=${page === "/start" ? param : undefined} />
       <//>`}</main>
-      ${composerParent && html`<main><${NewRun} /></main>`}
+      ${composerParent && html`<main id="main" tabindex="-1"><${NewRun} /></main>`}
     </div>
     ${phone && html`<nav class="tabbar" aria-label="Pages">
       ${TABS.map(item => link(item, item === CONTROLS && MORE_PAGES.some(([path]) => current(path))))}
@@ -286,27 +291,6 @@ function Blocked() {
   <//>`;
 }
 
-function SaveBar() {
-  const ref = useRef();
-  useEffect(() => {
-    let frame;
-    const measure = () => {
-      const style = document.documentElement.style, height = `${ref.current.getBoundingClientRect().height}px`;
-      if (style.getPropertyValue("--save-bar-height") !== height) style.setProperty("--save-bar-height", height);
-    };
-    // The height changes page padding; apply it outside observer delivery to avoid a resize feedback loop.
-    const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); });
-    measure();
-    observer.observe(ref.current);
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); document.documentElement.style.removeProperty("--save-bar-height"); };
-  }, []);
-  return html`<div ref=${ref} class="save-bar" role="region" aria-label="Unsaved changes">
-  <span>${changes.value} unsaved ${changes.value === 1 ? "change" : "changes"}</span>
-  <${Button} variant="ghost" icon="x" label="Discard changes" disabled=${busy.value} onClick=${actions.revert} />
-  <${Button} variant="primary" icon="check" label="Save changes" disabled=${busy.value} onClick=${actions.save} />
-</div>`;
-}
-
 // Cmd or Ctrl+S saves; leaving the page with edits asks first.
 function useEditGuards() {
   useEffect(() => {
@@ -342,7 +326,7 @@ export function App() {
     <${TicketPanel} />
     <${Blocked} />
     <${Confirmation} />
-    ${dirty.value && html`<${SaveBar} />`}
+    ${dirty.value && html`<${SaveBar} count=${changes.value} busy=${busy.value} onDiscard=${actions.revert} onSave=${actions.save} />`}
     <${Toast} notice=${notice.value} onDone=${() => message("")} />
     ${offline}`;
 }
