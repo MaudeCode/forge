@@ -516,8 +516,8 @@ const NETWORK = new RegExp([
   /\b\d{1,3}(?:\.\d{1,3}){3}\b/.source,
   // Short local addresses resemble version numbers. Match bare prefixes, never part of a longer version or a duration.
   /(?<![\w.])(?:(?:0|10|127)\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3})?\b(?!\.\d)/.source,
-  // Don't start inside a clock time, or mistake HH:MM or HH:MM:SS for hex groups.
-  /::|(?<!:)\b(?!(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b(?!:))[a-f\d]{1,4}(?::[a-f\d]{1,4})+\b/.source,
+  // IPv6 has compression, eight hex groups or an IPv4 tail (covered above). Times and ratios have fewer groups.
+  /::|\b[a-f\d]{1,4}(?::[a-f\d]{1,4}){7}\b/.source,
 ].join('|'), 'i');
 
 // Each rule blocks promotion on its own and is named in the reason. The rules read NFKC text, so a compatibility form

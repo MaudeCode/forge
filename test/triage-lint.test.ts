@@ -247,6 +247,7 @@ test('the wording of earlier promoted tickets and ordinary product vocabulary st
     }],
     ['a DOM node, a version and an abbreviation', [], proposal({ problem: 'The git blame view keeps a detached DOM node after React 18.2, e.g. when a 0.3s fade ends early in app-v1.24.0.' })],
     ['accents, timestamps, versions and durations', [], proposal({ problem: 'The re\u0301sumé opens at 12:34 and 12:34:56 after 10.1s in app-v192.168.1.' })],
+    ['aspect ratios', [], proposal({ problem: 'The preview crops 16:9 and 4:3 images to 1:1.' })],
     ['a page control a browser handles', [], proposal({ title: 'Focusing a password field does not scroll it into view', expected: 'Tapping a password input or password box scrolls it above the keyboard.' })],
     ['ordinary keys', [], proposal({ problem: 'The link cleaner removes a fixed list of keys (fbclid, gclid and similar), so the share_id key stays.', expected: 'Pressing the Escape key closes the overlay.' })],
   ];
