@@ -166,6 +166,43 @@ async function maintenanceFixture(t: import('node:test').TestContext, commit: 'e
 }
 
 
+test('quiet inventory wakes do not reread the queue or commit SQLite changes', async t => {
+  const f = serviceFixture(t), reader = new Store(f.c.stateDir);
+  onCleanup(t, () => reader.close());
+  let revision = 1;
+  t.mock.method(f.t3, 'admissionRevision', () => String(revision));
+  Object.defineProperty(f.kanvil, 'synchronized', { get: () => true });
+  // Isolate inventory from admission, reconciliation and periodic maintenance.
+  const lane = f.internal.runLane.bind(f.internal);
+  t.mock.method(f.internal, 'runLane', (name: string, work: () => Promise<void>) => { if (name === 'inventory') lane(name, work); });
+  const wake = async (reason: string) => { f.service.wake(reason); await f.internal.drainWork(); };
+  await wake('start');
+  assert.ok(reader.get('upNext'));
+  const version = reader.dataVersion();
+  f.calls.length = 0;
+  await wake('t3'); await wake('timer');
+  assert.deepEqual([...f.calls], []);
+  assert.equal(reader.dataVersion(), version);
+  for (const change of [() => revision++, () => f.kanvil.revision++, () => f.store.set('lastProject', 'FIX')]) {
+    change(); await wake('timer');
+    assert.ok(f.calls.some(call => call.startsWith('tickets:')));
+    f.calls.length = 0;
+  }
+});
+
+test('the Epic command reads through the connected scheduler tracker', async t => {
+  const f = serviceFixture(t);
+  t.mock.method(f.kanvil, 'epic', async (id: string) => ({
+    epic: { id, title: 'Release', workspaceId: 'workspace', archived: false, priority: 'high', status: 'todo', assigneeId: null, description: '', acceptanceCriteria: '' },
+    comments: [], members: [],
+  }));
+  const command = commandFor(['epic', 'release']);
+  assert.deepEqual(command, { type: 'epic', id: 'release' });
+  const reply = await f.internal.handle(command);
+  assert.equal(reply.code, 0);
+  assert.equal(reply.data.title, 'Release');
+});
+
 test('scheduler settings reuse a validated reading until the config changes', t => {
   const { internal, c } = serviceFixture(t), file = process.env.FORGE_CONFIG!;
   const first = internal.configure();
@@ -355,8 +392,11 @@ async function catalogFixture(t: import('node:test').TestContext) {
   t.mock.method(T3.prototype, 'shell', async (fresh?: boolean) => { if (fresh && hold) { held.resolve(); await hold.promise; } return f.shell(); });
   t.mock.method(T3.prototype, 'terminals', async () => []);
   for (const method of ['scheduleCleanup', 'scheduleCollection', 'scheduleQuota']) t.mock.method(internal, method, () => {});
-  const refreshes: number[] = [], set = Store.prototype.set;
-  t.mock.method(Store.prototype, 'set', function (this: Store, key: string, value: string) { if (key === 'cleanupCatalogAttempt') refreshes.push(Date.now() - started); return set.call(this, key, value); });
+  const refreshes: number[] = [], refresh = internal.refreshInventory.bind(internal);
+  t.mock.method(internal, 'refreshInventory', () => {
+    refreshes.push(Date.now() - started);
+    return refresh();
+  });
   const started = Date.parse('2026-01-03T00:00:00Z');
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: started });
   // Moves the clock to `ms` after start and waits until every worker it woke has finished.
@@ -388,7 +428,7 @@ test('job lifecycle changes coalesce cleanup catalog refreshes to one every 30 s
   const running = f.holdNext();
   t.mock.timers.tick(1); await running.started;
   assert.deepEqual(f.refreshes, [0, 30_000], 'ten lifecycle changes cause one refresh');
-  assert.equal(f.refreshing(), true, 'a running refresh is shown as refreshing');
+  assert.equal(f.refreshing(), false, 'background discovery leaves the last catalog visible without a refresh signal');
   f.internal.store.save({ ...f.job, state: 'dismissed' });
   running.release(); await f.internal.drainWork();
   await f.advance(59_999);

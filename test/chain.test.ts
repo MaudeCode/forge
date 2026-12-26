@@ -542,15 +542,26 @@ test('an Epic with an active plan is refused, a finished ticket in a missing pro
   assert.equal(running.planId, plan(f).id);
 });
 
-test('refreshing inventory invalidates open Epic details while keeping the unchanged projection', async t => {
+test('Epic details change only with metadata, membership or running work', async t => {
   const f = epicFixture(t, 'a');
-  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
-  const before = readCachedStatus(f.c, f.store);
-  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
-  const after = readCachedStatus(f.c, f.store, before);
-  assert.equal(after.status.epics, before.status.epics, 'the Epic list should reuse the unchanged projection');
-  assert.equal(after.status.epicDetailsRevision, (before.status.epicDetailsRevision ?? 0) + 1,
-    'the detail panel must refresh independently of the projection');
+  let description = 'Initial';
+  const catalog = f.kanvil.epics.bind(f.kanvil);
+  t.mock.method(f.kanvil, 'epics', async () => (await catalog()).map(epic => ({ ...epic, description })));
+  const refresh = async () => {
+    await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+    return Number(f.store.get('epicDetailsRevision'));
+  };
+  const first = await refresh(), before = readCachedStatus(f.c, f.store);
+  assert.equal(await refresh(), first, 'a quiet pass leaves an open panel alone');
+  description = 'Revised';
+  assert.equal(await refresh(), first + 1);
+  assert.equal(readCachedStatus(f.c, f.store, before).status.epics, before.status.epics, 'description changes reuse the list');
+  f.tasks.push(f.task('done', 2, 'done')); f.epics[0].members.push('done');
+  assert.equal(await refresh(), first + 2, 'finished members count even outside the queue');
+  assert.equal((await startEpic(f)).reason, 'plan-started');
+  const running = await refresh();
+  assert.ok(running > first + 2);
+  assert.equal(await refresh(), running);
 });
 
 test('an Epic starts its members in a project with automatic work off', async t => {

@@ -7,13 +7,13 @@ import { ConfigCache, providerKey, SUPPORTED_DRIVERS, type Config } from './conf
 import { Store } from './store.ts';
 import { openRuntime } from './runtimes.ts';
 import type { Runtime } from './runtime.ts';
-import type { Tracker } from './tracker.ts';
+import { EPIC_READ_MS, type Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
 import { cycle, skips, reconcile, refreshInventory, pendingReviews, pendingRepairs, pruneActivityMarkers, cleanupNextWorkspace, nextDeadline, stopJob, markPhase, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, refreshQuota, weeklyResets, TRIAGE_RESULTS, type CycleOptions, type Clients, type Decision } from './scheduler.ts';
 import { log, verboseLog, quietDecision, safeError } from './log.ts';
 import { collectSessionTickets, dismissSessionTicket, recordSessionTicketsFailure } from './session-tickets.ts';
 import { refuseRunCaller, serveControl, type ControlCommand, type ControlResult } from './control.ts';
-import { ticketDetail } from './ticket-detail.ts';
+import { ticketDetail, epicDetail } from './ticket-detail.ts';
 import { readOperation, savedOperations } from './operations.ts';
 import { recoverOperation, resumesAnswer, runManualRequest } from './manual-request.ts';
 import { ReadContext, readPhase, waitFor, backgroundRead } from './read-context.ts';
@@ -60,12 +60,14 @@ export class FactoryService {
   private inventoryAgain?: 'later' | 'now';
   private collectionTimer?: NodeJS.Timeout;
   private collectionQueued = false;
+  private collectionAgain = false;
   private readonly inspections = new Map<string, AbortController>();
   private readonly cleanupVisited = new Set<string>();
   private readonly operations = new Map<symbol, { foreground: boolean; reason: string; context: ReadContext; id?: string; queuedAt: string; startedAt: string; done: Promise<unknown> }>();
   private readonly lanes = new Map<string, { again: boolean; done: Promise<void> }>();
   // Per admission lane: its last quiet decision with the inputs and deadline it holds for, and its last logged wake reason and outcome.
   private readonly quiet = new Map<string, { inputs: AdmissionInputs; decision: Decision; dueAt: number }>();
+  private inventoryReading?: { config: Config; key: string; dueAt: number };
   private readonly passLog = new Map<string, string>();
   // true forces the next pass for every waiting report; a set forces it for those reports alone.
   private forceTriage: boolean | Set<string> = false;
@@ -191,8 +193,16 @@ export class FactoryService {
       await sweepTimeReports(c, this.store, this.runtime, tracker, this.github);
     });
     this.runLane('inventory', async () => {
-      const c = this.configure();
-      await refreshInventory(c, this.store, this.runtime, await this.ensureTracker(c));
+      const c = this.configure(), tracker = await this.ensureTracker(c);
+      const t3 = this.runtime.admissionRevision(), reading = tracker.synchronized ? tracker.readingKey : undefined;
+      // Capture inputs before awaiting reads. Publishing upNext itself changes the admission revision.
+      const { jobs, plans } = this.store.statusRevisions();
+      const key = JSON.stringify([t3, reading, jobs, plans, this.store.get('lastProject')]);
+      const held = this.inventoryReading, now = Date.now();
+      if (held?.config === c && held.key === key && now < held.dueAt) return;
+      this.inventoryReading = undefined;
+      const complete = await refreshInventory(c, this.store, this.runtime, tracker);
+      if (complete && t3 !== undefined && reading !== undefined) this.inventoryReading = { config: c, key, dueAt: now + EPIC_READ_MS };
       if (!this.stopped) this.scheduleAdmissions(reason, 'tickets');
     });
     this.scheduleAdmissions(reason, 'tickets');
@@ -210,7 +220,7 @@ export class FactoryService {
     this.scheduleCleanup(true); this.scheduleCollection();
     const now = reason === 'start' || reason === 'config';
     if (reason === 'config') this.scheduleQuota(undefined, true);
-    if (now || !this.store.hasValue('cleanupCatalog') || Date.now() - (Date.parse(this.store.get('cleanupCatalogAttempt') ?? '') || 0) >= this.pollSeconds * 1000) this.scheduleInventory(now);
+    if (now || !this.store.hasValue('cleanupCatalog') || Date.now() - this.inventoryStartedAt >= this.pollSeconds * 1000) this.scheduleInventory(now);
   }
 
   // One pass owns the bounded triage workers. Publish the queue even while triage is off.
@@ -361,8 +371,6 @@ export class FactoryService {
       this.inventoryStartedAt = Date.now();
       try {
         if (this.stopped) return;
-        this.store.set('cleanupCatalogAttempt', new Date().toISOString());
-        this.store.set('cleanupCatalogRefresh', JSON.stringify({ refreshing: true }));
         await refreshCleanupCatalog(this.configure(), this.store, this.runtime, this.abort.signal);
       } catch (error) {
         if (!this.stopped) {
@@ -378,9 +386,11 @@ export class FactoryService {
 
   // Session collection owns bounded batches and durable cursors, independent of admission.
   private scheduleCollection() {
-    if (this.stopped || this.collectionQueued) return;
+    if (this.stopped) return;
+    if (this.collectionQueued) { this.collectionAgain = true; return; }
     this.collectionQueued = true;
     this.collectionTimer = setTimeout(() => void this.enqueue(async () => {
+      this.collectionAgain = false;
       let more = false;
       try {
         if (this.stopped) return;
@@ -392,7 +402,7 @@ export class FactoryService {
       }
       finally {
         this.collectionQueued = false;
-        if (more) this.scheduleCollection();
+        if (more || this.collectionAgain) this.scheduleCollection();
       }
     }, false, { reason: 'session-tickets' }), 0);
   }
@@ -416,9 +426,10 @@ export class FactoryService {
       }
       return result ? { code: 0, data: result } : { code: 1, data: { message: 'That report is not open in a configured inbox, and has no confirmed match to take back' } };
     }, true, { reason: command.type });
-    if (command.type === 'ticket') return this.enqueue(async () => {
-      const c = this.configure(), detail = await ticketDetail(c, await this.ensureTracker(c), command.key, !command.agent);
-      return detail ? { code: 0, data: detail } : { code: 1, data: { notFound: true, message: 'Ticket not found' } };
+    if (command.type === 'ticket' || command.type === 'epic') return this.enqueue(async () => {
+      const c = this.configure(), tracker = await this.ensureTracker(c);
+      const detail = command.type === 'epic' ? await epicDetail(c, tracker, command.id) : await ticketDetail(c, tracker, command.key, !command.agent);
+      return detail ? { code: 0, data: detail } : { code: 1, data: { notFound: true, message: command.type === 'epic' ? 'Epic not found' : 'Ticket not found' } };
     }, true, { reason: command.type });
     // Stamped on receipt, not behind a pass in the queue: one synchronous check and journal write.
     if (command.type === 'job-phase') return markPhase(this.store, command);

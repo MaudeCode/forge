@@ -163,6 +163,36 @@ test('sectioned creation batches retain heading-adjacent lists and all associate
   }
 });
 
+test('quiet collection skips session scans and wakes for shell changes and due refreshes', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(AT.threadEnd) });
+  const f = collectorFixture(t), reader = new Store(f.c.stateDir);
+  onCleanup(t, () => reader.close());
+  let shell = 1;
+  Object.defineProperty(f.t3, 'shellRevision', { value: () => String(shell) });
+  Object.defineProperty(f.kanvil, 'synchronized', { get: () => true });
+  const scans = t.mock.method(f.t3, 'sessions'), sources = t.mock.method(f.store, 'jobSources');
+  f.sessions.push(f.session('s1'));
+  f.tasks.push(task('seven', 7));
+  f.bounded.set('s1', { items: [message('filed', 'assistant_message', 'Filed FIX-7', 1, AT.reported, 's1')], cursor: null, more: false });
+  await f.collect();
+  const at = reader.get('sessionTickets:at'), version = reader.dataVersion();
+  assert.ok(at && reader.sessionTicket('seven'));
+  t.mock.timers.tick(1);
+  await f.collect();
+  assert.equal(reader.get('sessionTickets:at'), at);
+  assert.equal(reader.dataVersion(), version);
+  assert.equal(scans.mock.callCount(), 1);
+  assert.equal(sources.mock.callCount(), 1);
+  shell++; await f.collect();
+  f.kanvil.revision++; await f.collect();
+  assert.equal(scans.mock.callCount(), 3);
+  assert.equal(reader.get('sessionTickets:at'), at, 'no new history or references');
+  f.tasks[0].title = 'Updated';
+  t.mock.timers.tick(300_000); await f.collect();
+  assert.equal(reader.sessionTicket('seven')?.title, 'Updated');
+  assert.notEqual(reader.get('sessionTickets:at'), at);
+});
+
 test('historical creation confirmation uses imported original dates instead of native import times', async t => {
   const f = collectorFixture(t);
   f.sessions.push(f.session('s1'));
@@ -171,7 +201,9 @@ test('historical creation confirmation uses imported original dates instead of n
     description: `Original work.\n---\nKaneo source: FIX-${n}\nSource task ID: source-${n}\nSource created: ${AT.created}\n`,
   }));
   f.bounded.set('s1', { items: [message('filed', 'assistant_message', 'Filed tickets: ' + f.tasks.map(t => `FIX-${t.number}`).join(', '), 2, AT.reported, 's1')], cursor: null, more: false });
+  const projects = t.mock.method(f.kanvil, 'tasks');
   await f.collect({ lookups: 100 });
+  assert.deepEqual(projects.mock.calls.map(call => call.arguments[0]), ['FIX'], 'key fallback reads only its project once');
   assert.equal(f.store.sessionTickets().length, 9, 'all nine original creations are confirmed');
   assert.equal(f.keys().length, 8, 'only the eight To do records are actionable');
   assert.ok(f.store.sessionTickets().every(row => row.createdAt === AT.created));

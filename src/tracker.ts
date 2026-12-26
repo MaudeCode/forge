@@ -26,6 +26,8 @@ export const ticketSchema = z.object({
 export type Ticket = z.infer<typeof ticketSchema>;
 export const relationsSchema = z.array(z.object({ sourceTaskId: z.string(), targetTaskId: z.string(), relationType: z.enum(['blocks', 'subtask', 'related']) }).passthrough());
 export type TicketRelation = z.infer<typeof relationsSchema>[number];
+// Workspace Epic changes are not part of the project feed. Expire the inventory with the tracker reading.
+export const EPIC_READ_MS = 60_000;
 export interface Epic {
   id: string; workspaceId: string; title: string; archived: boolean; description: string; acceptanceCriteria: string;
   status: string; priority: Ticket['priority']; assigneeId: string | null;

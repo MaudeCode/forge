@@ -58,6 +58,12 @@ export class ShellProjection {
     this.shellEpoch++;
     if (!applied && this.shellView) this.shellView.archiveComplete = false;
   }
+  // A version check must not materialize the shell or probe every active thread for orphaned runs.
+  shellRevision() {
+    if (!this.reads.persistent) return;
+    this.reads.authenticate(false);
+    if (this.shellView && this.reads.isLive(this.shellView.epoch)) return this.revision.join(':');
+  }
   admissionRevision() {
     const view = this.shellView;
     if (!view || !this.reads.isLive(view.epoch)) return;

@@ -31,6 +31,7 @@ export type ControlCommand =
   | { type: 'session-dismiss'; taskId: string }
   | { type: 'triage-run'; ticketId?: string }
   | { type: 'triage-report'; ticketId: string; action: 'retry' | 'close' | 'promote'; confirmation?: Confirmation; override?: true; reason?: CloseReason }
+  | { type: 'epic'; id: string }
   | { type: 'ticket'; key: string; agent?: true }
   | { type: 'cleanup'; input: CleanupRequest; operator?: string }
   | { type: 'cleanup-cancel'; inspectionId: string }
@@ -58,7 +59,9 @@ export function serveControl(stateDir: string, handle: (command: ControlCommand,
         return;
       }
       const command = JSON.parse(body.toString('utf8') || '{"type":"health"}') as ControlCommand;
-      result = await handle(command, receivedAt);
+      // A health envelope lets older schedulers ignore the read instead of treating an unknown command as a dispatch.
+      const epic = command.type === 'health' && 'epic' in command && command.epic;
+      result = await handle(typeof epic === 'string' ? { type: 'epic', id: epic } : command, receivedAt);
     } catch (error) { result = { code: 1, data: { message: String(error instanceof Error ? error.message : error).slice(0, 800) } }; }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(result));
@@ -67,17 +70,17 @@ export function serveControl(stateDir: string, handle: (command: ControlCommand,
   return server;
 }
 
-// null when no scheduler is listening, so the caller can do the work itself.
+// null when no scheduler is listening or it cannot serve this read, so the caller can do the work itself.
 // A dispatch or a pass may take as long as the scheduler needs; the socket only gives up on it when the scheduler is gone.
-export function callControl(stateDir: string, command: ControlCommand, timeoutMs = 0): Promise<ControlResult | null> {
+export async function callControl(stateDir: string, command: ControlCommand, timeoutMs = 0): Promise<ControlResult | null> {
   const socketPath = controlPath(stateDir);
-  if (!existsSync(socketPath)) return Promise.resolve(null);
+  if (!existsSync(socketPath)) return null;
   // Only a failure before the request reached the scheduler means "no scheduler"; after that the outcome is unknown and
   // must not be retried locally, because the scheduler may already have started the work.
   const uncertain = { code: 1, data: { message: 'The scheduler stopped answering after taking the request. Check Forge status before starting another run.', uncertain: true } };
-  return new Promise(resolve => {
+  const reply = await new Promise<ControlResult | null>(resolve => {
     // An early 413 can break an unfinished upload before 'finish', which would allow local fallback.
-    const body = JSON.stringify(command);
+    const body = JSON.stringify(command.type === 'epic' ? { type: 'health', epic: command.id } : command);
     if (Buffer.byteLength(body) > controlBodyLimit) return resolve(tooLarge());
     let sent = false;
     const req = request({ socketPath, path: '/', method: 'POST', headers: { 'Content-Type': 'application/json' }, timeout: timeoutMs }, res => {
@@ -90,6 +93,11 @@ export function callControl(stateDir: string, command: ControlCommand, timeoutMs
     if (timeoutMs) req.on('timeout', () => { req.destroy(); resolve(uncertain); });
     req.end(body);
   });
+  if (command.type === 'epic' && reply) {
+    const data = reply.data as { ok?: boolean; message?: string; unsupported?: boolean };
+    if (data?.ok || data?.unsupported || /^(unsupported|unknown) (control )?command\b/i.test(data?.message ?? '')) return null;
+  }
+  return reply;
 }
 
 // Translate a CLI argument list into a control command, or undefined for commands the scheduler does not take.
@@ -119,6 +127,7 @@ export function commandFor(args: string[], input?: unknown): ControlCommand | un
   if (args[0] === 'cleanup-cancel' && args[1]) return { type: 'cleanup-cancel', inspectionId: args[1] };
   if (args[0] === 'session-dismiss' && args[1]) return { type: 'session-dismiss', taskId: args[1] };
   if (args[0] === 'triage-run') return { type: 'triage-run', ...args[1] ? { ticketId: args[1] } : {} };
+  if (args[0] === 'epic' && args[1]) return { type: 'epic', id: args[1] };
   if (args[0] === 'ticket' && args[1]) return { type: 'ticket', key: args[1] };
   const owner = /^triage-(retry|close|promote)$/.exec(args[0] ?? '');
   if (owner && args[1] && args.includes('--confirm-duplicate')) {

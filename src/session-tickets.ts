@@ -10,6 +10,7 @@ import { Store, type Job, type SessionRef, type SessionSource, type SessionThrea
 import { compareTicketPriority, ticketDifficulty } from './policy.ts';
 import { log, safeError } from './log.ts';
 import type { Config, Project } from './config.ts';
+import { cachedRead } from './inventory.ts';
 import { importedTickets, importedTicketSource } from './imported-tickets.ts';
 
 const CATALOG_MS = 10 * 60_000; // tracker projects and columns rarely change
@@ -228,13 +229,13 @@ async function readTicket(tracker: Tracker, id: string, cached = false) {
   }
 }
 // The tracker's own record for a reference, or null when the reference cannot be a ticket in this workspace.
-async function lookup(c: Config, t3: Runtime, tracker: Tracker, cat: Catalog, threadId: string, ref: SessionRef, imports: (cat: Catalog) => Promise<Map<string, Ticket>>) {
+async function lookup(c: Config, t3: Runtime, tracker: Tracker, cat: Catalog, threadId: string, ref: SessionRef, imports: (cat: Catalog, key?: string) => Promise<Map<string, Ticket>>) {
   const created = ref.kind === 'tool' ? await toolTicketId(t3, threadId, ref.value) : ref.value;
   let task: z.infer<typeof trackerTask> | null = ref.kind === 'legacy-task'
     ? (await imports(cat)).get(ref.value) ?? null : created ? await readTicket(tracker, created) : null;
   // Old keys may now name another ticket. Search explicit source keys before applying creation-time evidence.
   if (ref.kind === 'key' && (!task || Date.parse(task.createdAt) > Date.parse(ref.at) + CLOCK_SKEW_MS)) {
-    const matches = [...(await imports(cat)).values()].filter(ticket => importedTicketSource(ticket)?.key === ref.value);
+    const matches = [...(await imports(cat, ref.value)).values()].filter(ticket => importedTicketSource(ticket)?.key === ref.value);
     if (matches.length > 1) throw new Error('Ambiguous Kaneo source key');
     task = matches[0] ?? task;
   }
@@ -251,24 +252,34 @@ export function refreshTicket(row: SessionTicket, task: Ticket, project: Pick<Ca
     refreshedAt: reading.at, refreshAfter: new Date(reading.changed ? 0 : reading.now + REFRESH_MS).toISOString(), refreshError: undefined, missing: undefined });
 }
 
+// Cache only a drained batch. Capture feed versions before any await so an event during a read invalidates it.
+const collected = new WeakMap<Store, { config: Config; tracker: Tracker; runtime: Runtime; shell: string; reading: string; rows: number; due: number }>();
+
 // One bounded batch: scan changed sessions, confirm pending references, refresh listed tickets, mark consumed
 // ones. Returns true when work remains for another batch. Failures are recorded and never empty the list.
 export async function collectSessionTickets(c: Config, store: Store, t3: Runtime, tracker: Tracker, budget: Budget = {}): Promise<boolean> {
   const limits = { reads: 8, lookups: 10, refreshes: 10, ...budget };
   const now = Date.now(), at = new Date(now).toISOString(), errors: SessionTicketsFailure[] = [];
+  const reading = tracker.synchronized ? tracker.readingKey : undefined;
+  const shell = reading === undefined ? undefined : t3.shellRevision();
+  const held = collected.get(store);
+  if (held?.config === c && held.runtime === t3 && held.tracker === tracker && held.shell === shell && held.reading === reading
+      && now < held.due && held.rows === store.statusRevisions().sessionTickets) return false;
+  collected.delete(store);
+  const version = store.dataVersion(), storeRevision = store.revision;
   const { threads, tickets } = store.sessionBatch();
   const saveThread = (rec: SessionThread) => { store.saveSessionThread(rec); threads.set(rec.id, rec); };
   const saveTicket = (row: SessionTicket) => { tickets.set(row.taskId, store.saveSessionTicket(row)); };
   // A point read after a wait, for rows another writer may have dismissed or invalidated meanwhile.
   const reread = (taskId: string) => { const row = store.sessionTicket(taskId)!; tickets.set(taskId, row); return row; };
-  let includeSource = sessionSourceFilter(store.jobSources(true), [...threads.values()]);
-  let more = false;
+  const sources = store.jobSources(true);
+  let includeSource = sessionSourceFilter(sources, [...threads.values()]);
+  let more = false, reads = 0, refreshes = 0;
   let listed: Set<string> | undefined;
   // Once a tracker step meets an outage, the batch's remaining tracker reads would fail the same way; they wait for the next batch.
   let down = false;
   const fail = (failure: SessionTicketsFailure) => { errors.push(failure); if (transient(failure.cause)) down = true; };
   try {
-    let reads = 0;
     const sessions = (await backgroundRead(() => t3.sessions())).filter(session => includeSource(session.id, session.title)).toSorted(recentFirst);
     listed = new Set(sessions.map(s => s.id));
     let examined = 0;
@@ -278,8 +289,9 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
       const replay = stored?.reportVersion !== REPORT_VERSION;
       if (!replay && stored.upstreamReview !== undefined && !stored.backfill && stored.updatedAt === session.updatedAt) continue;
       if (stored?.retryAfter && Date.parse(stored.retryAfter) > now) continue;
-      if (reads++ >= limits.reads) { more = true; break; }
+      if (reads >= limits.reads) { more = true; break; }
       await backgroundCheckpoint();
+      reads++;
       // The scan edits its own copy; the map changes only when the copy is saved.
       const rec: SessionThread = { ...(stored ? structuredClone(stored) : { id: session.id, pending: [] }), projectId: session.projectId, title: session.title, createdAt: session.createdAt };
       if (replay) {
@@ -296,27 +308,23 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
       if (rec.backfill) more = true;
     }
   } catch (error) { errors.push({ step: 'list', cause: safeError(error) }); }
-  includeSource = sessionSourceFilter(store.jobSources(true), [...threads.values()]);
+  includeSource = sessionSourceFilter(sources, [...threads.values()]);
   let cat: Catalog | undefined;
-  let imported: { catalog: Catalog; revision: number | undefined; records: Promise<Map<string, Ticket>> } | undefined;
-  const imports = (catalog: Catalog) => {
-    if (!imported || imported.catalog !== catalog || imported.revision !== tracker.revision) {
-      const records = async () => {
-        const tickets: Ticket[] = [];
-        for (const project of Object.values(catalog.projects)) {
-          await backgroundCheckpoint();
-          tickets.push(...await backgroundRead(() => tracker.tasks(project.id, undefined, true)));
-        }
-        return importedTickets(tickets);
-      };
-      const entry = { catalog, revision: tracker.revision, records: records() };
-      imported = entry;
-      entry.records = entry.records.catch(error => {
-        if (imported === entry) imported = undefined;
-        throw error;
-      });
-    }
-    return imported.records;
+  // A key identifies its project. Only bare legacy task IDs need the workspace-wide import index.
+  const snapshots = new Map<string, Promise<Ticket[]>>();
+  const indexes = new Map<string, Promise<Map<string, Ticket>>>();
+  const imports = (catalog: Catalog, key?: string) => {
+    const prefix = key?.split('-')[0];
+    const projects = Object.values(catalog.projects).filter(p => !prefix || p.slug === prefix);
+    const revision = tracker.readingKey ?? tracker.revision;
+    return cachedRead(indexes, JSON.stringify([revision, projects.map(p => p.id)]), async () => {
+      const tickets: Ticket[] = [];
+      for (const project of projects) {
+        await backgroundCheckpoint();
+        tickets.push(...await cachedRead(snapshots, JSON.stringify([revision, project.id]), () => backgroundRead(() => tracker.tasks(project.id, undefined, true))));
+      }
+      return importedTickets(tickets);
+    });
   };
   const due = [...threads.values()].filter(rec => includeSource(rec.id) && rec.upstreamReview === false && rec.pending.some(ref => !ref.retryAfter || Date.parse(ref.retryAfter) <= now)).toSorted(recentFirst);
   if (due.length) {
@@ -328,7 +336,8 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
     for (const ref of [...rec.pending]) {
       await backgroundCheckpoint();
       if (ref.retryAfter && Date.parse(ref.retryAfter) > now) continue;
-      if (lookups++ >= limits.lookups) { more = true; break; }
+      if (lookups >= limits.lookups) { more = true; break; }
+      lookups++;
       try {
         const revision = tracker.revision;
         let task = await backgroundRead(() => lookup(c, t3, tracker, cat!, rec.id, ref, imports));
@@ -372,7 +381,8 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
     try { await backgroundRead(() => tracker.ensureProjectStream!(projectId)); }
     catch (error) { fail({ step: 'watch', cause: safeError(error) }); }
   }
-  const stale = retained().filter(r => (!tracker.realtime || r.missing || r.refreshError || Date.parse(r.refreshAfter ?? '') === 0) && Date.parse(dueAt(r)) <= now).toSorted((a, b) => dueAt(a).localeCompare(dueAt(b)));
+  const needsRefresh = (r: SessionTicket) => !tracker.realtime || r.missing || r.refreshError || Date.parse(r.refreshAfter ?? '') === 0;
+  const stale = retained().filter(r => needsRefresh(r) && Date.parse(dueAt(r)) <= now).toSorted((a, b) => dueAt(a).localeCompare(dueAt(b)));
   if (tracker.realtime) for (const projectId of new Set(stale.slice(0, limits.refreshes).map(r => r.projectId).filter(trackedProject))) {
     if (down) break;
     try { await backgroundRead(() => tracker.tasks(projectId)); }
@@ -385,6 +395,7 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
     if (row.dismissedAt || row.consumed) continue;
     try {
       const revision = tracker.revision;
+      refreshes++;
       let task = await backgroundRead(() => readTicket(tracker, cached.taskId, trackedProject(cached.projectId)));
       row = reread(cached.taskId);
       if (row.dismissedAt || row.consumed) continue;
@@ -420,16 +431,29 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
       if (current && !current.consumed) saveTicket({ ...current, consumed: { jobId, at } });
     }
   }
-  if (errors.length) recordSessionTicketsFailure(store, errors);
+  const worked = !!(reads || lookups || refreshes);
+  if (errors.length) recordSessionTicketsFailure(store, errors, worked);
   else {
-    store.set('sessionTickets:at', at);
     // A reference whose last lookup failed is still unresolved; the notice stays until a retry succeeds or the read is dropped.
     // A session T3 no longer lists is never read again, so its old read failure is not a current one.
     const lingering = [
       ...[...threads.values()].filter(rec => includeSource(rec.id)).flatMap(rec => [...rec.pending.filter(ref => ref.error).map(confirmFailure), ...(rec.error && listed?.has(rec.id) ? [{ step: 'session' as const, subject: rec.title, cause: rec.error }] : [])]),
       ...retained().filter(row => row.refreshError).map(row => ({ step: 'refresh' as const, subject: row.key, cause: row.refreshError! })),
     ];
-    publishFailures(store, lingering, JSON.parse(store.get('sessionTickets:error') || 'null')?.at ?? at);
+    publishFailures(store, lingering, at, worked, true);
+  }
+  if (!more && shell !== undefined && reading !== undefined && version === store.dataVersion() && storeRevision === store.revision
+      && errors.every(e => e.step === 'session' || e.step === 'confirm' || e.step === 'refresh')) {
+    let next = cat ? cat.at + CATALOG_MS : Infinity;
+    const outage = Number(store.get('sessionTickets:outageSince'));
+    if (outage && outage + OUTAGE_GRACE_MS > now) next = Math.min(next, outage + OUTAGE_GRACE_MS);
+    for (const rec of threads.values()) {
+      if (!includeSource(rec.id)) continue;
+      if (rec.retryAfter && listed?.has(rec.id)) next = Math.min(next, Date.parse(rec.retryAfter));
+      if (rec.upstreamReview === false) for (const ref of rec.pending) next = Math.min(next, ref.retryAfter ? Date.parse(ref.retryAfter) : 0);
+    }
+    for (const row of retained()) if (needsRefresh(row)) next = Math.min(next, Date.parse(dueAt(row)));
+    collected.set(store, { config: c, tracker, runtime: t3, shell, reading, rows: store.statusRevisions().sessionTickets, due: next });
   }
   return more;
 }
@@ -466,17 +490,23 @@ export function sessionTicketsError(at: string, failures: SessionTicketsFailure[
 }
 
 // A failure the page must show: from a batch, or from the service when a batch could not start at all.
-export function recordSessionTicketsFailure(store: Store, failures: SessionTicketsFailure[]) {
+export function recordSessionTicketsFailure(store: Store, failures: SessionTicketsFailure[], worked = false) {
   const at = new Date().toISOString();
-  publishFailures(store, failures, at);
+  collected.delete(store);
+  publishFailures(store, failures, at, worked);
   log('session-tickets-failed', { message: sessionTicketsError(at, failures).message, failures });
 }
 // Transient failures join the notice only once the outage has outlasted the grace period; others join at once.
-function publishFailures(store: Store, failures: SessionTicketsFailure[], at: string) {
+function publishFailures(store: Store, failures: SessionTicketsFailure[], at: string, worked: boolean, lingering = false) {
   const now = Date.now(), since = failures.some(f => transient(f.cause)) ? Number(store.get('sessionTickets:outageSince')) || now : 0;
-  store.set('sessionTickets:outageSince', since ? String(since) : '');
+  if (since || store.get('sessionTickets:outageSince')) store.set('sessionTickets:outageSince', since ? String(since) : '');
   const shown = failures.filter(f => !transient(f.cause) || now - since >= OUTAGE_GRACE_MS);
-  store.set('sessionTickets:error', shown.length ? JSON.stringify(sessionTicketsError(at, shown)) : '');
+  const previous = store.get('sessionTickets:error') || '';
+  const last = JSON.parse(previous || 'null')?.at;
+  const failureAt = last && (lingering || !worked) ? last : at;
+  const current = shown.length ? JSON.stringify(sessionTicketsError(failureAt, shown)) : '';
+  if (current !== previous) store.set('sessionTickets:error', current);
+  if (worked || current !== previous) store.set('sessionTickets:at', at);
 }
 
 // Remove an entry from the list, and keep it out. The ticket, its runs and automatic scheduling are untouched.

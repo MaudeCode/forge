@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { QUOTA_HOLDS, isHoldCode } from '../web/lib/format.js';
@@ -193,20 +193,26 @@ export async function refreshEpics(c: Config, store: Store, tracker: Tracker) {
     const rows = await backgroundRead(async () => {
       const limit = readLimiter(), epics = (await epicCatalog(tracker)).filter(epic => !epic.archived);
       return readAll(epics.map(epic => limit(async () => {
-        const { tickets, restrictedCount } = await epicTree(c, tracker, epic.id, true);
-        return { id: epic.id, title: epic.title, restrictedCount, tickets };
+        const { tickets, restrictedCount, memberIds } = await epicTree(c, tracker, epic.id, true);
+        return { epic, memberIds: [...memberIds].sort(), row: { id: epic.id, title: epic.title, restrictedCount, tickets } };
       })));
     });
-    store.set('epics', JSON.stringify(rows.filter(row => row.tickets.length || row.restrictedCount)));
-    store.set('epicsError', '');
+    const plans = activeEpicPlans(store);
+    const members = new Set([...rows.flatMap(row => row.memberIds), ...plans.flatMap(plan => plan.tickets.map(t => t.id))]);
+    const jobs = members.size ? store.activeJobs().filter(j => j.taskId && members.has(j.taskId)).map(j => [j.id, j.taskId, j.state]) : [];
+    // Catalog metadata (including any version fields) and finished members need not appear in the queue.
+    const fingerprint = createHash('sha256').update(JSON.stringify([rows, plans, jobs])).digest('hex');
+    if (fingerprint !== store.get('epicDetailsFingerprint')) {
+      const epics = JSON.stringify(rows.map(r => r.row).filter(row => row.tickets.length || row.restrictedCount));
+      const revision = Number(store.get('epicDetailsRevision') ?? 0) + 1;
+      store.setMany({ epics, epicsError: '', epicDetailsFingerprint: fingerprint, epicDetailsRevision: String(revision) });
+    } else if (store.get('epicsError')) store.set('epicsError', '');
   } catch (error) {
     if (readContext()?.controller.signal.aborted) throw error;
     const message = safeError(error);
     log('epics-read-failed', { message });
-    store.set('epicsError', JSON.stringify({ at: new Date().toISOString(), message, problems: [{ title: "Couldn't read Kanvil Epics", cause: message, subjects: [], raw: [] }] }));
+    if (JSON.parse(store.get('epicsError') || 'null')?.message !== message) store.set('epicsError', JSON.stringify({ at: new Date().toISOString(), message, problems: [{ title: "Couldn't read Kanvil Epics", cause: message, subjects: [], raw: [] }] }));
   }
-  // Descriptions and discussion can change while queue membership stays identical.
-  store.set('epicDetailsRevision', String(Number(store.get('epicDetailsRevision') ?? 0) + 1));
 }
 // The stored reading, judged against the current configuration and plans so a start and its status cannot disagree.
 export function epicRows(c: Config, store: Store) {
