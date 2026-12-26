@@ -1,9 +1,9 @@
 import test from 'node:test';
+import { freshStore } from './web-store.ts';
 import assert from 'node:assert/strict';
 
 // Each `open` is a fresh page load: a new store module over the tab's own sessionStorage, as a browser reload gives.
 type Reply = number | object;
-let loads = 0;
 function tab(t: any) {
   const saved = new Map<string, string>();
   const sessionStorage = {
@@ -28,7 +28,7 @@ function tab(t: any) {
       const reply = replies[path.split('?')[0]];
       return typeof reply === 'number' ? Response.json({ message: 'Sign in' }, { status: reply }) : Response.json(reply);
     });
-    const store = await import(new URL(`../web/lib/store.js?page=${++loads}`, import.meta.url).href);
+    const store = await freshStore();
     await store.initialize();
     return { store, assigned, location };
   };

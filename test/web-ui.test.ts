@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { freshStore } from './web-store.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -550,8 +551,7 @@ test('recovery migrates one saved operation and restores queued order without re
   ]));
   saved.set('factoryOperation', '{corrupt legacy value');
   // A fresh module is a fresh page. It must use only the persisted identities and captured inputs.
-  const path = '../web/lib/store.js?reloaded-queue';
-  const restored = await import(path);
+  const restored = await freshStore();
   restored.applyState(fixture(), true);
   await restored.restoreOperation();
   assert.deepEqual(reads, ['/api/operations/legacy', '/api/operations/accepted']);
