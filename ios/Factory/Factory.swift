@@ -169,8 +169,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             signInTask?.cancel()
             authentication?.cancel()
             filterSheet?.dismiss(animated: false)
-            retryURL = nil
-            loadPage(destination)
+            if unavailableView != nil {
+                retryURL = destination
+                retryUnavailable()
+            } else {
+                retryURL = nil
+                loadPage(destination)
+            }
         }
     }
 
