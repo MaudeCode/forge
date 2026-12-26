@@ -150,7 +150,7 @@ const queueKeys = () => [...root.querySelectorAll(".next .key")].map(e => e.text
 const heldKeys = () => [...root.querySelectorAll(".held .key")].map(e => e.textContent).join();
 // A list with a sort keeps its filter panel mounted while closed, so an open panel is the one in the top layer.
 const dialog = () => document.querySelector('.popover[aria-label="Filters"]:popover-open');
-const picker = (group) => dialog().querySelector(`[role="combobox"][aria-label="${group}"]`);
+const picker = (group) => dialog().querySelector(`[role="combobox"][aria-label^="${group}:"]`);
 // The names a dropdown facet offers right now; opens it if needed and leaves it open.
 async function choicesOf(group) {
   const button = picker(group);

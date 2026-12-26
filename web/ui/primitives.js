@@ -14,14 +14,24 @@ export const Help = ({ text, glyph = "?", tone }) =>
 // The open life of a top-layer panel anchored to a trigger: it shows, follows the trigger while the page scrolls or
 // either of them resizes, and closes when a pointer or the focus lands outside both, on Escape, or with its dialog.
 // Escape belongs to a popover open inside the panel first, and returns the focus to the trigger.
-export function useAnchoredPopover({ open, onClose, anchorRef, panelRef, position }) {
+export function useAnchoredPopover({ open, onClose, anchorRef, panelRef, position, focusPanel, closeOnAction }) {
   useLayoutEffect(() => {
     if (!open) return;
     const panel = panelRef.current, trigger = anchorRef.current, dialog = panel.closest("dialog"), viewport = window.visualViewport;
     const events = new AbortController();
     const listen = (target, names, handler, capture = false) => names.forEach((name) => target?.addEventListener(name, handler, { capture, signal: events.signal }));
+    const button = trigger.querySelector("button") ?? trigger;
+    const finish = () => { onClose(); button.focus({ preventScroll: true }); };
+    button.setAttribute("aria-controls", panel.id);
     panel.showPopover();
     position();
+    // Select keeps focus on its combobox. Other panels take focus, respecting native autofocus.
+    if (focusPanel && !panel.contains(document.activeElement)) {
+      const first = [...panel.querySelectorAll('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, summary, [tabindex="0"]')]
+        .find(el => el.tabIndex >= 0 && el.getClientRects().length);
+      (first ?? panel).focus({ preventScroll: true });
+    }
+    if (closeOnAction) listen(panel, ["click"], (e) => { if (e.target.closest("button, a[href]")) finish(); });
     // Positioning can resize the panel itself; run after observer delivery to avoid a feedback loop.
     let frame;
     const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(position); });
@@ -31,8 +41,7 @@ export function useAnchoredPopover({ open, onClose, anchorRef, panelRef, positio
     listen(document, ["keydown"], (e) => {
       if (e.key !== "Escape" || panel.querySelector(":popover-open")) return;
       e.preventDefault();
-      onClose();
-      (trigger.querySelector("button") ?? trigger).focus({ preventScroll: true });
+      finish();
     });
     listen(dialog, ["close"], onClose);
     listen(panel, ["toggle"], position, true); // an opened <details> grows the content of a panel already at its height limit
@@ -43,6 +52,7 @@ export function useAnchoredPopover({ open, onClose, anchorRef, panelRef, positio
       events.abort();
       observer.disconnect();
       cancelAnimationFrame(frame);
+      button.removeAttribute("aria-controls");
       panel.hidePopover();
     };
   }, [open]);

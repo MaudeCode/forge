@@ -10,7 +10,7 @@ const suites = [
   ["projects", "projectsTests", ["run"]],
   ["queue", "queueTests", ["runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicGroups", "epicMembers", "epicPanel", "queueViews", "countTabs", "manualOnly", "holds", "answerHolds", "foldLists", "hold", "reorder", "progress", "projectOrder", "clockTick"]],
   ["runs", "runsTests", ["run", "address", "reportReads"]],
-  ["select", "selectTests", ["run", "runProjects"]],
+  ["select", "selectTests", ["menu", "run", "runProjects"]],
   ["session-tickets", "sessionTests", ["run", "bulk", "overrides", "providerChoice", "unavailableProjects", "readiness", "compactRows", "overflowEdges"]],
   ["settings", "settingsTests", ["run", "runRepair", "tokens"]],
   ["sources", "sourcesTests", ["run", "address"]],

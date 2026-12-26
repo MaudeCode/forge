@@ -339,6 +339,10 @@ Serve the repository root, open `/test/browser/settings.html`, and run `await se
 
 ### Limits and labels
 
+In Settings, each project and model has a selection button separate from its reorder handle. Enter or Space selects the row. Up and Down on the handle move it and announce its new position.
+
+`Slots` and `Segmented` share one tab stop per group. Arrow keys wrap through the choices. Home and End jump to the first and last choice. Inside a custom limit, arrows edit the number. Enter and Escape return focus to the custom button.
+
 The shared `Slots` control, used for provider limits on the Settings area's Limits tab and label limits on its Projects tab, offers Off and 1–6 as quick picks and a last `7+` slot. Choosing it opens a focused number box; Enter or leaving the box saves a valid nonnegative integer through the existing config draft, Escape discards, and invalid input never reaches the config. A saved limit above six shows as that checked last slot. Zero means Off. Custom limits and running counts do not expand the number of rendered buttons.
 
 The choices stay on one row: when they outgrow it the row scrolls sideways, fading the edge that hides more, and each choice keeps a 44 px target on touch screens. `triageTests.run()` checks this at 360 px through the Triage promotion pickers.
@@ -459,7 +463,9 @@ Web confirmations for cancelling a chain, stopping a run, and discarding edits o
 
 The shared `Select` keeps its listbox inside the control's DOM tree and uses a native top-layer popover so a dialog cannot clip it. It opens below or above its trigger to fit the visible viewport, follows scrolling and resizing, and scrolls its own choices. Arrow keys, Home and End move the active choice; Enter or Space commits it. Escape closes the list before the containing dialog; Tab and outside clicks dismiss the list.
 
-`useAnchoredPopover` in `web/ui/primitives.js` owns the open life of every panel anchored to a trigger, for both `Select` and `Popover`: it shows the panel in the top layer, repositions it when the page scrolls or the panel, trigger or viewport resizes, and closes it on a pointer or focus outside, on Escape (which returns the focus to the trigger) or with its dialog. Escape closes the innermost open panel first. A new anchored panel supplies only its `position`.
+`useAnchoredPopover` in `web/ui/primitives.js` owns the open life of every panel anchored to a trigger, for both `Select` and `Popover`: it shows the panel in the top layer, repositions it when the page scrolls or the panel, trigger or viewport resizes, and closes it on a pointer or focus outside, on Escape (which returns the focus to the trigger) or with its dialog. Escape closes the innermost open panel first. The trigger identifies its open panel with `aria-controls`. A multi-select announces the selection summary and keeps focus on its combobox. Other popovers focus their first available control unless the browser already placed focus inside. Choosing a row action returns focus to the menu button.
+
+A docked or split dialog also accepts Escape from the adjacent list and restores focus to its opener. Open popovers and modal dialogs take precedence.
 
 Lists with a selection mode share `useSelection`, `SelectionBar`, `SelectionCheck` and the `TicketSelection` button in `web/components/ListFilters.js`. `useSelection` takes the IDs of the rows that can be picked and drops a picked row once it leaves them.
 

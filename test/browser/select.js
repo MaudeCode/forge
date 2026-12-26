@@ -2,6 +2,7 @@
 import { html, render, useState } from "../../web/lib/h.js";
 import "../../web/lib/theme.js";
 import { Select, Button, Field } from "../../web/ui/controls.js";
+import { RowActions } from "../../web/components/Rows.js";
 import { Dialog } from "../../web/ui/overlay.js";
 import { Projects } from "../../web/views/Projects.js";
 import { applyState, config, sources, actions } from "../../web/lib/store.js";
@@ -51,6 +52,22 @@ function geometry(list, button, dialog) {
     const y = p.bottom > d.bottom ? Math.min(p.bottom - 8, Math.max(p.top + 8, d.bottom + 8)) : Math.max(p.top + 8, Math.min(p.bottom - 8, d.top - 8));
     assert(list.contains(document.elementFromPoint(p.left + p.width / 2, y)), "popup is hit-testable outside dialog bounds");
   }
+}
+
+async function menu() {
+  const draw = (more) => render(html`<div style="position:fixed;bottom:8px;left:16px">
+    <${RowActions} label="Actions" menu><button class="next-run">First</button>${more && html`<button class="next-run">Second</button>`}<//>
+  </div>`, root);
+  draw(false); await settle();
+  const button = root.querySelector("button");
+  button.click(); await settle();
+  const panel = root.querySelector(":popover-open"), before = panel.getBoundingClientRect();
+  draw(true); await settle();
+  const after = panel.getBoundingClientRect();
+  assert(after.height > before.height && Math.abs(after.bottom - button.getBoundingClientRect().top + 4) <= 1, "a growing menu opens up without clipping or covering its trigger");
+  assert(document.getElementById(button.getAttribute("aria-controls")) === panel && document.activeElement === panel.querySelector("button"), "the trigger identifies the menu and focus enters its first action");
+  document.activeElement.click(); await settle();
+  assert(!root.querySelector(":popover-open") && document.activeElement === button, "choosing an action returns focus to the menu button");
 }
 
 async function run() {
@@ -177,5 +194,5 @@ async function runProjects() {
 
 // No requests or live credentials are used by this fixture.
 actions.ensureSources = () => {};
-window.selectTests = { run, reset, projects, runProjects, openDialog, openPicker };
+window.selectTests = { menu, run, reset, projects, runProjects, openDialog, openPicker };
 await reset();

@@ -198,16 +198,15 @@ export function Projects({ lead } = {}) {
     <${AddProject} open=${adding} onClose=${() => setAdding(false)} />
     <div class="split">
       <div class="project-list"><${SortableList} label="Projects, in priority order" items=${entries} keyOf=${(x) => x.name} onMove=${actions.moveProject}
-        render=${(x, j, grip) => {
+        selected=${i} onSelect=${(next) => (selectedProject.value = next)}
+        render=${(x) => {
           const st = stats(x);
-          return html`<div class=${`item ${j === i ? "current" : ""}`} role="option" aria-selected=${j === i} tabindex="0"
-            onClick=${() => (selectedProject.value = j)} onKeyDown=${(e) => e.key === "Enter" && (selectedProject.value = j)}>
-            ${grip}
+          return html`
             <${RowBody} title=${html`<b>${x.name}</b>`}>
               <span class="mono">${x.githubRepo || x.repoPath || "not set"}</span> · ${st.active} running${st.waiting ? `, ${st.waiting} need you` : ""}${x.upstreams?.length ? `, ${x.upstreams.length} watched` : ""}
             <//>
             <${Tag} tone=${x.enabled ? "on" : ""}>${x.enabled ? "included" : "off"}<//>
-          </div>`;
+          `;
         }} /></div>
       <div class="detail" key=${i}>
         <div class="detail-head">

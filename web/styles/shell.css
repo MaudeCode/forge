@@ -228,7 +228,8 @@ body,
 .side-foot > :nth-last-child(2) {
   margin-left: auto;
 }
-/* The icon rail and connection dot keep accessible text even when labels are clipped. */
+/* Keep text available to assistive technology while clipping it visually. */
+.visually-hidden,
 .start-btn > span,
 .conn-label {
   position: absolute;

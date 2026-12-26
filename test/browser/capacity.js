@@ -124,6 +124,17 @@ async function run() {
   assert(!field('Claude') && store.config.value.concurrency.claude === 12, 'Escape discards the edit');
   await enter('Claude', '1000000');
   assert(store.config.value.concurrency.claude === 1000000, 'large integers are accepted');
+  assert(document.activeElement === more('Claude'), 'Enter returns focus to the custom slot');
+  const radios = [...group('Claude').querySelectorAll('[role="radio"]')];
+  for (const [move, value] of [['ArrowRight', 0], ['ArrowDown', 1], ['ArrowRight', 2], ['ArrowUp', 1], ['ArrowLeft', 0], ['ArrowRight', 1], ['Home', 0]]) {
+    key(document.activeElement, move); await settle();
+    assert(store.config.value.concurrency.claude === value && document.activeElement === radios[value] &&
+      radios.every((button, i) => button.tabIndex === (i === value ? 0 : -1)), `${move} moves the only tab stop to the chosen limit ${value}`);
+  }
+  key(document.activeElement, 'End'); await settle();
+  assert(field('Claude') && document.activeElement === field('Claude'), 'End opens the custom slot');
+  key(field('Claude'), 'ArrowLeft'); key(field('Claude'), 'Escape'); await settle();
+  assert(document.activeElement === more('Claude') && store.config.value.concurrency.claude === 0, 'editing keeps the arrows and Escape returns to the custom slot');
   store.status.value = { ...store.status.value, jobs: Array.from({ length: 8 }, (_, i) => ({ id: String(i), state: 'running', providerDriver: 'codex' })) }; await settle();
   assert(root.textContent.includes('8 running'), 'the actual running count remains visible');
   assert(root.querySelectorAll('.slots button').length === 24, 'custom limits and running counts never generate a button for each run');

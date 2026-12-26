@@ -1,5 +1,5 @@
 // Dialog and toast. Both stay mounted so open and close can animate.
-import { html, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
+import { html, useEffect, useId, useLayoutEffect, useRef, useState } from "../lib/h.js";
 import { isBackdropClick, selectPosition } from "../lib/format.js";
 import { useAnchoredPopover } from "./primitives.js";
 import { Button, Input, Segmented } from "./controls.js";
@@ -8,8 +8,8 @@ import { chooseConfirmation, confirmation, confirmationUnanswered, finishConfirm
 // Small panel anchored under `anchor` (a ref to the trigger), opened and closed by `useAnchoredPopover`.
 // `beside` opens the panel to the right of a trigger that sits in the sidebar, so it never covers the navigation.
 // A `mounted` panel keeps its content in the page while closed, for controls other parts of the page read.
-export function Popover({ open, onClose, anchor, label, width = 300, children, class: extra = "", beside, mounted }) {
-  const ref = useRef();
+export function Popover({ open, onClose, anchor, label, width = 300, children, class: extra = "", beside, mounted, closeOnAction }) {
+  const ref = useRef(), id = useId();
   const position = () => {
     const panel = ref.current, trigger = anchor.current;
     if (!trigger.getClientRects().length) { onClose(); return; }
@@ -18,14 +18,21 @@ export function Popover({ open, onClose, anchor, label, width = 300, children, c
     panel.style.width = `${w}px`;
     if (beside && t.right + 8 + w <= viewport.width - 8) {
       const height = Math.min(panel.scrollHeight + 2, viewport.height - 16);
-      Object.assign(panel.style, { left: `${t.right + 8}px`, top: `${Math.max(8, Math.min(t.top, viewport.height - 8 - height))}px`, maxHeight: `${height}px` });
+      Object.assign(panel.style, { left: `${t.right + 8}px`, top: `${Math.max(8, Math.min(t.top, viewport.height - 8 - height))}px`, bottom: "auto", maxHeight: `${viewport.height - 16}px` });
       return;
     }
-    const p = selectPosition({ left: t.right - w, top: t.top, bottom: t.bottom, width: w }, viewport, panel.scrollHeight + 2, Infinity);
-    Object.assign(panel.style, { left: `${p.left}px`, top: `${p.top}px`, maxHeight: `${p.height}px` });
+    const height = panel.scrollHeight + 2;
+    const p = selectPosition({ left: t.right - w, top: t.top, bottom: t.bottom, width: w }, viewport, height, Infinity);
+    // A cap at the initial content height hides growth from ResizeObserver. Pin the edge next to the trigger.
+    const above = p.top < t.top;
+    Object.assign(panel.style, {
+      left: `${p.left}px`, top: above ? "auto" : `${p.top}px`,
+      bottom: above ? `${document.documentElement.clientHeight - p.top - p.height}px` : "auto",
+      maxHeight: p.height < height ? `${p.height}px` : "",
+    });
   };
-  useAnchoredPopover({ open, onClose, anchorRef: anchor, panelRef: ref, position });
-  return (open || mounted) && html`<div ref=${ref} class=${`popover ${extra}`} popover="manual" role="group" aria-label=${label}>${children}</div>`;
+  useAnchoredPopover({ open, onClose, anchorRef: anchor, panelRef: ref, position, focusPanel: true, closeOnAction });
+  return (open || mounted) && html`<div ref=${ref} id=${id} tabindex="-1" class=${`popover ${extra}`} popover="manual" role="group" aria-label=${label}>${children}</div>`;
 }
 
 const CONTROLS = "a, button, input, select, textarea, label, summary, [role=button], [role=switch], [tabindex], dialog, [popover], .toast";
@@ -36,7 +43,7 @@ const CONTROLS = "a, button, input, select, textarea, label, summary, [role=butt
 // it showed, then the dialog closes. Safari hides a closed dialog at once, so a transition on `display` is no exit.
 // Content stays mounted for as long as the element is open, so a close that arrives through `open` never remounts it.
 export function Dialog({ open, onClose, title, children, actions, descriptionId, class: extra, modal = true, dismissible = true, head }) {
-  const ref = useRef(), timer = useRef(), last = useRef({});
+  const ref = useRef(), timer = useRef(), last = useRef({}), previousFocus = useRef();
   const [leaving, setLeaving] = useState(false), [, redraw] = useState(0);
   const view = open ? { title, head, children, actions } : last.current;
   if (open) last.current = view;
@@ -63,7 +70,10 @@ export function Dialog({ open, onClose, title, children, actions, descriptionId,
       modal ? d.showModal() : d.show();
       focus?.focus({ preventScroll: true });
       if (body) body.scrollTop = top;
-    } else if (!d.open) modal ? d.showModal() : d.show();
+    } else if (!d.open) {
+      previousFocus.current = document.activeElement;
+      modal ? d.showModal() : d.show();
+    }
   }, [open, title, modal]);
   useEffect(() => () => clearTimeout(timer.current), []);
   // Beside the page there is no backdrop to tap, so a tap on the page behind closes the panel. A control there keeps
@@ -72,15 +82,25 @@ export function Dialog({ open, onClose, title, children, actions, descriptionId,
     const d = ref.current;
     if (!open) return;
     const outside = (e) => dismissible && d.open && !d.matches(":modal") && !d.contains(e.target) && !e.target.closest?.(CONTROLS) && leave();
+    const keydown = (e) => {
+      if (e.key === "Escape" && !e.defaultPrevented && d.open && !document.querySelector(":modal, :popover-open")) escape(e);
+    };
     document.addEventListener("click", outside);
-    return () => document.removeEventListener("click", outside);
-  }, [open, dismissible]);
+    if (!modal) document.addEventListener("keydown", keydown);
+    return () => {
+      document.removeEventListener("click", outside);
+      document.removeEventListener("keydown", keydown);
+    };
+  }, [open, dismissible, modal]);
   return html`<dialog
     ref=${ref}
     class=${`${extra ?? ""}${leaving ? " closing" : ""}`}
-    onClose=${() => { if (ref.current?.open) return; stay(); redraw((n) => n + 1); onClose?.(); }}
+    onClose=${() => {
+      if (ref.current?.open) return;
+      if (!modal) previousFocus.current?.focus({ preventScroll: true });
+      stay(); redraw((n) => n + 1); onClose?.();
+    }}
     onCancel=${escape}
-    onKeyDown=${(e) => { if (e.key === "Escape" && !ref.current.matches(":modal")) escape(e); }}
     onClick=${(e) => dismissible && isBackdropClick(e, ref.current) && leave()}
     aria-label=${view.title}
     aria-describedby=${descriptionId}

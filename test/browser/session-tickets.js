@@ -278,7 +278,7 @@ async function controls() {
   root.querySelector('[aria-label^="Filter runs"]').click(); await settle();
   await choose('Session', 'Plan APP-2');
   update({ sessionTickets: { ...state.status.sessionTickets, rows: state.status.sessionTickets.rows.filter(r => r.taskId !== 't2') } }); await settle();
-  assert(!keys().length && root.querySelector('button[aria-label="Session"]').textContent.includes('Session no longer listed'), 'a disappearing session retains an honest active constraint');
+  assert(!keys().length && root.querySelector('button[aria-label^="Session:"]').textContent.includes('Session no longer listed'), 'a disappearing session retains an honest active constraint');
   update({ sessionTickets: { ...state.status.sessionTickets, rows: [row('t8', 'APP-8', 'low', { sources: rows[1].sources }), ...state.status.sessionTickets.rows] } }); await settle();
   assert(keys().join() === 'APP-8', 'new tickets from the selected source appear without widening the filter');
   root.querySelector('[aria-label^="Filter runs"]').click(); await settle();

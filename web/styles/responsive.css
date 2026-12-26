@@ -707,6 +707,9 @@
     border-radius: var(--radius);
     color: var(--muted);
   }
+  .split > .project-list .item:focus-visible {
+    outline-offset: -2px;
+  }
   .split > .project-list .item b {
     font-weight: 500;
   }
