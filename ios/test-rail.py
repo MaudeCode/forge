@@ -111,6 +111,17 @@ class SignInFixture(SimpleHTTPRequestHandler):
         print(self.command, urlsplit(self.path).path, code, flush=True)
 
 
+# Count messages at the WebKit boundary. XCTest only sees the resulting native controls.
+if not any(arg.startswith("-only-testing") for arg in sys.argv[1:]):
+    bridge = subprocess.run(
+        ["node", str(fixture / "duo-regressions.mjs")], stdout=subprocess.PIPE, text=True,
+        env={**os.environ, "FIXTURE_TEST": "rail posts only changed states"},
+    )
+    print(bridge.stdout, end="", flush=True)
+    bridge.check_returncode()
+    if not bridge.stdout.strip():
+        sys.exit("No rail bridge test matched")
+
 with tempfile.TemporaryDirectory() as directory:
     site = Path(directory)
     for resource in (root / "web").iterdir():

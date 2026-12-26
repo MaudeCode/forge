@@ -30,6 +30,7 @@
        ...(router.railCommands?.value ?? []).filter(action => action.scope === location.pathname + location.search)]
     : [];
   let queued = false;
+  let lastPayload;
   function refresh() {
     if (queued) return;
     queued = true;
@@ -39,14 +40,18 @@
       const selected = tabs.find(tab => tab.path === path || (tab.path !== "/" && path.startsWith(tab.path + "/")));
       const ticket = router.ticketPanel.value, epic = router.epicPanel.value;
       const counts = { needsCount: dashboard?.value.needs.length, waitingCount: waitingCount?.value, issueCount: issueCount?.value };
-      send.postMessage({ signedIn: authenticated.value === true, more,
+      const payload = { signedIn: authenticated.value === true, more,
         tabs: tabs.map(tab => ({ ...tab, badge: router.tabBadge?.(tab.path, counts) ?? 0 })),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
         title: ticket || (epic ? "Epic" : ""),
         appearance: theme.value.appearance,
         back: Boolean(ticket || epic || router.route.value.page === "/runs/:id" || (!selected && path !== "/")),
-      });
+      };
+      const serialized = JSON.stringify(payload);
+      if (serialized === lastPayload) return;
+      send.postMessage(payload);
+      lastPayload = serialized;
     });
   }
   window.factoryRail = {

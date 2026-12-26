@@ -93,6 +93,18 @@ private struct RailState: Decodable, Equatable {
     let back: Bool
 }
 
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
+    }
+}
+
 // The page runs under the floating toolbar and tab bar. Telling WebKit they cover its bottom edge keeps fixed toasts
 // and the save bar above them.
 private final class FactoryWebView: WKWebView {
@@ -167,7 +179,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         view.backgroundColor = FactoryScene.canvas
         delegate = self
         let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(self, name: "factoryRail")
+        configuration.userContentController.add(WeakScriptMessageHandler(self), name: "factoryRail")
         let script = try! String(contentsOf: Bundle.main.url(forResource: "FactoryRail", withExtension: "js")!, encoding: .utf8)
         let expected = String(decoding: try! JSONEncoder().encode(origin.absoluteString), as: UTF8.self)
         configuration.userContentController.addUserScript(WKUserScript(
@@ -232,10 +244,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func showLogin() {
-        rail = nil
         setViewControllers([page()], animated: false)
         setTabBarHidden(true, animated: false)
-        attach()
+        attach(nil)
     }
 
     private func updateCanvas() {
@@ -245,8 +256,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         (selectedViewController as? UINavigationController)?.topViewController?.view.backgroundColor = color
     }
 
-    private func attach() {
+    private func attach(_ next: RailState?) {
         guard let nav = selectedViewController as? UINavigationController, let content = nav.topViewController else { return }
+        // Each tab owns its bars. Only reuse state applied to this same page.
+        let previous = web.superview === content.view ? rail : nil
+        rail = next
         if web.superview !== content.view {
             updateCanvas()
             web.removeFromSuperview()
@@ -259,38 +273,46 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
         guard let rail else { return }
         let hasControls = rail.tabs.contains { $0.path == "/controls" }
-        nav.setNavigationBarHidden(hasControls && !rail.back, animated: false)
-        content.navigationItem.title = rail.title
-        content.navigationItem.leftBarButtonItem = rail.back ? UIBarButtonItem(
-            image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction(title: "Back") { [weak self] _ in
-                self?.command("back")
-            }) : nil
-        let pageItems = (rail.actions ?? []).map { action in
-            let item = UIBarButtonItem(image: UIImage(systemName: action.icon), primaryAction: UIAction(title: action.name) { [weak self] _ in
-                if action.nativeFilters == true {
-                    self?.openFilters(action.path)
-                } else {
-                    self?.command("openAction", path: action.path)
-                }
-            })
-            if let value = action.value {
-                item.image = nil
-                item.title = value
+        if previous?.title != rail.title { content.navigationItem.title = rail.title }
+        if previous?.back != rail.back {
+            nav.setNavigationBarHidden(hasControls && !rail.back, animated: false)
+            content.navigationItem.leftBarButtonItem = rail.back ? UIBarButtonItem(
+                image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction(title: "Back") { [weak self] _ in
+                    self?.command("back")
+                }) : nil
+            content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Back"
+        }
+        if previous == nil || previous?.actions != rail.actions {
+            let items = (rail.actions ?? []).map(toolbarItem)
+            content.setToolbarItems(items, animated: false)
+            nav.setToolbarHidden(items.isEmpty, animated: false)
+        }
+        if !hasControls, previous?.more != rail.more {
+            let actions = rail.more.map { destination in
+                UIAction(title: destination.name) { [weak self] _ in self?.command("navigate", path: destination.path) }
             }
-            item.isEnabled = action.disabled != true
-            if let count = action.badge, count > 0 { item.badge = .count(count) }
-            item.accessibilityLabel = action.name
-            return item
+            let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: actions))
+            menu.accessibilityLabel = "More"
+            content.navigationItem.rightBarButtonItem = menu
         }
-        content.setToolbarItems(pageItems, animated: false)
-        nav.setToolbarHidden(pageItems.isEmpty, animated: false)
-        let actions = rail.more.map { destination in
-            UIAction(title: destination.name) { [weak self] _ in self?.command("navigate", path: destination.path) }
+    }
+
+    private func toolbarItem(_ action: Destination) -> UIBarButtonItem {
+        let item = UIBarButtonItem(image: UIImage(systemName: action.icon), primaryAction: UIAction(title: action.name) { [weak self] _ in
+            if action.nativeFilters == true {
+                self?.openFilters(action.path)
+            } else {
+                self?.command("openAction", path: action.path)
+            }
+        })
+        if let value = action.value {
+            item.image = nil
+            item.title = value
         }
-        let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: actions))
-        menu.accessibilityLabel = "More"
-        content.navigationItem.rightBarButtonItem = hasControls ? nil : menu
-        content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Back"
+        item.isEnabled = action.disabled != true
+        if let count = action.badge, count > 0 { item.badge = .count(count) }
+        item.accessibilityLabel = action.name
+        return item
     }
 
     private func readFilters(_ path: String, draft: [String: Any]) async throws -> FilterForm {
@@ -328,7 +350,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
         guard let rail, rail.tabs.indices.contains(selectedIndex) else { return }
-        attach()
+        attach(rail)
         command("navigate", path: rail.tabs[selectedIndex].path)
     }
 
@@ -351,18 +373,20 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             return
         }
         guard rail != next else { return }
-        // A changed count updates its tab in place. Rebuilding the tabs would move the web view.
-        if rail?.tabs.elementsEqual(next.tabs, by: { $0.isSameTab(as: $1) }) != true {
-            setViewControllers(next.tabs.map { page($0) }, animated: false)
-            setTabBarHidden(false, animated: false)
+        if rail?.tabs != next.tabs {
+            // A changed count updates its tab in place. Rebuilding the tabs would move the web view.
+            if rail?.tabs.elementsEqual(next.tabs, by: { $0.isSameTab(as: $1) }) != true {
+                setViewControllers(next.tabs.map { page($0) }, animated: false)
+                setTabBarHidden(false, animated: false)
+            }
+            for (tab, controller) in zip(next.tabs, viewControllers ?? []) {
+                let badge = tab.badge.flatMap { $0 > 0 ? String($0) : nil }
+                if controller.tabBarItem.badgeValue != badge { controller.tabBarItem.badgeValue = badge }
+            }
         }
-        for (tab, controller) in zip(next.tabs, viewControllers ?? []) {
-            controller.tabBarItem.badgeValue = tab.badge.flatMap { $0 > 0 ? String($0) : nil }
-        }
-        rail = next
         let index = next.tabs.firstIndex { $0.path == next.tab } ?? 0
         if selectedIndex != index { selectedIndex = index }
-        attach()
+        attach(next)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
