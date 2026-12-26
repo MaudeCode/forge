@@ -166,6 +166,7 @@ export async function runWebControl(dataDir: string, command: WebCommand, run = 
 }
 
 export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
+  ticketKeyRevision?: () => string | null | undefined;
   // `after` is a cursor in milliseconds: only jobs changed later, with the newest change they cover.
   history?: (after?: number, taskId?: string) => unknown;
   cleanupInventory?: (input: Extract<import("./cleanup.ts").CleanupRequest, { type: "inventory" }>) => unknown;
@@ -390,8 +391,8 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             state: "running",
             createdAt: new Date(now()).toISOString(),
           };
-          const revision = (options.readState() as { status?: { ticketKeyRevision?: string } }).status?.ticketKeyRevision;
-          if (!cleanup && input.ticket && revision && input.ticketKeyRevision !== revision) {
+          const revision = !cleanup && input.ticket ? options.ticketKeyRevision?.() : undefined;
+          if (!cleanup && revision && input.ticketKeyRevision !== revision) {
             operation.state = "done";
             operation.result = { code: 1, data: { reason: "ticket-keys-changed", notLaunched: true, message: "Ticket numbers changed. Reload Forge and select the ticket again." } };
             saveOperation(dataDir, operation);

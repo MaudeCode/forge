@@ -3,6 +3,7 @@ import { randomBytes, createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readBoundedBody } from "./http-body.ts";
 import { z } from "zod";
+import type { Store } from "./store.ts";
 import type { Config } from "./config.ts";
 import { runtimeMilestones } from "./runtimes.ts";
 import { cookie, equalSecret, oidcSchema, type createOidc } from "./oidc.ts";
@@ -75,7 +76,7 @@ export type WebAuthOptions = {
   config: WebConfig;
   secret: string;
   // Served only where the public origin is HTTPS or loopback; `tokens` authenticate its clients.
-  mcp?: { config: () => Config };
+  mcp?: { config: () => Config; store?: Store };
   tokens?: Tokens;
   milestone?: NonNullable<ReturnType<typeof runtimeMilestones.open>>["receive"];
   oidc?: Awaited<ReturnType<typeof createOidc>>;
@@ -161,7 +162,7 @@ export function createWebAuth(options: WebAuthOptions) {
       }
       if (!hasJsonBody(req))
         return json(res, 415, { message: "Expected application/json" });
-      const reply = await handleHttpMcp(dataDir, req.headers, (await rawBody(req)).toString(), options.mcp.config, token.permissions);
+      const reply = await handleHttpMcp(dataDir, req.headers, (await rawBody(req)).toString(), options.mcp.config, token.permissions, options.mcp.store);
       if (reply.status === 202) {
         res.writeHead(202);
         return void res.end();
@@ -233,13 +234,14 @@ export function createWebAuth(options: WebAuthOptions) {
         return json(res, 429, {
           message: "Too many attempts. Try again in a minute.",
         });
-      // Both exchanges are synchronous. Count invalid input too, undoing only a success.
-      failures.push({ client, at });
+      // Reserve a slot before parsing. Other exchanges can finish while this session is being saved.
+      const attempt = { client, at };
+      failures.push(attempt);
       const input = parseBody(bytes);
       if (options.oidc) {
-        if (!options.oidc.exchange(input, res))
+        if (!await options.oidc.exchange(input, res))
           return json(res, 403, { message: "App sign-in expired or invalid. Sign in again." });
-        failures.pop();
+        failures = failures.filter(entry => entry !== attempt);
         return;
       }
       const { code } = z.object({ code: z.string().max(100) }).strict().parse(input);
@@ -281,7 +283,7 @@ export function createWebAuth(options: WebAuthOptions) {
           "Set-Cookie",
           "factory_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
         );
-        options.oidc?.logout(req, res);
+        await options.oidc?.logout(req, res);
         return json(res, 200, { ok: true });
       }
       // Only the owner manages tokens: a signed-in session or, in pairing mode, the admin bearer.

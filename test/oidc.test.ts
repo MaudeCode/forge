@@ -1,7 +1,10 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { request, type IncomingMessage } from "node:http";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { Socket } from "node:net";
+import { request, IncomingMessage, ServerResponse } from "node:http";
 import {
   mkdtempSync,
   rmSync,
@@ -201,7 +204,7 @@ async function ssoFixture(t: TestContext) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   });
-  return Object.assign(f, { req, login, signIn, signInCookie, state, restart, settings, sessionFile });
+  return Object.assign(f, { req, login, signIn, signInCookie, state, restart, settings, sessionFile, auth });
 }
 const cookieOf = (response: { headers: IncomingMessage["headers"] }) =>
   response.headers["set-cookie"]!.find((v) => v.startsWith("__Host-factory_session="))!;
@@ -426,6 +429,37 @@ test("a provider outage pauses a session, and only a revoked refresh ends it", a
   assert.equal(await state(session), 401);
   await restart();
   assert.equal(await state(session), 401);
+});
+
+test("overlapping logouts publish private session snapshots asynchronously in order", async t => {
+  const { auth, signInCookie, sessionFile } = await ssoFixture(t);
+  const cookies = [await signInCookie(), await signInCookie()];
+  const { writeFile, rename } = fs, steps: string[] = [];
+  const write = t.mock.method(fs, "writeFile", async (...args: Parameters<typeof writeFile>) => {
+    steps.push("write");
+    await writeFile(...args);
+  });
+  const move = t.mock.method(fs, "rename", async (...args: Parameters<typeof rename>) => {
+    await rename(...args);
+    if (args[1] === sessionFile) steps.push("published");
+  });
+  syncBuiltinESMExports();
+  try {
+    const pending = cookies.map(cookie => {
+      const req = new IncomingMessage(new Socket());
+      req.headers.cookie = cookie;
+      return auth.logout(req, new ServerResponse(req));
+    });
+    const before = JSON.parse(readFileSync(sessionFile, "utf8")).sessions.length;
+    await Promise.all(pending);
+    assert.equal(before, 2, "logout must yield before writing to disk");
+    assert.deepEqual(steps, ["write", "published", "write", "published"]);
+    assert.deepEqual(JSON.parse(readFileSync(sessionFile, "utf8")).sessions, []);
+  } finally {
+    write.mock.restore();
+    move.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("signing out ends a session, also after a restart", async (t) => {

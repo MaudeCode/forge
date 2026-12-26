@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
+import crypto, { randomUUID } from "node:crypto";
 import { request as httpRequest, IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { createWebStream } from "../src/web-stream.ts";
@@ -46,6 +47,7 @@ async function webFixture(t: TestContext) {
     now: () => f.time,
     secret,
     dataDir: dir,
+    ticketKeyRevision: () => f.ticketKeyRevision,
     readState: () => ({ config: { enabled: false }, status: { jobs: [], ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
@@ -610,7 +612,7 @@ test("static files carry a content ETag and answer a matching If-None-Match with
     assert.equal((await get("/app.js", { Host: "attacker.example" })).status, 403, "a rejected host still cannot read static files");
   }));
 
-test("the page names its stylesheet by content, so a changed stylesheet is a new address and a new page", () =>
+test("the page names its stylesheet by content, so a changed stylesheet is a new address and a new page", t =>
   staticFixture(async (get, assets) => {
     const page = join(assets, "index.html"), sheet = join(assets, "style.css"), at = new Date("2026-01-01T00:00:00Z");
     writeFileSync(page, '<link rel="stylesheet" href="/style.css" />');
@@ -622,6 +624,22 @@ test("the page names its stylesheet by content, so a changed stylesheet is a new
     const link = href(current.body);
     assert.ok(link, `the page links a versioned stylesheet: ${current.body}`);
     assert.equal((await get(link)).body.toString(), entry, "the versioned address serves the stylesheet");
+    const hashes = t.mock.method(crypto, "createHash");
+    syncBuiltinESMExports();
+    try {
+      const again = await get("/");
+      assert.deepEqual(again.body, current.body);
+      assert.equal(again.headers.etag, current.headers.etag);
+      assert.equal(hashes.mock.callCount(), 0, "unchanged routes reuse the rewritten page and stylesheet digest");
+    } finally {
+      hashes.mock.restore();
+      syncBuiltinESMExports();
+    }
+    writeFileSync(page, "<title>New</title>" + current.body.toString().replace(link, "/style.css"));
+    const updated = await get("/", { "If-None-Match": current.headers.etag });
+    assert.match(updated.body.toString(), /<title>New/);
+    assert.equal(href(updated.body), link);
+    current = updated;
     const later = new Date(at.getTime() + 60_000);
     for (const [file, body] of [["styles/base.css", "main {}"], ["style.css", entry.replace("base", "main")]]) {
       writeFileSync(join(assets, file), body);

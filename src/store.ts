@@ -258,6 +258,11 @@ export class Store {
   turnOutcome(jobId: string, runId: string) {
     return this.statement("SELECT outcome FROM milestones WHERE job_id=? AND kind='thread.run_settled' AND run_id=? LIMIT 1").get(jobId, runId)?.outcome;
   }
+  jobPrUrls(id: string): string[] {
+    const row = this.statement(`SELECT json_extract(data, '$.prUrls') AS urls FROM jobs WHERE id=?
+      UNION ALL SELECT json_extract(data, '$.prUrls') FROM job_history WHERE id=? LIMIT 1`).get(id, id);
+    return row?.urls ? JSON.parse(row.urls as string) : [];
+  }
   job(id: string, detail: 'full' | 'branch' = 'full'): Job | undefined {
     const row = this.statement('SELECT data FROM jobs WHERE id=? UNION ALL SELECT data FROM job_history WHERE id=? LIMIT 1').get(id, id);
     if (!row) return undefined;

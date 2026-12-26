@@ -71,11 +71,11 @@ export const plistString = (value: string) =>
 
 // The scheduler's live heap measured ~260 MB after a full GC (2026-11-24). Under Node's ~4 GB default V8 rarely ran a
 // full mark-compact and the process idled at 2-3 GB RSS of garbage; about 4x the live set forces regular collections.
-const schedulerHeapLimitMb = 1024;
+const heapLimitMb = { run: 1024, web: 512 };
 
-// The scheduler LaunchAgent's command line. The heap limit is a flag rather than NODE_OPTIONS so it binds this process alone.
-export const schedulerArguments = (node: string, app: string) =>
-  [node, `--max-old-space-size=${schedulerHeapLimitMb}`, join(app, "src/main.ts"), "run"];
+// Pass the heap limit as a flag so it applies only to this service.
+export const serviceArguments = (node: string, app: string, command: keyof typeof heapLimitMb) =>
+  [node, `--max-old-space-size=${heapLimitMb[command]}`, join(app, "src/main.ts"), command];
 
 // A LaunchAgent to install: its label and its definition.
 export type Agent = { label: string; definition: string };

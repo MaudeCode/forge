@@ -1,10 +1,9 @@
 import * as client from "openid-client";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { createHash, timingSafeEqual } from "node:crypto";
-import { readFileSync, mkdirSync } from "node:fs";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { writeAtomic } from "./operations.ts";
 
 export const oidcSchema = z.object({
   issuer: z
@@ -88,7 +87,7 @@ export async function createOidc(
   if (sessionFile) {
     let saved: string | undefined;
     try {
-      saved = readFileSync(sessionFile, "utf8");
+      saved = await readFile(sessionFile, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -118,19 +117,33 @@ export async function createOidc(
     }
   }
   // One web process owns this private file; login transactions stay ephemeral.
+  if (sessionFile) await mkdir(dirname(sessionFile), { recursive: true, mode: 0o700 });
+  let pending = Promise.resolve();
   const persist = () => {
     if (!sessionFile) return;
-    mkdirSync(dirname(sessionFile), { recursive: true, mode: 0o700 });
-    const saved = [...sessions]
-      .filter(([, s]) => s.expires > now())
-      .map(([id, { checking, ...session }]) => [id, session]);
-    writeAtomic(sessionFile, JSON.stringify({ scope, sessions: saved }));
+    // Take the snapshot at the front of the queue so waiting requests retain no copies of session credentials.
+    const write = pending.then(async () => {
+      const saved = [...sessions]
+        .filter(([, s]) => s.expires > now())
+        .map(([id, { checking, ...session }]) => [id, session]);
+      const temp = `${sessionFile}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temp, JSON.stringify({ scope, sessions: saved }), { mode: 0o600, flag: "wx" });
+        await rename(temp, sessionFile);
+      } catch (error) {
+        await rm(temp, { force: true });
+        throw error;
+      }
+    });
+    // Report a failed save to its caller without preventing later saves.
+    pending = write.catch(() => {});
+    return write;
   };
   const remove = (id: string) => {
     sessions.delete(id);
-    persist();
+    return persist();
   };
-  persist();
+  await persist();
   const prune = () => {
     for (const [id, grant] of handoffs) if (grant.expires <= now()) handoffs.delete(id);
     for (const [id, flow] of flows) if (flow.expires <= now()) flows.delete(id);
@@ -167,11 +180,12 @@ export async function createOidc(
       checked: now(),
     };
   };
-  const issueCookie = (identity: Session) => {
+  const issueCookie = async (identity: Session) => {
     if (sessions.size >= 1000) throw new Error("Too many active sessions");
     const session = client.randomState();
     sessions.set(session, identity);
-    persist();
+    try { await persist(); }
+    catch (error) { sessions.delete(session); throw error; }
     return setCookie(sessionCookie, session, settings.sessionHours * 3600);
   };
   const nativeReturn = (state: string, result: Record<string, string>) =>
@@ -242,12 +256,12 @@ export async function createOidc(
       } else {
         res.writeHead(302, {
           Location: flow.returnTo,
-          "Set-Cookie": [setCookie(flowCookie, "", 0), issueCookie(identity)],
+          "Set-Cookie": [setCookie(flowCookie, "", 0), await issueCookie(identity)],
         });
       }
       res.end();
     },
-    exchange(input: unknown, res: ServerResponse) {
+    async exchange(input: unknown, res: ServerResponse) {
       const { code, verifier } = z.object({ code: proofValue, verifier: z.unknown().optional() }).parse(input);
       prune();
       const grant = handoffs.get(code);
@@ -255,7 +269,7 @@ export async function createOidc(
       const proof = proofValue.parse(verifier);
       if (!grant || !equalSecret(createHash("sha256").update(proof).digest("base64url"), grant.challenge))
         return false;
-      res.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": issueCookie(grant.identity) });
+      res.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": await issueCookie(grant.identity) });
       res.end(JSON.stringify({ returnTo: grant.returnTo }));
       return true;
     },
@@ -264,7 +278,7 @@ export async function createOidc(
         session = sessions.get(id);
       if (!session) return false;
       if (session.expires <= now()) {
-        remove(id);
+        await remove(id);
         return false;
       }
       if (session.checking) return session.checking;
@@ -284,7 +298,7 @@ export async function createOidc(
             session.token = tokens.access_token;
             session.refresh = tokens.refresh_token ?? session.refresh;
             session.tokenExpires = now() + (tokens.expires_in ?? 300) * 1000;
-            persist(); // Keep rotated tokens even if UserInfo is temporarily unavailable.
+            await persist(); // Keep rotated tokens even if UserInfo is temporarily unavailable.
           }
           const info = await client.fetchUserInfo(
             provider,
@@ -293,7 +307,7 @@ export async function createOidc(
           );
           if (!allowed(info)) throw new AccessDenied();
           session.checked = now();
-          persist();
+          await persist();
           return sessions.get(id) === session && session.expires > now();
         } catch (error) {
           if (
@@ -304,7 +318,7 @@ export async function createOidc(
                 error.error,
               ))
           ) {
-            remove(id);
+            await remove(id);
             return false;
           }
           // Block this request, but retain the session so a transient outage does not log the user out.
@@ -317,7 +331,7 @@ export async function createOidc(
     },
     logout(req: IncomingMessage, res: ServerResponse) {
       res.setHeader("Set-Cookie", setCookie(sessionCookie, "", 0));
-      remove(cookie(req, sessionCookie) ?? "");
+      return remove(cookie(req, sessionCookie) ?? "");
     },
   };
 }

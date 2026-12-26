@@ -169,14 +169,14 @@ type Fixture = Awaited<ReturnType<typeof httpEndpoint>>;
 // The web server over a scheduler socket, with an in-memory token store and a clock the test moves.
 // `full` is a token granted every permission, sent by default.
 // `control` serves the tools from that state directory's scheduler socket instead of the recording one.
-async function httpEndpoint(t: import('node:test').TestContext, origin = 'https://factory.example.test', control?: string) {
+async function httpEndpoint(t: import('node:test').TestContext, origin = 'https://factory.example.test', control?: string, shared?: ReturnType<typeof dispatchFixture>) {
   const { dir, seen } = control ? { dir: control, seen: [] as ControlCommand[] } : await scheduler(t);
   const settings = webSettings({ FORGE_AUTH_MODE: 'pairing', FORGE_PUBLIC_ORIGIN: origin, FORGE_WEB_SESSION_SECRET: 'a'.repeat(64) });
   const db = new DatabaseSync(':memory:'), clock = { now: Date.parse('2026-12-04T12:00:00Z') };
   const tokens = new Tokens(db, () => clock.now);
   const server = createFactoryWeb({
     config: settings.config, secret: settings.secret, dataDir: dir, readState: () => ({}), tokens, now: () => clock.now,
-    mcp: settings.mcp ? { config: () => { throw new Error('Use a socket-backed tool'); } } : undefined,
+    mcp: shared ? { config: () => shared.c, store: shared.store } : settings.mcp ? { config: () => { throw new Error('Use a socket-backed tool'); } } : undefined,
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
@@ -219,6 +219,29 @@ const callAs = async (f: Fixture, secret: string, name: string) => {
 };
 
 const rpc = (id: number, method: string, params?: object) => ({ jsonrpc: '2.0', id, method, params });
+
+test('HTTP status reuses the open web store across calls', async t => {
+  const f = dispatchFixture(t), http = await httpEndpoint(t, undefined, f.c.stateDir, f);
+  const reads = t.mock.method(f.store, 'activeJobs');
+  for (let i = 0; i < 2; i++) {
+    const result = await callAs(http, http.full.secret, 'forge_status');
+    assert.equal(result.isError, undefined, result.content[0].text);
+  }
+  assert.equal(reads.mock.callCount(), 2, 'both status reads use the existing connection');
+  assert.ok(f.store.db.isOpen);
+});
+
+test('tool lists reuse separate schemas for stdio and HTTP', async () => {
+  const list = async (transport: 'stdio' | 'http' | 'http-modern') => {
+    const response = await handleMcp('', { id: 1, method: 'tools/list' }, () => assert.fail(), transport);
+    assert.ok(response && 'result' in response && 'tools' in response.result);
+    return response.result.tools;
+  };
+  const local = await list('stdio'), remote = await list('http');
+  assert.ok(remote === await list('http-modern'), 'HTTP revisions share one catalog');
+  assert.ok(local === await list('stdio'), 'stdio reuses its catalog');
+  assert.notEqual(local, remote);
+});
 
 test('/mcp is served over HTTPS or loopback, and FACTORY_MCP_TOKEN is no longer read', () => {
   const env = { FORGE_AUTH_MODE: 'pairing', FORGE_WEB_SESSION_SECRET: 'a'.repeat(64), FACTORY_MCP_TOKEN: 'not-a-token' };

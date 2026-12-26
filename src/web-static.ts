@@ -14,16 +14,19 @@ const staticTypes: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+const contentTag = (body: Buffer) => `"${createHash("sha256").update(body).digest("base64url")}"`;
+
 export function createStaticHandler(assets = fileURLToPath(new URL("../web/", import.meta.url))) {
   // Static files by name, refreshed when their mtime or size changes on disk.
   const staticFiles = new Map<string, { mtime: number; size: number; body: Buffer; etag: string }>();
+  let page: { key: string; body: Buffer; etag: string } | undefined;
   const staticFile = (file: string) => {
     const stat = statSync(join(assets, file), { throwIfNoEntry: false });
     if (!stat?.isFile()) return undefined;
     let cached = staticFiles.get(file);
     if (cached?.mtime !== stat.mtimeMs || cached.size !== stat.size) {
       const body = readFileSync(join(assets, file));
-      cached = { mtime: stat.mtimeMs, size: stat.size, body, etag: `"${createHash("sha256").update(body).digest("base64url")}"` };
+      cached = { mtime: stat.mtimeMs, size: stat.size, body, etag: contentTag(body) };
       staticFiles.set(file, cached);
     }
     return cached;
@@ -34,30 +37,37 @@ export function createStaticHandler(assets = fileURLToPath(new URL("../web/", im
     // Extensionless paths are app routes and load the page shell.
     const file = path === "/" || !extname(path) ? "index.html" : path.slice(1);
     const type = staticTypes[extname(file)];
-    let cached = type && /^[\w-]+(\/[\w-]+)*\.\w+$/.test(file) ? staticFile(file) : undefined;
+    const cached = type && /^[\w-]+(\/[\w-]+)*\.\w+$/.test(file) ? staticFile(file) : undefined;
     if (!cached) return false;
     // The page names its stylesheet by content, so a browser that kept an old stylesheet cannot pair it with newer
     // scripts: a changed stylesheet is a new address. iOS home-screen apps were seen doing exactly that.
+    let content: { body: Buffer; etag: string } = cached;
     const sheet = file === "index.html" ? staticFile("style.css") : undefined;
     if (sheet) {
       // Reuse the cached content hashes. Each import still has its own HTTP validator.
-      const hash = createHash("sha256").update(sheet.etag);
+      const styles = [sheet.etag];
       for (const name of globSync("styles/*.css", { cwd: assets }).sort()) {
         const part = staticFile(name);
-        if (part) hash.update(name).update(part.etag);
+        if (part) styles.push(name, part.etag);
       }
-      const version = hash.digest("base64url").slice(0, 12);
-      const body = Buffer.from(cached.body.toString().replace('href="/style.css"', `href="/style.css?v=${version}"`));
-      cached = { ...cached, body, etag: `"${createHash("sha256").update(body).digest("base64url")}"` };
+      const key = cached.etag + styles.join("\0");
+      if (page?.key !== key) {
+        const hash = createHash("sha256");
+        for (const part of styles) hash.update(part);
+        const version = hash.digest("base64url").slice(0, 12);
+        const body = Buffer.from(cached.body.toString().replace('href="/style.css"', `href="/style.css?v=${version}"`));
+        page = { key, body, etag: contentTag(body) };
+      }
+      content = page;
     }
     // If-None-Match compares weakly (RFC 9110), so a proxy that weakens the tag still gets a 304.
-    const fresh = (req.headers["if-none-match"] ?? "").split(",").some((tag) => tag.trim().replace(/^W\//, "") === cached.etag);
+    const fresh = (req.headers["if-none-match"] ?? "").split(",").some((tag) => tag.trim().replace(/^W\//, "") === content.etag);
     res.writeHead(fresh ? 304 : 200, {
       "Content-Type": type,
       "Cache-Control": file.startsWith("vendor/") || file.startsWith("fonts/") ? "max-age=86400" : "no-cache",
-      ETag: cached.etag,
+      ETag: content.etag,
     });
-    res.end(fresh ? undefined : cached.body);
+    res.end(fresh ? undefined : content.body);
     return true;
   };
 }

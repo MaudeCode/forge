@@ -107,6 +107,19 @@ async function webCli(f: ReturnType<typeof dispatchFixture>, check: (url: string
   await check(url, await pairSession(url, secret));
 }
 
+test('ticket dispatch checks the live key revision without building unrelated status sections', async t => {
+  const f = dispatchFixture(t);
+  await webCli(f, async (url, headers) => {
+    f.store.set('ticketKeyRevision', 'restored');
+    f.store.set('triageStreams', 'invalid snapshot');
+    const response = await fetch(url + '/api/dispatch', {
+      method: 'POST', headers: { ...headers, 'Idempotency-Key': randomUUID() }, body: JSON.stringify({ ticket: 'FIX-1', ticketKeyRevision: 'old' }),
+    });
+    assert.equal(response.status, 202);
+    assert.equal((await response.json()).result.data.reason, 'ticket-keys-changed');
+  });
+});
+
 test('web owner commands reach the scheduler without the server working directory', async t => {
   const f = dispatchFixture(t), seen: ControlCommand[] = [];
   const received = Promise.withResolvers<void>();

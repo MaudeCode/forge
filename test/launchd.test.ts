@@ -5,6 +5,8 @@ import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, read
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
+import { webAgent } from '../scripts/install-web.ts';
+import { setEnv } from './test-env.ts';
 import * as launchd from '../scripts/launchd.ts';
 
 const ioError = 'Bootstrap failed: 5: Input/output error\n';
@@ -90,8 +92,16 @@ test('control-agent definitions retain one Interactive resource class without ca
 });
 
 test('the scheduler agent launches with a 1,024 MB V8 old-space limit', () => {
-  assert.deepEqual(launchd.schedulerArguments('/opt/node/bin/node', '/home/u/app'),
+  assert.deepEqual(launchd.serviceArguments('/opt/node/bin/node', '/home/u/app', 'run'),
     ['/opt/node/bin/node', '--max-old-space-size=1024', '/home/u/app/src/main.ts', 'run']);
+});
+
+test('the web agent limits V8 old space to 512 MB before loading the web entry point', t => {
+  setEnv(t, 'FORGE_AUTH_MODE', 'pairing');
+  setEnv(t, 'FORGE_WEB_SESSION_SECRET', 'a'.repeat(64));
+  const args = webAgent().definition.split('<key>ProgramArguments</key>')[1].split('</array>')[0];
+  assert.deepEqual([...args.matchAll(/<string>(.*?)<\/string>/g)].map(match => match[0]),
+    [process.execPath, '--max-old-space-size=512', join(launchd.appDir(), 'src/main.ts'), 'web'].map(launchd.plistString));
 });
 
 // A checkout with every runtime entry, whose node_modules/.bin link is relative as npm writes it.
