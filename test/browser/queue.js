@@ -109,7 +109,7 @@ async function layout() {
     assert(!rows.some(row => row.querySelector(".rank")), "queue order needs no row numbers");
     assert(!rows.some(row => /Sol|no automatic model/.test(row.textContent)), "queue omits predicted models");
     assert(rows[0].querySelector(".meta-project").textContent === "Example", "project sits beside the ticket");
-    assert(rows[0].querySelector('.tag[data-tip^="Priority"]').textContent === "high" && rows[0].querySelector('.tag[data-tip^="Priority"] .icon-arrowUp') && rows[0].querySelector('.tag[data-tip^="Difficulty"]').textContent === "med" && rows[0].querySelector('.tag[data-tip^="Difficulty"] .bars[data-n="2"]'), "priority carries an arrow and difficulty its bars, so they say which field they are");
+    assert(rows[0].querySelector('.tag[data-tip^="Priority"]').textContent === "Priority: high" && rows[0].querySelector('.tag[data-tip^="Priority"] .icon-arrowUp') && rows[0].querySelector('.tag[data-tip^="Difficulty"]').textContent === "Difficulty: med" && rows[0].querySelector('.tag[data-tip^="Difficulty"] .bars[data-n="2"]'), "priority carries an arrow and difficulty its bars, so they say which field they are");
     assert(rows.every(row => {
       const link = row.querySelector(".next-ticket");
       return row.querySelector(".row-body").getBoundingClientRect().left === link.getBoundingClientRect().left + parseFloat(getComputedStyle(link).paddingLeft);

@@ -341,6 +341,20 @@ for (const [name, engine] of engines) {
         const form = await page.evaluate(path => factoryRail.editFilters(path, {}), listed[0].path);
         assert(form, "the listed Filter reaches the mounted view");
       }],
+      ["skip link keeps the composer draft and parent", "runs", "runsTests", 382, async page => {
+        await page.evaluate(() => runsTests.show("/"));
+        await installRail(page);
+        await page.evaluate(() => factoryRail.openAction("/start/new"));
+        const ticket = page.getByLabel("Ticket number", { exact: true });
+        await ticket.fill("123");
+        const address = page.url();
+        await page.getByRole("link", { name: "Skip to main content" }).press("Enter");
+        assert.equal(page.url(), address, "skip navigation must not add a fragment");
+        assert(await page.getByRole("main").evaluate(el => el === document.activeElement));
+        assert.equal(await ticket.inputValue(), "123");
+        await page.evaluate(() => factoryRail.back());
+        await page.getByRole("heading", { name: "Now", exact: true }).waitFor();
+      }],
       ["native composer Back keeps Now expanded", "runs", "runsTests", 382, async page => {
         await page.evaluate(() => runsTests.show("/"));
         await installRail(page);
@@ -644,7 +658,7 @@ for (const [name, engine] of engines) {
       const buttons = row.locator(".next-actions").locator("a, button");
       const shown = async () => (await buttons.evaluateAll(list => list.filter(el => el.getClientRects().length).map(el => el.getAttribute("aria-label"))));
       assert.deepEqual(await shown(), ["Run APP-2 now"]);
-      assert.equal((await row.locator(".meta").innerText()).split(/\s+/).filter(Boolean).join(" "), "APP-2 1h high med bug app");
+      assert.deepEqual(await row.locator(".meta > :visible").allTextContents(), ["APP-2", "1h", "Priority: high", "Difficulty: med", "bug", "app"]);
       assert.equal(await page.getByRole("radio", { name: /^Sessions/ }).locator("small").textContent(), "3", "the open view counts what the filter leaves");
       // A swipe shows the other actions and runs none; a touch elsewhere puts them away.
       await swipeLeft(row.locator(".next-ticket"));

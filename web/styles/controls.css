@@ -633,6 +633,8 @@ h2 .help {
 }
 /* Icons distinguish priority and difficulty visually. Each tag also names its field for screen readers. */
 .meta {
+  /* Keep clipped field names inside the row's overflow boundary. */
+  position: relative;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
