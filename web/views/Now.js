@@ -5,8 +5,11 @@ import { config, statusSection, dashboard, connection, busy, runtimeName } from 
 import { follow, ticketClick, useViewState, ticketPanel } from "../lib/router.js";
 import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, prLabel, ticketKey } from "../lib/format.js";
 import { Icon, RelativeTime } from "../ui/index.js";
-import { Machine, Composer, OperationActions, CancelPlan, DismissPlanTicket, planProgress, requestName, Investigate } from "./Deck.js";
-import { decide, reportRow } from "./Triage.js";
+import { Machine } from "../components/Machine.js";
+import { CancelPlan, DismissPlanTicket, planProgress } from "../components/QueueShell.js";
+import { decide, reportRow } from "../components/Reports.js";
+import { OperationActions, requestName } from "../components/Rows.js";
+import { Composer, Investigate } from "../components/StartControls.js";
 
 // How many rows a section shows before "N more"; a phone-width column shows two (see .now-section in style.css).
 const LIMIT = 8, NARROW = 2;

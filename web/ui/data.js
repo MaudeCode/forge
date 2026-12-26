@@ -4,8 +4,9 @@ import { markdown } from "../lib/markdown.js";
 import { html, Component, useEffect, useState } from "../lib/h.js";
 import { clockTime, dayLabel, stateLabel, toneOf, formatBytes, ago, brief, duration, until } from "../lib/format.js";
 import { serverNow } from "../lib/store.js";
-import { Help } from "./controls.js";
-import { ICONS } from "../vendor/icons.js?v=cdb3fdbf76b9";
+import { Help, Icon } from "./primitives.js";
+
+export { Icon };
 
 const pct = (value) => Math.max(0, Math.min(100, Number(value) || 0));
 
@@ -41,12 +42,6 @@ export const RelativeTime = ({ at, form = "ago", compact, text, title, class: ex
   const now = serverNow();
   const shown = text ? text(now) : form === "for" ? duration(at, now) : form === "in" ? until(at, now) : form === "age" ? brief((now - Date.parse(at)) / 1000) : ago(at, now, compact);
   return extra || title ? html`<span class=${extra} title=${typeof title === "function" ? title(now) : title}>${shown}</span>` : shown;
-};
-
-// An inline glyph from the vendored set. With a `label` it is announced; without one it is decoration.
-export const Icon = ({ name, label }) => {
-  const icon = ICONS[name];
-  return html`<svg class=${`icon icon-${name}`} viewBox=${`0 0 ${icon.box} ${icon.box}`} width="1em" height="1em" fill="currentColor" role=${label ? "img" : undefined} aria-label=${label} aria-hidden=${label ? undefined : "true"} data-tip=${label}><path d=${icon.d} /></svg>`;
 };
 
 // Four-stop track of a run; the first `n` stops are lit.

@@ -7,11 +7,12 @@ import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, isModifiedClick, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
 import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, waitingReason, ticketRefusal, evidenceLines, planHold, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
 import { Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
-import { startHold, runNow, answerable, answerTitle, forceStart, startOptions, Investigate, DismissPlanTicket, PanelBar } from "./Deck.js";
-import { RunDetail } from "./Runs.js";
-import { decisions, outcomeText, DuplicateLink, reportOf } from "./Triage.js";
-import { SessionActions, sessionNames } from "./SessionTickets.js";
-import { epicById, EpicDetail } from "./Queue.js";
+import { epicById, EpicDetail } from "../components/Epics.js";
+import { DismissPlanTicket, PanelBar } from "../components/QueueShell.js";
+import { decisions, outcomeText, DuplicateLink, reportOf } from "../components/Reports.js";
+import { RunDetail } from "../components/RunDetail.js";
+import { SessionActions, sessionNames } from "../components/SessionTickets.js";
+import { startHold, runNow, answerable, answerTitle, forceStart, startOptions, Investigate } from "../components/StartControls.js";
 
 const CLOSED = ["done", "cancelled"];
 // The tickets this one waits on or blocks: one line each, its state as the row's mark, opening in this panel.

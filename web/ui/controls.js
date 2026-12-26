@@ -2,8 +2,9 @@
 import { html, useEffect, useLayoutEffect, useRef, useState, useId } from "../lib/h.js";
 import { at, set } from "../lib/store.js";
 import { coerce, localInput, selectPosition } from "../lib/format.js";
-import { Icon } from "./data.js";
-import { useAnchoredPopover } from "./overlay.js";
+import { Help, Icon, useAnchoredPopover } from "./primitives.js";
+
+export { Help };
 
 const cls = (...parts) => parts.filter(Boolean).join(" ");
 
@@ -30,10 +31,6 @@ export const Switch = ({ checked, onChange, disabled, label }) =>
     disabled=${disabled}
     onChange=${onChange}
   />`;
-
-// A small mark that explains its heading on hover or keyboard focus; a question mark unless another glyph is given.
-export const Help = ({ text, glyph = "?", tone }) =>
-  text ? html`<span class=${`help ${tone ? `help-${tone}` : ""}`} tabindex="0" role="note" aria-label=${text} data-tip=${text} onClick=${(e) => e.preventDefault()}>${glyph}</span>` : null;
 
 // `group` renders a div instead of a label, for controls made of several buttons. `error` is a server's word on the value.
 export const Field = ({ label, hint, children, group, error }) =>

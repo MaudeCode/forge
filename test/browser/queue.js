@@ -4,7 +4,8 @@ import { settle, until, openSearch, checkPageHead, tickRenders, checkTickRenders
 import { html, render } from "../../web/lib/h.js";
 import "../../web/lib/theme.js";
 import { applyState, operations, status, history, config, providers as catalog, setSessionProvider, setSessionModel, setSessionOverrides, startRun, clock, projectUse } from "../../web/lib/store.js";
-import * as Deck from "../../web/views/Deck.js";
+import { Operations, UpNext } from "../../web/components/Rows.js";
+import { openRun } from "../../web/components/StartControls.js";
 import { Runs } from "../../web/views/Runs.js";
 import { Queue } from "../../web/views/Queue.js";
 import { navigate, visitTab, route, ticketPanel, openTicket, closeTicket, epicPanel, closeEpic } from "../../web/lib/router.js";
@@ -25,7 +26,7 @@ function button(n) { return root.querySelector(`[aria-label="Run APP-${n} now"]`
 async function show(limit = 5) {
   operations.value = [];
   applyState(state, true);
-  render(html`${Deck.Operations && html`<${Deck.Operations} />`}<${Deck.UpNext} limit=${limit} />`, root);
+  render(html`<${Operations} /><${UpNext} limit=${limit} />`, root);
   await settle();
 }
 async function run() {
@@ -965,7 +966,7 @@ async function epics() {
     assert(epicSection("Moving").textContent.includes("Automation is off for this ticket"), "a member without readiness says why");
     assert(epicSection("Paused").textContent.includes("waiting on legal"), "a member on hold says why");
     assert(!launch.textContent.includes("waiting for a slot") && !launch.querySelector(".chain-fix"), "an Epic that has not started promises nothing and offers no start for its tickets");
-    assert(Deck.openRun({ id: "e2", key: "APP-2" }) === false, "a target-less plan does not read as a ticket's open run");
+    assert(openRun({ id: "e2", key: "APP-2" }) === false, "a target-less plan does not read as a ticket's open run");
     // Start: exact payload, duplicate protection, refusal feedback.
     // A ticket row opens the ticket in the panel; the panel's history entry is undone before the next step.
     const firstRow = launch.querySelector(".chain-row");
@@ -1217,7 +1218,7 @@ async function investigate() {
     operations.value = [];
     applyState({ ...state, status: { ...state.status, upNext: { ...state.status.upNext, held } } }, true);
     render(null, root);
-    render(html`<${Deck.Operations} /><${Deck.UpNext} limit=${Infinity} /><${TicketPanel} /><${Confirmation} />`, root);
+    render(html`<${Operations} /><${UpNext} limit=${Infinity} /><${TicketPanel} /><${Confirmation} />`, root);
     await settle();
     const [button] = buttons(root);
     assert(buttons(root).length === 1 && buttons(rowOf("APP-4")).length === 1 && !buttons(rowOf("APP-5")).length, "only the row held by earlier work offers Investigate and fix");

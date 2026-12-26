@@ -3,17 +3,30 @@
 import { html } from "../lib/h.js";
 import { config, statusSection, milestoneFeeds, runtimeShortName } from "../lib/store.js";
 import { navigate, follow } from "../lib/router.js";
-import { span, minutesSpan, moment } from "../lib/format.js";
-import { Segmented, Field, Input, Range, Page, Section, Empty, Facts, Tag } from "../ui/index.js";
+import { span, minutesSpan, moment, projectLink } from "../lib/format.js";
+import { Segmented, Field, Input, Slots, Link, Range, Page, Section, Empty, Facts, Tag } from "../ui/index.js";
 import { Projects } from "./Projects.js";
 import { Models } from "./Models.js";
 import { Capacity } from "./Capacity.js";
 import { Notifications } from "./Notifications.js";
-import { TriageSettings } from "./Triage.js";
 import { Repair } from "./Repair.js";
 import { Tokens } from "./Tokens.js";
 
 const TABS = [["projects", "Projects"], ["models", "Models"], ["limits", "Limits"], ["notifications", "Notifications"], ["sources", "Sources"], ["repair", "Repair"], ["tokens", "Tokens"]];
+
+// Triage's settings, for the Settings area: each inbox's daily promotion limit and the prompt file.
+export function TriageSettings() {
+  const c = config.value, rows = statusSection("triageStreams").value || [];
+  return html`${rows.map((row) => {
+      const index = c.projects.findIndex((p) => p.trackerProjectId === row.projectId && p.inbox?.trackerProjectId === row.inboxId);
+      return html`<div class="triage-inbox-settings" key=${row.inboxId}>
+        <h3>${row.project} <span class="muted"><${Link} href=${projectLink(c, row.inboxId)}>Inbox<//>, ${row.label} label</span></h3>
+        ${index >= 0 && html`<${Field} group label="Promotions per day" hint="Paused stops promotion; eligible reports wait and promote oldest first once allowed.">
+          <${Slots} label=${`${row.project} promotions per day`} path=${["projects", index, "inbox", "maxPromotionsPerDay"]} picks=${[5, 10, 20, 40]} unit="per day" offLabel="Paused" unlimited="Unlimited" /><//>`}
+      </div>`;
+    })}
+    <${Field} label="Prompt file on your Mac" hint="Read for each triage run. The project name, scopes, ticket key and report are filled in."><${Input} mono path=${["triage", "promptFile"]} /><//>`;
+}
 
 // What each source reads and how often: the prompt files, intervals and promotion limits, in one place.
 function SourceSettings({ lead }) {
