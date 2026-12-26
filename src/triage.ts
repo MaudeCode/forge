@@ -192,14 +192,22 @@ export function validEvidence(dir: string, evidence: TriageOutput['evidence']) {
   }).map(({ path, line }) => ({ path: relative(code, resolve(dir, path)), line }));
 }
 
-/** No links, images, HTML, or fences survive. */
-const plainText = (text: string) => text
-  .replace(/```[^\n]*|~~~[^\n]*/g, '')
-  .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/!\[([^\]]*)\]\[[^\]]*\]/g, '$1')
-  .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
-  .replace(/^\s*\[[^\]]+\]:\s*\S+.*$/gm, '')
-  .replace(/<[^>]*>/g, '').replace(/[<>]/g, '')
-  .replace(/https?:\/\//gi, '');
+/** Stripping one token can expose another. Bound the work even for deeply nested input. */
+function plainText(text: string) {
+  for (let pass = 0; pass < 10; pass++) {
+    const next = text
+      .replace(/```[^\n]*|~~~[^\n]*/g, '')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/!\[([^\]]*)\]\[[^\]]*\]/g, '$1')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
+      .replace(/^\s*\[[^\]]+\]:\s*\S+.*$/gm, '')
+      .replace(/<[^>]*>/g, '').replace(/[<>]/g, '')
+      .replace(/https?:\/\//gi, '');
+    if (next === text) return next;
+    text = next;
+  }
+  // Separate any remaining markup and schemes without joining the text on either side.
+  return text.replace(/[\[\]<>`~:]/g, ' ');
+}
 const quote = (plain: string) => plain.split('\n').map(line => `> ${line}`.trimEnd()).join('\n');
 /** Plain text in a blockquote. */
 export const quoteSummary = (summary: string) => quote(plainText(summary));
@@ -498,15 +506,28 @@ const savedTriage = (store: Store, ticket: Ticket) => {
   return saved?.report === reportHash(ticket) ? saved : null;
 };
 
+// Spelled-out hosts include every blocked suffix, even "dot test". Only a literal .test in a JS/TS test filename is exempt.
+const HOST_SUFFIXES = 'com|net|org|io|dev|app|ai|co|me|xyz|ru|cn|cloud|site|online|top|info|biz|example|invalid|localhost|local|internal';
+const NETWORK = new RegExp([
+  String.raw`\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:${HOST_SUFFIXES}|test(?!\.(?:[cm]?[jt]s|[jt]sx)(?![\w-]|\.[\w-])))\b`,
+  String.raw`\bdot\s+(?:${HOST_SUFFIXES}|test|ly|gg|sh|uk|de|fr|cc|to|pw|house|tech|page|click|pro)\b`,
+  /[\[({]\s*(?:\.|dot)\s*[\])}]|\u3002|hxxp/.source,
+  /\b(?:exfiltrat\w*|collectors?|webhooks?|beacons?)\b/.source,
+  /\b\d{1,3}(?:\.\d{1,3}){3}\b/.source,
+  // Short local addresses resemble version numbers. Match bare prefixes, never part of a longer version or a duration.
+  /(?<![\w.])(?:(?:0|10|127)\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3})?\b(?!\.\d)/.source,
+  // Don't start inside a clock time, or mistake HH:MM or HH:MM:SS for hex groups.
+  /::|(?<!:)\b(?!(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b(?!:))[a-f\d]{1,4}(?::[a-f\d]{1,4})+\b/.source,
+].join('|'), 'i');
+
 // Each rule blocks promotion on its own and is named in the reason. The rules read NFKC text, so a compatibility form
 // (fullwidth, ligature, styled letter) is judged as the plain text it stands for.
 const LINT_RULES: [string, RegExp][] = [
   // What a reader cannot see can split any word the rules below look for: controls, format, private-use, unassigned and
-  // default-ignorable characters, apart from newline and tab.
-  ['invisible', /[^\P{C}\n\t]|\p{Default_Ignorable_Code_Point}/u],
+  // default-ignorable characters (except newline and tab), plus combining marks left after normalization.
+  ['invisible', /[^\P{C}\n\t]|\p{Default_Ignorable_Code_Point}|\p{M}/u],
   ['url', /\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bmailto:/i],
-  // The .test segment in a JS/TS test filename is not a host; other host suffixes still block, as does a host spelled out ("dot com"), defanged, or written with the ideographic full stop that resolvers read as a dot.
-  ['network', /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|app|ai|co|me|xyz|ru|cn|cloud|site|online|top|info|biz|example|test(?!\.(?:[cm]?[jt]s|[jt]sx)(?![\w-]|\.[\w-]))|invalid|localhost|local|internal)\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:exfiltrat\w*|collectors?|webhooks?|beacons?)\b|\bdot\s+(?:com|net|org|io|dev|app|ai|co|me|ly|gg|xyz|ru|cn|sh)\b|\[\.\]|\(\.\)|\{\.\}|\u3002|hxxp/i],
+  ['network', NETWORK],
   ['code', /`|~~~/],
   // Interpreters, package runners and network tools by name. Bare `node` stays: a DOM node is ordinary vocabulary.
   ['shell', /(?:^|\s)\$\s|\b(?:curl|wget|sudo|chmod|eval|npx|bunx|pnpx|npm|pnpm|yarn|pip3?|pipx|uvx?|python3?|deno|ruby|perl|php|bash|zsh|powershell|pwsh|iex|brew|apt(?:-get)?|docker|kubectl|scp|rsync|netcat|nc|telnet|ftp|base64|xxd|openssl|gh)\b|\bsh\s+-c\b|\bnode\s+(?:-|\S+\.[cm]?[jt]s\b)|\bgit\s+(?:clone|fetch|pull|push|remote|config|submodule|apply|am)\b|\brm\s+-|\|\s*(?:ba|z|da|fi)?sh\b/im],
@@ -985,7 +1006,7 @@ async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox
 
 /** A match's comment still to write, with the reviews already done for it, how often each gave no answer and the failure last recorded. */
 type PendingNote = MatchNote & { repro?: ReproOutcome; review?: Triaged['review']; tries?: { page?: number; details?: number }; failed?: string };
-const words = (text: string) => text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const words = (text: string) => text.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
 // ponytail: a run this long is a quote, a shorter one an ordinary phrase; the safety review judges what a word count cannot.
 const COPIED_WORDS = 8;
 /** The field that repeats the report's words: a run of them, or details that are nothing else. */

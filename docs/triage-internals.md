@@ -13,6 +13,12 @@ How Forge reads untrusted inbox reports and collects the tickets that T3 session
 
 Triage starts the Claude, Codex or Antigravity CLI directly instead of a T3 thread. `admitTriage` tries the providers in `triage.providers` order (all three by default), each with its first configured model, and takes the first one with enough allowance and a passing sandbox canary. The promotion safety review goes through the same admission.
 
+### Checking model text
+
+Proposal and match-comment lint rejects combining marks left after NFKC normalization. Ordinary accents that compose into Latin letters pass. The copy check also decomposes letters and removes marks on both sides before comparing words. Network lint checks IPv6, short local IPv4 addresses and hosts written with a bracketed or spelled-out dot. It allows clock times, tagged versions and durations such as `10.1s`.
+
+Summaries and match comments share a plain-text renderer. Removing markup can reveal another link, image, fence or URL scheme, so stripping repeats until the text stops changing. If ten passes still change it, spaces replace the remaining delimiters.
+
 ### Open reports
 
 `openReports` keeps active triage and promotion workers under In progress while their inbox projection is refreshing or disconnected. Only the pass-owned active list supplies these fallback rows; settled workers leave it. A fresh projection, including an empty inbox or a report closed, archived, moved or relabelled during the run, remains authoritative. This display fallback does not relax the fresh-projection requirements for scheduling or snapshot export. The existing open-report owner test in `test/triage-promotion.test.ts` covers refresh, concurrent siblings, separate inboxes, recovery and authoritative removal.

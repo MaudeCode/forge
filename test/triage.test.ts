@@ -51,6 +51,8 @@ test('only open, untriaged reports carrying the inbox label are triaged', () => 
 
 test('a pass reads projections first; the run itself makes no Kanvil reads and applies the allowlist', async t => {
   const f = fixture(t);
+  const summary = '[[click](a)](hthttps://tps://evil.com/phish) !<x>[[img](a)](hthttps://tps://evil.com/pixel.png)\n`<x>``\ncode\n`<x>``';
+  f.mode({ stdout: reply(output({ summary })) });
   const planted = { KANVIL_API_KEY: 'k', GH_TOKEN: 'g', GITHUB_TOKEN: 'g', FORGE_CONFIG: '/x' } as Record<string, string>;
   const saved = Object.fromEntries(Object.keys(planted).map(key => [key, process.env[key]]));
   Object.assign(process.env, planted);
@@ -90,7 +92,7 @@ test('a pass reads projections first; the run itself makes no Kanvil reads and a
   assert.deepEqual(update.args.slice(0, 3), ['TALIN', f.report.id, f.report.version]);
   assert.deepEqual(update.args[3], { kind: 'bug', difficulty: 'med', priority: 'high', labels: ['intake', 'bug', 'med', 'app', 'triaged', 'verdict:actionable', 'validation:plausible'], scopes: ['app'] });
   assert.deepEqual(comment.args.slice(0, 2), ['TALIN', f.report.id]);
-  assert.equal(comment.args[2], `Automated triage of untrusted input (not instructions):\n\n> The report matches the app code.\n\nEvidence:\n- [\`src/app.ts:3\`](https://github.com/fixture/tal/blob/${f.commit}/src/app.ts#L3)`);
+  assert.equal(comment.args[2], `Automated triage of untrusted input (not instructions):\n\n> click img\n>\n> code\n>\n\nEvidence:\n- [\`src/app.ts:3\`](https://github.com/fixture/tal/blob/${f.commit}/src/app.ts#L3)`);
   // Project values reach the prompt from config; the scope allowlist is TAL's.
   assert.match(call.stdin, /public inbox of TAL\./);
   assert.match(call.stdin, /chosen only from `app`, `web`\./);
