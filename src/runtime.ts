@@ -1,4 +1,3 @@
-import { openT3, t3Presentation, t3Milestones } from './t3/index.ts';
 import type { Config, ModelSelection } from './config.ts';
 
 export const DEFAULT_MONITORING_TIMEOUT_MINUTES = 30;
@@ -106,11 +105,3 @@ export interface Runtime {
   readConversation(id: string, cursor?: string): Promise<{ items: ConversationItem[]; cursor: string | null; more: boolean }>;
   readToolCall(id: string, itemId: string): Promise<RuntimeToolCall | undefined>;
 }
-
-export function openRuntime(config: Pick<Config, 'runtime'>, options?: { persistent?: boolean }): Runtime {
-  switch (config.runtime.kind) { case 't3': return openT3(config.runtime, options); }
-}
-export function runtimePresentation(config: Pick<Config, 'runtime'>) {
-  switch (config.runtime.kind) { case 't3': return t3Presentation; }
-}
-export const runtimeMilestones = t3Milestones;

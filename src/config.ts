@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
 import { z } from 'zod';
 import { DEFAULT_MONITORING_TIMEOUT_MINUTES } from './runtime.ts';
-import { migrateConfigKeys } from './migration.ts';
+import { migrateConfigKeys } from './config-migration.ts';
 import { configPath } from './names.ts';
 
 const positive = z.number().positive();

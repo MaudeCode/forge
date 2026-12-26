@@ -2,18 +2,19 @@ import { CLEANUP_CODES, cleanupMatches, cleanupOutcomePresentation, cleanupTextC
 import { backgroundCheckpoint, backgroundRead, readContext } from './read-context.ts';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
-import { resolve, basename } from 'node:path';
+import { resolve, basename, sep } from 'node:path';
 import { z } from 'zod';
 import type { Config } from './config.ts';
 import type { Runtime, RuntimeRun } from './runtime.ts';
 import type { Tracker } from './tracker.ts';
-import { cleanupActionPending, type Store, type Job } from './store.ts';
+import { assignedBranch, cleanupActionPending, type Store, type Job } from './store.ts';
 import { subagentDescendants } from './policy.ts';
-import { cleanupCompletedWorkspace, verifyCleanupHead, verifyReleasedWorkspaceHead, verifyCompletionReport, readCompletionReport, safeError } from './scheduler.ts';
+import { log, safeError } from './log.ts';
+import { jobProject, ticketClosed, verifyCleanupHead, verifyReleasedWorkspaceHead, verifyCompletionReport, readCompletionReport } from './completion.ts';
 import { timingPath } from './time-report.ts';
-import { canonicalPath, cleanupCodeOf, cleanupError, inspectWorkspace, worktrees, freeBytes, filesystemSpace, processWorkspaces, reapOrphans, usesWorkspace, removeWorkspace } from './workspace.ts';
+import { git, dirtyEntries, canonicalPath, cleanupCodeOf, cleanupError, inspectWorkspace, worktrees, freeBytes, filesystemSpace, processWorkspaces, reapOrphans, usesWorkspace, removeWorkspace } from './workspace.ts';
 
 const target = { projectId: z.string().min(1).max(200), path: z.string().startsWith('/').max(4096) };
 export const cleanupRequestSchema = z.discriminatedUnion('type', [
@@ -575,4 +576,167 @@ export async function reclaimUnusedWorkspace(c: Config, store: Store, runtime: R
     return true;
   }
   return false;
+}
+
+export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime: Runtime, tracker: Tracker, job: Job, boundary: { processes?: typeof processWorkspaces; actionId?: string } = {}) {
+  let mutationUncertain = false;
+  const mutate = async (work: () => Promise<unknown>) => { mutationUncertain = true; await work(); mutationUncertain = false; };
+  const identity = (j: Job) => JSON.stringify([j.threadId, j.projectId, j.taskId, j.messageId, j.command, j.reportPath, j.state, j.createdAt]);
+  job.workspaceCleanupAttemptedAt = new Date().toISOString(); store.save(job);
+  // Ownership compares the launch command, which only a read by ID returns.
+  const ownership = identity(store.job(job.id) ?? job);
+  const maintenance = (patch: Record<string, unknown>) => store.set('cleanupMaintenance', JSON.stringify({ ...JSON.parse(store.get('cleanupMaintenance') ?? '{}'), lastAttempt: job.workspaceCleanupAttemptedAt, jobId: job.id, error: undefined, ...patch }));
+  maintenance({ state: 'inspecting' });
+  const checkOwner = () => {
+    const current = store.job(job.id);
+    if (!current || identity(current) !== ownership) throw cleanupError('check-failed', 'Forge ownership changed before command stop');
+  };
+  try {
+    if (store.cleanupActions().some(a => a.id !== boundary.actionId && [job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].some(p => p && cleanupActionPending(a, p)))) throw cleanupError('check-failed', 'Operator cleanup outcome is uncertain; preserve workspace pending inspection');
+    // A recorded workspace that is neither on disk nor registered leaves nothing to clean; verifying it every retry only churns.
+    const recorded = [...new Set([job.workspaceCleanup?.path, job.thread?.worktreePath, job.dismissedWorktreePath].filter((p): p is string => !!p).map(canonicalPath))];
+    const configured = c.projects.find(p => p.trackerProjectId === job.projectId);
+    const registered = recorded.length && configured ? (await worktrees(configured.repoPath)).map(t => canonicalPath(t.path)) : [];
+    if (recorded.length && recorded.every(p => !existsSync(p) && !registered.includes(p))) {
+      store.record('cleanup.confirmed', 'Already-absent workspace finalized', { path: recorded[0], outcome: 'already-absent', physicalRemoval: false }, job.id);
+      job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
+      maintenance({ state: 'complete', lastSuccess: job.workspaceCleanedAt });
+      return;
+    }
+    // A worktree of a project that is no longer configured cannot be verified; keep it quietly instead of alarming every retry.
+    if (!configured) { job.workspaceCleanupError = 'Project is no longer configured; worktree kept'; job.workspaceCleanupCode = 'check-failed'; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job); return; }
+    const project = jobProject(c, job), fresh = await runtime.snapshot(true), thread = fresh.runs.find(t => t.id === job.threadId);
+    if (!thread) throw cleanupError('check-incomplete', 'Completion thread is unavailable; use explicit deletion review');
+    if (thread.projectId !== project.runtimeProjectId) throw cleanupError('check-failed', 'Thread no longer belongs to its Forge project');
+    const commands = thread.backgroundWork.some(t => t.kind === 'command');
+    let reportText: string | undefined, reportWrittenAt = Infinity;
+    if (commands || job.commandStop || !job.completedAt) {
+      reportText = readFileSync(job.reportPath, 'utf8');
+      reportWrittenAt = statSync(job.reportPath).mtimeMs;
+      const report = readCompletionReport(job);
+      if (report.status === 'awaiting-human') throw cleanupError('check-failed', 'Completion is awaiting human input');
+      await verifyCompletionReport(c, tracker, job, thread, report);
+      if (job.kind === 'ticket') {
+        const task = await tracker.task(job.taskId!, project.trackerProjectId);
+        if (!ticketClosed(project, task, report.prUrls.length > 0)) throw cleanupError('check-incomplete', 'Ticket is no longer Done');
+      }
+      checkOwner();
+      job.prUrls = report.prUrls;
+      job.completedAt ??= job.dismissedAt ?? new Date().toISOString();
+      store.save(job);
+    }
+    const snapshotAt = thread.updatedAt;
+    const completedAt = Date.parse(job.completedAt!);
+    const userCompletedAt = Math.min(completedAt, reportWrittenAt);
+    const busy = (t: RuntimeRun) => t.phase(c.monitoringTimeoutMinutes, false) === 'executing' || t.phase() === 'waiting-on-human' || !!t.orphaned || t.backgroundWork.some(task => task.kind !== 'monitor' && !(t.id === job.threadId && task.kind === 'command'));
+    const resumed = (t: RuntimeRun) => Date.parse(t.latestUserMessageAt ?? job.createdAt) > userCompletedAt || Date.parse(t.latestRunCompletedAt ?? job.createdAt) > completedAt;
+    // T3 could still recover an orphaned run, so its workspace stays until T3 ends the run.
+    if (thread.orphaned) throw cleanupError('in-use', 'Thread has an orphaned T3 run; settle it in T3 before workspace cleanup');
+    if (busy(thread)) throw cleanupError('in-use', 'Workspace still has active or pending work');
+    if (resumed(thread)) throw cleanupError('resumed', 'Completed thread has resumed since completion');
+    const pending = job.workspaceCleanup, workspace = pending?.path ?? thread.worktreePath;
+    if (!workspace && commands) throw cleanupError('check-failed', 'Command workspace ownership cannot be verified');
+    if (!workspace) { job.workspaceCleanedAt = new Date().toISOString(); store.save(job); return; }
+    const path = canonicalPath(workspace);
+    // The job's own record of this path is the evidence that lets a leftover directory count as removable.
+    const physical = await inspectWorkspace(project.repoPath, path, false, undefined, true);
+    if ((physical.present || physical.registered) && !physical.removable) throw cleanupError('check-failed', 'Preserve unregistered, locked or primary workspace');
+    if (physical.tracked || physical.untracked) throw cleanupError('local-changes', `Preserve workspace changes: ${physical.tracked} tracked, ${physical.untracked} untracked`);
+    const assigned = assignedBranch(job);
+    if (!assigned) throw cleanupError('check-incomplete', 'Workspace was not assigned by a Forge launch');
+    const checkout = physical.present && !physical.leftover;
+    const checkoutBranch = checkout ? await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) : null;
+    const branch = pending?.branch ?? (checkoutBranch && checkoutBranch !== 'HEAD' ? checkoutBranch : thread.branch ?? assigned);
+    if (thread.worktreePath && canonicalPath(thread.worktreePath) !== path) throw cleanupError('check-failed', 'Thread workspace changed during cleanup');
+    if (path === canonicalPath(project.repoPath)) throw cleanupError('check-failed', 'Preserve the primary checkout');
+    const bound = (t: RuntimeRun) => t.worktreePath != null && (canonicalPath(t.worktreePath) === path || canonicalPath(t.worktreePath).startsWith(path + sep));
+    // T3 binds subagents to their parent's worktree. They belong to the job, but only once idle.
+    const shared = (threads: readonly RuntimeRun[], subagents: RuntimeRun[]) => threads.some(t => t.id !== thread.id && !subagents.some(s => s.id === t.id) && bound(t));
+    const subagents = subagentDescendants(fresh.runs, thread.id);
+    if (shared(fresh.runs, subagents)) throw cleanupError('check-failed', 'Workspace is shared with another thread');
+    if (subagents.some(t => busy(t) || resumed(t))) throw cleanupError('in-use', 'Workspace is shared with an active subagent');
+    const head = await verifyCleanupHead(c, store, tracker, job, fresh.runs, branch, path);
+    if (pending && pending.head !== head) throw cleanupError('check-failed', 'Verified workspace head changed');
+    if (checkout) {
+      if ((await dirtyEntries(path)).length || await git(path, ['rev-parse', 'HEAD']) !== head || (checkoutBranch !== branch && checkoutBranch !== 'HEAD')) throw cleanupError('local-changes', 'Preserve dirty or changed workspace');
+    }
+    if (commands) {
+      if (job.commandStop && job.commandStop.status !== 'confirmed') throw cleanupError('command-stopping', `Command stop ${job.commandStop.status}; awaiting T3 confirmation`);
+      await runtime.stopCommands(thread, completedAt, userCompletedAt, async () => {
+        await verifyCompletionReport(c, tracker, job, thread, readCompletionReport(job));
+        if (readFileSync(job.reportPath, 'utf8') !== reportText || (await dirtyEntries(path)).length || await git(path, ['rev-parse', 'HEAD']) !== head || await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) !== checkoutBranch) throw cleanupError('check-failed', 'Completion report or workspace changed before command stop');
+        const latest = await runtime.snapshot(true), confirmed = latest.runs.find(t => t.id === thread.id), children = subagentDescendants(latest.runs, thread.id);
+        checkOwner();
+        if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.projectId !== thread.projectId || confirmed.worktreePath !== thread.worktreePath || confirmed.branch !== thread.branch || busy(confirmed) || resumed(confirmed) || confirmed.hasActiveRun || confirmed.pendingInput || confirmed.backgroundWork.some(t => t.kind !== 'command') || shared(latest.runs, children) || children.some(t => busy(t) || resumed(t) || t.backgroundWork.length)) throw cleanupError('check-failed', 'Thread or workspace changed before command stop');
+        job.commandStop = { status: 'requested', requestedAt: new Date().toISOString() };
+        job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
+        log('job-command-stop-requested', { jobId: job.id, threadId: thread.id });
+      });
+      const confirmation = (await runtime.snapshot(true)).runs.find(t => t.id === thread.id);
+      checkOwner();
+      if (!confirmation || confirmation.backgroundWork.length || busy(confirmation) || resumed(confirmation)) throw cleanupError('command-stopping', 'Command stop requested; awaiting T3 confirmation');
+      // Even immediate confirmation advances removal only on a subsequent maintenance pass.
+      job.commandStop!.status = 'confirmed'; job.commandStop!.confirmedAt = new Date().toISOString(); store.save(job);
+      return;
+    }
+    if (job.commandStop && job.commandStop.status !== 'confirmed') {
+      job.commandStop.status = 'confirmed'; job.commandStop.confirmedAt = new Date().toISOString();
+      job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
+      log('job-command-stop-confirmed', { jobId: job.id, threadId: thread.id });
+    }
+    const monitored = [thread, ...subagents].filter(t => t.backgroundWork.length);
+    if (monitored.length) {
+      for (const t of monitored) await mutate(() => runtime.stop(t.id));
+      return;
+    }
+    const boundSubagents = subagents.filter(bound);
+    if (boundSubagents.length) {
+      for (const t of boundSubagents) await mutate(() => runtime.detachWorkspace(t));
+      return; // Detach owned subagents before the job thread, one step per cycle.
+    }
+    if (thread.worktreePath) {
+      job.workspaceCleanup = { path, branch, head }; job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
+      await mutate(() => runtime.detachWorkspace(thread));
+      return; // Let T3 detach the idle provider session before removing its directory.
+    }
+    // T3 can leave this thread's idle setup shell open in the workspace. Close only its idle terminals; the process check stays authoritative.
+    const terminals = (await runtime.terminals()).filter(t => t.threadId === thread.id && (t.status === 'starting' || t.status === 'running'));
+    if (terminals.some(t => t.status === 'starting' || t.hasRunningSubprocess)) throw cleanupError('in-use', 'A T3 terminal for this thread is still running a command');
+    if (terminals.length) {
+      for (const t of terminals) await mutate(() => runtime.closeTerminal(thread.id, t.terminalId));
+      return; // Let the shells exit before checking running processes.
+    }
+    const removal = await removeWorkspace(project.repoPath, path, false, async () => {
+      if (!boundary.processes) await reapOrphans(path);
+      const cwds = await (boundary.processes ?? processWorkspaces)();
+      if (cwds.some(cwd => cwd === path || cwd.startsWith(path + sep))) throw cleanupError('in-use', 'A running process is still using the workspace');
+      const latest = await runtime.snapshot(true), confirmed = latest.runs.find(t => t.id === thread.id), latestSubagents = subagentDescendants(latest.runs, thread.id);
+      if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.worktreePath !== null || confirmed.phase(c.monitoringTimeoutMinutes) === 'executing' || confirmed.phase() === 'waiting-on-human' || confirmed.backgroundWork.length || shared(latest.runs, latestSubagents) || latestSubagents.some(t => bound(t) || busy(t) || resumed(t) || t.backgroundWork.length)) throw cleanupError('check-failed', 'Thread or workspace changed before removal');
+      await runtime.verifyIdle(confirmed, job.commandStop?.status === 'confirmed');
+      for (const child of latestSubagents) await runtime.verifyIdle(child);
+      if (checkout && (await git(path, ['rev-parse', 'HEAD']) !== head || (await dirtyEntries(path)).length || await git(path, ['rev-parse', '--abbrev-ref', 'HEAD']) !== checkoutBranch)) throw cleanupError('check-failed', 'Workspace changed before removal');
+      checkOwner();
+    }, () => { mutationUncertain = true; }, true);
+    mutationUncertain = false;
+    store.record('cleanup.confirmed', removal.outcome === 'removed' ? 'Worktree physically removed' : 'Already-absent workspace finalized', { path, ...removal }, job.id);
+    job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job);
+    maintenance({ state: 'complete', lastSuccess: job.workspaceCleanedAt });
+    log('job-workspace-cleaned', { jobId: job.id, threadId: job.threadId, path });
+  } catch (error) {
+    const reason = safeError(error), code = cleanupCodeOf(error, reason);
+    maintenance({ state: 'blocked', error: reason });
+    const current = store.job(job.id);
+    if (!current) { log('job-workspace-cleanup-blocked', { jobId: job.id, reason }); return; }
+    if (identity(current) !== ownership) {
+      current.workspaceCleanupError = reason; current.workspaceCleanupCode = code; current.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(current); return;
+    }
+    if (job.commandStop?.status === 'requested' && code !== 'command-stopping') {
+      job.commandStop.status = 'uncertain'; job.commandStop.error = reason;
+    }
+    if (job.workspaceCleanupError !== reason) log('job-workspace-cleanup-blocked', { jobId: job.id, reason });
+    job.workspaceCleanupError = reason; job.workspaceCleanupCode = code; job.workspaceCleanupBlockedAt = new Date().toISOString(); store.save(job);
+    return { uncertain: mutationUncertain };
+  } finally {
+    if (JSON.parse(store.get('cleanupMaintenance') ?? '{}').state === 'inspecting') maintenance({ state: 'pending' });
+  }
 }

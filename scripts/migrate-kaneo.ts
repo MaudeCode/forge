@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { loadConfig, parseJsonc } from '../src/config.ts';
 import { Store } from '../src/store.ts';
-import { openRuntime } from '../src/runtime.ts';
+import { openRuntime } from '../src/runtimes.ts';
 import { openTracker } from '../src/trackers.ts';
 import { migrateKaneoState } from '../src/migration.ts';
 import { loadEnvironment } from '../src/env.ts';

@@ -4,7 +4,7 @@ import type { Tracker } from './tracker.ts';
 import type { Runtime } from './runtime.ts';
 import { PROVIDERS, repoFromDescription } from '../web/lib/format.js';
 import { configSchema, SUPPORTED_DRIVERS, loadConfig, type Config, type ProviderConfigKey } from './config.ts';
-import { legacyConfigKeys } from './migration.ts';
+import { legacyConfigKeys } from './config-migration.ts';
 import { configPath } from './names.ts';
 import { writeAtomic } from './operations.ts';
 

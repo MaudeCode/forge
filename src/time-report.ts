@@ -5,7 +5,7 @@ import { jobPhases } from './control.ts';
 import type { GitHub } from './github-client.ts';
 import { writeAtomic } from './operations.ts';
 import type { Runtime } from './runtime.ts';
-import { log, safeError } from './scheduler.ts';
+import { log, safeError } from './log.ts';
 import { jobLabel, type Job, type Store } from './store.ts';
 import { collectHosted, collectTimeline, type Interval } from './timeline.ts';
 import { stableRequestId, type Tracker } from './tracker.ts';
