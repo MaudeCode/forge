@@ -624,7 +624,10 @@ async function knownReferences(repoPath: string, commit: string, fields: Prose) 
   for (const file of (await git('ls-tree', '-r', '-z', '--name-only', commit)).split('\0').filter(Boolean)) {
     const parts = file.split('/');
     // Each leading part names a directory, and each trailing part, down to the basename, names the file.
-    parts.forEach((part, i) => { known.add(parts.slice(0, i + 1).join('/')); known.add(parts.slice(i).join('/')); });
+    for (const i of parts.keys()) {
+      known.add(parts.slice(0, i + 1).join('/'));
+      known.add(parts.slice(i).join('/'));
+    }
   }
   // A token with a control character is refused by the `invisible` rule; it is never a git argument.
   const unknown = [...new Set(fields.flatMap(([, text]) => unknownReferences(text, known)))].filter(token => !/\p{C}/u.test(token));

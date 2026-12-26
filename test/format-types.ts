@@ -6,6 +6,6 @@ type Untyped<T> = IsAny<T> extends true ? true
   : T extends (...args: infer Args) => infer Result ? IsAny<Args[number]> | IsAny<Result>
   : false;
 type AssertTyped<T extends Record<keyof Format, false>> = T;
-type FormatContract = AssertTyped<{
+export type FormatContract = AssertTyped<{
   [K in keyof Format]: K extends keyof Runtime ? Untyped<Format[K]> : true
 }>;

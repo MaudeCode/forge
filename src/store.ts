@@ -235,7 +235,7 @@ export class Store {
   private readonly locks = new Map<string, Promise<void>>();
   // Ticket locks an admission read found held. Only those move the revision when they go away.
   private readonly observedLocks = new Set<string>();
-  onCleanupChange?: (projectIds: string[]) => void;
+  onCleanupChange?: () => void;
   // Called after every journal insert; a throwing listener never fails the write.
   private journalWrites = 0;
   onEvent?: (event: FactoryEvent) => void;
@@ -531,14 +531,14 @@ export class Store {
     }
     for (const url of job.prUrls ?? []) if (!before?.prUrls?.includes(url)) this.record('job.pr', `${label} opened ${url.replace(/^https:\/\/github\.com\//, '')}`, { ...detail, url }, job.id);
     const lifecycle = (j: Job) => JSON.stringify([j.state, j.thread?.worktreePath, j.thread?.branch, j.thread?.status, j.resumedAt, j.workspaceCleanup?.path, j.dismissedWorktreePath, j.workspaceCleanedAt]);
-    if (!before || lifecycle(before) !== lifecycle(job)) this.onCleanupChange?.([...new Set([job.projectId, ...before ? [before.projectId] : []])]);
+    if (!before || lifecycle(before) !== lifecycle(job)) this.onCleanupChange?.();
   }
   cleanupActions(): CleanupAction[] { return this.statement('SELECT data FROM cleanup_actions ORDER BY rowid DESC').all().map(r => JSON.parse(r.data as string)); }
   cleanupAction(id: string): CleanupAction | undefined { const row = this.statement('SELECT data FROM cleanup_actions WHERE id=?').get(id); return row ? JSON.parse(row.data as string) : undefined; }
   saveCleanupAction(action: CleanupAction) {
     const before = this.cleanupAction(action.id);
     this.statement('INSERT INTO cleanup_actions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(action.id, JSON.stringify(action));
-    if (!before || action.outcomes.some(outcome => outcome.state === 'confirmed' && outcome.physicalRemoval === true && !before.outcomes.some(old => old.path === outcome.path && old.physicalRemoval === true))) this.onCleanupChange?.([...new Set(action.targets.map(target => target.projectId))]);
+    if (!before || action.outcomes.some(outcome => outcome.state === 'confirmed' && outcome.physicalRemoval === true && !before.outcomes.some(old => old.path === outcome.path && old.physicalRemoval === true))) this.onCleanupChange?.();
   }
   // Plans in the order the scheduler serves them: the owner's saved order first, then the rest as created.
   plans(filter?: 'active' | string): Plan[] {

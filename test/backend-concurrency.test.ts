@@ -130,7 +130,7 @@ for (const held of ['read', 'launch']) test(`independent manual dispatch complet
   } finally {
     release.resolve(); await Promise.allSettled([a, b]);
     clearTimeout(internal.timer); clearTimeout(internal.statusTimer);
-    await internal.idle;
+    await internal.drainWork();
   }
 });
 
@@ -141,7 +141,7 @@ test('simultaneous requests for the same ticket submit exactly one launch', asyn
     assert.equal(results.filter(r => r.data.reason === 'dispatched').length, 1);
     assert.equal(f.launches.length, 1);
     assert.equal(f.store.jobs().filter(j => !['complete', 'dismissed'].includes(j.state)).length, 1);
-  } finally { clearTimeout(internal.timer); clearTimeout(internal.statusTimer); await internal.idle; }
+  } finally { clearTimeout(internal.timer); clearTimeout(internal.statusTimer); await internal.drainWork(); }
 });
 
 for (const manual of [true, false]) test(`connection preflight failure leaves no launch reservation: manual=${manual}`, async t => {
@@ -431,7 +431,7 @@ test('coalescing is per lane and a failed lane cannot block another lane', async
     f.internal.runLane('independent', async () => { independentRuns++; });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(independentRuns, 1); assert.equal(blockedRuns, 1);
-  } finally { release.resolve(); await f.internal.idle; }
+  } finally { release.resolve(); await f.internal.drainWork(); }
   assert.equal(blockedRuns, 2, 'the held domain gets one follow-up despite the failure and wake burst');
 });
 
@@ -450,7 +450,7 @@ test('unavailable automatic lanes leave unnamed manual starts and explicit chain
     return pass(...args);
   });
   for (const kind of ['tickets', 'upstream', 'chains']) f.internal.scheduleAdmissions('fixture', kind);
-  await f.internal.idle;
+  await f.internal.drainWork();
   assert.deepEqual(admissions, ['chains:codex'], 'manual-only models and zero-capacity providers cannot start automatic RPC/inventory loops');
   f.store.savePlan({ ...f.store.plan('explicit-chain')!, state: 'cancelled' });
   const result = await f.internal.handle({ type: 'dispatch', options: { ticket: '', model: 'sol', dryRun: true, overrideLimits: ['idle', 'reserve'] } });
@@ -491,7 +491,7 @@ test('zero provider capacity still observes completed explicit chains without la
   f.tasks[0].status = 'done';
   const target = { id: 'root', key: 'FIX-1', title: 'Fixture', projectId: 'FIX', status: 'todo', priority: 'high', createdAt: '2026-01-01', difficulty: 'med' as const, runnable: true, blockedBy: [], done: false };
   f.store.savePlan({ id: 'completed-chain', createdAt: new Date().toISOString(), target, tickets: [], model: 'sol', overrideLimits: [], state: 'active' });
-  f.internal.scheduleAdmissions('fixture', 'chains'); await f.internal.idle;
+  f.internal.scheduleAdmissions('fixture', 'chains'); await f.internal.drainWork();
   assert.equal(f.store.plan('completed-chain')?.state, 'done');
   assert.equal(f.launches.length, 0); assert.equal(f.store.jobs().length, 0);
 });
@@ -503,7 +503,7 @@ test('a chain overriding provider limits advances on a provider set to Off', asy
   writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
   const target = { id: 'root', key: 'FIX-1', title: 'Fixture', projectId: 'FIX', status: 'todo', priority: 'high', createdAt: '2026-01-01', difficulty: 'med' as const, automationReady: true, runnable: true, blockedBy: [], done: false };
   f.store.savePlan({ id: 'override-chain', createdAt: new Date().toISOString(), target, tickets: [], model: 'sol', overrideLimits: ['providers'], state: 'active' });
-  f.internal.scheduleAdmissions('fixture', 'chains'); await f.internal.idle;
+  f.internal.scheduleAdmissions('fixture', 'chains'); await f.internal.drainWork();
   assert.equal(f.launches.length, 1);
 });
 
@@ -516,17 +516,17 @@ test('fallback maintenance continues without admission and is not postponed by t
   t.mock.method(f.internal, 'wake', (reason: string) => { reasons.push(reason); wake(reason); });
   t.mock.method(f.internal, 'runLane', (name: string, work: () => Promise<void>) => { if (/^(tickets|chains|upstream):/.test(name)) runLane(name, work); });
   t.mock.method(f.internal, 'pass', async () => { assert.fail('unavailable admission must not be needed to schedule maintenance'); });
-  f.internal.wake('start'); await f.internal.idle;
-  for (let n = 0; n < 14; n++) { t.mock.timers.tick(1000); f.internal.wake('t3'); await f.internal.idle; }
-  t.mock.timers.tick(1000); await f.internal.idle;
+  f.internal.wake('start'); await f.internal.drainWork();
+  for (let n = 0; n < 14; n++) { t.mock.timers.tick(1000); f.internal.wake('t3'); await f.internal.drainWork(); }
+  t.mock.timers.tick(1000); await f.internal.drainWork();
   assert.equal(reasons.filter(reason => reason === 'timer').length, 1, 'manual-only startup still needs its own fallback timer');
-  t.mock.timers.tick(15000); await f.internal.idle;
+  t.mock.timers.tick(15000); await f.internal.drainWork();
   assert.equal(reasons.filter(reason => reason === 'timer').length, 2, 'fallback must rearm independently of successful admissions');
   f.c.pollSeconds = 30; writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
-  f.internal.onConfigChange('config.jsonc'); await f.internal.idle;
-  t.mock.timers.tick(15000); await f.internal.idle;
+  f.internal.onConfigChange('config.jsonc'); await f.internal.drainWork();
+  t.mock.timers.tick(15000); await f.internal.drainWork();
   assert.equal(reasons.filter(reason => reason === 'timer').length, 2, 'configuration edits must replace the previous cadence');
-  t.mock.timers.tick(15000); await f.internal.idle;
+  t.mock.timers.tick(15000); await f.internal.drainWork();
   assert.equal(reasons.filter(reason => reason === 'timer').length, 3);
 });
 
@@ -827,7 +827,7 @@ test('quota recovery runs one bounded backoff per provider, ends on a fresh read
   t.mock.method(f.internal, 'scheduleAdmissions', (reason: string, kind: string) => { admissions.push(`${reason}:${kind}`); });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   f.internal.watchQuota?.(f.t3);
-  const step = async (ms: number) => { t.mock.timers.tick(ms); await f.internal.idle; };
+  const step = async (ms: number) => { t.mock.timers.tick(ms); await f.internal.drainWork(); };
   const rounds = (id: string) => probes.filter(probe => probe === id).length / 2; // each bounded read makes two forced attempts
 
   // A per-stream failure caught by refreshQuota reaches the owner; the event storm joins its lifecycle.
@@ -846,7 +846,7 @@ test('quota recovery runs one bounded backoff per provider, ends on a fresh read
   await step(29_999); t.mock.timers.tick(1);
   for (let n = 0; n < 10; n++) { await new Promise(resolve => setImmediate(resolve)); f.t3.onQuota!('codex', false); t.mock.timers.tick(30_000); }
   assert.equal(probes.filter(id => id === 'codex').length % 2, 1, 'the single in-flight retry is still waiting');
-  gate = undefined; release.resolve(); await f.internal.idle;
+  gate = undefined; release.resolve(); await f.internal.drainWork();
   const capped = rounds('codex');
   assert.equal(Number.isInteger(capped), true);
 
@@ -922,11 +922,11 @@ test('the service accepts a limit-blocked request and its admission lane resumes
   assert.equal(result.code, 0, JSON.stringify(result));
   assert.equal(result.data.reason, 'plan-started');
   assert.equal(f.launches.length, 0);
-  f.internal.scheduleAdmissions('timer', 'chains'); await f.internal.idle;
+  f.internal.scheduleAdmissions('timer', 'chains'); await f.internal.drainWork();
   assert.equal(f.launches.length, 0);
   f.c.projects[0].labelLimits = {};
   writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
-  f.internal.scheduleAdmissions('config', 'chains'); await f.internal.idle;
+  f.internal.scheduleAdmissions('config', 'chains'); await f.internal.drainWork();
   assert.equal(f.launches.length, 1);
   assert.equal(f.store.plan(result.data.planId)?.state, 'done');
 });

@@ -110,8 +110,6 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
     for (const job of jobs) {
       if ([job.reportPath, timingPath(job)].some(report => usesWorkspace(report, path))) throw cleanupError('check-failed', 'A completion report is stored inside this worktree; preserve it before removal');
       if (!['complete', 'dismissed'].includes(job.state)) throw cleanupError('check-failed', `Job ${job.id} is ${job.state}`);
-      const t = threads.find(t => t.id === job.threadId);
-      const finishedAt = job.completedAt ?? job.dismissedAt;
     }
     return `${jobs.length} historical jobs, none active`;
   });

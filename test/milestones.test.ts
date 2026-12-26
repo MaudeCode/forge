@@ -197,7 +197,7 @@ test('a fresh deployment provisions one read-only grant and consumes milestones 
   } finally { stop.abort(); await following; issuer.closeAllConnections(); issuer.close(); }
 });
 
-test('private callbacks use live milestone streams and resume polling at the last validated cursor', async t => {
+test('private callbacks use live milestone streams and resume polling at the last validated cursor', async () => {
   using f = fixture();
   const connected = Promise.withResolvers<void>(), recovered = Promise.withResolvers<void>();
   const streams = new Map<string, import('node:http').ServerResponse>(), polls: (string | null)[] = [];

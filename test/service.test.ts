@@ -1,10 +1,10 @@
-import { projectRuns, publicStopCommand, v2Projection, v2Thread } from './v2-fixture.ts';
+import { projectRuns, publicStopCommand, v2Thread } from './v2-fixture.ts';
 import { mockTracker } from './tracker-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { globalAgent } from 'node:http';
-import { readPhase, ReadContext } from '../src/read-context.ts';
+import { ReadContext } from '../src/read-context.ts';
 import { serveControl, callControl, commandFor } from '../src/control.ts';
 import { readOperation, saveOperation } from '../src/operations.ts';
 
@@ -64,7 +64,7 @@ test('commands reach the running scheduler over its socket and fall back without
   await new Promise<void>(resolve => { dropping.closeAllConnections(); dropping.close(() => resolve()); });
 });
 
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { loadConfig } from '../src/config.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Kanvil } from '../src/kanvil.ts';
@@ -95,7 +95,7 @@ for (const model of ['sol', 'auto']) for (const afterOwnership of [false, true])
     assert.equal(result.data[afterOwnership ? 'uncertain' : 'notLaunched'], true);
     assert.equal(f.store.jobs().length, afterOwnership ? 1 : 0);
     assert.equal(existsSync(join(f.c.stateDir, 'status.json')), false, 'readers query the Store; a dispatch writes no status file');
-  } finally { release.resolve(); await internal.idle; clearTimeout(internal.timer); clearTimeout(internal.statusTimer); }
+  } finally { release.resolve(); await internal.drainWork(); clearTimeout(internal.timer); clearTimeout(internal.statusTimer); }
 });
 
 
@@ -113,7 +113,7 @@ test('scheduler restart recovers accepted operation IDs without resending checks
   let checks = 0;
   t.mock.method(internal, 'pass', async () => { checks++; return { reason: 'disabled' }; });
   try {
-    await service.start(); await internal.idle;
+    await service.start(); await internal.drainWork();
     const before = checks;
     for (const [i, id] of ids.entries()) {
       const result = await internal.handle({ type: 'dispatch', options: { requestId: id, manual: true, ticket: 'FIX-1' } });
@@ -137,7 +137,7 @@ test('scheduler restart continues an answered hold from its saved step', async t
   const passes: unknown[] = [];
   t.mock.method(internal, 'pass', async (options: { ticket?: string }) => { if (options.ticket) passes.push(options); return { reason: options.ticket ? 'dispatched' : 'disabled' }; });
   try {
-    await service.start(); await internal.idle;
+    await service.start(); await internal.drainWork();
     assert.deepEqual(passes, [command]);
     assert.deepEqual([readOperation(f.c.stateDir, id)!.state, readOperation(f.c.stateDir, id)!.result?.data.reason], ['done', 'dispatched']);
   } finally { await service.stop(); }
@@ -180,7 +180,7 @@ test('shutdown aborts and drains the shared Kanvil subscription before closing t
   t.mock.method(Kanvil.prototype, 'close', async () => { await subscription; events.push('close-client'); });
   let stopped = false;
   try {
-    await service.start(); await entered.promise; await internal.idle;
+    await service.start(); await entered.promise; await internal.drainWork();
     const stopping = service.stop().then(() => { events.push('stopped'); });
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(events, ['stream-aborted']);
@@ -202,7 +202,7 @@ for (const failedDispatch of [false, true]) test(`maintenance survives ${failedD
     return result;
   });
   try {
-    await service.start(); await internal.idle;
+    await service.start(); await internal.drainWork();
     await internal.handle({ type: 'once', options: { dryRun: true } });
     internal.store.save(f.job);
     Object.assign(f.thread, { orphanedRun: true });
@@ -285,7 +285,7 @@ test('rejected or uncertain Stops preserve ownership and never record a false su
     for (const error of [new Error('Connection lost; outcome unknown'), { _tag: 'StopRejected', detail: 'Public command rejected' }]) {
       store.save(job); let attempts = 0;
       t.mock.method(t3, 'dispatch', async (command: unknown) => { publicStopCommand.parse(command); attempts++; throw error; });
-      await assert.rejects(stopJob(f.c, store, t3, job.id), /Stop not confirmed: (Connection lost; outcome unknown|StopRejected: Public command rejected)/);
+      await assert.rejects(stopJob(store, t3, job.id), /Stop not confirmed: (Connection lost; outcome unknown|StopRejected: Public command rejected)/);
       assert.equal(attempts, 1);
       assert.equal(store.job(job.id)!.state, 'running');
       assert.equal(store.job(job.id)!.reason, job.reason);
@@ -335,7 +335,7 @@ async function catalogFixture(t: import('node:test').TestContext) {
   const started = Date.parse('2026-01-03T00:00:00Z');
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: started });
   // Moves the clock to `ms` after start and waits until every worker it woke has finished.
-  const advance = async (ms: number) => { t.mock.timers.tick(started + ms - Date.now()); await internal.idle; };
+  const advance = async (ms: number) => { t.mock.timers.tick(started + ms - Date.now()); await internal.drainWork(); };
   const refreshing = () => JSON.parse(internal.store.get('cleanupCatalogRefresh') ?? '{}').refreshing;
   const holdNext = () => { hold = deferred(); held = deferred(); return { started: held.promise, release: () => { const gate = hold!; hold = undefined; gate.resolve(); } }; };
   onCleanup(t, async () => { hold?.resolve(); await service.stop(); });
@@ -365,7 +365,7 @@ test('job lifecycle changes coalesce cleanup catalog refreshes to one every 30 s
   assert.deepEqual(f.refreshes, [0, 30_000], 'ten lifecycle changes cause one refresh');
   assert.equal(f.refreshing(), true, 'a running refresh is shown as refreshing');
   f.internal.store.save({ ...f.job, state: 'dismissed' });
-  running.release(); await f.internal.idle;
+  running.release(); await f.internal.drainWork();
   await f.advance(59_999);
   assert.deepEqual(f.refreshes, [0, 30_000], 'a change during a refresh waits 30 seconds from that refresh start');
   await f.advance(60_000);
