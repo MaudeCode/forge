@@ -198,6 +198,7 @@ export class T3 implements Runtime {
   shell(includeArchived = false, fresh = false) { return this.projection.shell(includeArchived, fresh); }
   peekShell() { return this.projection.peekShell(); }
   detail(id: string) { return this.history.detail(id); }
+  shellRevision() { return this.projection.shellRevision(); }
   sessions() { return this.history.sessions(() => this.shell()); }
   conversation(id: string, cursor?: string) { return this.history.conversation(id, cursor); }
   /** One full turn item; snapshots and history pages omit tool output. */

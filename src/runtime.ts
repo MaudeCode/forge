@@ -79,6 +79,8 @@ export interface Runtime {
   /** Observational only. Ownership checks always use snapshot. */
   inventorySnapshot(): Promise<RuntimeSnapshot>;
   peekSnapshot(): RuntimeSnapshot | undefined;
+  /** Unlike admission, session collection needs every history update, including archived threads. */
+  shellRevision?(): string | undefined;
   admissionRevision(): string | undefined;
   subscribeChanges(callback: (change: 'providers' | 'runs') => void, signal: AbortSignal, onError?: (error: unknown) => void): Promise<void>;
   close(): Promise<void>;

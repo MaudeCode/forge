@@ -352,12 +352,10 @@ export async function refreshCleanupCatalog(c: Config, store: Store, runtime: Ru
   const data = await discoverCleanupInventory(c, store, runtime, signal), previous = savedCatalog(c, store);
   // An incomplete scan cannot tell us which worktrees have disappeared.
   store.pruneCleanup(new Date().toISOString(), data.errors.length ? undefined : data.items.filter(item => item.present).map(item => pathDigest(item.projectId, item.path)));
-  if (data.errors.length && previous) {
-    store.set('cleanupCatalogRefresh', JSON.stringify({ refreshing: false, errors: data.errors }));
-    return;
-  }
-  store.set('cleanupCatalog', JSON.stringify({ version: 1, identity: catalogIdentity(c), data }));
-  store.set('cleanupCatalogRefresh', JSON.stringify({ refreshing: false, errors: data.errors }));
+  store.setMany({
+    ...data.errors.length && previous ? {} : { cleanupCatalog: JSON.stringify({ version: 1, identity: catalogIdentity(c), data }) },
+    cleanupCatalogRefresh: JSON.stringify({ refreshing: false, errors: data.errors }),
+  });
 }
 
 // Keep the expensive ownership overlay separate from filters, page bounds and the retry clock.

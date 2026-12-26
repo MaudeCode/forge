@@ -259,10 +259,10 @@ if (command === 'web') {
   await forwardOrFallback('triage-report', command === 'triage-close' ? 'triage-close TICKET_ID [--reason cannot_reproduce|out_of_scope|no_action]' : `${command} TICKET_ID [--override-limits]`,
     () => { process.exitCode = 1; return { message: 'The scheduler is not running. Start it to change reports.' }; });
 } else if (command === 'ticket' || command === 'epic') {
-  // Ticket reads may reuse the scheduler; Epic reads stay compatible with older control sockets.
   try {
     const c = loadConfig(configPath), key = process.argv[3] ?? '';
-    const forwarded = command === 'ticket' ? await callControl(c.stateDir, { type: 'ticket', key }) : null;
+    const request = commandFor([command, key]);
+    const forwarded = request && await callControl(c.stateDir, request);
     if (forwarded) { console.log(JSON.stringify(forwarded.data)); process.exitCode = forwarded.code; }
     else {
       const tracker = openTracker(c);

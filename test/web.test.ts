@@ -362,6 +362,26 @@ test("a ticket read returns the allowlisted detail, and a failed or malformed on
   assert.equal(calls.filter((c) => c.args[0] === "ticket").length, ticketReads, "a malformed key never reaches the scheduler");
 });
 
+test("Epic reads use the scheduler socket and fall back only for an incompatible service", async t => {
+  const { dir, request, cookie, calls } = await signedIn(t);
+  const control = serveControl(dir, async command => {
+    if (command.type !== "epic") throw new Error("unexpected command");
+    if (command.id === "legacy") return { code: 1, data: { message: "Unsupported command" } };
+    if (command.id === "missing") return { code: 1, data: { notFound: true } };
+    return { code: 0, data: { title: "Live", id: command.id } };
+  });
+  try {
+    await new Promise<void>(resolve => control.once("listening", resolve));
+    const read = (id: string) => request("/api/epics/" + id, { headers: { Cookie: cookie } });
+    assert.deepEqual(await (await read("epic-1")).json(), { id: "epic-1", title: "Live" });
+    assert.equal((await read("missing")).status, 404);
+    assert.equal((await (await read("legacy")).json()).title, "Fixture Epic");
+    assert.deepEqual(calls.map(call => call.args), [["epic", "legacy"]]);
+  } finally {
+    await new Promise<void>(resolve => control.close(() => resolve()));
+  }
+});
+
 test("an Epic read never dispatches, and a failed or malformed one gives nothing away", async (t) => {
   const { calls, request, cookie } = await signedIn(t);
   const epicRead = await request("/api/epics/epic-1", { headers: { Cookie: cookie } });

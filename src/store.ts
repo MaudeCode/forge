@@ -508,6 +508,14 @@ export class Store {
   // SQLite can check a stored text value's byte length without loading its overflow pages.
   hasValue(key: string) { return !!this.statement('SELECT 1 FROM metadata WHERE key=? AND octet_length(value)>0').get(key); }
   get(key: string): string | null { return this.statement('SELECT value FROM metadata WHERE key=?').get(key)?.value as string ?? null; }
+  // Publish a projection and its metadata together so other connections cannot see a partial update.
+  setMany(values: Record<string, string>) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const [key, value] of Object.entries(values)) this.set(key, value);
+      this.db.exec('COMMIT');
+    } catch (error) { if (this.db.isTransaction) this.db.exec('ROLLBACK'); throw error; }
+  }
   set(key: string, value: string) { if (this.statement('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE metadata.value != excluded.value').run(key, value).changes && ADMISSION_KEYS.test(key)) this.revision++; }
   delete(key: string) { if (this.statement('DELETE FROM metadata WHERE key=?').run(key).changes && ADMISSION_KEYS.test(key)) this.revision++; }
   values(prefix: string): string[] { return this.statement(`SELECT value FROM metadata WHERE ${metadataRange}`).all(prefix).map(row => row.value as string); }

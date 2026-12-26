@@ -1,5 +1,5 @@
 import { createServer as createHttpServer } from "node:http";
-import { serveControl, type ControlCommand } from "../src/control.ts";
+import { controlPath, serveControl, type ControlCommand } from "../src/control.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from 'node:fs';
@@ -302,7 +302,13 @@ test("state is pushed over the event stream whenever the factory writes, and run
 
 test("Epic CLI reads directly even while an older scheduler socket is running", { timeout: 10000 }, async t => {
   const f = dispatchFixture(t), controls: unknown[] = [], reads: string[] = [];
-  const control = serveControl(f.c.stateDir, async command => { controls.push(command); return { code: 1, data: { message: "Unsupported old scheduler command" } }; });
+  // Inspect the wire before a newer serveControl could translate the compatibility envelope.
+  const control = createHttpServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    controls.push(JSON.parse(body));
+    res.end(JSON.stringify({ code: 1, data: { message: "Unsupported old scheduler command" } }));
+  }).listen(controlPath(f.c.stateDir));
   await new Promise<void>(resolve => control.once("listening", resolve));
   const tracker = createHttpServer((req, res) => {
     const path = new URL(req.url!, "http://fixture.invalid").pathname;
@@ -325,7 +331,7 @@ test("Epic CLI reads directly even while an older scheduler socket is running", 
     assert.equal(code, 0, errors || output);
     const detail = JSON.parse(output);
     assert.equal(detail.title, "CLI Epic"); assert.equal(detail.status, "todo"); assert.deepEqual(detail.comments, []);
-    assert.deepEqual(controls, [], "a read never sends an unknown command to an older scheduler");
+    assert.deepEqual(controls, [{ type: "health", epic: "e1" }], "older schedulers must see a harmless health request, never an unknown command");
     assert.equal(reads.length, 2, "the CLI uses the direct record and discussion reads");
   } finally { child.kill(); await new Promise<void>(resolve => tracker.close(() => resolve())); await new Promise<void>(resolve => control.close(() => resolve())); }
 });

@@ -1,4 +1,4 @@
-import { mockTracker } from './tracker-fixture.ts';
+import { mockTracker, ticket as nativeTicket } from './tracker-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, existsSync } from 'node:fs';
@@ -163,6 +163,36 @@ test('sectioned creation batches retain heading-adjacent lists and all associate
   }
 });
 
+test('quiet collection skips session scans and wakes for shell changes and due refreshes', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(AT.threadEnd) });
+  const f = collectorFixture(t), reader = new Store(f.c.stateDir);
+  onCleanup(t, () => reader.close());
+  let shell = 1;
+  Object.defineProperty(f.t3, 'shellRevision', { value: () => String(shell) });
+  Object.defineProperty(f.kanvil, 'synchronized', { get: () => true });
+  const scans = t.mock.method(f.t3, 'sessions'), sources = t.mock.method(f.store, 'jobSources');
+  f.sessions.push(f.session('s1'));
+  f.tasks.push(task('seven', 7));
+  f.bounded.set('s1', { items: [message('filed', 'assistant_message', 'Filed FIX-7', 1, AT.reported, 's1')], cursor: null, more: false });
+  await f.collect();
+  const at = reader.get('sessionTickets:at'), version = reader.dataVersion();
+  assert.ok(at && reader.sessionTicket('seven'));
+  t.mock.timers.tick(1);
+  await f.collect();
+  assert.equal(reader.get('sessionTickets:at'), at);
+  assert.equal(reader.dataVersion(), version);
+  assert.equal(scans.mock.callCount(), 1);
+  assert.equal(sources.mock.callCount(), 1);
+  shell++; await f.collect();
+  f.kanvil.revision++; await f.collect();
+  assert.equal(scans.mock.callCount(), 3);
+  assert.equal(reader.get('sessionTickets:at'), at, 'no new history or references');
+  f.tasks[0].title = 'Updated';
+  t.mock.timers.tick(300_000); await f.collect();
+  assert.equal(reader.sessionTicket('seven')?.title, 'Updated');
+  assert.notEqual(reader.get('sessionTickets:at'), at);
+});
+
 test('historical creation confirmation uses imported original dates instead of native import times', async t => {
   const f = collectorFixture(t);
   f.sessions.push(f.session('s1'));
@@ -171,10 +201,32 @@ test('historical creation confirmation uses imported original dates instead of n
     description: `Original work.\n---\nKaneo source: FIX-${n}\nSource task ID: source-${n}\nSource created: ${AT.created}\n`,
   }));
   f.bounded.set('s1', { items: [message('filed', 'assistant_message', 'Filed tickets: ' + f.tasks.map(t => `FIX-${t.number}`).join(', '), 2, AT.reported, 's1')], cursor: null, more: false });
+  const projects = t.mock.method(f.kanvil, 'tasks');
   await f.collect({ lookups: 100 });
+  assert.deepEqual(projects.mock.calls.map(call => call.arguments[0]), ['FIX'], 'key fallback reads only its project once');
   assert.equal(f.store.sessionTickets().length, 9, 'all nine original creations are confirmed');
   assert.equal(f.keys().length, 8, 'only the eight To do records are actionable');
   assert.ok(f.store.sessionTickets().every(row => row.createdAt === AT.created));
+});
+
+test('a moved import is confirmed by its exact source key without scanning unrelated projects', async t => {
+  const f = collectorFixture(t);
+  f.sessions.push(f.session('s1'));
+  f.bounded.set('s1', { items: [message('filed', 'assistant_message', 'Filed FIX-7', 1, AT.reported, 's1')], cursor: null, more: false });
+  const projects = t.mock.method(f.kanvil, 'tasks');
+  const search = t.mock.method(f.kanvil, 'request', async (path: string) => {
+    const url = new URL(path, 'https://tracker.example');
+    assert.equal(url.pathname, '/tickets/search');
+    assert.equal(url.searchParams.get('q'), '"Kaneo source: FIX-7"');
+    assert.equal(url.searchParams.get('workspaceId'), 'workspace');
+    const ticket = nativeTicket({ projectId: 'OTH', id: 'moved', number: 88, key: 'OTH-88',
+      description: `Original.\n---\nKaneo source: FIX-7\nSource task ID: old\nSource created: ${AT.created}\n` });
+    return { items: [{ ticket, project: { id: 'OTH' } }] };
+  });
+  await f.collect();
+  assert.deepEqual(f.keys(), ['OTH-88']);
+  assert.equal(search.mock.callCount(), 1);
+  assert.deepEqual(projects.mock.calls.map(call => call.arguments[0]), ['FIX']);
 });
 
 test('version-3 histories recover all imported creations by stable legacy IDs after renumbering', async t => {
@@ -626,6 +678,10 @@ function collectorFixture(t: test.TestContext) {
     const history = route.match(/^\/api\/orchestration\/threads\/([^/]+)\/history\?cursor=([^&]+)&view=activity$/);
     if (history) { const page = f.history.get(decodeURIComponent(history[2])); if (!page) throw new Error('T3 history page returned HTTP 404'); return { items: page.items.map((item: any) => ({ sourceThreadId: item.sourceThreadId ?? history[1], item })), nextCursor: page.cursor, hasMoreHistory: page.more }; }
     throw new Error(`Unexpected T3 route ${route}`);
+  });
+  t.mock.method(f.kanvil, 'request', async (path: string) => {
+    if (path.startsWith('/tickets/search?')) return { items: [] };
+    throw new Error(`Unexpected Kanvil request ${path}`);
   });
   // The bounded snapshot omits tool output; the full item comes from T3's getTurnItem RPC.
   (f.t3 as any).turnItem = async (threadId: string, itemId: string) => {

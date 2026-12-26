@@ -5,7 +5,7 @@ import { DIFFICULTIES, optionValues, TICKET_STATUSES, ticketKeyPattern } from '.
 import type { Config, Project } from './config.ts';
 import { immutableProjection } from './read-cache.ts';
 import { ReadContext, waitFor, readAll, readPhase } from './read-context.ts';
-import { ticketSchema, TicketNotFound, type FeedbackOutcome, type Ticket, type TicketRelation, type Tracker, type TrackerChange, type TrackerProject, type TrackerRules } from './tracker.ts';
+import { EPIC_READ_MS, ticketSchema, TicketNotFound, type FeedbackOutcome, type Ticket, type TicketRelation, type Tracker, type TrackerChange, type TrackerProject, type TrackerRules } from './tracker.ts';
 
 // The Kanvil tracker: Forge's Tracker over Kanvil's HTTP API and durable SSE feed. Nothing outside this module
 // sees Kanvil's wire schemas; tickets leave it as Forge's `Ticket`.
@@ -28,7 +28,6 @@ const epicSchema = z.object({
 }).passthrough();
 const epicCommentSchema = z.object({ id: z.string(), workspaceId: z.string(), epicId: z.string(), actorId: z.string(), body: z.string(), createdAt: z.string() });
 type KanvilEpic = z.infer<typeof epicSchema>;
-const EPIC_READ_MS = 60_000;
 const projectSchema = z.object({ id: z.string(), workspaceId: z.string(), name: z.string(), key: z.string(), description: z.string().optional(), archivedAt: z.string().nullish(), quarantined: z.boolean().default(false) }).passthrough();
 const snapshotSchema = z.object({ project: projectSchema, tickets: z.array(nativeTicket), cursor: z.string().regex(/^\d+$/) });
 type Snapshot = { cursor: string; byId: Map<string, Ticket>; tickets: readonly Ticket[] };
@@ -313,6 +312,17 @@ export class Kanvil implements Tracker {
     }
     const { pending } = this.eligibility.get(projectId)!;
     return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
+  }
+  async searchTickets(workspaceId: string, phrase: string) {
+    const query = new URLSearchParams({ workspaceId, q: `"${phrase}"`, view: 'full', limit: '50' });
+    const { items } = z.object({ items: z.array(z.object({ ticket: nativeTicket, project: z.object({ id: z.string() }) })) })
+      .parse(await this.request(`/tickets/search?${query}`));
+    if (items.length >= 50) throw new Error('Incomplete Kanvil ticket search');
+    return items.map(({ ticket, project }) => {
+      if (ticket.projectId !== project.id || (ticket.workspaceId !== undefined && ticket.workspaceId !== workspaceId))
+        throw new Error('Kanvil search ownership mismatch');
+      return { ...normalized(ticket), workspaceId };
+    });
   }
   async findTask(key: string, projectId: string) { await this.ownedProject(projectId); return this.task(key, projectId); }
   private rememberTask(task: Ticket) {

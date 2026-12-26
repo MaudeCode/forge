@@ -122,7 +122,7 @@ export function runFactory(args: string[], input?: unknown): Promise<Result> {
 
 // Only commands the web server can issue. A catalog uses health for compatibility with older schedulers.
 type WebCommand =
-  | Extract<ControlCommand, { type: "dispatch" | "job-stop" | "session-dismiss" | "ticket" | "triage-run" | "triage-report"
+  | Extract<ControlCommand, { type: "dispatch" | "job-stop" | "session-dismiss" | "ticket" | "epic" | "triage-run" | "triage-report"
       | "plan-cancel" | "plan-dismiss" | "plan-order" | "plan-override" | "plan-provider" | "cleanup" | "cleanup-cancel" }>
   | Required<Extract<ControlCommand, { type: "health" }>>;
 
@@ -142,6 +142,7 @@ export async function runWebControl(dataDir: string, command: WebCommand, run = 
     case "dispatch": return run([type, "-"], command.options);
     case "job-stop": return run([type, command.jobId]);
     case "session-dismiss": return run([type, command.taskId]);
+    case "epic": return run([type, command.id]);
     case "ticket": return run([type, command.key]);
     case "triage-run": return run(command.ticketId ? [type, command.ticketId] : [type]);
     case "triage-report": {
@@ -261,7 +262,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         const record = path.match(/^\/api\/(tickets|epics)\/(\w[\w-]{0,63})$/);
         if (record && req.method === "GET" && (record[1] === "epics" || boundedTicketKeyPattern.test(record[2]))) {
           const epic = record[1] === "epics", noun = epic ? "Epic" : "Ticket";
-          const result = epic ? await run(["epic", record[2]]) : await control({ type: "ticket", key: record[2].toUpperCase() });
+          const result = await control(epic ? { type: "epic", id: record[2] } : { type: "ticket", key: record[2].toUpperCase() });
           const data = result.data as { notFound?: boolean } | undefined;
           return json(res, result.code === 0 ? 200 : data?.notFound ? 404 : 502, result.code === 0 ? data : { message: data?.notFound ? `${noun} not found` : `Could not read the ${epic ? "Epic" : "ticket"}` });
         }

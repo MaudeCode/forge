@@ -53,14 +53,15 @@ function preparingLabels(store: Store) {
 export async function refreshInventory(c: Config, store: Store, runtime: Runtime, tracker: Tracker) {
   const { runs } = await runtime.snapshot();
   const jobs = store.activeJobs();
-  await publishQueue(c, store, tracker, runs, jobs, await inventory(c, tracker, runs, jobs, store));
+  return publishQueue(c, store, tracker, runs, jobs, await inventory(c, tracker, runs, jobs, store));
 }
 async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], queue: QueueRead) {
   // Nothing starts from this read, so its failure keeps the last rows and never holds up the automatic queue.
   const manual = await inventory(c, tracker, threads, jobs, store, undefined, { off: true }).catch(error => { log('manual-queue-read-failed', { message: safeError(error) }); return null; });
-  store.set('upNext', JSON.stringify(upNext(c, store, queue, manual)));
+  upNext(c, store, queue, manual);
   await refreshEpics(c, store, tracker);
   await dropAnswersHeldAgain(store, tracker);
+  return manual !== null && !store.get('epicsError');
 }
 
 const finished = (job: Pick<Job, 'state'>) => ['complete', 'dismissed'].includes(job.state);

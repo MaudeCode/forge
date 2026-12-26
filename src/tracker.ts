@@ -26,6 +26,8 @@ export const ticketSchema = z.object({
 export type Ticket = z.infer<typeof ticketSchema>;
 export const relationsSchema = z.array(z.object({ sourceTaskId: z.string(), targetTaskId: z.string(), relationType: z.enum(['blocks', 'subtask', 'related']) }).passthrough());
 export type TicketRelation = z.infer<typeof relationsSchema>[number];
+// Workspace Epic changes are not part of the project feed. Expire the inventory with the tracker reading.
+export const EPIC_READ_MS = 60_000;
 export interface Epic {
   id: string; workspaceId: string; title: string; archived: boolean; description: string; acceptanceCriteria: string;
   status: string; priority: Ticket['priority']; assigneeId: string | null;
@@ -97,6 +99,8 @@ export interface Tracker extends Partial<ChangeFeed>, Partial<Claims>, Partial<E
   labels(projects?: { id: string }[]): Promise<string[]>;
   task(id: string, projectId?: string, cached?: boolean): Promise<Ticket>;
   tasks(projectId: string, statuses?: string[], includeArchived?: boolean): Promise<Ticket[]>;
+  /** Exact phrase lookup for moved imports without enumerating other projects. */
+  searchTickets?(workspaceId: string, phrase: string): Promise<Ticket[]>;
   findTask(key: string, projectId: string): Promise<Ticket>;
   /** The ticket with current readiness, reusing a reading of the same version when the tracker holds one. */
   eligibleTask(ticket: Ticket): Promise<Ticket>;

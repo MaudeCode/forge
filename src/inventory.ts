@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { isHoldCode, optionValues, DIFFICULTIES, type HoldCode } from '../web/lib/format.js';
 import { SUPPORTED_DRIVERS, type Config, type Project } from './config.ts';
@@ -356,15 +355,20 @@ function queueRows(c: Config, store: Store, queue: QueueRead, projects: Project[
     onHold: (queue.onHold ?? []).map(heldRow),
   };
 }
-// What Forge would start next. `manual` holds the projects left out of automatic work apart, because admission starts
+// Publish what Forge would start next. `manual` holds the projects left out of automatic work apart, because admission starts
 // from `tickets`; null keeps the rows of the last read that worked.
 export function upNext(c: Config, store: Store, queue: QueueRead, manual: QueueRead | null = { ready: [], skipped: [] }) {
-  const activeJobs = store.activeJobs(), previous = JSON.parse(store.get('upNext') ?? 'null');
+  const activeJobs = store.activeJobs(), stored = store.get('upNext'), previous = manual ? null : JSON.parse(stored ?? 'null');
   const off = c.projects.filter(p => !p.enabled), kept = (rows: { projectId?: string }[] = []) => rows.filter(row => off.some(p => p.trackerProjectId === row.projectId));
   const result = {
     ...queueRows(c, store, queue, c.projects.filter(p => p.enabled), activeJobs),
     manual: manual ? queueRows(c, store, manual, off, activeJobs) : { tickets: kept(previous?.manual?.tickets), held: kept(previous?.manual?.held), onHold: kept(previous?.manual?.onHold) },
   };
-  const { at, ...before } = previous ?? {};
-  return { at: isDeepStrictEqual(before, JSON.parse(JSON.stringify(result))) ? at as string : new Date().toISOString(), ...result };
+  // Only the leading timestamp varies on a quiet pass. Reuse the serialized rows for publication.
+  const rows = JSON.stringify(result).slice(1);
+  const before = stored?.match(/^\{"at":"([^"]+)",/);
+  if (stored && before && stored.slice(before[0].length) === rows) return { at: before[1], ...result };
+  const at = new Date().toISOString();
+  store.set('upNext', `{"at":"${at}",${rows}`);
+  return { at, ...result };
 }
