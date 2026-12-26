@@ -21,7 +21,7 @@ Set `FORGE_AUTH_MODE=oidc` in `.env`. Register a confidential authorization-code
 
 Pocket ID is a supported deployment option. Other OIDC providers must supply the same group claim and required protocol features; compatibility with every provider is not established.
 
-A signed-out visitor goes straight to the provider: once the page's first session check returns 401, it opens `/auth/login` with the current path and query as `returnTo`, and a successful sign-in lands back on that page. It starts at most one sign-in per page load. An authenticated visit, pairing mode, an unreachable server, and a session that expires while the page is open show the sign-in page instead. After the tab has started a sign-in or signed out, it waits for the Sign in with SSO button until a sign-in succeeds, so cancelling at the provider, a denied account, a failed callback, the browser's Back button or a reload cannot loop back to the provider. The hold lives in the tab's `sessionStorage`; a new tab or window signs in automatically again. In the iOS app this navigation starts the same system-browser handoff as the button.
+A signed-out visitor goes straight to the provider: once the page's first session check returns 401, it opens `/auth/login` with the current path and query as `returnTo`, and a successful sign-in lands back on that page. Forge accepts only local paths that still begin with a single slash after URL normalization. Other destinations return to `/`. The page starts at most one sign-in per load. An authenticated visit, pairing mode, an unreachable server, and a session that expires while the page is open show the sign-in page instead. After the tab has started a sign-in or signed out, it waits for the Sign in with SSO button until a sign-in succeeds, so cancelling at the provider, a denied account, a failed callback, the browser's Back button or a reload cannot loop back to the provider. The hold lives in the tab's `sessionStorage`; a new tab or window signs in automatically again. In the iOS app this navigation starts the same system-browser handoff as the button.
 
 Sign-in uses state, nonce, PKCE, token validation, and a browser-bound transaction cookie. The app checks group membership itself, in addition to the provider's client restrictions. Missing membership or revoked credentials invalidate the session. A temporary identity-provider failure blocks the request with a retryable error but keeps the session for recovery. Tokens stay on the server; the browser receives a Secure, HttpOnly session cookie. Access tokens can be refreshed within the absolute session lifetime.
 
@@ -29,15 +29,19 @@ OIDC mode disables pairing endpoints and rejects old pairing cookies. An incompl
 
 ### Returning from a system browser
 
-In OIDC mode, `GET /api/auth` advertises `nativeHandoff: true`. A client can start the usual `/auth/login` flow in the system browser with a `native_challenge`. The challenge is the unpadded base64url SHA-256 digest of a fresh 43-character base64url verifier generated from 32 random bytes. The client keeps the verifier private.
+In OIDC mode, `GET /api/auth` advertises `nativeHandoff: true`. A client can start the usual `/auth/login` flow in the system browser with a `native_challenge`. The challenge is the unpadded base64url SHA-256 digest of a fresh 43-character base64url verifier generated from 32 random bytes. The client keeps the verifier private and replaces any existing `native_challenge` before opening the browser. Forge rejects repeated challenges.
 
-After the provider and group checks pass, Forge redirects to its fixed `house.thezoo.t3factory://sign-in` callback with the challenge as `state` and a one-use `code`. The client checks the callback and state, then posts `{"code":"…","verifier":"…"}` as JSON to `/api/auth/native/exchange` from the configured Forge origin. Success sets the usual HttpOnly session cookie and returns the original `returnTo` path. The code expires after 60 seconds. Restarting Forge clears pending handoffs.
+After the provider and group checks pass, Forge redirects to its fixed `house.thezoo.t3factory://sign-in` callback with the challenge as `state` and a one-use `code`. The client checks the callback and state, then posts `{"code":"…","verifier":"…"}` as JSON to `/api/auth/native/exchange` from the configured Forge origin. Success sets the usual HttpOnly session cookie and returns the original `returnTo` path. The first exchange consumes the code even if the verifier is wrong. Unused codes expire after 60 seconds. Restarting Forge clears pending handoffs.
 
 ## Away from the private network
 
 A site on the home LAN or tailnet requires a route to that network. Forge keeps the current open page in memory, including unsaved settings. Browser assets can be cached, but the private state API uses `no-store` and Forge does not save an offline dashboard. Stored preferences and pending request IDs serve separate purposes.
 
 If the browser goes offline or a state read fails, Forge shows a reconnect dialog. It keeps the current page behind the dialog and resumes after a successful state read or live snapshot. Even with Wi-Fi up, a silent live stream is checked after two missed heartbeat intervals plus a grace period. Reconnect to the home network or Tailscale; Retry connection asks for an immediate check, even when the browser still reports itself offline. The iPhone app also reconnects as soon as its network route changes. An expired session opens the normal sign-in page once the server answers.
+
+## Sign-in limits
+
+Pairing and native code exchanges allow 10 failures per client and 60 across the server in a rolling minute. Further attempts receive HTTP 429 until failures expire. For connections from `127.0.0.1`, `::1` or `::ffff:127.0.0.1`, Forge uses the last IP address in `X-Forwarded-For`. Configure a local proxy to append or overwrite that address with the client IP. For other peers or a missing or invalid final address, Forge uses the socket address.
 
 ## Device pairing
 

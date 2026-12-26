@@ -129,6 +129,7 @@ async function ssoFixture(t: TestContext) {
     config: webConfigSchema.parse({ publicOrigin: origin }),
     secret: "old-pair-key",
     oidc: auth,
+    now: () => f.time,
     dataDir: dir,
     readState: () => ({ ok: true }),
     run: async () => {
@@ -297,10 +298,29 @@ test("sign-in returns to the address it started from, and never to another site"
   const launch = await login(destination);
   const returned = await req(launch.callback + '&returnTo=https://evil.example', 'GET', launch.transaction);
   assert.equal(returned.headers.location, destination, 'SSO must return to the transaction-bound launch URL');
-  for (const unsafe of ['https://evil.example/start', '//evil.example', '//factory.example.test/start', '/\\evil.example', 'javascript:alert(1)', 'http://[']) {
+  for (const unsafe of ['https://evil.example/start', '//evil.example', '/.//evil.example', '/a/..//evil.example', '/..//evil.example', '//factory.example.test/start', '/\\evil.example', 'javascript:alert(1)', 'http://[']) {
     const attempt = await login(unsafe);
     assert.equal((await req(attempt.callback, 'GET', attempt.transaction)).headers.location, '/');
   }
+});
+
+test("login rejects multiple native challenges before issuing a transaction", async (t) => {
+  const { req } = await ssoFixture(t);
+  const query = new URLSearchParams();
+  for (let i = 0; i < 2; i++) query.append("native_challenge", client.randomPKCECodeVerifier());
+  const result = await req("/auth/login?" + query);
+  assert.equal(result.status, 400);
+  assert.equal(result.headers["set-cookie"], undefined);
+});
+
+test("native exchanges limit failed proofs per client", async (t) => {
+  const { req } = await ssoFixture(t);
+  const proof = { code: client.randomState(), verifier: client.randomPKCECodeVerifier() };
+  const attempt = async (ip: string) =>
+    (await req("/api/auth/native/exchange", "POST", "", { "X-Forwarded-For": ip }, proof)).status;
+  for (let i = 0; i < 10; i++) assert.equal(await attempt("192.0.2.1"), 403);
+  assert.equal(await attempt("192.0.2.1"), 429);
+  assert.equal(await attempt("192.0.2.2"), 403);
 });
 
 test("only the app that began a native sign-in can claim its session, once and in time", async (t) => {
@@ -324,8 +344,13 @@ test("only the app that began a native sign-in can claim its session, once and i
   f.groups = [];
   assert.equal((await native()).get("error"), "denied");
   f.groups = ["factory-admins"];
+  const failed = (await native()).get("code")!;
+  assert.equal((await exchange(failed, client.randomPKCECodeVerifier())).status, 403);
+  assert.equal((await exchange(failed)).status, 403, "a failed proof consumes the code");
+  const malformed = (await native()).get("code")!;
+  assert.equal((await exchange(malformed, "short")).status, 400);
+  assert.equal((await exchange(malformed)).status, 403);
   const nativeCode = (await native()).get("code")!;
-  assert.equal((await exchange(nativeCode, client.randomPKCECodeVerifier())).status, 403);
   const foreign = await req("/api/auth/native/exchange", "POST", "", { Origin: "https://other.example" },
     { code: nativeCode, verifier });
   assert.equal(foreign.status, 403);

@@ -109,19 +109,14 @@ final class RailNavigationTests: XCTestCase {
         let app = XCUIApplication()
         // Start from Now, whatever page an earlier test left saved.
         app.launchArguments = ["-factoryLastPage", ""]
+        // The retry tests own offline recovery. Automatic reconnection can dismiss Retry during a tap.
+        try await fixture("serve")
         app.launch()
         let queue = app.buttons["Queue"]
         func tap(_ element: XCUIElement) {
             XCTAssertTrue(element.waitForExistence(timeout: Self.waitTimeout), "Missing \(element)")
             element.tap()
         }
-        XCTAssertTrue(app.staticTexts["Forge is unreachable"].waitForExistence(timeout: Self.waitTimeout))
-        try await fixture("serve")
-        let retry = app.buttons["Retry connection"].firstMatch
-        tap(retry)
-        // The page is in the tree before the offline screen over it leaves, and that screen would take the tap.
-        waitUntil("the offline screen to leave") { !retry.exists }
-        tap(app.buttons["Sign in with SSO"])
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let consent = system.alerts.buttons["Continue"]
         let appConsent = app.alerts.buttons["Continue"]

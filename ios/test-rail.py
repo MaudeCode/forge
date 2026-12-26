@@ -55,16 +55,21 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if url.path == "/api/auth":
             return self.reply(200, b'{"nativeHandoff":true}', **{"Content-Type": "application/json"})
         if url.path == "/auth/login":
-            challenge = parse_qs(url.query).get("native_challenge", [""])[0]
-            if not challenge:
+            query = parse_qs(url.query, keep_blank_values=True)
+            challenges = query.get("native_challenge", [])
+            if len(challenges) != 1 or not challenges[0] or query.get("returnTo") != ["/"]:
+                print(f"Expected one app challenge and the original returnTo, got {len(challenges)} challenges", flush=True)
                 return self.reply(400)
+            challenge = challenges[0]
             code = secrets.token_urlsafe(32)
             self.grants[code] = challenge
             callback = "house.thezoo.t3factory://sign-in?" + urlencode({"state": challenge, "code": code})
             return self.reply(302, Location=callback)
         if url.path == "/" and self.cookie not in self.headers.get("Cookie", "").split("; "):
-            return self.reply(200, b"""<meta name="viewport" content="width=device-width"><body style="display:grid;min-height:80vh;place-items:center">
-                              <button style="padding:16px" onclick="location.href='/auth/login'">Sign in with SSO</button>""",
+            # Follow Forge's automatic login navigation with stale page-supplied challenges.
+            return self.reply(200, b"""<meta name="viewport" content="width=device-width"><script>
+                              location.assign('/auth/login?native_challenge=old&returnTo=%2F&native_challenge=stale')
+                              </script>""",
                               **{"Content-Type": "text/html"})
         super().do_GET()
 

@@ -1,10 +1,11 @@
-import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
+import { randomBytes, createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readBoundedBody } from "./http-body.ts";
 import { z } from "zod";
 import type { Config } from "./config.ts";
 import { runtimeMilestones } from "./runtimes.ts";
-import { cookie, oidcSchema, type createOidc } from "./oidc.ts";
+import { cookie, equalSecret, oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
 import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
 
@@ -82,10 +83,12 @@ export type WebAuthOptions = {
   now?: () => number;
 };
 
-function equal(a: string, b: string) {
-  const x = Buffer.from(a),
-    y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
+function signInClient(req: IncomingMessage) {
+  const peer = req.socket.remoteAddress ?? "unknown";
+  if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer)) return peer;
+  // Only the final address was appended by the local proxy.
+  const forwarded = req.headers["x-forwarded-for"]?.toString().split(",").at(-1)?.trim();
+  return forwarded && isIP(forwarded) ? forwarded : peer;
 }
 const hasJsonBody = (req: IncomingMessage) =>
   req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() === "application/json";
@@ -100,7 +103,8 @@ const rawBody = async (req: IncomingMessage) => {
   if (!bytes) throw new Error("Request is too large");
   return bytes;
 };
-export const body = async (req: IncomingMessage) => JSON.parse((await rawBody(req)).toString() || "{}");
+const parseBody = (bytes: Buffer) => JSON.parse(bytes.toString() || "{}");
+export const body = async (req: IncomingMessage) => parseBody(await rawBody(req));
 
 export function createWebAuth(options: WebAuthOptions) {
   const { config, secret, dataDir, now = Date.now } = options;
@@ -114,8 +118,9 @@ export function createWebAuth(options: WebAuthOptions) {
       `http://localhost:${config.port}`,
     ]),
   ];
-  const pairs = new Map<string, number>(),
-    attempts = new Map<string, { count: number; until: number }>();
+  const pairs = new Map<string, number>();
+  // The global cap bounds this rolling window even if a local caller varies its forwarded address.
+  let failures: { client: string; at: number }[] = [];
   const sign = (value: string) =>
     createHmac("sha256", secret).update(value).digest("base64url");
   const authenticated = (req: IncomingMessage) => {
@@ -127,7 +132,7 @@ export function createWebAuth(options: WebAuthOptions) {
       /^\d+$/.test(expires) &&
       Number(expires) > now() &&
       Number(expires) <= now() + 31 * 86_400_000 &&
-      equal(sign(`${expires}.${nonce}`), signature)
+      equalSecret(sign(`${expires}.${nonce}`), signature)
     );
   };
 
@@ -139,7 +144,7 @@ export function createWebAuth(options: WebAuthOptions) {
     const address = new URL(req.url ?? "/", localOrigin), path = address.pathname;
     const admin =
       !options.oidc &&
-      equal(req.headers.authorization ?? "", `Bearer ${secret}`);
+      equalSecret(req.headers.authorization ?? "", `Bearer ${secret}`);
     const bearer = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
     if (path === "/mcp") {
       if (!options.mcp || !options.tokens) return json(res, 404, { message: "Not found" });
@@ -201,12 +206,6 @@ export function createWebAuth(options: WebAuthOptions) {
       !allowedOrigins.includes(req.headers.origin ?? "")
     )
       return json(res, 403, { message: "Origin is not allowed" });
-    if (options.oidc && path === "/api/auth/native/exchange" && req.method === "POST") {
-      if (req.headers.origin !== origin || host !== new URL(origin).host ||
-          !options.oidc.exchange(await body(req), res))
-        return json(res, 403, { message: "App sign-in expired or invalid. Sign in again." });
-      return;
-    }
     if (path === "/api/pair" && req.method === "POST") {
       if (!admin)
         return json(res, 401, {
@@ -223,30 +222,35 @@ export function createWebAuth(options: WebAuthOptions) {
         expiresInSeconds: 600,
       });
     }
-    if (path === "/api/session" && req.method === "POST") {
-      const ip = req.socket.remoteAddress ?? "unknown",
-        attempt = attempts.get(ip);
-      if (attempt && attempt.until > now() && attempt.count >= 10)
+    if (req.method === "POST" && path === (options.oidc ? "/api/auth/native/exchange" : "/api/session")) {
+      if (options.oidc && (req.headers.origin !== origin || host !== new URL(origin).host))
+        return json(res, 403, { message: "App sign-in expired or invalid. Sign in again." });
+      // Finish reading before checking the limits so concurrent requests cannot race the count.
+      const bytes = await rawBody(req);
+      const client = signInClient(req), at = now();
+      failures = failures.filter(f => f.at > at - 60_000);
+      if (failures.length >= 60 || failures.filter(f => f.client === client).length >= 10)
         return json(res, 429, {
           message: "Too many attempts. Try again in a minute.",
         });
-      const { code } = z
-        .object({ code: z.string().max(100) })
-        .strict()
-        .parse(await body(req));
+      // Both exchanges are synchronous. Count invalid input too, undoing only a success.
+      failures.push({ client, at });
+      const input = parseBody(bytes);
+      if (options.oidc) {
+        if (!options.oidc.exchange(input, res))
+          return json(res, 403, { message: "App sign-in expired or invalid. Sign in again." });
+        failures.pop();
+        return;
+      }
+      const { code } = z.object({ code: z.string().max(100) }).strict().parse(input);
       const expiry = pairs.get(code);
       pairs.delete(code);
-      if (!expiry || expiry <= now()) {
-        if (attempts.size > 1000) attempts.clear();
-        attempts.set(ip, {
-          count: attempt && attempt.until > now() ? attempt.count + 1 : 1,
-          until: now() + 60_000,
-        });
+      if (!expiry || expiry <= at)
         return json(res, 401, {
           message:
             "Pairing link is invalid or expired. Create another from your Mac.",
         });
-      }
+      failures.pop();
       const value = `${now() + 30 * 86_400_000}.${randomBytes(18).toString("base64url")}`;
       const secure = req.headers.origin?.startsWith("https:")
         ? "; Secure"
