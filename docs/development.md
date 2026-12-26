@@ -31,7 +31,7 @@ GitHub Actions runs `npm run check`, the suite and the browser fixtures on Linux
 `npm run check` also runs:
 
 - `scripts/check-hygiene.ts`, which refuses a test that races its result against a timer (await the operation while the work it must not wait for stays held) or sleeps for a fixed time, anywhere under `test/`. A file that must poll on a real timer is listed there with its reason. It also refuses browser JavaScript that does not parse or that imports a file that is not there.
-- `scripts/vendor-web.ts --check`, which refuses `web/vendor/` files, or an `icons.js` version in `web/ui/data.js`, that differ from what the installed packages give.
+- `scripts/vendor-web.ts --check`, which refuses `web/vendor/` files, or an `icons.js` version in `web/ui/primitives.js`, that differ from what the installed packages give.
 
 Tests use fixtures and temporary state. They cover quota policy, provider routing, ownership, manual dispatch, monitoring, reopened tickets, merge approval, the journal, web authentication, the web app's live stream, and the Inbox triage sandbox. They do not require production credentials or prove compatibility with a live T3 build.
 
@@ -41,7 +41,7 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 - [Triage tests](triage-internals.md#triage-tests) never run a live model.
 - `npm test` runs test files side by side but the tests inside a file one after another, so give a slow area its own file. A fixture that needs a Git repository builds it once per file with `gitTemplate` (`test/git-template.ts`) and copies it for each test.
 - Set up a scheduler test with the helpers in `test/test-env.ts`, which `test/dispatch-fixture.ts` re-exports: `createTempDir`, `createTempGitRepo`, `createTestConfig`, `installTestConfig`, `installFakeGh`, `setEnv` and `quotaWindows`. Each undoes itself when the test ends, passed or failed. Close a store or service with `onCleanup` instead of `t.after`, so it closes before its directory is removed. A new required setting needs its test default only in `createTestConfig`.
-- `test/runtime-boundary.test.ts` checks that runtime imports under `src/` are acyclic and only the registry and adapter import T3 protocol code.
+- `test/runtime-boundary.test.ts` checks for cycles of relative imports in `src/**/*.ts` and `web/**/*.js`, including re-exports and literal dynamic imports. Only the registry and adapter may import T3 protocol code.
 - `test/docs.test.ts` checks every relative link and heading anchor in the root and `docs/` Markdown files, and that `config.example.jsonc` shows every setting and stays valid.
 
 ## Source layout
@@ -85,6 +85,7 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `web/lib/connection.js` | Sign-in, the event stream, reconnects and fallback reads |
 | `web/lib/actions.js` | API mutations and the shared busy and error handling for actions |
 | `web/` | Browser interface. `web/lib/format.js` also holds the vocabulary `src/` shares with it: providers, difficulties, priorities, ticket statuses, limits, stream reasons, quota holds, hold and cleanup reason codes, close reasons, Cowtail urgencies and the ticket-key patterns. Add a value there, not in a second list |
+| `web/components/` | Lists, filters, start controls, provider meters and details shared across pages. These compose `web/ui/` controls and use `web/lib/` without importing views |
 | `ios/` | iPhone app |
 | `prompts/` | Prompts that ship with the code: inbox triage, CI repair and reconcile runs |
 | `scripts/`, `deploy/` | macOS installation, the source checks, vendoring, and the optional proxy launcher |

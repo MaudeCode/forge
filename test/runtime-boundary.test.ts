@@ -5,7 +5,9 @@ import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 const src = resolve(import.meta.dirname, '../src');
-const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.ts')).sort();
+const modules = (root: string, extension: string) =>
+  readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith(extension)).sort();
+const files = modules(src, '.ts');
 
 test('only the runtime registry and the T3 adapter can import T3 protocol code', () => {
   const violations = files.filter(file => !file.startsWith('t3/')).flatMap(file => {
@@ -19,10 +21,10 @@ test('only the runtime registry and the T3 adapter can import T3 protocol code',
   assert.deepEqual(violations, []);
 });
 
-test('runtime imports are acyclic', () => {
+function assertAcyclic(root: string, files: string[]) {
   const graph = new Map<string, string[]>();
   for (const file of files) {
-    const source = ts.createSourceFile(file, readFileSync(resolve(src, file), 'utf8'), ts.ScriptTarget.Latest);
+    const source = ts.createSourceFile(file, readFileSync(resolve(root, file), 'utf8'), ts.ScriptTarget.Latest);
     const edges: string[] = [];
     function visit(node: ts.Node) {
       // Node erases whole type declarations. Inline type specifiers still leave a module load.
@@ -30,7 +32,7 @@ test('runtime imports are acyclic', () => {
         : ts.isExportDeclaration(node) && !node.isTypeOnly ? node.moduleSpecifier
         : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? node.arguments[0] : undefined;
       if (from && ts.isStringLiteralLike(from) && from.text.startsWith('.')) {
-        edges.push(relative(src, resolve(src, dirname(file), from.text.replace(/[?#].*/, ''))));
+        edges.push(relative(root, resolve(root, dirname(file), from.text.replace(/[?#].*/, ''))));
       }
       ts.forEachChild(node, visit);
     }
@@ -53,4 +55,11 @@ test('runtime imports are acyclic', () => {
   }
   for (const file of files) walk(file);
   assert.deepEqual(cycles, []);
+}
+
+test('runtime imports are acyclic', () => assertAcyclic(src, files));
+
+test('browser imports are acyclic', () => {
+  const web = resolve(import.meta.dirname, '../web');
+  assertAcyclic(web, modules(web, '.js'));
 });

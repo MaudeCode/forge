@@ -2,7 +2,8 @@ import { html, useState } from "../lib/h.js";
 import { config, statusSection, jobs, actions, operations, pendingReview } from "../lib/store.js";
 import { until, byNewest, githubRepoPattern, repoLink, releaseLink, minutesSpan } from "../lib/format.js";
 import { Button, Field, Input, Select, Toggle, Range, Tag, Empty, Link, Dialog, Section, Page, RowBody, Icon, RelativeTime } from "../ui/index.js";
-import { requestStart, RunGroup, Operations, SectionSwitch } from "./Deck.js";
+import { RunGroup, Operations } from "../components/Rows.js";
+import { requestStart, SectionSwitch } from "../components/StartControls.js";
 import { follow } from "../lib/router.js";
 
 const nextCheck = (checkedAt, every, now) => {

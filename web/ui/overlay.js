@@ -1,45 +1,9 @@
 // Dialog and toast. Both stay mounted so open and close can animate.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
 import { isBackdropClick, selectPosition } from "../lib/format.js";
+import { useAnchoredPopover } from "./primitives.js";
 import { Button, Input, Segmented } from "./controls.js";
 import { chooseConfirmation, confirmation, confirmationUnanswered, finishConfirmation } from "../lib/confirmation.js";
-
-// The open life of a top-layer panel anchored to a trigger: it shows, follows the trigger while the page scrolls or
-// either of them resizes, and closes when a pointer or the focus lands outside both, on Escape, or with its dialog.
-// Escape belongs to a popover open inside the panel first, and returns the focus to the trigger.
-export function useAnchoredPopover({ open, onClose, anchorRef, panelRef, position }) {
-  useLayoutEffect(() => {
-    if (!open) return;
-    const panel = panelRef.current, trigger = anchorRef.current, dialog = panel.closest("dialog"), viewport = window.visualViewport;
-    const events = new AbortController();
-    const listen = (target, names, handler, capture = false) => names.forEach((name) => target?.addEventListener(name, handler, { capture, signal: events.signal }));
-    panel.showPopover();
-    position();
-    // Positioning can resize the panel itself; run after observer delivery to avoid a feedback loop.
-    let frame;
-    const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(position); });
-    observer.observe(trigger);
-    observer.observe(panel);
-    listen(document, ["pointerdown", "focusin"], (e) => { if (!panel.contains(e.target) && !trigger.contains(e.target)) onClose(); });
-    listen(document, ["keydown"], (e) => {
-      if (e.key !== "Escape" || panel.querySelector(":popover-open")) return;
-      e.preventDefault();
-      onClose();
-      (trigger.querySelector("button") ?? trigger).focus({ preventScroll: true });
-    });
-    listen(dialog, ["close"], onClose);
-    listen(panel, ["toggle"], position, true); // an opened <details> grows the content of a panel already at its height limit
-    listen(window, ["scroll"], position, true);
-    listen(window, ["resize"], position);
-    listen(viewport, ["resize", "scroll"], position);
-    return () => {
-      events.abort();
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      panel.hidePopover();
-    };
-  }, [open]);
-}
 
 // Small panel anchored under `anchor` (a ref to the trigger), opened and closed by `useAnchoredPopover`.
 // `beside` opens the panel to the right of a trigger that sits in the sidebar, so it never covers the navigation.

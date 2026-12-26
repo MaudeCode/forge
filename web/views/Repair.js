@@ -3,7 +3,8 @@ import { html } from "../lib/h.js";
 import { config, statusSection, jobs } from "../lib/store.js";
 import { byNewest, repoLink, safeLink, minutesSpan } from "../lib/format.js";
 import { Field, Input, Range, Chips, Tag, Empty, Link, Section, Page, RowBody, RelativeTime } from "../ui/index.js";
-import { RunGroup, SectionSwitch } from "./Deck.js";
+import { RunGroup } from "../components/Rows.js";
+import { SectionSwitch } from "../components/StartControls.js";
 
 const runLink = (run) => html`<${Link} href=${safeLink(run.url)} class="mono">${run.id}<//>`;
 

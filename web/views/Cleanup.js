@@ -5,8 +5,7 @@ import { cleanupResultSummary, projectCleanupResults, clockTime, formatBytes as 
 import { useViewState, follow } from "../lib/router.js";
 import { Button, RowBody, Meta, Tag, Help, Icon, Page, Section, Segmented, Facts, Empty, Timeline, Link, RelativeTime } from "../ui/index.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { useSelection, SelectionBar, SelectionCheck } from "./Deck.js";
-import { RunFilters, TicketSelection } from "./Runs.js";
+import { useSelection, SelectionBar, SelectionCheck, RunFilters, TicketSelection } from "../components/ListFilters.js";
 
 const keyOf = item => `${item.projectId}:${item.path}`;
 const targetOf = item => ({ projectId: item.projectId, path: item.path });
