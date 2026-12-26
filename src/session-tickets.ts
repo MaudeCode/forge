@@ -261,7 +261,7 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
   const limits = { reads: 8, lookups: 10, refreshes: 10, ...budget };
   const now = Date.now(), at = new Date(now).toISOString(), errors: SessionTicketsFailure[] = [];
   const reading = tracker.synchronized ? tracker.readingKey : undefined;
-  const shell = reading === undefined ? undefined : t3.shellRevision();
+  const shell = reading === undefined ? undefined : t3.shellRevision?.();
   const held = collected.get(store);
   if (held?.config === c && held.runtime === t3 && held.tracker === tracker && held.shell === shell && held.reading === reading
       && now < held.due && held.rows === store.statusRevisions().sessionTickets) return false;

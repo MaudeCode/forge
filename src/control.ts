@@ -95,7 +95,7 @@ export async function callControl(stateDir: string, command: ControlCommand, tim
   });
   if (command.type === 'epic' && reply) {
     const data = reply.data as { ok?: boolean; message?: string; unsupported?: boolean };
-    if (data?.ok || data?.unsupported || /^(unsupported|unknown) (control )?command\b/i.test(data?.message ?? '')) return null;
+    if (data?.ok || data?.unsupported || /^(unsupported|unknown) ((old )?scheduler |control )?command\b/i.test(data?.message ?? '')) return null;
   }
   return reply;
 }
