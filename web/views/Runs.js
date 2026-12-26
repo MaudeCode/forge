@@ -1,10 +1,10 @@
 // Every run Forge has made, and one run in full.
-import { useEffect, useMemo, html } from "../lib/h.js";
+import { useEffect, useLayoutEffect, useMemo, html } from "../lib/h.js";
 import { runsList } from "../lib/format.js";
 import { useViewState } from "../lib/router.js";
 import { loadHistory, message, history, jobs } from "../lib/store.js";
 import { Page, Segmented, Empty } from "../ui/index.js";
-import { useListFilters, RunFilters } from "../components/ListFilters.js";
+import { useListFilters, useListOrder, writeAddress, RunFilters } from "../components/ListFilters.js";
 import { RunList } from "../components/Rows.js";
 import { RunDetail } from "../components/RunDetail.js";
 
@@ -13,10 +13,13 @@ export function Runs({ id } = {}) {
   useEffect(() => {
     loadHistory().catch((e) => message(e.message, true));
   }, []);
-  const linked = new URLSearchParams(location.search).get("state");
-  const [state, setState] = useViewState("runs.state", linked ?? "open", { restore: linked === null });
+  const params = new URLSearchParams(location.search);
+  const [state, setState] = useViewState("runs.state", params.get("state") ?? "open", { restore: !params.size });
+  useLayoutEffect(() => {
+    if (!id && state !== "open" && !new URLSearchParams(location.search).has("state")) writeAddress({ state: [state] });
+  }, [id, state]);
   const [filters, setFilters, query, setQuery] = useListFilters();
-  const [order, setOrder] = useViewState("runs.order", "newest");
+  const [order, setOrder] = useListOrder();
   // The list is built only when one of these inputs changes.
   const { all, counts, list } = useMemo(() => runsList(history.value, jobs.value, { state, filters, query, order }), [history.value, jobs.value, state, filters, query, order]);
   // The list renders a window of rows; a new tab, filter, search or order starts it again.
@@ -36,7 +39,7 @@ export function Runs({ id } = {}) {
     <${Segmented}
       fitCounts label="State"
       value=${state}
-      onChange=${setState}
+      onChange=${value => { setState(value); writeAddress({ state: [value] }); }}
       options=${[["open", "Open", counts.open], ["waiting", "Needs you", counts.waiting], ["complete", "Finished", counts.complete], ["dismissed", "Settled", counts.dismissed], ["all", "All", counts.all]]}
     />
     ${history.value === null && !jobs.value.length

@@ -57,6 +57,17 @@ const rowLink = (key) => [...list().querySelectorAll("a.next-ticket")].find((a) 
 const keys = () => [...list().querySelectorAll(".next .key")].map((k) => k.textContent);
 const beside = () => { const split = root.querySelector(".runs-split"); return !!split && getComputedStyle(split).display === "grid"; };
 
+async function address() {
+  await show("/runs?state=waiting&q=APP-");
+  list().querySelector('[aria-label="State"] [role="radio"]:last-child').click(); await settle();
+  list().querySelector('[aria-label="Start order"] [aria-label="Oldest first"]').click(); await settle();
+  const address = location.pathname + location.search;
+  const params = new URLSearchParams(location.search);
+  assert(params.get("state") === "all" && params.get("order") === "oldest" && params.get("q") === "APP-", `Runs shares the current tab, sort and search: ${address}`);
+  await show("/runs?state=waiting&order=newest");
+  await show(address);
+  assert(keys().length === 29 && keys()[0] === "APP-40" && keys()[1] === "APP-28", "reopening the address restores All, oldest first");
+}
 async function run() {
   await show();
   const wide = beside();
@@ -228,5 +239,5 @@ async function reportReads() {
   assert(readSteps.join() === loud.join(), `the open run's reason, pull requests, pending request, state and leaving the live list each read its report once: ${readSteps} after ${loud}`);
 }
 
-window.runsTests = { show, run, reportReads, showLong: () => show("/runs?state=all", longHistory) };
+window.runsTests = { show, address, run, reportReads, showLong: () => show("/runs?state=all", longHistory) };
 await show();

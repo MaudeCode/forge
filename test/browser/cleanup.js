@@ -4,7 +4,7 @@ import { html, render } from '../../web/lib/h.js';
 import '../../web/lib/theme.js';
 import { applyState, operations } from '../../web/lib/store.js';
 import { App } from '../../web/views/App.js';
-import { route } from '../../web/lib/router.js';
+import { navigate, route } from '../../web/lib/router.js';
 const at = new Date().toISOString(), repo = '/workspace/example';
 const state = { config: { enabled: false, projects: [{ name: 'Example', trackerProjectId: 'p', key: 'FIX', enabled: true }], models: [], tracker: { kind: "kanvil", url: 'https://tracker.example.test', workspaceId: 'fixture' } }, status: { jobs: [], streams: [] } };
 const items = Array.from({ length: 24 }, (_, n) => ({ projectId: 'p', repository: repo, path: `/workspace/worktrees/${n ? `example-${n}` : 'fix-FIX-1'}`, branch: `fix/FIX-${n + 1}`, present: ![3, 4].includes(n), registered: ![3, 4].includes(n), ownership: n === 2 ? 'orphan' : 'factory', state: n === 0 ? 'blocked' : n === 1 ? 'active' : n === 3 ? 'missing' : n === 4 ? 'complete' : n === 5 ? 'primary' : 'pending', checkedAt: at, size: { bytes: n === 0 ? 2.5 * 1024 ** 3 : null, state: 'unknown' }, jobs: n === 2 ? [] : [{ id: `job-${n}`, projectId: 'p', ticketKey: `FIX-${n + 1}`, state: 'complete', threadId: `thread-${n}`, stage: 'verification / detach pending', prUrls: [], lastAttempt: at, error: n === 0 ? 'EnvironmentAuthorizationError: Missing terminal:read scope' : undefined }], bindings: [] }));
@@ -37,9 +37,21 @@ window.fetch = async (url, init = {}) => {
 };
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const click = text => { const el = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text || b.getAttribute('aria-label') === text); assert(el, 'button ' + text); el.click(); };
-async function show() {
+async function show(path = "/cleanup") {
   render(null, document.querySelector('#root')); operations.value = []; calls = []; reads = []; inspectFailure = false;
-  applyState(state, true); route.value = { page: '/cleanup', path: '/cleanup', param: null }; render(html`<${App} />`, document.querySelector('#root')); await until(() => document.querySelector('.cleanup-row')); await settle();
+  applyState(state, true); navigate(path, true); render(html`<${App} />`, document.querySelector('#root')); await until(() => document.querySelector('.cleanup-row')); await settle();
+}
+async function address() {
+  const params = new URLSearchParams({ query: "job-6", repository: repo, ownership: "factory", view: "ready", sort: "branch" });
+  await show("/cleanup?" + params);
+  const request = new URL(reads.at(-1), location.origin).searchParams;
+  for (const [key, value] of params) assert(request.get(key) === value, `Storage sends the linked ${key} to inventory: ${request}`);
+  assert(document.querySelector(".list-filter").textContent === "3" && document.querySelectorAll(".filter-chips button").length === 3, "only search, repository and owner count as filters");
+  await openSearch();
+  click("Clear all filters"); await settle();
+  assert(location.search === "?view=ready&sort=branch" && !document.querySelector(".filter-chips"), "clearing filters keeps the view and order without a chip");
+  click("Next action, oldest first"); await settle();
+  assert(location.search === "?view=ready", "the default worktree order needs no parameter");
 }
 async function run() {
   await show();
@@ -178,6 +190,6 @@ async function liveRefresh() {
     return { passed: true, viewport: [innerWidth, innerHeight], reads: reads.length };
   } finally { items[7].next = original; items.splice(24); }
 }
-window.cleanupTests = { show, run, failedReady, deleteUnused, deckIsolation, previousFailure, maintainedInventory, liveRefresh }; await show();
+window.cleanupTests = { show, address, run, failedReady, deleteUnused, deckIsolation, previousFailure, maintainedInventory, liveRefresh }; await show();
 
 if (new URLSearchParams(location.search).has('run')) (new URLSearchParams(location.search).has('live') ? liveRefresh() : new URLSearchParams(location.search).has('catalog') ? maintainedInventory() : new URLSearchParams(location.search).has('history') ? previousFailure() : new URLSearchParams(location.search).has('deck') ? deckIsolation() : new URLSearchParams(location.search).has('unused') ? deleteUnused() : new URLSearchParams(location.search).has('failed') ? failedReady() : run()).then(result => { document.body.dataset.result = JSON.stringify(result); }, error => { document.body.dataset.result = JSON.stringify({ failed: error.message }); });

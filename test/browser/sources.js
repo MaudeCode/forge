@@ -30,7 +30,7 @@ const base = (inbox = true) => ({
     discovery: [{ projectId: "p", lastAt: ago(240) }, { projectId: "q", lastAt: ago(600), nextAt: ahead(840) }],
     upstreams: [{ repo: "example/lib", reviewed: "v1.1.0", latest: "v1.2.0", pending: true, checkedAt: ago(30) }],
     triageStreams: inbox ? [{ project: "Example", projectId: "p", inboxId: "pin", label: "intake", synchronized: true, untriaged: 1, failed: 0, running: null, oldestUntriagedAt: ago(30), promoted: 2, queued: 0, blocked: 0, needsOwner: 1, limit: 10 }] : [],
-    triageResults: [], triageReports: inbox ? [report("PIN-12", "triaged", "owner"), report("PIN-6", "needs-owner", "owner"), report("PIN-13", "waiting", "working")] : [],
+    triageResults: [], triageReports: inbox ? [report("PIN-12", "triaged", "owner"), { ...report("PIN-6", "needs-owner", "owner"), time: ago(5000) }, report("PIN-13", "waiting", "working")] : [],
     // Sources holds no session-ticket rows: the stream sends it the count and the collection error.
     sessionTickets: { at: ago(2), error: null, total: 2 },
   },
@@ -65,6 +65,12 @@ const section = (title) => [...main().querySelectorAll("section.section")].find(
 const here = () => location.pathname + location.search;
 const noOverflow = () => assert(document.documentElement.scrollWidth <= innerWidth, "Sources fits the viewport");
 
+async function address() {
+  await show("/sources?order=oldest");
+  assert(section("Needs you").querySelector(".key").textContent === "PIN-6", "the shared order puts the oldest inbox report first");
+  main().querySelector('[aria-label="Result order"] [aria-label="Newest first"]').click(); await settle();
+  assert(here() === "/sources?order=newest" && section("Needs you").querySelector(".key").textContent === "PIN-12", "Inbox triage shares the new result order");
+}
 async function run() {
   // The old addresses land on their view.
   await show("/triage");
@@ -130,5 +136,5 @@ async function run() {
   noOverflow();
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
-window.sourcesTests = { show, run };
+window.sourcesTests = { show, address, run };
 await show();
