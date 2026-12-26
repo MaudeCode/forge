@@ -90,7 +90,6 @@ private struct RailState: Decodable, Equatable {
     let tab: String
     let title: String
     let appearance: String
-    let hasOptions: Bool
     let back: Bool
 }
 
@@ -288,8 +287,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         let actions = rail.more.map { destination in
             UIAction(title: destination.name) { [weak self] _ in self?.command("navigate", path: destination.path) }
         }
-        let account = UIAction(title: "More options") { [weak self] _ in self?.command("account") }
-        let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: actions + (rail.hasOptions ? [account] : [])))
+        let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: actions))
         menu.accessibilityLabel = "More"
         content.navigationItem.rightBarButtonItem = hasControls ? nil : menu
         content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Back"
