@@ -730,7 +730,8 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         if (!state?.due || state.watch.finished?.id !== review.repair.runId) return decision('repair-changed-before-dispatch', { message: 'The failed run changed or already has a repair.' });
       }
       if (review?.reconcile && currentJobs.some(job => job.taskId === review.reconcile.taskId && !['complete', 'dismissed'].includes(job.state))) return decision('reconcile-running', { message: `${review.reconcile.ticketKey} already has an open run.` });
-      if (JSON.stringify((clients.currentConfig ?? plan?.currentConfig ?? loadConfig)()) !== JSON.stringify(c)) return decision('configuration-changed-before-dispatch');
+      const current = (clients.currentConfig ?? plan?.currentConfig ?? loadConfig)();
+      if (current !== c && JSON.stringify(current) !== JSON.stringify(c)) return decision('configuration-changed-before-dispatch');
       if (activePlanId) {
         const currentPlan = store.plan(activePlanId);
         if (queue.selected && currentPlan?.dismissed?.includes(queue.selected.id)) return decision('plan-ticket-dismissed-before-dispatch');

@@ -32,7 +32,7 @@ export interface RuntimeRun {
   phase(timeoutMinutes?: number, includeMonitoring?: boolean): RunPhase;
   stalledMonitor(timeoutMinutes: number): boolean;
   waitingForCommands(timeoutMinutes: number): boolean;
-  providerExecuting(timeoutMinutes: number): boolean;
+  providerExecuting(timeoutMinutes: number, runs: ReadonlyMap<string, RuntimeRun>, seen?: Set<string>): boolean;
   revision(): string;
 }
 

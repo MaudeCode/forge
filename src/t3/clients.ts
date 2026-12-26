@@ -6,7 +6,7 @@ import type { PreparedRun, Runtime, RuntimeRun } from '../runtime.ts';
 import { callT3Rpc, subscribeT3Shell, T3Rpc, type RpcAction } from './rpc.ts';
 import { ReadContext, readContext, waitFor, readPhase } from '../read-context.ts';
 import { cleanupError } from '../workspace.ts';
-import { ShellProjection, projectSnapshot } from './shell-projection.ts';
+import { ShellProjection, projectSnapshot, immutableProjection } from './shell-projection.ts';
 import { ConversationReader, projectConversationItem, projectToolCall, parseTurnItem } from './conversation.ts';
 
 export type { Session, TurnItem } from './conversation.ts';
@@ -65,6 +65,8 @@ const threadNotFoundSchema = z.object({ _tag: z.literal('EnvironmentResourceNotF
 export class T3 implements Runtime {
   readonly config: Omit<Config['runtime'], 'kind'>;
   private readonly providerSnapshots = new Map<string, { generation: number; at: number; pending: ReturnType<T3['readProviders']>; settled: boolean }>();
+  private linkEnvironment?: Promise<string>;
+  private credentialCheckAt = 0;
   private credential?: { stamp: string; token: string; expiresAt?: string };
   private readonly rpc: T3Rpc;
   private readonly persistent: boolean;
@@ -87,20 +89,25 @@ export class T3 implements Runtime {
       persistent: this.persistent,
       lifetime: this.readLifetime,
       request: (path: string) => this.request(path),
-      authenticate: () => { this.authenticateRpc(); return this.credentialGeneration; },
+      authenticate: (verify = true) => { this.authenticateRpc(verify); return this.credentialGeneration; },
       isLive: (epoch: number) => this.rpc.isLive(epoch),
     };
     this.projection = new ShellProjection(reads);
     this.history = new ConversationReader(reads, this.projection);
   }
-  private readCredential() {
-    const stat = statSync(this.config.credentialFile), stamp = `${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
-    if (this.credential?.stamp !== stamp) this.credential = { ...z.object({ token: z.string().min(1), expiresAt: z.string().optional() }).passthrough().parse(JSON.parse(readFileSync(this.config.credentialFile, 'utf8'))), stamp };
+  // Coalesce metadata checks for projection reads. Requests and launch fences always verify on disk.
+  private readCredential(verify = true) {
+    if (verify || !this.credential || performance.now() >= this.credentialCheckAt) {
+      this.credentialCheckAt = 0;
+      const stat = statSync(this.config.credentialFile), stamp = `${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+      if (this.credential?.stamp !== stamp) this.credential = { ...z.object({ token: z.string().min(1), expiresAt: z.string().optional() }).passthrough().parse(JSON.parse(readFileSync(this.config.credentialFile, 'utf8'))), stamp };
+      this.credentialCheckAt = performance.now() + 250;
+    }
     if (this.credential.expiresAt && Date.parse(this.credential.expiresAt) <= Date.now()) throw new Error('T3 scheduler credential expired');
     return this.credential;
   }
-  private authenticateRpc() {
-    const stamp = this.readCredential().stamp;
+  private authenticateRpc(verify = false) {
+    const stamp = this.readCredential(verify).stamp;
     if (this.connectionCredentialStamp && this.connectionCredentialStamp !== stamp) {
       this.credentialGeneration++;
       this.projection.reset();
@@ -111,11 +118,12 @@ export class T3 implements Runtime {
       this.rpc.reset();
     }
     this.connectionCredentialStamp = stamp;
+    return stamp;
   }
-  private rpcCall(action: RpcAction) { if (this.persistent) this.authenticateRpc(); return this.persistent ? this.rpc.call(action) : this.socketUrl().then(url => callT3Rpc(url, action)); }
+  private rpcCall(action: RpcAction) { if (this.persistent) this.authenticateRpc(true); return this.persistent ? this.rpc.call(action) : this.socketUrl().then(url => callT3Rpc(url, action)); }
   async close() { this.readLifetime.controller.abort(new Error('T3 client closed')); this.notifyProviderWaiters(); await this.rpc.close(); await Promise.allSettled([this.streams, this.projection.pendingProbe]); }
   get liveProviders() { if (!this.persistent) return false; this.authenticateRpc(); return !!this.providerView && this.rpc.isLive(this.providerView.epoch); }
-  peekProvider(instanceId: string) { return this.liveProviders ? structuredClone(this.providerView!.value.find(provider => provider.instanceId === instanceId)) : undefined; }
+  peekProvider(instanceId: string) { return this.liveProviders ? this.providerView!.value.find(provider => provider.instanceId === instanceId) : undefined; }
   invalidateShell(applied = false) { this.projection.invalidateShell(applied); }
   /** Changes when a live shell or provider field admission reads changes, not on every streamed event; undefined unless both views are live. */
   admissionRevision() { return this.liveProviders ? this.projection.admissionRevision() : undefined; }
@@ -160,8 +168,11 @@ export class T3 implements Runtime {
     });
   }
   async threadLink(id: string) {
-    const { environmentId } = await this.environment();
-    if (!environmentId) throw new Error('T3 did not report its environment ID');
+    this.linkEnvironment ??= this.environment().then(({ environmentId }) => {
+      if (!environmentId) throw new Error('T3 did not report its environment ID');
+      return environmentId;
+    }).catch(error => { this.linkEnvironment = undefined; throw error; });
+    const environmentId = await this.linkEnvironment;
     return `t3code://threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(id)}`;
   }
   get autonomousRunIds() { return this.config?.autonomousThreadIds; }
@@ -298,13 +309,12 @@ export class T3 implements Runtime {
     } };
   }
   async prepareLaunch() {
-    if (this.persistent) this.authenticateRpc();
-    const credentialStamp = this.readCredential().stamp;
+    const credentialStamp = this.authenticateRpc(true);
     const rpc = this.persistent ? this.rpc : new T3Rpc(() => this.socketUrl());
     let connection: Awaited<ReturnType<T3Rpc['connect']>>;
     try { connection = await rpc.connect(); } catch (error) { if (!this.persistent) await rpc.close(); throw error; }
     const prepared = { call: (action: RpcAction) => rpc.call(action, connection) };
-    return { check: () => { this.authenticateRpc(); if (this.readCredential().stamp !== credentialStamp || !connection.open || connection.retired || this.persistent && !rpc.isLive(connection.epoch)) throw new Error('T3 launch connection closed before submission'); }, launch: (input: unknown) => this.launch(input, prepared), close: () => this.persistent ? Promise.resolve() : rpc.close() };
+    return { check: () => { if (this.authenticateRpc(true) !== credentialStamp || !connection.open || connection.retired || this.persistent && !rpc.isLive(connection.epoch)) throw new Error('T3 launch connection closed before submission'); }, launch: (input: unknown) => this.launch(input, prepared), close: () => this.persistent ? Promise.resolve() : rpc.close() };
   }
   async launch(input: unknown, prepared?: Pick<T3Rpc, 'call'>) {
     // Thread launch prepares the worktree and runs the project setup script; plain dispatch does not.
@@ -321,7 +331,7 @@ export class T3 implements Runtime {
   }
   async providers(refreshInstance?: string): Promise<z.infer<typeof providerPayloadSchema>['providers']> {
     if (this.persistent) this.authenticateRpc();
-    if (!refreshInstance && this.persistent && this.liveProviders) return structuredClone(this.providerView!.value);
+    if (!refreshInstance && this.persistent && this.liveProviders) return this.providerView!.value;
     const key = refreshInstance ?? '*', after = readContext()?.startedAt ?? Date.now();
     let entry = this.providerSnapshots.get(key);
     if (!entry || entry.generation !== this.credentialGeneration || (refreshInstance ? entry.settled || entry.at < after : entry.settled && Date.now() - entry.at > 1000)) {
@@ -335,7 +345,7 @@ export class T3 implements Runtime {
     }
     const pending = entry.pending;
     const value = await readPhase('t3.providers', signal => waitFor(pending, signal));
-    if (this.persistent) { this.authenticateRpc(); if (entry.generation !== this.credentialGeneration) return this.providers(refreshInstance); }
+    if (this.persistent) { this.authenticateRpc(true); if (entry.generation !== this.credentialGeneration) return this.providers(refreshInstance); }
     return value;
   }
   // Follows every shell change until the signal aborts; onItem receives snapshots, markers, and change events.
@@ -470,6 +480,7 @@ export class T3 implements Runtime {
     return providers;
   }
   private observeProviders(providers: Provider[]) {
+    immutableProjection(providers);
     for (const provider of providers) { this.drivers.set(provider.instanceId, provider.driver); this.observedUsage.set(provider.instanceId, provider.usageLimits?.checkedAt ?? null); this.retainQuota(provider); }
   }
   // Keep the newest well-formed reading per instance and account. Absent, unavailable, malformed,

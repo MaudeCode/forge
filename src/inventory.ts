@@ -51,7 +51,7 @@ export async function personalActivity(runtime: Runtime, threads: readonly Runti
     if ((instances.get(t.providerInstanceId) ?? t.providerInstanceId) !== driver && t.modelProviderId !== driver) continue;
     const job = owned.get(t.id);
     if (job?.state === 'dismissed' && t.settlement === 'settled' && t.phase(monitoringTimeoutMinutes) !== 'executing') continue;
-    if ((!job || ['complete', 'dismissed'].includes(job.state)) && t.providerExecuting(monitoringTimeoutMinutes)) {
+    if ((!job || ['complete', 'dismissed'].includes(job.state)) && t.providerExecuting(monitoringTimeoutMinutes, threadsById)) {
       active = true; last = new Date().toISOString();
     }
     if (job) {

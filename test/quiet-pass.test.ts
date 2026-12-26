@@ -1,3 +1,5 @@
+import { threadsReferencingTicket } from '../src/policy.ts';
+import { personalActivity } from '../src/inventory.ts';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -311,14 +313,34 @@ test('a thread moving back from the archive changes the admission revision', asy
   assert.notEqual(f.t3.admissionRevision(), revision);
 });
 
+test('one child update reuses the parent ticket index but resolves activity in each snapshot', async t => {
+  const parent = v2Thread({ id: 'parent', title: 'Stable APP-42', pendingBackgroundTasks: [{ taskId: 'sub', kind: 'subagent', childThreadId: 'child' }] });
+  const child = v2Thread({ id: 'child', providerInstanceId: 'codex', modelSelection: { instanceId: 'codex', model: 'fixture' } });
+  const f = await liveLane(t, [parent, child]);
+  const scans = t.mock.method(String.prototype, 'matchAll');
+  const match = () => threadsReferencingTicket(f.t3.peekSnapshot()!.runs, parent.projectId, 'APP-42')[0];
+  const before = f.t3.peekSnapshot()!, hit = match();
+  assert.equal(hit.id, 'parent');
+  await f.send({ ...child, status: 'running', activeRunId: 'run', updatedAt: now() });
+  const after = f.t3.peekSnapshot()!;
+  assert.ok(match() === hit, 'unchanged thread must retain its indexed RuntimeRun');
+  assert.equal(scans.mock.calls.filter(call => String(call.this).startsWith(parent.title)).length, 1);
+  assert.equal((await personalActivity(f.t3, after.runs, [], f.store)).active, true);
+  assert.equal((await personalActivity(f.t3, before.runs, [], f.store)).active, false);
+});
+
 test('a cleared orphan verdict changes the admission revision', async t => {
   const f = await liveLane(t, [running('stalled', { updatedAt: '2026-01-01T00:00:00.000Z' })]), probed = f.probed();
-  f.t3.admissionRevision();
+  assert.equal(f.t3.peekSnapshot()!.runs[0].orphaned, false);
   f.bounded.resolve({ projection: { runs: [{ id: 'run-stalled', status: 'running' }], providerSessions: [{ status: 'stopped' }] } });
   await probed;
+  const shell = f.t3.peekShell()!;
+  assert.ok(shell.threads[0].orphanedRun);
+  assert.ok(f.t3.peekShell() === shell, 'stable orphan verdict should share the overlaid shell');
   const revision = f.t3.admissionRevision();
   // New activity replaces the probed reading; the verdict for it is unknown until the grace period passes again.
   await f.send(running('stalled'));
+  assert.equal(f.t3.peekSnapshot()!.runs[0].orphaned, false);
   assert.notEqual(f.t3.admissionRevision(), revision);
 });
 

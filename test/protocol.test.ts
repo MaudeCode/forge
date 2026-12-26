@@ -1,4 +1,6 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,6 +32,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 test('desktop thread links resolve the configured environment and preserve opaque thread IDs', async t => {
   const f = fixtureT3(t, { '/.well-known/t3/environment': () => json({ environmentId: 'environment-1', orchestrationProtocolVersion: 2 }) });
   assert.equal(await f.t3.threadLink('mcp:thread/with %'), 't3code://threads/environment-1/mcp%3Athread%2Fwith%20%25');
+  assert.equal(await f.t3.threadLink('another'), 't3code://threads/environment-1/another');
+  assert.equal(f.requests.length, 1, 'links from the same runtime share the descriptor');
   assert.equal(f.requests[0].headers.has('authorization'), false, 'the public descriptor needs no scheduler credential');
 });
 
@@ -362,6 +366,21 @@ test('the HTTP shell is shared frozen without a copy and the archived merge leav
   assert.throws(() => { active.threads[0].title = 'changed'; }, TypeError);
 });
 
+test('warm projection reads bound credential stats and still detect rotation', t => {
+  const { t3 } = fixtureT3(t, {}, true);
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  const stats = t.mock.method(fs, 'statSync');
+  syncBuiltinESMExports();
+  try {
+    t3.peekShell(); t3.peekProvider('codex'); t3.peekSnapshot();
+    assert.equal(stats.mock.calls.filter(call => call.arguments[0] === t3.config.credentialFile).length, 1);
+    writeFileSync(t3.config.credentialFile, JSON.stringify({ token: 'rotated', expiresAt: '2000-01-01T00:00:00Z' }));
+    now += 1000;
+    assert.throws(() => t3.peekShell(), /credential expired/);
+  } finally { stats.mock.restore(); syncBuiltinESMExports(); }
+});
+
 for (const failure of ['disconnect', 'malformed', 'credential'] as const) test(`live projections lose trust after ${failure}`, async t => {
   const ready = Promise.withResolvers<void>(), invalid = Promise.withResolvers<void>(); let shellRequest = '';
   let errorSnapshot: ReturnType<T3['shell']> | undefined;
@@ -399,7 +418,12 @@ test('a delayed quota refresh cannot replace a newer provider stream update', as
   }, true);
   const controller = new AbortController(), stream = f.t3.subscribe((item: any) => { if (item.kind === 'providers.updated') { ready.resolve(); if (f.t3.peekProvider('codex')?.usageLimits?.windows[0]?.usedPercent === 100) changed.resolve(); } }, controller.signal);
   try {
-    await ready.promise; const refresh = f.t3.provider('codex', true); await entered.promise;
+    await ready.promise;
+    const catalog = await f.t3.providers();
+    assert.ok(catalog === await f.t3.providers(), 'live catalog copied on read');
+    assert.equal(f.t3.peekProvider('codex'), catalog[0]);
+    assert.ok(Object.isFrozen(catalog) && Object.isFrozen(catalog[0].usageLimits!.windows[0]));
+    const refresh = f.t3.provider('codex', true); await entered.promise;
     const exhausted = structuredClone(provider); exhausted.usageLimits.windows[0].usedPercent = 100;
     f.respond(configRequest, { type: 'providerStatuses', payload: { providers: [exhausted] } }, true);
     await changed.promise;

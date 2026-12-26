@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { projectRuns, publicStopCommand, v2Thread } from './v2-fixture.ts';
 import { mockTracker } from './tracker-fixture.ts';
 import test from 'node:test';
@@ -164,6 +165,30 @@ async function maintenanceFixture(t: import('node:test').TestContext, commit: 'e
   return { dir, repo, c, path, thread, job, shell };
 }
 
+
+test('scheduler settings reuse a validated reading until the config changes', t => {
+  const { internal, c } = serviceFixture(t), file = process.env.FORGE_CONFIG!;
+  const first = internal.configure();
+  assert.ok(first === internal.configure(), 'unchanged settings should share one validated config');
+  writeFileSync(file, '{');
+  assert.throws(() => internal.configure(), /Invalid JSONC/);
+  writeFileSync(file, JSON.stringify({ ...c, idleMinutes: 45 }));
+  assert.equal(internal.configure().idleMinutes, 45);
+});
+
+test('replacing the runtime retires its shutdown listener', async t => {
+  const { c, path } = await maintenanceFixture(t), service = new FactoryService(path), internal = service as any;
+  t.mock.method(service, 'wake', () => {});
+  t.mock.method(internal, 'scheduleQuota', () => {});
+  await service.start();
+  try {
+    const before = getEventListeners(internal.abort.signal, 'abort').length, prior = internal.stream.signal;
+    internal.connectRuntime(c);
+    assert.ok(prior.aborted);
+    assert.equal(getEventListeners(internal.abort.signal, 'abort').length, before);
+  } finally { await service.stop(); }
+  assert.ok(internal.stream.signal.aborted);
+});
 
 test('shutdown aborts and drains the shared Kanvil subscription before closing the store', { timeout: 10000 }, async t => {
   const f = await maintenanceFixture(t), service = new FactoryService(f.path), internal = service as any;
