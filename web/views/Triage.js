@@ -6,7 +6,7 @@ import { config, statusSection, actions, busy, live } from "../lib/store.js";
 import { Tag, RelativeTime, Button, Icon, Page, Empty, Section } from "../ui/index.js";
 import { useListFilters, useListOrder, matchesRunFilters, RunFilters } from "../components/ListFilters.js";
 import { DuplicateLink, reportRow, workingReports, triagingNow, narrowedBy, Result, decide, heldReason } from "../components/Reports.js";
-import { TicketRow } from "../components/Rows.js";
+import { PagedRows, TicketRow } from "../components/Rows.js";
 import { SectionSwitch, StartOptions } from "../components/StartControls.js";
 
 const HINT = "Untrusted inbox reports are checked against each project's tickets and code in a read-only sandbox. Actionable reports that pass the promotion checks become ready tickets in the project, written by Forge code without the report's text. Every open report is listed once by what it waits on: under Needs you until you make a ticket of it, send it through triage again or close it, and under In progress while Forge will act on it. A clear duplicate is confirmed without you once a second check agrees; take one back under Matched tickets.";
@@ -62,25 +62,25 @@ export function Triage({ lead } = {}) {
     actions=${html`${c.triage && html`<${SectionSwitch} kind="triage" label="Inbox triage" on="Triage on" off="Triage paused" /><${StartOptions} limits=${["reserve"]} />`}`} filter=${html`<${RunFilters} rows=${[...open, ...activity]} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Result order", value: order, onChange: setOrder }} />`}>
     <${Section} title="Inboxes" class="triage-inboxes" aside=${html`<${Button} size="sm" icon="play" label="Triage waiting reports now" title=${triaging ? "Triage is running" : waiting ? "Triage waiting reports now, once past the pause and the quota reserve" : "No reports are waiting"} disabled=${busy.value || !waiting || triaging} onClick=${actions.triageNow} /><a class="btn btn-sm btn-icon" href="/settings/sources" onClick=${follow} aria-label="Triage settings" title="Triage settings"><${Icon} name="gear" /></a>`}>
       ${c.triage && !live.value.triage && html`<p class="hint tone-attention"><${Icon} name="alert" /> Triage is paused. New reports wait until it is turned on.</p>`}
-      ${streams.length ? streams.map((row) => html`<${InboxLine} key=${row.inboxId} row=${row} owed=${attention.filter((r) => r.event.data.inboxId === row.inboxId).length} />`) : html`<p class="muted">No project has an inbox.</p>`}
+      ${streams.length ? html`<${PagedRows} id="triage.streams" rows=${streams}>${row => html`<${InboxLine} key=${row.inboxId} row=${row} owed=${attention.filter((r) => r.event.data.inboxId === row.inboxId).length} />`}<//>` : html`<p class="muted">No project has an inbox.</p>`}
       ${(decision?.providers ?? []).map(({ provider, reason }) => html`<div class="triage-inbox triage-provider" key=${provider}>
         <b>${providerName(provider)}</b><span class="muted" title=${reason}>${reason === "selected" ? "selected on the last pass" : streamReason(reason)}</span>
       </div>`)}
     <//>
     <${Section} title="Needs you" count=${owed.length || null}>
       ${owed.length
-        ? owed.map((row) => html`<${Result} key=${row.id} row=${row} decision=${decide(row)} />`)
+        ? html`<${PagedRows} id="triage.owed" rows=${owed}>${row => html`<${Result} key=${row.id} row=${row} decision=${decide(row)} />`}<//>`
         : html`<${Empty}>${narrowed ? "No reports match." : "No open report needs you."}<//>`}
     <//>
     ${moving.length > 0 && html`<${Section} title="In progress" count=${moving.length}>
-      ${moving.map((row) => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} decision=${row.event.data.checking && decide(row)} />`)}
+      <${PagedRows} id="triage.moving" rows=${moving}>${row => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} decision=${row.event.data.checking && decide(row)} />`}<//>
     <//>`}
     ${matched.length > 0 && html`<${Section} title="Matched tickets" count=${matched.length}>
-      ${matched.map((row) => html`<${MatchedTicket} key=${row.id} row=${row} />`)}
+      <${PagedRows} id="triage.matched" rows=${matched}>${row => html`<${MatchedTicket} key=${row.id} row=${row} />`}<//>
     <//>`}
     <${Section} title="History" count=${history.length || null}>
       ${history.length
-        ? history.map((row) => html`<${Result} key=${row.id} row=${row} />`)
+        ? html`<${PagedRows} id="triage.history" rows=${history}>${row => html`<${Result} key=${row.id} row=${row} />`}<//>`
         : html`<${Empty}>${narrowed ? "No results match." : "No reports triaged yet."}<//>`}
     <//>
   <//>`;

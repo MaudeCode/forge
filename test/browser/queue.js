@@ -1403,7 +1403,19 @@ async function manualOnly() {
   } finally { window.fetch = oldFetch; operations.value = []; window.history.replaceState(null, "", oldUrl); }
 }
 
-window.queueTests = { showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, countTabs, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+async function paging() {
+  await showProjects();
+  const held = Array.from({ length: 63 }, (_, i) => ({ ...ticket(i + 10), reason: i < 58 ? "Already owned" : "Needs classification" }));
+  status.value = { ...status.value, upNext: { ...filterState.status.upNext, held } };
+  await settle();
+  const count = () => root.querySelectorAll(".held").length;
+  assert(count() === 60, `expected 60 held rows across reasons, got ${count()}`);
+  assert([...root.querySelectorAll(".held-reason small")].map(el => el.textContent).join() === "58,5", "counts include rows beyond the window");
+  const more = [...root.querySelectorAll("button")].find(el => el.textContent.trim() === "Show 3 more of 3");
+  more.click(); await settle();
+  assert(count() === 63 && !more.isConnected, "the last page completes the second group");
+}
+window.queueTests = { paging, showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, countTabs, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

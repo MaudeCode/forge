@@ -6,7 +6,7 @@ import { runtimeShortName, runtimeName, serverNow, actions, busy, config, sessio
 import { Icon, Button, Section, Empty, RelativeTime } from "../ui/index.js";
 import { useListFilters, useListOrder, TICKET_ORDERS, matchesRunFilters, useSelection, RunFilters, TicketSelection, SelectionBar, SelectionCheck } from "./ListFilters.js";
 import { QueuePage } from "./QueueShell.js";
-import { Operations, TicketRow } from "./Rows.js";
+import { Operations, TicketRow, useRowPage } from "./Rows.js";
 import { startOptions, openRun, startHold, runSelected, RunNow } from "./StartControls.js";
 
 const sessionHint = () => `Tickets that ${runtimeShortName()} sessions reported creating, confirmed against the tracker. Forge discovery and upstream release-review sessions are excluded. A ticket here still needs its readiness checks to start, and nothing starts on its own.`;
@@ -38,8 +38,9 @@ export function SessionTickets({ lead } = {}) {
   // A ticket being started moves to the top and shows its progress in place; failures go to the notification area.
   const starting = (t) => !!startingRun(t.key) || openRun({ ...t, id: t.taskId });
   const rows = (s?.rows ?? []).filter((t) => matchesRunFilters(t, filters, query)).toSorted((a, b) => starting(b) - starting(a) || sorted(a, b));
-  const selection = useSelection(rows.map(t => t.taskId));
-  const picked = rows.filter(t => selection.picked.includes(t.taskId));
+  const { visible, more } = useRowPage("queue.sessions", rows);
+  const selection = useSelection(visible.map(t => t.taskId));
+  const picked = visible.filter(t => selection.picked.includes(t.taskId));
   const held = picked.map(t => startHold({ ...t, id: t.taskId }) ?? t.unavailable).find(Boolean);
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
   return html`<${QueuePage} class="queue" tabs=${lead} count=${s ? rows.length : null} hint=${sessionHint()} filter=${html`<${RunFilters} rows=${s?.rows ?? []} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} sessions epics order=${{ label: "Creation order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selection=${selection} />`}>
@@ -53,7 +54,7 @@ export function SessionTickets({ lead } = {}) {
       ${!s
         ? html`<${Empty}>Sessions have not been read yet.<//>`
         : rows.length
-          ? rows.map((t) => {
+          ? visible.map((t) => {
               // One session action per row, for the latest report; the facet line names every session.
               const ticket = { ...t, id: t.taskId }, hold = startHold(ticket) ?? t.unavailable, op = startingRun(t.key);
               return html`<${TicketRow} key=${t.taskId} ticket=${ticket} project=${project(t.projectId)}
@@ -68,6 +69,7 @@ export function SessionTickets({ lead } = {}) {
               <//>`;
             })
           : html`<${Empty}>${s.rows.length ? "No session tickets match." : "No session has reported creating a ticket that is still open."}<//>`}
+      ${more}
       ${s?.at && html`<p class="hint">Sessions read <${RelativeTime} at=${s.at} />.</p>`}
     <//>
   <//>`;

@@ -1,4 +1,4 @@
-import { html, useState, useEffect, useRef } from "../lib/h.js";
+import { html, useMemo, useState, useEffect, useRef } from "../lib/h.js";
 import { ORDERS, matchesRunFilters, projectsByUse, PROVIDERS, DIFFICULTIES, PRIORITIES, providerIcon } from "../lib/format.js";
 import { search, route, nativeFiltersEnabled, useRailCommand } from "../lib/router.js";
 import { projectUse, noteProjectUse, config, busy } from "../lib/store.js";
@@ -107,6 +107,7 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
   const change = (key, value) => onFilters({ ...filters, [key]: value });
   const active = activeCount ?? ["projects", "tags", "tagsNot", "difficulties", "priorities", ...(providers ? ["providers"] : []), ...(sessions ? ["sessions"] : []), ...(epics ? ["epicTickets"] : [])].filter(key => filters[key]?.length).length;
   const badge = active + Number(!!query.trim());
+  const projects = config.value.projects;
   function catalog(selection) {
     const sessionNames = new Map(sessions ? rows.flatMap(row => row.sources ?? []).map(source => [source.threadId, source.title || "Untitled session"]) : []);
     for (const id of sessions ? selection.sessions ?? [] : []) if (!sessionNames.has(id)) sessionNames.set(id, "Session no longer listed");
@@ -116,10 +117,12 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
     const picked = (key) => selection[key] ?? [], epicTickets = picked("epicTickets");
     const tags = [...new Set([...picked("tags"), ...picked("tagsNot"), ...rows.filter(row => matchesRunFilters(row, { projects: picked("projects"), epicTickets })).flatMap(row => row.labels ?? [])])].sort();
     const tagOptions = tags.map(tag => [tag, tag]);
-    const projectOptions = projectsByUse(config.value.projects, usage, rows).filter(p => !picked("tags").length || picked("projects").includes(p.trackerProjectId) || rows.some(row => row.projectId === p.trackerProjectId && matchesRunFilters(row, { tags: picked("tags"), tagMode: Array.isArray(selection.tagMode) ? selection.tagMode[0] : selection.tagMode, tagsNot: picked("tagsNot"), epicTickets })));
+    const projectOptions = projectsByUse(projects, usage, rows).filter(p => !picked("tags").length || picked("projects").includes(p.trackerProjectId) || rows.some(row => row.projectId === p.trackerProjectId && matchesRunFilters(row, { tags: picked("tags"), tagMode: Array.isArray(selection.tagMode) ? selection.tagMode[0] : selection.tagMode, tagsNot: picked("tagsNot"), epicTickets })));
     return { sessionOptions, tagOptions, projectOptions: projectOptions.map(p => [p.trackerProjectId, p.name]) };
   }
-  const { sessionOptions, tagOptions, projectOptions } = catalog(filters);
+  const needed = !facets && (open || badge > 0);
+  const choices = useMemo(() => needed ? catalog(filters) : null, [needed, rows, filters, sessions, projects, usage]);
+  const { sessionOptions = [], tagOptions = [], projectOptions = [] } = choices ?? {};
   const drivers = PROVIDERS.map(p => [p.driver, p.name]);
   const tagModes = [["or", "ANY"], ["and", "ALL"]];
   const epicChoice = [["show", "Include Epic tickets"]];
@@ -129,7 +132,8 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
   // Native edits stay in a draft until Apply. Recompute dependent choices with the same catalog as the web form.
   function editFilters({ values, text = query, apply = false } = {}) {
     const selection = values ?? filters;
-    const options = values ? catalog(selection) : { sessionOptions, tagOptions, projectOptions };
+    // The native sheet can request its initial choices while the web panel is closed.
+    const options = !facets && (values || !choices ? catalog(selection) : choices);
     const fields = [];
     const field = (key, label, choices, selected = selection[key] ?? [], multiple = true, reset = []) => {
       fields.push({ key, label, reset, options: choices.map(([id, title]) => ({ id, title })), selected, multiple });

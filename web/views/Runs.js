@@ -26,12 +26,13 @@ export function Runs({ id } = {}) {
   const view = [state, JSON.stringify(filters), query, order];
   const [shown, setShown] = useViewState("runs.shown", { view, size: RUNS_PAGE });
   const same = shown.view.every((v, i) => v === view[i]);
-  if (!same) setShown({ view, size: RUNS_PAGE });
+  useEffect(() => {
+    if (!same) setShown({ view, size: RUNS_PAGE });
+  }, [same, ...view]);
   const size = same ? shown.size : RUNS_PAGE;
   // A run opened by its address beyond the window widens it to that run's page.
   const at = id ? list.findIndex((j) => j.id === id) : -1;
   const limit = Math.max(size, Math.ceil((at + 1) / RUNS_PAGE) * RUNS_PAGE);
-  const rest = list.length - limit;
   // With no run named in the address, the first run listed is shown beside the list.
   const selected = id ?? list[0]?.id;
   return html`<div class=${`runs-split${id ? " has-run" : ""}`}>
@@ -45,7 +46,7 @@ export function Runs({ id } = {}) {
     ${history.value === null && !jobs.value.length
         ? html`<${Empty}>Loading runs.<//>`
         : list.length
-          ? html`<${RunList} list=${list} selected=${selected ?? ""} limit=${limit} more=${`Show ${Math.min(RUNS_PAGE, rest)} more of ${rest}`} onMore=${() => setShown({ view, size: limit + RUNS_PAGE })} />`
+          ? html`<${RunList} list=${list} selected=${selected ?? ""} limit=${limit} pageSize=${RUNS_PAGE} onMore=${() => setShown({ view, size: limit + RUNS_PAGE })} />`
           : html`<${Empty}>No runs match.<//>`}
   <//></div>
   <div class="runs-detail">${selected ? html`<${RunDetail} id=${selected} />` : html`<${Page} narrow><${Empty}>No run to show.<//><//>`}</div>

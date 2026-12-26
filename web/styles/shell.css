@@ -424,13 +424,13 @@ body,
 .side-foot > a span { font-size: var(--text-xs); }
 .tabbar [aria-current="location"] { color: var(--ink); background: var(--surface-2); }
 /* The floating bars sit above the tab bar. */
-body:has(.tabbar) .save-bar {
+body.has-tabbar .save-bar {
   bottom: calc(var(--space-4) + var(--tabbar) + env(safe-area-inset-bottom));
 }
-body:has(.tabbar) .toast {
+body.has-tabbar .toast {
   --toast-bottom: calc(var(--space-4) + var(--tabbar) + env(safe-area-inset-bottom));
 }
-body:has(.tabbar) .save-bar + .toast {
+body.has-tabbar .save-bar + .toast {
   --toast-bottom: calc(var(--space-4) + var(--tabbar) + var(--save-bar-height, 60px) + var(--space-2) + env(safe-area-inset-bottom));
 }
 .conn {

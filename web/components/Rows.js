@@ -162,32 +162,56 @@ export function TicketRow({ ticket: t, project, children, actions, secondaryActi
 
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.
 const UP_NEXT_PAGE = 60;
+function showMore(total, shown, pageSize, onClick) {
+  const rest = total - shown;
+  if (rest <= 0) return null;
+  const label = pageSize ? `Show ${Math.min(pageSize, rest)} more of ${rest}` : `Show all ${total}`;
+  return html`<${Button} variant="ghost" size="sm" onClick=${onClick}>${label}<//>`;
+}
+
+export function useRowPage(id, rows, limit = Infinity) {
+  const [pages, setPages] = useViewState(`${id}.pages`, 1);
+  const size = limit === Infinity ? pages * UP_NEXT_PAGE : limit;
+  const more = limit === Infinity && showMore(rows.length, size, UP_NEXT_PAGE, () => setPages(pages + 1));
+  return { visible: rows.slice(0, size), more };
+}
+
+// Non-selectable lists can render the window directly. Bulk actions also need its visible IDs.
+export function PagedRows({ id, rows, children }) {
+  const { visible, more } = useRowPage(id, rows);
+  return html`${visible.map(children)}${more}`;
+}
+
 // One list of `{ tickets, held, onHold }` rows. `list` is null until the queue has been read; `optional` leaves out a list with
 // no row to show. `id` keeps whether this list is closed and how far it was opened.
 function QueueRows({ id, title, hint, list, optional, limit, filters, query, start, order, children }) {
-  const [pages, setPages] = useViewState(`${id}.pages`, 1);
   const c = config.value,
-    visible = t => !startHold(t) && matchesRunFilters(t, filters, query),
+    matches = t => matchesRunFilters(t, filters, query),
     ready = (list?.tickets ?? []).filter(t => !startHold(t)),
-    tickets = ready.filter(visible).toSorted(orderBy(order)),
-    held = heldRows(list).filter(visible).toSorted(orderBy(order)),
+    tickets = ready.filter(matches).toSorted(orderBy(order)),
+    held = heldRows(list).filter(t => !startHold(t) && matches(t)).toSorted(orderBy(order)),
     all = limit === Infinity;
+  const page = useRowPage(id, tickets, limit);
+  // Page in display order so expanding never inserts tickets above an earlier group.
+  const byReason = h => h.reason, groups = all ? Object.groupBy(held, byReason) : {};
+  const heldPage = useRowPage(`${id}.held`, Object.values(groups).flat(), limit);
   const project = (id) => c.projects.find((p) => p.trackerProjectId === id);
   if (optional && !tickets.length && !held.length) return null;
   return html`<${Fold} id=${id} title=${title} hint=${hint} count=${list ? tickets.length : null}>
     ${!list
       ? html`<${Empty}>The queue has not been read yet.<//>`
       : tickets.length
-        ? html`${tickets.slice(0, all ? pages * UP_NEXT_PAGE : limit).map((t) => html`<${TicketRow} key=${t.id} ticket=${t} project=${project(t.projectId)} actions=${html`<${RunNow} ticket=${t} hold=${startHold(t)} ...${start} />`}>
+        ? html`${page.visible.map((t) => html`<${TicketRow} key=${t.id} ticket=${t} project=${project(t.projectId)} actions=${html`<${RunNow} ticket=${t} ...${start} />`}>
             ${t.after?.length > 0 && html`<b class="tone-attention">after ${t.after.join(", ")}</b>`}
           <//>`)}
-          ${all && tickets.length > pages * UP_NEXT_PAGE && html`<${Button} variant="ghost" size="sm" onClick=${() => setPages(pages + 1)}>Show ${Math.min(UP_NEXT_PAGE, tickets.length - pages * UP_NEXT_PAGE)} more of ${tickets.length - pages * UP_NEXT_PAGE}<//>`}`
+          ${page.more}`
         : html`<${Empty}>${ready.length || query.trim() || hasRunFilters(filters) ? held.length ? "No ready tickets match." : "No tickets match." : "Nothing is ready to start."}<//>`}
     ${all && held.length > 0 && html`<h3 class="held-title">Held back<small>${held.length}</small></h3>
-      ${Object.entries(Object.groupBy(held, (h) => h.reason)).map(([reason, list]) => html`<div class="held-group" key=${reason}>
-        <p class="held-reason">${reason}<small>${list.length}</small></p>
-        ${list.map((h) => html`<div class="held" key=${h.key}><a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} href=${`?ticket=${encodeURIComponent(ticketKey(h.key))}`} onClick=${ticketClick(ticketKey(h.key))}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>${h.conflict === "artifacts" ? html`<${Investigate} held=${h} quiet />` : answerable(h) && html`<span class="next-actions"><${RunNow} ticket=${h} held=${answerable(h)} hold=${startHold(h)} ...${start} /></span>`}</div>`)}
-      </div>`)}`}
+      ${Object.entries(Object.groupBy(heldPage.visible, byReason)).map(([reason, list]) => html`<div class="held-group" key=${reason}>
+        <p class="held-reason">${reason}<small>${groups[reason].length}</small></p>
+        ${list.map((h) => html`<div class="held" key=${h.key}><a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} href=${`?ticket=${encodeURIComponent(ticketKey(h.key))}`} onClick=${ticketClick(ticketKey(h.key))}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>${h.conflict === "artifacts" ? html`<${Investigate} held=${h} quiet />` : answerable(h) && html`<span class="next-actions"><${RunNow} ticket=${h} held=${answerable(h)} ...${start} /></span>`}</div>`)}
+      </div>`)}
+      ${heldPage.more}`}
     ${children?.(held.length)}
   <//>`;
 }
@@ -242,17 +266,17 @@ export function RunRow({ job, showProject = true, selected }) {
   <//>`;
 }
 
-// `limit` shows the first rows and one control, labelled `more`, that calls `onMore`.
-export function RunList({ list, title, count, aside, selected, limit = Infinity, more, onMore }) {
+// Expand by a page on Runs, or show the whole group when no page size is given.
+export function RunList({ list, title, count, aside, selected, limit = Infinity, pageSize, onMore }) {
   return html`<${Section} class="list" title=${title} count=${count} aside=${aside}>
     ${list.slice(0, limit).map((j) => html`<${RunRow} key=${j.id} job=${j} selected=${selected === undefined ? undefined : j.id === selected} />`)}
-    ${list.length > limit && html`<${Button} variant="ghost" size="sm" onClick=${onMore}>${more}<//>`}
+    ${showMore(list.length, limit, pageSize, onMore)}
   <//>`;
 }
 
 export function RunGroup({ title, list, limit = 8, empty, children }) {
   const [all, setAll] = useState(false);
   return html`<${Section} title=${list.length ? null : title} count=${list.length || null} aside=${list.length ? null : children}>
-    ${list.length ? html`<${RunList} list=${list} limit=${all ? Infinity : limit} more=${`Show all ${list.length}`} onMore=${() => setAll(true)} title=${title} count=${list.length} aside=${children} />` : empty && html`<${Empty}>${empty}<//>`}
+    ${list.length ? html`<${RunList} list=${list} limit=${all ? Infinity : limit} onMore=${() => setAll(true)} title=${title} count=${list.length} aside=${children} />` : empty && html`<${Empty}>${empty}<//>`}
   <//>`;
 }

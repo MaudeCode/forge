@@ -756,6 +756,16 @@ test('cleanup queues distinct rows and chunks bulk removals through the existing
 });
 
 
+test('empty cleanup searches leave job details unread', async () => {
+  const { cleanupMatches } = await import('../web/lib/format.js');
+  let reads = 0;
+  const item = { projectId: 'p', path: '/worktrees/example', state: 'pending', jobs: [{ toJSON() { reads++; return 'APP-42'; } }] };
+  assert.equal(cleanupMatches(item, { query: '' }), true);
+  assert.equal(reads, 0, 'no job serialization for an empty search');
+  assert.equal(cleanupMatches(item, { query: 'app-42' }), true);
+  assert.equal(cleanupMatches(item, { query: 'app-43' }), false);
+});
+
 test('cleanup results report verified removals and override stale Ready inventory', async () => {
   const { cleanupOperationState, cleanupResultSummary, projectCleanupResults } = await import('../web/lib/format.js');
   const path = '/worktrees/failed', target = { projectId: 'p', path };

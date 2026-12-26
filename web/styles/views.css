@@ -418,6 +418,11 @@ a.chain-row:hover {
 dialog .chain {
   margin-top: var(--space-3);
 }
+/* Swipe actions sit outside the row. Let them escape paint containment while revealed. */
+.runs-list .next, .queue .next:not(.swiped), .held, .cleanup-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
 .held-title {
   display: flex;
   align-items: center;
@@ -523,8 +528,8 @@ dialog .chain {
   padding: var(--space-4) var(--gutter-right) calc(var(--space-5) + env(safe-area-inset-bottom)) var(--gutter-left);
 }
 /* Room under the content only while the floating save bar is up. */
-body:has(.save-bar) .page,
-body:has(.save-bar) .now-grid {
+body.has-save-bar .page,
+body.has-save-bar .now-grid {
   padding-bottom: calc(var(--save-bar-height, 60px) + var(--space-5) + env(safe-area-inset-bottom));
 }
 .page.narrow > .empty {
@@ -1780,7 +1785,7 @@ dialog.ticket-panel.docked {
 }
 
 /* Reserve the same space the detail occupies. The list's own container queries now see its usable width. */
-:root:has(.split-panel[open]) {
+body.panel-open {
   --split-panel-width: clamp(300px, var(--panel-width, calc(var(--panel-space) / 2)), calc(var(--panel-space) - 290px));
 }
 dialog.ticket-panel.split-panel {
@@ -1790,7 +1795,7 @@ dialog.ticket-panel.split-panel {
   box-shadow: none;
   border-inline-start: 1px solid var(--line);
 }
-body:has(.split-panel[open]) .shell > .content > main {
+body.panel-open .shell > .content > main {
   margin-right: var(--split-panel-width);
   container: page / inline-size;
 }

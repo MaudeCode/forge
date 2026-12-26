@@ -5,7 +5,7 @@ import { Page as PageFrame, Contain, useTooltips, Button, Dialog, Confirmation, 
 import { ago, brief, until, moment, issueProblems } from "../lib/format.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { THEMES, APPEARANCES, theme, choose, appearance } from "../lib/theme.js";
-import { display } from "../lib/display.js";
+import { display, useBodyClass } from "../lib/display.js";
 import { Login } from "./Login.js";
 import { OperationActions, Operations } from "../components/Rows.js";
 import { Composer } from "../components/StartControls.js";
@@ -208,6 +208,7 @@ function Shell() {
   const [picking, setPicking] = useState(false);
   const controls = page === CONTROLS[0];
   const phone = usePhone();
+  useBodyClass("has-tabbar", phone);
   const ptr = usePullToRefresh(actions.refresh);
   // Keep the originating page mounted while composing so Back restores its local list state.
   const composerParent = page === "/start/new" && history.state?.railParent;
@@ -315,6 +316,7 @@ function useEditGuards() {
 export function App() {
   useEditGuards();
   useTooltips();
+  useBodyClass("has-save-bar", authenticated.value && dirty.value);
   const offline = unavailable.value && html`<${Dialog} open dismissible=${false} title="Forge is unreachable"
     actions=${html`<${Button} icon="sync" class=${reconnecting.value && "btn-busy"} label=${reconnecting.value ? "Reconnecting" : "Retry connection"} disabled=${reconnecting.value} onClick=${retryConnection} />`}>
     <p>Connect to your home network or VPN, such as Tailscale. Forge will reconnect automatically.</p>

@@ -1,4 +1,4 @@
-import { signal } from "./h.js";
+import { computed, signal } from "./h.js";
 import { api, post } from "./api.js";
 import { clone, uuid, ticketKey, cleanupOperationState, OVERRIDES, PROVIDERS } from "./format.js";
 import { authenticated, blocked, refreshAfterMutation, message, operations, serverOffset, statusSection } from "./state.js";
@@ -118,11 +118,20 @@ export async function pollOperation(id) {
     message("Checking dispatch status: " + error.message, true);
   }
 }
-const pendingRequest = (matches) => operations.value.find((op) => matches(op.input) && ["queued", "running", "uncertain"].includes(op.state));
+const pending = computed(() => operations.value.filter(op => ["queued", "running", "uncertain"].includes(op.state)));
+const pendingRequest = (matches) => pending.value.find(op => matches(op.input));
+const pendingByTicket = computed(() => {
+  const index = new Map();
+  for (const op of pending.value) {
+    const key = ticketKey(op.input.ticket);
+    if (key && !index.has(key)) index.set(key, op);
+  }
+  return index;
+});
 // The saved request to start `ticket`, until its outcome is known.
 export function pendingRun(ticket) {
   const key = ticketKey(ticket);
-  return key ? pendingRequest((input) => ticketKey(input.ticket) === key) : undefined;
+  return key ? pendingByTicket.value.get(key) : undefined;
 }
 // The same request while it still makes progress. An uncertain one waits on the owner in the notification area instead.
 export function startingRun(ticket) {

@@ -93,16 +93,27 @@ export const search = signal(globalThis.location?.search ?? "");
 // were left. Reading positions stay in memory. The shell clears both on sign-out. Switching tabs still mounts only
 // one data consumer.
 const VIEWS = "factoryViews";
-const saved = (() => { try { return JSON.parse(globalThis.localStorage?.getItem(VIEWS) ?? "null"); } catch { return null; } })();
+let serialized;
+const saved = (() => {
+  try {
+    serialized = globalThis.localStorage?.getItem(VIEWS);
+    return JSON.parse(serialized ?? "null");
+  } catch { return null; }
+})();
 const entries = (value) => value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
 const views = new Map(entries(saved?.views));
 const tabs = new Map(entries(saved?.tabs).filter(([, href]) => typeof href === "string" && /^\/(?!\/)/.test(href)).map(([key, href]) => [key, { href }]));
 const saveViews = () => {
   const value = { views: Object.fromEntries(views), tabs: Object.fromEntries([...tabs].map(([key, { href }]) => [key, href])) };
-  try { globalThis.localStorage?.setItem(VIEWS, JSON.stringify(value)); } catch { /* private window: the views last until reload */ }
+  try {
+    const next = JSON.stringify(value);
+    if (next === serialized) return;
+    globalThis.localStorage?.setItem(VIEWS, next);
+    serialized = next;
+  } catch { /* private window: the views last until reload */ }
 };
 export function forgetViews() {
-  views.clear(); tabs.clear(); panelOrigin = undefined;
+  views.clear(); tabs.clear(); serialized = undefined; panelOrigin = undefined;
   try { globalThis.localStorage?.removeItem(VIEWS); } catch { /* nothing stored */ }
 }
 export function useViewState(key, initial, { restore = true } = {}) {
