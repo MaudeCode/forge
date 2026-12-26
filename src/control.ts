@@ -15,7 +15,7 @@ import { holdAnswerSchema } from './hold-answer.ts';
 import { canonicalPath } from './workspace.ts';
 
 export type ControlCommand =
-  // callerCwd: an MCP dispatch with overrides, a model, a provider or an Epic, or a CLI answer to a hold, checked by refuseRunCaller.
+  // Local CLI and stdio callers supply their working directory for commands checked by refuseRunCaller.
   | { type: 'dispatch'; options: Record<string, unknown>; callerCwd?: string }
   | { type: 'wake'; reason?: string }
   | { type: 'once'; options: Record<string, unknown> }
@@ -24,8 +24,8 @@ export type ControlCommand =
   | { type: 'job-phase'; jobId: string; phaseKey: string; phase: JobPhase }
   | { type: 'plan-cancel'; planId: string }
   | { type: 'plan-dismiss'; planId: string; taskId: string }
-  | { type: 'plan-override'; planId: string; overrideLimits: OverrideLimits }
-  | { type: 'plan-provider'; planId: string; provider?: DispatchProvider; model?: string }
+  | { type: 'plan-override'; callerCwd?: string; planId: string; overrideLimits: OverrideLimits }
+  | { type: 'plan-provider'; callerCwd?: string; planId: string; provider?: DispatchProvider; model?: string }
   | { type: 'plan-order'; planIds: string[] }
   | { type: 'session-dismiss'; taskId: string }
   | { type: 'triage-run'; ticketId?: string }
@@ -152,13 +152,13 @@ const dispatchInput = () => z.object({
   .refine(o => !o.provider || !o.model || o.model === 'auto', '--provider requires automatic model selection');
 export type DispatchInput = z.input<ReturnType<typeof dispatchInput>>;
 export type DispatchOptions = z.output<ReturnType<typeof dispatchInput>>;
-export function buildDispatchCommand(input: DispatchInput, callerCwd?: string) {
+export function buildDispatchCommand(input: DispatchInput) {
   const parsed = dispatchInput().safeParse(input);
   if (!parsed.success) throw new Error(parsed.error.issues[0].message);
   const options = Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== undefined)) as DispatchOptions;
-  return { type: 'dispatch' as const, options, ...callerCwd === undefined ? {} : { callerCwd } };
+  return { type: 'dispatch' as const, options };
 }
-// The CLI's spelling of a dispatch. The web fallback sends JSON on standard input with `-` instead of flags.
+// A CLI invocation with `-` reads JSON on stdin and still gets the local caller check.
 export function dispatchOptions(args: string[], input?: unknown): DispatchOptions {
   if (args.length === 1 && args[0] === '-') return buildDispatchCommand((input ?? JSON.parse(readFileSync(0, 'utf8'))) as DispatchInput).options;
   const flags: Record<string, keyof DispatchInput> = { '--ticket': 'ticket', '--answer-file': 'answerFile', '--request-id': 'requestId', '--reconcile': 'reconcile', '--upstream': 'upstream', '--epic': 'epic', '--model': 'model', '--provider': 'provider', '--chain': 'chain' };
@@ -183,17 +183,31 @@ export function readAnswer({ answerFile, ...options }: DispatchOptions): Omit<Di
   return answerFile === undefined ? options : { ...options, answer: holdAnswerSchema.parse({ text: readFileSync(answerFile, 'utf8') }) };
 }
 
+// Plain CLI dispatch is an owner request. Adding --agent cannot make owner options safe.
+function ownerDispatch(options: Record<string, unknown>) {
+  if (options.overrideLimits || options.model || options.provider || options.reconcile || options.answer) return true;
+  return !options.agent && !(options.epic && options.dryRun);
+}
+
+// Only a local process knows its caller's directory. Never use the web server's own directory for an HTTP request.
+export function localCommand<T extends ControlCommand>(command: T): T {
+  if (command.type === 'plan-override' || command.type === 'plan-provider' ||
+      (command.type === 'dispatch' && (ownerDispatch(command.options) || command.options.epic !== undefined)))
+    return { ...command, callerCwd: process.cwd() };
+  return command;
+}
+
 // Forge runs start their sessions in their worktree, so a dispatch sent from inside an unfinished run's worktree
 // is that run's. A run may not lift limits or choose a model for the work it queues, and an upstream review may not
 // queue an Epic (the owner starts those; a dry run starts nothing). A run launched since the last reconcile has no
 // snapshot yet, so live T3 bindings come first; a checked run whose worktree is still unknown refuses, and so does a failed read.
 export async function refuseRunCaller(command: ControlCommand, jobs: () => Job[], threads: () => Promise<readonly { id: string; worktreePath: string | null }[]>): Promise<ControlResult | undefined> {
-  if (command.type !== 'dispatch' || typeof command.callerCwd !== 'string') return undefined;
-  // Only owner requests omit `agent`; judge by that, not by which override options survived parsing.
-  const options = command.options, overrides = !options.agent;
-  const rule = options.answer ? "Forge runs cannot answer a ticket's hold" : overrides ? 'Forge runs cannot override limits or choose a model or provider' : options.epic !== undefined && !options.dryRun ? 'Upstream reviews cannot queue an Epic' : undefined;
+  if (!('callerCwd' in command) || typeof command.callerCwd !== 'string') return undefined;
+  const options = command.type === 'dispatch' ? command.options : undefined;
+  const overrides = !options || ownerDispatch(options);
+  const rule = options?.answer ? "Forge runs cannot answer a ticket's hold" : overrides ? 'Forge runs cannot override limits or choose a model or provider' : options.epic !== undefined && !options.dryRun ? 'Upstream reviews cannot queue an Epic' : undefined;
   if (!rule) return undefined;
-  const advice = options.answer ? 'The owner answers it from the web app or their own terminal.' : overrides ? 'Dispatch without those arguments, or try again.' : 'Report the Epic for the owner to start.';
+  const advice = options?.answer ? 'The owner answers it from the web app or their own terminal.' : overrides ? 'Use the web app or an owner terminal outside the run.' : 'Report the Epic for the owner to start.';
   const cwd = canonicalPath(command.callerCwd), checked = jobs().filter(j => j.state !== 'complete' && j.state !== 'dismissed' && (overrides || j.kind === 'upstream'));
   const live = checked.length ? await threads() : [];
   const refuse = (why: string) => ({ code: 1, data: { message: `${rule}: ${why}. ${advice}` } });

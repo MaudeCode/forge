@@ -5,13 +5,73 @@ import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { serveControl } from '../src/control.ts';
+import { runFactory } from '../src/web.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import { Store, assignedBranch, type Job } from '../src/store.ts';
 import { cycle, cancelPlan } from '../src/scheduler.ts';
 import type { Thread } from '../src/t3/run.ts';
-import { v2Thread } from './v2-fixture.ts';
-import { createTempGitRepo, createTestConfig, installFakeGh, installTestConfig, mockLaunchConnection, dispatchFixture, onCleanup, quotaWindows, deferred } from './dispatch-fixture.ts';
+import { v2Shell, v2Thread } from './v2-fixture.ts';
+import { createTempGitRepo, createTestConfig, installFakeGh, installTestConfig, mockLaunchConnection, dispatchFixture, serviceFixture, onCleanup, quotaWindows, deferred } from './dispatch-fixture.ts';
+
+function seedRun(store: Store, kind: Job['kind'] = 'ticket') {
+  const createdAt = '2026-01-01T00:00:00Z';
+  store.save({ id: 'run', kind, projectId: 'FIX', taskId: null, ticketKey: null, threadId: 'thread', messageId: 'initial',
+    createdAt, state: 'running', reason: 'Running', lastPersonalActivity: null, reportPath: 'report', prUrls: [], completedAt: null });
+  store.savePlan({ id: 'p1', state: 'active', epic: { id: 'existing', title: 'Example' }, tickets: [], model: 'auto', overrideLimits: [], createdAt });
+}
+
+for (const args of [
+  ['dispatch', '--ticket', 'FIX-1'],
+  ['dispatch', '--ticket', 'FIX-1', '--override-limits', '--model', 'sol'],
+  ['dispatch', '--agent', '--epic', 'epic-1'],
+  ['dispatch', '--agent', '--ticket', 'FIX-1', '--override', 'idle'],
+  ['plan-override', 'p1', '--override', 'idle'],
+  ['plan-provider', 'p1', '--provider', 'codex'],
+]) test(`CLI worktree refusal through the scheduler: ${args.join(' ')}`, async t => {
+  const f = serviceFixture(t);
+  seedRun(f.store, args.includes('--epic') ? 'upstream' : 'ticket');
+  for (const id of ['existing', 'epic-1']) f.epics.push({ id, title: id, archived: false, members: ['root'], restrictedCount: 0 });
+  f.threads.push(v2Thread({ id: 'thread', worktreePath: process.cwd() }));
+  const before = f.store.plan('p1');
+  t.mock.method(f.internal, 'wake', () => {}); // Inspect the plan before a background pass can run it.
+  const server = serveControl(f.c.stateDir, (command, at) => f.internal.handle(command, at));
+  onCleanup(t, () => server.close());
+  await new Promise(resolve => server.once('listening', resolve));
+  if (args.includes('--epic')) {
+    const preview = await runFactory(['dispatch', '--epic', 'epic-1', '--dry-run']);
+    assert.equal(preview.data.reason, 'would-dispatch');
+  }
+  const result = await runFactory(args);
+  assert.match(result.data.message ?? '', /the caller is inside run .*'s worktree/, JSON.stringify(result.data));
+  assert.equal(result.code, 1);
+  assert.deepEqual(f.store.plan('p1'), before);
+  assert.equal(f.launches.length, 0);
+});
+
+test('offline CLI worktree refusal protects plan settings even with an unknown worktree', async t => {
+  const f = dispatchFixture(t);
+  seedRun(f.store);
+  const before = f.store.plan('p1');
+  let worktreePath: string | null = process.cwd();
+  const server = createServer((_req, res) => res.end(JSON.stringify(v2Shell([v2Thread({ id: 'thread', worktreePath })]))));
+  onCleanup(t, () => server.close());
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  f.c.runtime.url = `http://127.0.0.1:${address.port}`;
+  writeFileSync(f.c.runtime.credentialFile, JSON.stringify({ token: 'fixture' }));
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
+  const override = await runFactory(['plan-override', 'p1', '--override-limits']);
+  assert.deepEqual(f.store.plan('p1'), before);
+  assert.match(override.data.message ?? '', /the caller is inside run .*'s worktree/);
+  worktreePath = null;
+  const provider = await runFactory(['plan-provider', 'p1', '--model', 'sol']);
+  assert.match(provider.data.message ?? '', /worktree is not known yet/);
+  assert.deepEqual(f.store.plan('p1'), before);
+});
 
 for (const overrideLimits of [false, ['idle', 'reserve', 'labels'], ['providers'], true] as const) test(`manual Auto respects provider limits unless selected: ${JSON.stringify(overrideLimits)}`, async t => {
   const f = dispatchFixture(t);

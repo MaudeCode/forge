@@ -27,8 +27,8 @@ test('each control command reaches the running scheduler and prints its reply an
     [['plan-cancel', 'p1'], { type: 'plan-cancel', planId: 'p1' }],
     [['plan-dismiss', 'p1', 't1'], { type: 'plan-dismiss', planId: 'p1', taskId: 't1' }],
     [['plan-order', 'p2', 'p1'], { type: 'plan-order', planIds: ['p2', 'p1'] }],
-    [['plan-override', 'p1', '--override', 'idle'], { type: 'plan-override', planId: 'p1', overrideLimits: ['idle'] }],
-    [['plan-provider', 'p1', '--model', 'sol'], { type: 'plan-provider', planId: 'p1', model: 'sol' }],
+    [['plan-override', 'p1', '--override', 'idle'], { type: 'plan-override', callerCwd: process.cwd(), planId: 'p1', overrideLimits: ['idle'] }],
+    [['plan-provider', 'p1', '--model', 'sol'], { type: 'plan-provider', callerCwd: process.cwd(), planId: 'p1', model: 'sol' }],
     [['session-dismiss', 't1'], { type: 'session-dismiss', taskId: 't1' }],
     [['triage-run'], { type: 'triage-run' }],
     [['triage-close', 't1', '--reason', 'no_action'], { type: 'triage-report', ticketId: 't1', action: 'close', reason: 'no_action' }],
@@ -51,7 +51,7 @@ test('without a scheduler a control command does its work here, or says why it c
   assert.deepEqual(usage, { code: 1, out: '', err: 'Usage: forge plan-dismiss PLAN_ID TASK_ID' });
 });
 
-test("the web app's options reach the CLI it starts as JSON, with the same rules as flags", async t => {
+test("CLI commands read from JSON on stdin have the same caller checks as flags", async t => {
   const f = dispatchFixture(t), seen = await scheduler(t, f.c.stateDir);
   const answer = { text: 'Ship CSV first.', holdReason: 'Choose a format.', automationReady: false };
   await runFactory(['dispatch', '-'], { ticket: 'FIX-1', overrideLimits: false, answer });
@@ -60,6 +60,6 @@ test("the web app's options reach the CLI it starts as JSON, with the same rules
   assert.match(refused.data.message, /requires automatic model selection/);
   assert.deepEqual(seen, [
     { type: 'dispatch', options: { manual: true, ticket: 'FIX-1', answer }, callerCwd: process.cwd() },
-    { type: 'plan-override', planId: 'p1', overrideLimits: ['idle'] },
+    { type: 'plan-override', callerCwd: process.cwd(), planId: 'p1', overrideLimits: ['idle'] },
   ]);
 });

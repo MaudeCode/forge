@@ -444,6 +444,8 @@ export class FactoryService {
       this.wake('plan-dismiss');
       return { code: 0, data: result };
     }
+    const refused = await refuseRunCaller(command, () => this.store.activeJobs(), async () => (await this.runtime.snapshot(true, true)).runs);
+    if (refused) return refused;
     if (command.type === 'plan-override') {
       // A pass in flight takes the plan's overrides from the store at each launch and save, so it keeps this change.
       const result = await this.enqueue(async () => setPlanOverrides(this.store, command.planId, command.overrideLimits));
@@ -490,8 +492,6 @@ export class FactoryService {
       const result = await this.enqueue(queueWaitMs => this.pass(command.options as CycleOptions, 'once', queueWaitMs));
       return { code: result.reason === 'error' || (result as { triageSandbox?: { ok: boolean } }).triageSandbox?.ok === false ? 1 : 0, data: result };
     }
-    const refused = await refuseRunCaller(command, () => this.store.activeJobs(), async () => (await this.runtime.snapshot(true, true)).runs);
-    if (refused) return refused;
     return this.request(loadConfig(this.configPath), command.options as CycleOptions, receivedAt);
   }
 

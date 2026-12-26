@@ -398,9 +398,19 @@ test('Streamable HTTP legacy clients initialize and dispatch with agent limits',
   }
   const dispatched = await (await post(rpc(4, 'tools/call', { name: 'dispatch', arguments: { ticket: 'fix-7' } }), headers)).json();
   assert.deepEqual(JSON.parse(dispatched.result.content[0].text), { reason: 'dispatched' });
-  await post(rpc(6, 'tools/call', { name: 'dispatch', arguments: { epic: 'epic-1' } }), headers);
+  for (const args of [{ epic: 'epic-1' }, { epic: 'epic-1', dryRun: false }]) {
+    const refused = await (await post(rpc(6, 'tools/call', { name: 'dispatch', arguments: args }), headers)).json();
+    assert.match(refused.result.content[0].text, /cannot prove their worktree.*dryRun: true/);
+    assert.equal(refused.result.isError, true);
+  }
+  await post(rpc(7, 'tools/call', { name: 'dispatch', arguments: { epic: 'epic-1', dryRun: true } }), headers);
+  await post(rpc(8, 'tools/call', { name: 'dispatch', arguments: { upstream: 'UP/Stable' } }), headers);
   // The web server's working directory says nothing about the caller, so HTTP dispatches never send one.
-  assert.deepEqual(seen, [{ type: 'dispatch', options: { manual: true, agent: true, ticket: 'FIX-7' } }, { type: 'dispatch', options: { manual: true, agent: true, epic: 'epic-1' } }]);
+  assert.deepEqual(seen, [
+    { type: 'dispatch', options: { manual: true, agent: true, ticket: 'FIX-7' } },
+    { type: 'dispatch', options: { manual: true, agent: true, epic: 'epic-1', dryRun: true } },
+    { type: 'dispatch', options: { manual: true, agent: true, upstream: 'up/stable' } },
+  ]);
 });
 
 test('current Streamable HTTP clients discover tools without an initialize handshake', async t => {

@@ -126,11 +126,16 @@ type WebCommand =
       | "plan-cancel" | "plan-dismiss" | "plan-order" | "plan-override" | "plan-provider" | "cleanup" | "cleanup-cancel" }>
   | Required<Extract<ControlCommand, { type: "health" }>>;
 
-export async function runWebControl(dataDir: string, command: WebCommand, run = runFactory): Promise<Result> {
+type OfflineOwner = (command: Extract<WebCommand, { type: "dispatch" | "plan-override" | "plan-provider" }>) => Promise<Result>;
+
+export async function runWebControl(dataDir: string, command: WebCommand, run = runFactory, offlineOwner?: OfflineOwner): Promise<Result> {
   const reply = await callControl(dataDir, command);
   // A legacy scheduler answers a catalog request with plain health. All other replies, including
   // failures and uncertain outcomes, are final. Only build CLI arguments for the fallback.
   if (reply && !(command.type === "health" && (reply.data as { ok?: boolean })?.ok)) return reply;
+  // The web process cannot supply a signed-in owner's working directory to the CLI.
+  if (offlineOwner && (command.type === "dispatch" || command.type === "plan-override" || command.type === "plan-provider"))
+    return offlineOwner(command);
   const { type } = command;
   switch (type) {
     case "health": return run([command.catalog]);
@@ -168,10 +173,11 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
   threadLink?: (id: string) => Promise<string>;
   // CLI-only actions and the fallback when no scheduler can take a command.
   run?: typeof runFactory;
+  offlineOwner?: OfflineOwner;
   assetDir?: string;
 }) {
   const { dataDir, run = runFactory, now = Date.now } = options;
-  const control = (command: WebCommand) => runWebControl(dataDir, command, run);
+  const control = (command: WebCommand) => runWebControl(dataDir, command, run, options.offlineOwner);
   const auth = createWebAuth(options);
   const stream = createWebStream(options);
   const serveStatic = createStaticHandler(options.assetDir);

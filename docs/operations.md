@@ -61,6 +61,8 @@ forge dispatch --override labels
 
 Use your own ticket key and configured model ID. With `--model auto`, choosing a provider such as `--provider codex` restricts selection to that provider’s automatic presets, even with limit overrides. Add `--override-limits` to intentionally exceed scheduler thresholds. A provider choice cannot be combined with an explicit model ID. Omitting the ticket selects the next eligible one. To run a manual-only preset, specify its model ID. Manual dispatch starts ticket work, never discovery.
 
+Run owner commands such as `forge dispatch`, `forge plan-override` and `forge plan-provider` outside unfinished Forge worktrees. If Forge cannot verify a run's directory, use the signed-in web app or wait until the directory is known.
+
 `--dry-run` previews the dispatch, including `--chain first`, `--chain all`, and `--epic`. Its result has `dryRun: true`, `wouldStart` and `wouldWait` ticket keys. The preview uses the current dependencies and run limits. It creates no plan, job reservation, or journal event and returns no `planId`. The MCP `dispatch` tool uses the same preview when `dryRun` is true.
 
 Manual jobs can overlap other runs and can start while automatic dispatch is paused. `--override-limits` skips the scheduler's idle-time, quota-reserve, label-limit and provider-limit thresholds for that run. `--override` skips only the ones you list, comma-separated from `idle`, `reserve`, `labels` and `providers`; for example, `--override idle,reserve` starts now but still waits for a free label slot.

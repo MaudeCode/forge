@@ -8,7 +8,7 @@ import { boundedTicketKeyPattern, githubRepoPattern } from '../web/lib/format.js
 import { createInterface } from 'node:readline';
 import type { IncomingHttpHeaders } from 'node:http';
 import { z } from 'zod';
-import { buildDispatchCommand, callControl, jobPhases, type ControlCommand } from './control.ts';
+import { buildDispatchCommand, callControl, jobPhases, localCommand, type ControlCommand } from './control.ts';
 import { dispatchProviderSchema, overridableLimits, type Config } from './config.ts';
 import { readStatus } from './scheduler.ts';
 import { Store } from './store.ts';
@@ -53,7 +53,7 @@ export const tools: Record<string, Tool> = {
     }),
     command: input => {
       const owner = input.overrideLimits !== undefined || input.model !== undefined || input.provider !== undefined;
-      return buildDispatchCommand({ ...input, ticket: input.ticket?.toUpperCase(), model: input.model || undefined, ...owner ? {} : { agent: true } }, owner || input.epic ? process.cwd() : undefined);
+      return buildDispatchCommand({ ...input, ticket: input.ticket?.toUpperCase(), model: input.model || undefined, ...owner ? {} : { agent: true } });
     },
   },
   mark_phase: {
@@ -100,12 +100,12 @@ export const permissionCatalog = () => PERMISSIONS.map(id => ({
   id, label: permissionLabels[id], tools: Object.keys(tools).filter(name => tools[name].permission === id),
 }));
 
-// An HTTP request cannot prove the caller's worktree. Share the command without the server's working directory, and admit only agent dispatch arguments.
-const httpDispatch = (input: z.infer<typeof agentDispatchInput>): ControlCommand => {
-  const { callerCwd: _, ...command } = tools.dispatch.command!(input) as Extract<ControlCommand, { type: 'dispatch' }>;
-  return command;
-};
-const httpTools = { ...tools, dispatch: { ...tools.dispatch, input: agentDispatchInput, command: httpDispatch, description: dispatchDescription + ' Normal scheduler limits apply. Forge selects an automatic model and reports why work did not start.' } };
+const httpTools = { ...tools, dispatch: {
+  ...tools.dispatch,
+  input: agentDispatchInput.refine(input => input.epic === undefined || input.dryRun === true,
+    'Starting an Epic over HTTP MCP is not available because HTTP callers cannot prove their worktree. Use dryRun: true or start the Epic from Forge.'),
+  description: 'Queue a ticket (optionally with its dependency chain) or an upstream review. Omit all targets to let Forge pick the next ticket. For an Epic, only a preview (dryRun: true) is available over HTTP. Start the Epic from Forge. Normal scheduler limits apply. Forge selects an automatic model and reports why work did not start.',
+} };
 const legacyVersions = ['2025-11-25', '2025-06-18'];
 const modernVersion = '2026-07-28';
 const supportedVersions = [modernVersion, ...legacyVersions];
@@ -118,11 +118,12 @@ const rpcError = (id: RpcId | null | undefined, code: number, message: string, d
 });
 const text = (value: unknown, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], ...isError ? { isError } : {} });
 
-async function callTool(stateDir: string, tool: Tool, args: unknown, config: () => Config) {
+async function callTool(stateDir: string, tool: Tool, args: unknown, config: () => Config, local: boolean) {
   try {
     const input = tool.input.parse(args ?? {});
     if (tool.read) return text(tool.read(config()));
-    const result = await callControl(stateDir, tool.command!(input));
+    const command = tool.command!(input);
+    const result = await callControl(stateDir, local ? localCommand(command) : command);
     if (!result) return text({ message: 'The Forge scheduler is not running' }, true);
     return text(result.data, result.code !== 0);
   } catch (error) {
@@ -157,7 +158,7 @@ export async function handleMcp(stateDir: string, message: McpMessage, config: (
     if (typeof name === 'string' && Object.hasOwn(available, name)) {
       const { permission } = available[name];
       if (granted && !granted.includes(permission)) return reply(text({ message: `This token lacks the ${permission} permission needed for ${name}` }, true));
-      return reply(await callTool(stateDir, available[name], message.params?.arguments, config));
+      return reply(await callTool(stateDir, available[name], message.params?.arguments, config, transport === 'stdio'));
     }
     const error = `Unknown tool: ${name}`;
     return modern ? rpcError(message.id, -32602, error) : reply(text({ message: error }, true));

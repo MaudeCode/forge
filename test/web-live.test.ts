@@ -1,5 +1,5 @@
 import { createServer as createHttpServer } from "node:http";
-import { serveControl } from "../src/control.ts";
+import { serveControl, type ControlCommand } from "../src/control.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from 'node:fs';
@@ -90,8 +90,59 @@ test('web restart preserves scheduler-owned queued, checking, expired and uncert
 });
 
 // A real CLI process covers main.ts composition, which injected createFactoryWeb callbacks bypass.
+async function webCli(f: ReturnType<typeof dispatchFixture>, check: (url: string, headers: Awaited<ReturnType<typeof pairSession>>) => Promise<void>) {
+  const port = await freePort(), secret = "c".repeat(64), url = `http://127.0.0.1:${port}`;
+  const envFile = join(f.dir, ".env"); writeFileSync(envFile, "");
+  const child = spawn(process.execPath, [new URL("../src/main.ts", import.meta.url).pathname, "web"], { env: { ...process.env, FORGE_ENV: envFile, FORGE_AUTH_MODE: "pairing", FORGE_WEB_HOST: "127.0.0.1", FORGE_WEB_PORT: String(port), FORGE_PUBLIC_ORIGIN: url, FORGE_WEB_SESSION_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
+  let errors = "";
+  child.stderr.on("data", chunk => { errors += chunk; });
+  f.beforeClose.push(async () => {
+    if (child.exitCode === null && child.signalCode === null) { child.kill("SIGTERM"); await once(child, "exit"); }
+  });
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.on("data", chunk => { if (String(chunk).includes("Forge web controls listening")) resolve(); });
+    child.once("error", reject);
+    child.once("exit", code => reject(new Error(`Web CLI exited ${code}: ${errors}`)));
+  });
+  await check(url, await pairSession(url, secret));
+}
+
+test('web owner commands reach the scheduler without the server working directory', async t => {
+  const f = dispatchFixture(t), seen: ControlCommand[] = [];
+  const received = Promise.withResolvers<void>();
+  const server = serveControl(f.c.stateDir, async command => {
+    seen.push(command);
+    if (command.type === 'dispatch') received.resolve();
+    return { code: 0, data: { ok: true } };
+  });
+  f.beforeClose.push(() => { server.close(); });
+  await once(server, 'listening');
+  await webCli(f, async (url, headers) => {
+    const post = (path: string, input: object) => fetch(url + path, { method: 'POST', headers: { ...headers, 'Idempotency-Key': randomUUID() }, body: JSON.stringify(input) });
+    assert.equal((await post('/api/plans/p1/overrides', { overrideLimits: true })).status, 200);
+    assert.equal((await post('/api/plans/p1/provider', { provider: 'codex' })).status, 200);
+    assert.equal((await post('/api/dispatch', { ticket: 'FIX-1' })).status, 202);
+    await received.promise;
+    assert.deepEqual(seen.map(command => command.type), ['plan-override', 'plan-provider', 'dispatch']);
+    assert.ok(seen.every(command => !('callerCwd' in command)));
+  });
+});
+
+test('web owner can change plan settings without a scheduler or a known run directory', async t => {
+  const f = dispatchFixture(t);
+  await f.run();
+  f.store.savePlan({ id: 'p1', state: 'active', epic: { id: 'e1', title: 'Example' }, tickets: [], model: 'auto', overrideLimits: [], createdAt: '2026-01-01T00:00:00Z' });
+  await webCli(f, async (url, headers) => {
+    const change = (field: string, body: object) => fetch(`${url}/api/plans/p1/${field}`, { method: 'POST', headers, body: JSON.stringify(body) });
+    assert.equal((await change('overrides', { overrideLimits: ['idle'] })).status, 200);
+    assert.equal((await change('provider', { provider: 'codex' })).status, 200);
+    assert.deepEqual(f.store.plan('p1')?.overrideLimits, ['idle']);
+    assert.equal(f.store.plan('p1')?.provider, 'codex');
+  });
+});
+
 test("the web CLI exposes filterable snapshot metadata through state, history and reports", { timeout: 10000 }, async t => {
-  const f = dispatchFixture(t), port = await freePort(), secret = "c".repeat(64), url = `http://127.0.0.1:${port}`;
+  const f = dispatchFixture(t);
   const job = { id: "metadata", kind: "ticket" as const, projectId: "FIX", taskId: "root", ticketKey: "FIX-1", threadId: "thread", messageId: "message", createdAt: new Date().toISOString(), state: "running" as const, reason: "Fixture", lastPersonalActivity: null, reportPath: join(f.dir, "report.json"), command: null, prUrls: [], completedAt: null, labels: ["bug", "web"], priority: "urgent", difficulty: "med" as const };
   f.store.save(job);
   const archived = { ...job, id: 'archived-run', historyOnly: true, state: 'waiting', createdAt: '2025-01-01T00:00:00Z', ticketKey: 'FIX-OLD' };
@@ -102,17 +153,7 @@ test("the web CLI exposes filterable snapshot metadata through state, history an
   f.store.save({ ...job, id: 'finished', taskId: 'finished-task', state: 'complete', createdAt: '2025-01-20T00:00:00.000Z', completedAt: '2025-02-03T00:00:00.000Z' });
   const archivedLate = { ...archived, id: 'archived-late', state: 'complete', createdAt: '2025-01-02T00:00:00Z', completedAt: '2025-02-10T00:00:00Z' };
   f.store.db.prepare('INSERT INTO job_history VALUES(?,?)').run(archivedLate.id, JSON.stringify(archivedLate));
-  const envFile = join(f.dir, ".env"); writeFileSync(envFile, "");
-  const child = spawn(process.execPath, [new URL("../src/main.ts", import.meta.url).pathname, "web"], { env: { ...process.env, FORGE_ENV: envFile, FORGE_AUTH_MODE: "pairing", FORGE_WEB_HOST: "127.0.0.1", FORGE_WEB_PORT: String(port), FORGE_PUBLIC_ORIGIN: url, FORGE_WEB_SESSION_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
-  let errors = "";
-  child.stderr.on("data", chunk => { errors += chunk; });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      child.stdout.on("data", chunk => { if (String(chunk).includes("Forge web controls listening")) resolve(); });
-      child.once("error", reject);
-      child.once("exit", code => reject(new Error(`Web CLI exited ${code}: ${errors}`)));
-    });
-    const headers = await pairSession(url, secret);
+  await webCli(f, async (url, headers) => {
     const state = await (await fetch(`${url}/api/state`, { headers })).json();
     const history = await (await fetch(`${url}/api/history`, { headers })).json();
     const report = await (await fetch(`${url}/api/jobs/metadata/report`, { headers })).json();
@@ -148,9 +189,7 @@ test("the web CLI exposes filterable snapshot metadata through state, history an
       assert.deepEqual(row.labels, job.labels);
       assert.equal(row.priority, job.priority);
     }
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) { child.kill("SIGTERM"); await once(child, "exit"); }
-  }
+  });
 });
 
 // The web app's live data paths: the event stream, run history, run reports, and stop requests.
