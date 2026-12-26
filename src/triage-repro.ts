@@ -6,6 +6,7 @@ import { promises as dns } from 'node:dns';
 import { BlockList, isIP } from 'node:net';
 import { parse as parseHost } from 'tldts';
 import { z } from 'zod';
+import { sharedReads } from './read-cache.ts';
 import type { Ticket } from './tracker.ts';
 import { namesSite, type Prose } from './triage-lint.ts';
 import { DAY_MS, union, type Result } from './triage-report.ts';
@@ -35,6 +36,16 @@ const fetchJson = async (url: string) => {
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return response.json() as Promise<unknown>;
 };
+const bootstrap = sharedReads<Map<string, string>>(1, DAY_MS);
+const registries = () => bootstrap(RDAP_BOOTSTRAP, async () => {
+  const { services } = z.object({ services: z.array(z.tuple([z.array(z.string()), z.array(z.string())])) }).parse(await fetchJson(RDAP_BOOTSTRAP));
+  const byTld = new Map<string, string>();
+  for (const [tlds, urls] of services) {
+    const base = urls.find(url => url.startsWith('https://'));
+    if (base) for (const tld of tlds) if (!byTld.has(tld)) byTld.set(tld, base);
+  }
+  return byTld;
+});
 const LOOKUPS: ReproLookups = {
   // A family with no records leaves the other; a name with neither resolves to nothing.
   resolve: async host => (await Promise.all([dns.resolve4(host), dns.resolve6(host)].map(lookup => lookup.catch((error: { code?: string }) => {
@@ -43,8 +54,7 @@ const LOOKUPS: ReproLookups = {
   })))).flat(),
   // The IANA bootstrap names the registry's RDAP service for the domain's top-level domain.
   registered: async domain => {
-    const { services } = await fetchJson(RDAP_BOOTSTRAP) as { services: [string[], string[]][] }, tld = domain.slice(domain.lastIndexOf('.') + 1);
-    const base = services.find(([tlds]) => tlds.includes(tld))?.[1].find(url => url.startsWith('https://'));
+    const base = (await registries()).get(domain.slice(domain.lastIndexOf('.') + 1));
     if (!base) return null;
     const { events = [] } = await fetchJson(new URL(`domain/${domain}`, base.endsWith('/') ? base : `${base}/`).href) as { events?: { eventAction?: string; eventDate?: string }[] };
     const at = events.find(event => event.eventAction === 'registration')?.eventDate;

@@ -1,15 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, symlinkSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promises as dns } from 'node:dns';
+import { setEnv } from './test-env.ts';
+import { knownReferences } from '../src/triage-lint.ts';
+import { projectReleases } from '../src/triage-releases.ts';
+import { checkReproUrl } from '../src/triage-repro.ts';
 import { configSchema } from '../src/config.ts';
 import type { Ticket } from '../src/tracker.ts';
 import { admitTriage as admit, needsTriage, rememberTriage, triagePass, triageQueue, triageTicket, type TriageOutput, type Admission } from '../src/triage.ts';
 import { triageRows } from '../src/scheduler.ts';
 import { type SandboxVerification } from '../src/triage-sandbox.ts';
 import { childGate } from './child-gate.ts';
-import { quotaProvider, promptFile, project, baseConfig, task, output, reply, fixture, writes, otherReport, named } from './triage-fixture.ts';
+import { git, matchFixture, DAY, quotaProvider, promptFile, project, baseConfig, task, output, reply, fixture, writes, otherReport, named } from './triage-fixture.ts';
 
 const verified = async () => ({ ok: true, readRefused: true, shellRefused: true, message: 'verified' });
 const admitTriage = (c: Parameters<typeof admit>[0], runtime: Parameters<typeof admit>[1], store: Parameters<typeof admit>[2],
@@ -430,4 +435,53 @@ test('a stale or disconnected projection delays the run without fetching', async
   assert.deepEqual(await f.run(), { ticket: 'TALIN-5', outcome: 'waiting', reason: 'Ticket snapshots are not current' });
   assert.deepEqual(f.log.map(e => e.name), ['cachedTickets', 'cachedTickets']);
   assert.equal(f.calls().length, 0);
+});
+
+test('triage cache shares one release walk and one path inventory per checkout and commit', async t => {
+  const f = matchFixture(t), project = f.tal.project, repo = project.repoPath;
+  f.ship();
+  const commit = git(repo, 'rev-parse', 'HEAD'), alias = join(f.dir, 'alias');
+  symlinkSync(repo, alias);
+  const tags = Array.from({ length: 12 }, (_, i) => `v1.0.${i}`);
+  git(repo, 'push', '-q', 'origin', ...tags.map(tag => `HEAD:refs/tags/${tag}`));
+  const log = join(f.bin, 'git.log');
+  writeFileSync(join(f.bin, 'git'), '#!/bin/sh\necho "$3 $#" >> "$0.log"\nexec /usr/bin/git "$@"\n', { mode: 0o755 });
+  setEnv(t, 'PATH', `${f.bin}:${process.env.PATH}`);
+  let published = 0;
+  const releases = async () => {
+    published++;
+    return tags.map(tagName => ({ tagName, isDraft: false, description: `<!-- testflight-build:2 ${commit} -->` }));
+  };
+  for (const repoPath of [repo, alias]) {
+    const facts = await projectReleases({ ...project, repoPath }, commit, { releases });
+    assert.ok(!('unreadable' in facts));
+    assert.deepEqual(facts.fixedIn('TAL-11'), { version: '1.0.0' });
+    assert.ok((await knownReferences(repoPath, commit, [])).has('TAL-11.json'));
+  }
+  assert.equal((await knownReferences(repo, f.commit, [])).has('TAL-11.json'), false);
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  assert.deepEqual([published, calls.filter(c => c.startsWith('rev-list ')).length, calls.filter(c => c.startsWith('ls-tree ')).length], [1, 1, 3]);
+  assert.ok(calls.length <= 9 && calls.every(c => Number(c.split(' ')[1]) < tags.length), calls.join('\n'));
+});
+
+test('triage cache shares the RDAP bootstrap for one day and still reads each registration', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  t.mock.method(dns, 'resolve4', async () => ['93.184.216.34']);
+  t.mock.method(dns, 'resolve6', async () => []);
+  let bootstraps = 0, domains = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === 'https://data.iana.org/rdap/dns.json') {
+      bootstraps++;
+      return Response.json({ services: [[['com', 'org'], ['https://registry.example.test']]] });
+    }
+    domains++;
+    return Response.json({ events: [{ eventAction: 'registration', eventDate: '2020-01-01' }] });
+  });
+  const check = async (name: string) => assert.equal((await checkReproUrl(name, { minDomainAgeDays: 30 })).ok, true);
+  await Promise.all([check('example.com'), check('example.org')]);
+  t.mock.timers.tick(DAY - 1);
+  await check('example.com');
+  t.mock.timers.tick(1);
+  await check('example.org');
+  assert.deepEqual([bootstraps, domains], [2, 4]);
 });

@@ -55,7 +55,7 @@ function noteBody(ticket: Ticket, count: number, adds: string | null, page: Repr
  * Writes a confirmed match's comment on its ticket, or removes it once that match has ended. Writing waits only for the
  * inbox to be quarantined and for its reviews to be admitted.
  */
-export async function noteMatch(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, note: PendingNote, reports: Ticket[], options: TriageOptions): Promise<Result | undefined> {
+export async function noteMatch(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, note: PendingNote, reports: readonly Ticket[], options: TriageOptions): Promise<Result | undefined> {
   if (note.withdraw) {
     // Found by its text: an answer lost after the comment was written leaves no ID to keep.
     await tracker.removeComments?.(target.project.trackerProjectId, note.targetId, body => body.startsWith(noteLead(ticket)));

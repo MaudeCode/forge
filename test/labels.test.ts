@@ -535,3 +535,62 @@ test('a fresh Epic read bypasses cached readings and a failed read is not kept',
   assert.equal((await client.epicTickets('c')).tickets[0].id, 'member-c');
   assert.equal(members('c'), 3, 'the next call reads again');
 });
+
+async function liveInventory(t: import('node:test').TestContext) {
+  let controller!: ReadableStreamDefaultController<Uint8Array>, cursor = 5;
+  const rows = ['changed', 'linked', 'other'].map(id => ticket({ id }));
+  const { client, calls } = fixture(t, url => {
+    if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
+    if (url.pathname.endsWith('/snapshot')) return json(snapshot(rows, String(cursor)));
+    if (url.pathname.endsWith('/relations')) return json(url.pathname.endsWith('/linked/relations') ? [{ sourceId: 'changed', targetId: 'linked', type: 'blocks' }] : []);
+    if (url.pathname.endsWith('/tickets/changed')) return json({ ticket: ticket({ id: 'changed', version: 2 }), readiness: { ready: true, reasons: [] } });
+    return new Response(new ReadableStream<Uint8Array>({ start(c) {
+      controller = c;
+      c.enqueue(new TextEncoder().encode('event: checkpoint\nid: 5\ndata: {"cursor":"5"}\n\n'));
+    } }), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  let seen = '';
+  void client.subscribe(event => { if (event) seen = event.id; }, new AbortController().signal);
+  await until(() => client.synchronized);
+  await client.tasks('project');
+  const change = async (ticketId: string | null, type = 'ticket.updated', projectId = 'project') => {
+    const id = String(++cursor);
+    controller.enqueue(new TextEncoder().encode(`event: change\nid: ${id}\ndata: ${JSON.stringify({ id, projectId, ticketId, type })}\n\n`));
+    await until(() => seen === id);
+  };
+  return { client, calls, rows, change };
+}
+
+test('ticket cache shares immutable projections until the next change', async t => {
+  const { client, change } = await liveInventory(t);
+  const before = client.cachedTickets('project')!;
+  assert.ok(before === client.cachedTickets('project'), 'unchanged reads share the same array');
+  assert.ok(Object.isFrozen(before) && Object.isFrozen(before[0]) && Object.isFrozen(before[0].labels![0]));
+  await change('changed');
+  assert.equal(client.cachedTickets('project'), undefined);
+  await client.tasks('project');
+  assert.deepEqual([before[0].version, client.cachedTickets('project')!.find(row => row.id === 'changed')?.version], [1, 2]);
+});
+
+test('ticket cache refreshes changed and referencing relations only', async t => {
+  const { client, calls, change, rows } = await liveInventory(t);
+  const read = () => Promise.all(rows.map(row => client.relations(row.id, false, false)));
+  await read();
+  await change('changed');
+  await client.tasks('project');
+  await read();
+  assert.deepEqual(rows.map(row => calls.filter(path => path.endsWith(`/${row.id}/relations`)).length), [2, 2, 1]);
+});
+
+test('ticket cache forgets removed generations and dependent projects after a full snapshot', async t => {
+  const { client, change, rows } = await liveInventory(t);
+  await client.relations('linked', false, false);
+  await change('changed');
+  await change('other');
+  await change(null, 'project.updated');
+  rows.shift();
+  await client.tasks('project');
+  const before = client.generations();
+  await change('changed', 'ticket.updated', 'another');
+  assert.deepEqual([before.tickets.has('changed'), before.tickets.has('other'), client.unchanged(before, ['project'])], [false, true, true]);
+});

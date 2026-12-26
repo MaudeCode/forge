@@ -21,6 +21,12 @@ Triage starts the Claude, Codex or Antigravity CLI directly instead of a T3 thre
 
 Forge sends each prompt over standard input so report text and private ticket details stay out of process arguments. Antigravity receives one `user` event followed by end of input. Forge reads structured output and denied actions from the final successful `result` event and checks the entire stream for leaked canary markers.
 
+### Shared triage reads
+
+Forge dates release notes with one topological walk over stable tags and recorded rebuilds. The earliest version reaching a commit wins, with the tag before a rebuild of the same version. Release dates and repository path references each retain the 16 most recently used checkout and commit pairs. A tag or rebuild can change without a new branch tip, so Forge refreshes release dates after 60 seconds. It checks prose-specific symbols against the requested commit.
+
+Concurrent domain checks share one download of the IANA RDAP registry index. The parsed index expires after 24 hours. Each site still gets fresh DNS and registration checks. Failed reads can be retried immediately.
+
 ### Checking model text
 
 Proposal and match-comment lint rejects combining marks left after NFKC normalization. Ordinary accents that compose into Latin letters pass. The copy check also decomposes letters and removes marks on both sides before comparing words. Network lint checks IPv6, short local IPv4 addresses and hosts written with a bracketed or spelled-out dot. It allows clock times, tagged versions and durations such as `10.1s`.
