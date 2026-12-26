@@ -8,7 +8,7 @@ export interface ProjectionReads {
   persistent: boolean;
   lifetime: ReadContext;
   request(path: string): Promise<unknown>;
-  authenticate(): number;
+  authenticate(verify?: boolean): number;
   isLive(epoch: number): boolean;
 }
 
@@ -21,7 +21,7 @@ export function projectSnapshot(shell: Shell, threads: readonly Thread[] = shell
 
 // Wire values are JSON. Freeze each new node once, retaining already-frozen entities
 // across shell versions so readers can share them without copying the global state.
-function immutableProjection<T>(value: T): T {
+export function immutableProjection<T>(value: T): T {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) immutableProjection(child);
     Object.freeze(value);
@@ -45,7 +45,8 @@ export class ShellProjection {
   private admissionProjects = '';
   private admissionCount = 0;
   private readonly inventories = new WeakMap<Shell, readonly Thread[]>();
-  private shellView?: { archiveComplete: boolean; epoch: number; sequence: number; value: Shell };
+  private readonly orphanThreads = new WeakMap<Thread, Thread>();
+  private shellView?: { archiveComplete: boolean; epoch: number; sequence: number; value: Shell; overlay?: Shell };
   private orphanProbe?: Promise<void>;
   onChange?: (item: unknown) => void;
   private shellRead?: { at: number; epoch: number; fresh: boolean; settled: boolean; pending: ReturnType<ShellProjection['readShell']> };
@@ -100,6 +101,7 @@ export class ShellProjection {
   }
   // An orphan verdict changed: re-derive the live active thread it describes.
   private trackVerdict(key: string) {
+    if (this.shellView) this.shellView.overlay = undefined;
     for (const t of this.shellView?.value.threads ?? []) if (`${t.id}:${t.updatedAt}` === key) this.trackRow(`active:${t.id}`, this.admissionRow('active', t));
   }
 
@@ -116,7 +118,7 @@ export class ShellProjection {
   async projects() { return z.object({ projects: shellSchema.shape.projects }).parse(await this.reads.request('/api/orchestration/shell')).projects; }
 
   async shell(includeArchived = false, fresh = false): Promise<Shell> {
-    const live = !includeArchived ? this.peekShell() : undefined;
+    const live = !includeArchived ? this.peekShell(fresh) : undefined;
     if (live) return live;
     const generation = this.reads.persistent ? this.reads.authenticate() : undefined;
     let entry = this.shellRead;
@@ -137,15 +139,24 @@ export class ShellProjection {
     const active = new Set(shell.threads.map(thread => thread.id));
     return [...shell.threads, ...shell.archivedThreads.filter(thread => !active.has(thread.id))];
   }
-  peekShell() {
+  peekShell(verify = false) {
     if (!this.reads.persistent) return;
-    this.reads.authenticate();
+    this.reads.authenticate(verify);
     const view = this.shellView;
     if (!view || !this.reads.isLive(view.epoch)) return;
     this.probeOrphans(view.value.threads);
-    if (!view.value.threads.some(thread => this.orphanVerdicts.get(`${thread.id}:${thread.updatedAt}`))) return view.value;
-    const threads = view.value.threads.map(thread => this.orphanVerdicts.get(`${thread.id}:${thread.updatedAt}`) ? immutableProjection({ ...thread, orphanedRun: true }) : thread);
-    return immutableProjection({ ...view.value, threads });
+    if (view.overlay) return view.overlay;
+    let threads: Thread[] | undefined;
+    for (const [index, thread] of view.value.threads.entries()) {
+      if (!this.orphanVerdicts.get(`${thread.id}:${thread.updatedAt}`)) continue;
+      let orphan = this.orphanThreads.get(thread);
+      if (!orphan) {
+        orphan = immutableProjection({ ...thread, orphanedRun: true });
+        this.orphanThreads.set(thread, orphan);
+      }
+      (threads ??= [...view.value.threads])[index] = orphan;
+    }
+    return view.overlay = threads ? immutableProjection({ ...view.value, threads }) : view.value;
   }
   private async readShell() {
     const shell = shellSchema.parse(await this.reads.request('/api/orchestration/shell'));
@@ -200,6 +211,7 @@ export class ShellProjection {
             return project?.workspaceRoot === current.workspaceRoot ? project : current;
           });
           view.value = immutableProjection({ ...view.value, projects });
+          view.overlay = undefined;
           this.trackProjects(projects);
         }
         return;
@@ -232,7 +244,7 @@ export class ShellProjection {
       const id = z.string().parse(event.projectId); next.projects = next.projects.filter(project => project.id !== id); next.threads = next.threads.filter(thread => thread.projectId !== id); next.archivedThreads = next.archivedThreads.filter(thread => thread.projectId !== id);
       this.trackShell(next);
     } else { this.shellView = undefined; throw new Error('Unsupported T3 shell stream event'); }
-    view.sequence = sequence; view.value = immutableProjection(next);
+    view.sequence = sequence; view.value = immutableProjection(next); view.overlay = undefined;
   }
   /** T3 can leave a run active after its provider session stopped. Any doubt keeps the run executing. */
   private async orphaned(t: Thread): Promise<boolean | undefined> {

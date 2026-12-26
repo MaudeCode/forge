@@ -1,5 +1,6 @@
 import { COWTAIL_DELIVERY, DIFFICULTIES, githubRepoPattern, optionValues, OVERRIDES, PROVIDERS, TICKET_STATUSES } from '../web/lib/format.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
 import { z } from 'zod';
@@ -184,3 +185,48 @@ export type OverrideLimits = z.infer<typeof overrideLimitsSchema>;
 // Manual provider routing is limited to the supported Forge drivers.
 export const dispatchProviderSchema = z.enum(SUPPORTED_DRIVERS);
 export type DispatchProvider = z.infer<typeof dispatchProviderSchema>;
+
+/** One validated reading per process. Watch the directory so atomic file replacement is visible too. */
+export class ConfigCache {
+  readonly path: string;
+  private watcher?: FSWatcher;
+  private stamp?: string;
+  private snapshot?: { config: Config; serialized: string; version: number };
+
+  constructor(path: string) { this.path = path; }
+
+  read(verify = false) {
+    if (!verify && this.watcher && this.stamp && this.snapshot) return this.snapshot;
+    // A failed stat or parse must leave the cache invalid until the file is repaired.
+    const previous = this.stamp;
+    this.invalidate();
+    const { ino, mtimeMs, ctimeMs, size } = statSync(this.path);
+    const stamp = `${ino}:${mtimeMs}:${ctimeMs}:${size}`;
+    if (!this.snapshot || previous !== stamp) {
+      const config = loadConfig(this.path), serialized = JSON.stringify(config);
+      if (!this.snapshot || this.snapshot.serialized !== serialized) {
+        this.snapshot = { config, serialized, version: (this.snapshot?.version ?? 0) + 1 };
+      }
+    }
+    this.stamp = stamp;
+    return this.snapshot;
+  }
+
+  invalidate() { this.stamp = undefined; }
+
+  watchChanges(changed?: () => void) {
+    this.close();
+    const name = basename(this.path);
+    const watcher = watch(dirname(this.path), { persistent: false }, (_, file) => {
+      if (file && file !== name) return;
+      this.invalidate();
+      changed?.();
+    });
+    this.watcher = watcher;
+    watcher.on('error', () => { this.close(); changed?.(); });
+    // Cover edits between startup's first read and watcher attachment.
+    this.read(true);
+  }
+
+  close() { this.watcher?.close(); this.watcher = undefined; }
+}

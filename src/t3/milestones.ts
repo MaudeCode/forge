@@ -140,13 +140,23 @@ export function milestoneHooks(store: Store, config: () => Config, publicOrigin:
   }
 
   async function follow(signal: AbortSignal) {
+    // The config cache preserves object identity for one validated version. Check all active
+    // streams together, but keep each grant's expiration and renewal independent.
+    const checks = new Map<AbortController, (current: Config) => void>();
+    let refresh: NodeJS.Timeout | undefined;
+    function checkStreams() {
+      try {
+        const current = config();
+        for (const check of checks.values()) check(current);
+      } catch { for (const request of checks.keys()) request.abort(); }
+    }
     // Each event type has its own lease and cursor. A failed renewal cannot starve another type.
     await Promise.all(names.map(async name => {
       let retryWebhookAt = 0, retryStreamAt = 0;
       while (!signal.aborted) {
         let next = 30_000, streaming = false, renew = false;
         const request = new AbortController();
-        let timeout: NodeJS.Timeout | undefined, refresh: NodeJS.Timeout | undefined;
+        let timeout: NodeJS.Timeout | undefined;
         const arm = (ms: number) => { clearTimeout(timeout); timeout = setTimeout(() => request.abort(), ms); };
         try {
           const c = config(), endpoint = new URL('/mcp', c.runtime.url);
@@ -179,17 +189,17 @@ export function milestoneHooks(store: Store, config: () => Config, publicOrigin:
             throw new Error('MCP returned HTTP ' + response.status);
           }
           if (streaming) {
-            refresh = setInterval(() => {
-              try {
-                const current = config();
-                if (current.runtime.milestones === false || new URL(current.runtime.url).origin !== origin ||
-                    JSON.stringify(projectIds(current)) !== JSON.stringify(params.arguments.projectIds) ||
-                    (expiresAt && expiresAt <= Date.now() + 30_000)) {
-                  renew = true;
-                  request.abort();
-                }
-              } catch { request.abort(); }
-            }, 15_000);
+            refresh ??= setInterval(checkStreams, 15_000);
+            let observed = c;
+            checks.set(request, current => {
+              if ((expiresAt && expiresAt <= Date.now() + 30_000) ||
+                  (observed !== current && (current.runtime.milestones === false || new URL(current.runtime.url).origin !== origin ||
+                    JSON.stringify(projectIds(current)) !== JSON.stringify(params.arguments.projectIds)))) {
+                renew = true;
+                request.abort();
+              }
+              observed = current;
+            });
             await stream(name, response, origin, arm);
             continue;
           }
@@ -242,7 +252,7 @@ export function milestoneHooks(store: Store, config: () => Config, publicOrigin:
           }
         } finally {
           clearTimeout(timeout);
-          clearInterval(refresh);
+          if (checks.delete(request) && !checks.size) { clearInterval(refresh); refresh = undefined; }
           request.abort();
         }
         await delay(next, undefined, { signal }).catch(() => {});

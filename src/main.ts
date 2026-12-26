@@ -1,10 +1,11 @@
 import { runManualRequest } from './manual-request.ts';
 import { manageCleanup, cleanupRequestSchema, readCleanupCatalog } from './cleanup.ts';
-import { readFileSync, existsSync, watch } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'jsonc-parser';
 import { setTimeout as delay } from 'node:timers/promises';
-import { loadConfig, type Config } from './config.ts';
+import { ConfigCache, loadConfig, type Config } from './config.ts';
 import { Store, jobLabel } from './store.ts';
 import { cycle, stopJob, dismissDeletedJob, cancelPlan, dismissPlanTicket, setPlanOverrides, setPlanProvider, orderPlans, readStatus, readCachedStatus } from './scheduler.ts';
 import { log, safeError } from './log.ts';
@@ -34,6 +35,8 @@ loadEnvironment();
 process.umask(0o077);
 const command = process.argv[2] ?? 'status';
 const configPath = names.configPath();
+const settings = new ConfigCache(configPath);
+const currentConfig = () => settings.read().config;
 // Config switches the CLI and web toggles flip.
 const switches: Record<string, { path: string[]; value: boolean; message: string }> = {
   pause: { path: ['enabled'], value: false, message: 'New dispatches paused. Existing T3 jobs continue.' },
@@ -81,7 +84,8 @@ async function offlineCycle(request: Extract<ControlCommand, { type: 'dispatch' 
   let store: Store | undefined;
   let decide: ReturnType<Store['decisionRecorder']> | undefined;
   try {
-    const c = loadConfig(configPath);
+    const freshConfig = () => settings.read(true).config;
+    const c = freshConfig();
     store = new Store(c.stateDir);
     let claimed = store.claim();
     for (let retry = 0; !claimed && options.manual && retry < 20 && !stopped(); retry++) {
@@ -92,8 +96,8 @@ async function offlineCycle(request: Extract<ControlCommand, { type: 'dispatch' 
     if (!(options.manual && options.dryRun)) decide = store.decisionRecorder({ workKind: 'tickets', manual: options.manual });
     if (options.manual) return await runManualRequest(c, store, options, async (work, _foreground, meta) => {
       await meta.context.run(() => work(0));
-    }, opts => cycle(c, store!, opts, { decide }));
-    const data = await cycle(c, store, options, { decide });
+    }, opts => cycle(c, store!, opts, { decide, currentConfig: freshConfig }));
+    const data = await cycle(c, store, options, { decide, currentConfig: freshConfig });
     const failed = options.doctor && (data as { triageSandbox?: { ok: boolean } }).triageSandbox?.ok === false;
     return { code: failed ? 1 : 0, data };
   } catch (e) {
@@ -109,7 +113,7 @@ async function offlineCycle(request: Extract<ControlCommand, { type: 'dispatch' 
 const sections: Record<string, string> = { upstream: 'No upstream reviews are configured', triage: 'No inbox triage is configured' };
 if (command === 'web') {
   const { config, secret, oidc, mcp } = webSettings();
-  const c = loadConfig(configPath), store = new Store(c.stateDir), version = runtimeVersion(join(import.meta.dirname, '..'));
+  const c = currentConfig(), store = new Store(c.stateDir), version = runtimeVersion(join(import.meta.dirname, '..'));
   let titles: Map<string, string> | undefined, titleRevision = '';
   const refreshTitles = (revisions = store.statusRevisions()) => {
     const revision = `${revisions.plans}/${revisions.sessionTickets}`;
@@ -122,29 +126,27 @@ if (command === 'web') {
   const compact = (j: any) => ({ id: j.id, historyOnly: j.historyOnly, taskId: j.taskId, title: j.title || j.reconcile?.title || knownTitle(j.taskId), projectId: j.projectId, ticketKey: j.ticketKey, kind: j.kind, upstream: j.upstream, repair: j.repair, label: jobLabel(j), state: j.state, reason: j.reason, createdAt: j.createdAt, completedAt: j.completedAt, dismissedAt: j.dismissedAt, threadId: j.threadId, thread: j.thread, workspaceCleanup: j.workspaceCleanup, workspaceCleanedAt: j.workspaceCleanedAt, workspaceCleanupError: j.workspaceCleanupError, workspaceCleanupBlockedAt: j.workspaceCleanupBlockedAt, prUrls: j.prUrls, modelSelection: j.modelSelection, modelReason: j.modelReason, providerDriver: j.providerDriver, difficulty: j.difficulty, labels: j.labels, priority: j.priority, lastExecutionAt: j.lastExecutionAt, lastPersonalActivity: j.lastPersonalActivity });
   let inventoryRefresh: Promise<unknown> | undefined, inventoryError: string | undefined;
   let cachedStatus: ReturnType<typeof readCachedStatus> | undefined;
-  let cachedConfig: ReturnType<typeof loadConfig> | undefined, configJSON: string | undefined;
+  let statusVersion = 0;
+  let links: { settings: Config['runtime']; runtime: ReturnType<typeof openRuntime> } | undefined;
   let compactSource: NonNullable<typeof cachedStatus>['status']['jobs'] | undefined;
   let refreshRequested = false;
   let compactJobs: ReturnType<typeof compact>[] = [];
-  const hooks = runtimeMilestones.open(store, () => loadConfig(configPath), config.publicOrigin);
+  settings.watchChanges(() => { refreshRequested = true; });
+  const hooks = runtimeMilestones.open(store, currentConfig, config.publicOrigin);
   const leases = new AbortController();
-  store.onEvent = new CowtailNotifier(store, () => cowtailSettings(loadConfig(configPath))).notify;
+  store.onEvent = new CowtailNotifier(store, () => cowtailSettings(currentConfig())).notify;
   const server = createFactoryWeb({ config, secret, milestone: hooks.receive, oidc: oidc ? await createOidc(oidc, config.publicOrigin, undefined, Date.now, join(c.stateDir, "web-sessions.json")) : undefined, dataDir: c.stateDir,
-    mcp: mcp ? { config: () => loadConfig(configPath) } : undefined, tokens: new Tokens(store.db),
+    mcp: mcp ? { config: currentConfig } : undefined, tokens: new Tokens(store.db),
     offlineOwner: async command => {
       if (command.type === 'dispatch') return offlineCycle(command, () => leases.signal.aborted);
-      try { return { code: 0, data: await offlinePlan(loadConfig(configPath), command) }; }
+      try { return { code: 0, data: await offlinePlan(currentConfig(), command) }; }
       catch (error) { return { code: 1, data: { message: safeError(error) } }; }
     },
     readState: () => {
       refreshRequested = true;
-      const current = loadConfig(configPath), serialized = JSON.stringify(current);
-      if (serialized !== configJSON) {
-        cachedConfig = current;
-        configJSON = serialized;
-        cachedStatus = undefined;
-      }
-      cachedStatus = readCachedStatus(cachedConfig!, store, cachedStatus);
+      const { config: current, version: configVersion } = settings.read();
+      cachedStatus = readCachedStatus(current, store, configVersion === statusVersion ? cachedStatus : undefined);
+      statusVersion = configVersion;
       const { status } = cachedStatus;
       refreshTitles(cachedStatus.revisions);
       if (status.jobs !== compactSource) {
@@ -153,10 +155,10 @@ if (command === 'web') {
       }
       refreshRequested = false;
       const { displayName, shortName } = runtimePresentation(current);
-      return { runtimeName: displayName, runtimeShortName: shortName, config: cachedConfig!, status: { ...status, jobs: compactJobs, milestones: current.runtime.milestones === false ? { disabled: true } : hooks.status }, version, now: new Date().toISOString() };
+      return { runtimeName: displayName, runtimeShortName: shortName, config: current, status: { ...status, jobs: compactJobs, milestones: current.runtime.milestones === false ? { disabled: true } : hooks.status }, version, now: new Date().toISOString() };
     },
     cleanupInventory: input => {
-      const current = loadConfig(configPath), data = readCleanupCatalog(current, store, input.offset, input.limit, input);
+      const current = currentConfig(), data = readCleanupCatalog(current, store, input.offset, input.limit, input);
       if ((input.refresh || !data.checkedAt) && !inventoryRefresh) {
         inventoryError = undefined;
         inventoryRefresh = runWebControl(c.stateDir, { type: 'cleanup', input }).then(result => { if (result.code) inventoryError = safeError(result.data?.message ?? 'Inventory refresh failed'); }).catch(error => { inventoryError = safeError(error); }).finally(() => { inventoryRefresh = undefined; });
@@ -169,7 +171,14 @@ if (command === 'web') {
       const { jobs, changed } = store.historySince(after);
       return { jobs: jobs.map(compact).toReversed(), cursor: new Date(changed).toISOString() };
     },
-    threadLink: (id) => openRuntime(loadConfig(configPath)).runLink(id),
+    threadLink: id => {
+      const current = currentConfig();
+      if (!links || !isDeepStrictEqual(links.settings, current.runtime)) {
+        void links?.runtime.close();
+        links = { settings: current.runtime, runtime: openRuntime(current) };
+      }
+      return links.runtime.runLink(id);
+    },
     report: (id) => {
       refreshTitles();
       const job = store.job(id);
@@ -181,17 +190,15 @@ if (command === 'web') {
     // Runs only while a page is subscribed: the scheduler's writes show in the Store's data version, settings in the config file.
     watch: (notify) => {
       let lastMilestones = hooks.status;
-      const stopStore = store.watch(() => { lastMilestones = hooks.status; notify(); }, 1000,
+      return store.watch(() => { lastMilestones = hooks.status; notify(); }, 1000,
         () => lastMilestones !== hooks.status || refreshRequested || (cachedStatus?.expiresAt ?? 0) <= Date.now());
-      const config = watch(dirname(configPath), (_, name) => { if (!name || name === basename(configPath)) refreshRequested = true; });
-      return () => { stopStore(); config.close(); };
     },
   });
   server.listen(config.port, config.host, () => {
     console.log(`Forge web controls listening on ${config.host}:${config.port}`);
     void hooks.follow(leases.signal);
   });
-  const shutdown = () => { leases.abort(); server.closeAllConnections(); server.close(); store.close(); };
+  const shutdown = () => { leases.abort(); settings.close(); void links?.runtime.close(); server.closeAllConnections(); server.close(); store.close(); };
   process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
 } else if (command === 'cleanup-cancel') {
   const c = loadConfig(configPath);
@@ -265,7 +272,8 @@ if (command === 'web') {
     }
   } catch (e) { console.log(JSON.stringify({ message: safeError(e) })); process.exitCode = 1; }
 } else if (command === 'mcp') {
-  serveMcp(loadConfig(configPath).stateDir, () => loadConfig(configPath));
+  settings.watchChanges();
+  serveMcp(currentConfig().stateDir, currentConfig);
 } else if (command === 'web-pair') {
   try {
     const { config, secret, oidc } = webSettings();

@@ -69,7 +69,7 @@ export function commandWait(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEO
     !waiting(t) && !executing(t, timeoutMinutes);
 }
 /** Provider usage excludes local commands and resolves stale child-task markers through the live shell. */
-export function providerExecuting(t: Thread, threads: ReadonlyMap<string, Thread>, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT_MINUTES, seen = new Set<string>()): boolean {
+export function providerExecuting(t: Thread, threads: ReadonlyMap<string, RuntimeRun>, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT_MINUTES, seen = new Set<string>()): boolean {
   if (seen.has(t.id)) return false;
   seen.add(t.id);
   if (!awaitingInput(t) && !t.orphanedRun && active(t)) return true;
@@ -81,7 +81,7 @@ export function providerExecuting(t: Thread, threads: ReadonlyMap<string, Thread
         // ponytail: native idle children lack a run lifecycle; protect fresh markers until T3 exposes terminal task state.
         const lastActivity = Math.max(Date.parse(t.updatedAt), Date.parse(child.updatedAt));
         if (child.status === 'idle' && Date.now() - lastActivity < timeoutMinutes * 60_000) return true;
-        if (providerExecuting(child, threads, timeoutMinutes, seen)) return true;
+        if (child.providerExecuting(timeoutMinutes, threads, seen)) return true;
         continue;
       }
     }
@@ -90,17 +90,19 @@ export function providerExecuting(t: Thread, threads: ReadonlyMap<string, Thread
   return false;
 }
 
+const threadRuns = new WeakMap<Thread, RuntimeRun>();
 const runLists = new WeakMap<readonly Thread[], readonly RuntimeRun[]>();
 
 /** Map an immutable snapshot once. Monitor deadlines are evaluated when the scheduler reads the phase. */
 export function projectRuns(threads: readonly Thread[]): readonly RuntimeRun[] {
   const previous = runLists.get(threads);
   if (previous) return previous;
-  let byId: Map<string, Thread> | undefined;
   const runs = threads.map((thread): RuntimeRun => {
+    const cached = threadRuns.get(thread);
+    if (cached) return cached;
     const { id, projectId, title, providerInstanceId, branch, worktreePath, updatedAt, latestUserMessageAt, latestRunCompletedAt, archivedAt, status } = thread;
     let revision: string | undefined;
-    return Object.freeze({
+    const run: RuntimeRun = Object.freeze({
       id, projectId, title, providerInstanceId, branch, worktreePath, updatedAt, latestUserMessageAt, latestRunCompletedAt, archivedAt, status,
       latestTurnId: thread.latestRunId,
       parent: thread.lineage ? { id: thread.lineage.parentThreadId, relationship: thread.lineage.relationshipToParent } : null,
@@ -122,12 +124,12 @@ export function projectRuns(threads: readonly Thread[]): readonly RuntimeRun[] {
       },
       stalledMonitor: (timeout: number) => stalledMonitor(thread, timeout),
       waitingForCommands: (timeout: number) => commandWait(thread, timeout),
-      providerExecuting(timeout: number) {
-        byId ??= new Map(threads.map(run => [run.id, run]));
-        return providerExecuting(thread, byId, timeout);
-      },
+      // A shared run must resolve its children in the caller's snapshot.
+      providerExecuting: (timeout: number, byId: ReadonlyMap<string, RuntimeRun>, seen?: Set<string>) => providerExecuting(thread, byId, timeout, seen),
       revision: () => revision ??= JSON.stringify(thread),
     });
+    if (Object.isFrozen(thread)) threadRuns.set(thread, run);
+    return run;
   });
   if (Object.isFrozen(threads)) { Object.freeze(runs); runLists.set(threads, runs); }
   return runs;

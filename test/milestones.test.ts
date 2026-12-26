@@ -31,9 +31,9 @@ function fixture() {
   const job: Job = { id: 'job', kind: 'ticket', projectId: p.trackerProjectId, taskId: 'task', ticketKey: 'APP-12', threadId: 'thread', messageId: 'message', createdAt: new Date().toISOString(),
     lastPersonalActivity: null, reason: 'working', state: 'running', prUrls: [], reportPath: '/none', completedAt: null };
   store.save(job);
-  const hooks = () => {
+  const hooks = (read = () => config) => {
     writeFileSync(join(stateDir, 'milestone-grant.json'), JSON.stringify({ origin: new URL(config.runtime.url).origin, token: 'test-access', secret }));
-    return milestoneHooks(store, () => config, 'http://127.0.0.1:3848')!;
+    return milestoneHooks(store, read, 'http://127.0.0.1:3848')!;
   };
   return { store, config, job, hooks, [Symbol.dispose]() { store.close(); rmSync(stateDir, { recursive: true, force: true }); } };
 }
@@ -250,4 +250,30 @@ test('private callbacks use live milestone streams and resume polling at the las
     assert.deepEqual(polls, ['safe']);
     assert.equal(f.store.events(10).filter(e => e.kind === name).length, 1);
   } finally { stop.abort(); await following; server.closeAllConnections(); server.close(); }
+});
+
+test('milestone streams share one config check and release it on shutdown', async t => {
+  using f = fixture();
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const connected = Promise.withResolvers<void>(), stop = new AbortController();
+  let streams = 0, reads = 0;
+  t.mock.method(globalThis, 'fetch', async (_url: URL, init: RequestInit) => {
+    if (JSON.parse(String(init.body)).method === 'events/subscribe') return Response.json({ error: { code: -32602 } }, { status: 400 });
+    const body = new ReadableStream({
+      pull(controller) {
+        init.signal!.addEventListener('abort', () => controller.error(init.signal!.reason), { once: true });
+        if (++streams === 4) connected.resolve();
+      },
+    }, { highWaterMark: 0 });
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const hooks = f.hooks(() => { reads++; return f.config; }), following = hooks.follow(stop.signal);
+  try {
+    await connected.promise;
+    reads = 0;
+    t.mock.timers.tick(15_000);
+    assert.equal(reads, 1);
+  } finally { stop.abort(); await following; }
+  t.mock.timers.tick(15_000);
+  assert.equal(reads, 1);
 });
