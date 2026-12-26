@@ -419,6 +419,8 @@ The shell fixture also checks one current-page marker and readable connection li
 
 ### Layout, type and touch
 
+On coarse pointers, reserve at least 44 × 44 CSS pixels for each action. Selection labels and sort handles occupy that space beside the row they act on. The budget sliders share a scale with reserve above it and floor below it, so both remain reachable even at the same percentage. An icon button with a numeric count keeps its icon styling and uses the button's flex gap for spacing. The `control targets:` cases in `test/browser/duo-regressions.mjs` check hit areas and rendered count spacing.
+
 `web/styles/tokens.css` sizes text from six tokens (`--text-xs` to `--text-2xl`); the three small steps grow under a coarse pointer. Add no literal font size except the 16 px that stops iOS zooming into a focused input. Buttons and tags are tonal fills without outlines; only a neutral state tag keeps a ring. Under a coarse pointer a switch and a help mark stay small and take a 44 px target through a pseudo-element.
 
 A page's head (`Page` in `web/ui/data.js`) sticks to the top of its scroller, bled to the page's gutters, and scrolls with the page in a window under 480 px tall. The phone's top bar scrolls away; tapping the current page's own link returns to the top. A list page keeps its controls in the head's tools so a phone head is one row: Search, Filter (the sort leads its panel, and the panel stays mounted when a page has one) and Start options, one button whose panel names the provider, one of that provider's model presets (Auto by default, shown once a provider is chosen) and each override. A chosen preset is sent as the start's model in place of the provider. Pages with a switch of their own keep it in the actions strip.

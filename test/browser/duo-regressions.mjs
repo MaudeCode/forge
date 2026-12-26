@@ -18,10 +18,66 @@ async function tapRail(page, name) {
   await page.evaluate(({ path }) => factoryRail.openAction(path), action);
 }
 const swipeLeft = target => target.evaluate(async row => (await import("/test/browser/search.js")).swipeLeft(row));
+// Check the hit area, including its edges, so a neighbour cannot cover a large but unusable target.
+async function touchTarget(target) {
+  const problem = await target.evaluate(el => {
+    el.scrollIntoView({ block: "center" });
+    const { x, y, width, height } = el.getBoundingClientRect();
+    if (width < 44 || height < 44) return `${width}×${height}`;
+    for (const dx of [2, width - 2]) for (const dy of [2, height - 2]) {
+      if (!el.contains(document.elementFromPoint(x + dx, y + dy))) return `obstructed at ${dx},${dy}`;
+    }
+  });
+  assert(!problem, `${target} needs a clear 44px target: ${problem}`);
+}
+async function countedButton(button) {
+  const gap = await button.evaluate(el => {
+    const count = document.createRange();
+    count.selectNodeContents(el.lastChild);
+    return count.getBoundingClientRect().left - el.querySelector("svg").getBoundingClientRect().right;
+  });
+  assert.match(await button.textContent(), /^\d+$/);
+  assert(gap >= 4, `${button} has only ${gap}px between its icon and count`);
+}
 for (const [name, engine] of engines) {
   const browser = await engine.launch();
   try {
     const cases = [
+      ["control targets: selection", "session-tickets", "sessionTests", 382, async page => {
+        await page.getByRole("button", { name: "Select tickets" }).tap();
+        const check = page.locator(".next .check").first();
+        await touchTarget(check);
+        await check.tap({ position: { x: 3, y: 3 } });
+        assert(await check.locator("input").isChecked());
+      }],
+      ["control targets: model grip", "capacity", "capacityTests", 382, async page => {
+        await page.evaluate(() => capacityTests.showModels());
+        await touchTarget(page.locator(".grip").first());
+      }],
+      ["control targets: priority grip", "projects", "projectsTests", 382, page => touchTarget(page.locator(".tier .grip").first())],
+      ["control targets: range", "capacity", "capacityTests", 382, page => touchTarget(page.locator(".range input").first())],
+      ["control targets: budget", "capacity", "capacityTests", 382, async page => {
+        const sliders = page.locator(".budget").first().getByRole("slider");
+        await touchTarget(sliders.nth(0));
+        await touchTarget(sliders.nth(1));
+      }],
+      ["control targets: related ticket", "ticket", "ticketTests", 382, async page => {
+        await page.evaluate(() => ticketTests.show("/queue?ticket=APP-1"));
+        await touchTarget(page.locator(".ticket-related a").first());
+      }],
+      ["control targets: filter count", "runs", "runsTests", 382, async page => {
+        await page.evaluate(() => runsTests.show("/runs?q=APP-"));
+        await countedButton(page.locator(".list-filter"));
+      }],
+      ["control targets: Epic override count", "queue", "queueTests", 382, async page => {
+        await page.route("**/api/epics/launch", route => route.fulfill({ json: { id: "launch", title: "Launch", comments: [], status: "todo" } }));
+        await page.evaluate(() => queueTests.showEpics());
+        await page.locator('a[href="?epic=launch"]').click();
+        await page.locator('.ticket-panel [data-tip="Epic status"]').waitFor();
+        const button = page.locator(".panel-actions .start-options button.btn");
+        await countedButton(button);
+        assert.equal(await button.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+      }],
       ["narrow standalone corner", "ticket", "ticketTests", 594, page => page.evaluate(() => ticketTests.landscape()), 368],
       ["narrow split Queue", "ticket", "ticketTests", 669, page => page.evaluate(() => ticketTests.splitQueue()), 867],
       ["narrow keyboard actions", "session-tickets", "sessionTests", 594, async page => {

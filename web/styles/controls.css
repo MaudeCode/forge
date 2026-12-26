@@ -1,5 +1,9 @@
 /* Controls ---------------------------------------------------------------- */
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   font: inherit;
   font-weight: 600;
   min-height: var(--control);
@@ -44,11 +48,6 @@
   background: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent-ink);
 }
-a.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
 a.btn:hover {
   text-decoration: none;
 }
@@ -80,9 +79,6 @@ a.btn:hover {
 .btn-icon {
   min-width: var(--control);
   padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 .btn-icon.btn-sm {
   min-width: 30px;
@@ -99,9 +95,6 @@ a.btn:hover {
 }
 .btn .icon {
   font-size: var(--text-md);
-}
-.btn .icon + * {
-  margin-left: 6px;
 }
 /* Icon-only link from a section header to its full page. */
 .more {
