@@ -24,7 +24,6 @@
     .shell .side-foot { position: static; padding: 0; margin: 0 0 0 auto }
     .shell > .content { flex: 1 }
   `);
-  const accountButton = () => document.querySelector('.tabbar button, .side-foot button[aria-label="More"]');
   const pageActions = () => controls && authenticated.value && !unavailable?.value
     && !router.ticketPanel.value && !router.epicPanel.value && !document.querySelector("dialog:modal")
     ? [...(router.RAIL_ACTIONS?.[router.route.value.path] ?? []),
@@ -45,7 +44,7 @@
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
         title: ticket || (epic ? "Epic" : ""),
-        appearance: theme.value.appearance, hasOptions: Boolean(accountButton()),
+        appearance: theme.value.appearance,
         back: Boolean(ticket || epic || router.route.value.page === "/runs/:id" || (!selected && path !== "/")),
       });
     });
@@ -64,7 +63,6 @@
       const command = pageActions().find(item => item.path === path);
       return !command?.disabled && command?.editFilters ? command.editFilters(draft) : null;
     },
-    account() { accountButton()?.click(); },
     // The app saw a new network route. An older server's store has no retry to call.
     reconnect() { retryConnection?.(); },
     back() {
@@ -83,7 +81,6 @@
     }
   };
   // Keep the web navigation available if the deployed router cannot be loaded.
-  if (controls && router.nativeOptionsEnabled) router.nativeOptionsEnabled.value = true;
   if (controls && router.nativeFiltersEnabled) router.nativeFiltersEnabled.value = true;
   if (controls && router.railCommandsEnabled) router.railCommandsEnabled.value = true;
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
