@@ -30,11 +30,13 @@ The CLI works from source as `node src/main.ts COMMAND`, or as `forge COMMAND` a
 | `cowtail-test` | Sends one test notification through the configured Cowtail source and prints `{ "ok": true }`, `{ "ok": false, "reason": "not-configured" }`, or the failed post's status and message, with tokens and URLs redacted. |
 | `config-save` | Reads `{ "base": ..., "config": ... }` on stdin; rejects stale edits and preserves JSONC comments where possible. |
 
+When the control socket is unavailable, the CLI must claim the state directory before stopping or dismissing a job, changing a plan or dismissing a session ticket. If a live scheduler still owns it, the command fails without applying the change. Retry once the scheduler answers again.
+
 ### Triage decisions
 
 `triage-retry`, `triage-promote` and `triage-close` record the owner's decision on one open inbox report.
 
-With `--override-limits`, the pass a retry or promote starts is forced like `triage-run`, so the report reaches its ticket past the triage switch and the quota reserve.
+With `--override-limits`, a retry or promotion works like `triage-run TICKET_ID`. Only the selected report can pass the triage pause and quota reserve on that request. Other reports and their pending reviews keep their usual limits.
 
 - `triage-retry` clears the report's triage and promotion labels so the next pass triages it again.
 - `triage-promote` does the same and records the owner's approval of that report text in the scheduler's state, so that pass makes a ticket of it.

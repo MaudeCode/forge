@@ -36,6 +36,8 @@ On startup the scheduler and web process share a disposable index of terminal op
 
 CLI, web and native requests use the same `control.sock` endpoint, durable operation records and request IDs. The socket runs with mode `0600`. Requests over 512 KiB receive HTTP 413 with a JSON error before dispatch. The local client checks the same byte limit to prevent a rejected upload from triggering local fallback.
 
+Report decisions, ticket reads and settings catalog reads run as foreground operations. Shutdown drains them before closing the tracker, runtime and ledger. A plain health check can still read the active operations during shutdown. When connection settings change, new operations use the replacement client. Forge closes the old client once the operations in flight at the change have settled.
+
 `manualPrelaunchSeconds` includes the originating web/native receipt when its record already exists, transport handoff and read-only validation. Progress records retain queued/checking/launching and add `controlReceivedAt` and `schedulerAcceptedAt` alongside the original acceptance/deadline timestamps. `manual-accepted` diagnostics distinguish handoff delay from checking. Expiry before ownership never launches later.
 
 Accepted operations recover through `recoverOperation`; uncertain legacy IDs cannot be resent. An eligible ticket with unavailable providers returns `no-ready-model` and its safe causes rather than claiming no eligible ticket exists.

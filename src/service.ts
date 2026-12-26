@@ -74,7 +74,7 @@ export class FactoryService {
   private statusTimer?: NodeJS.Timeout;
   private storedWork?: string;
   private readonly eventLoop = monitorEventLoopDelay({ resolution: 20 });
-  private readonly retiredClients = new Set<Runtime>();
+  private readonly retiredClients = new Set<Promise<void>>();
   private readonly requests = new Map<string, Promise<ControlResult>>();
   private readonly uncertainRequests = new Set<string>();
   private stopped = false;
@@ -127,14 +127,20 @@ export class FactoryService {
     this.wake('config');
   }
 
+  // Only operations already in flight can hold the previous client. Track the close itself so shutdown
+  // waits for it exactly once, even when the old tracker is still connecting.
+  private retire(client: Runtime | Promise<Tracker>) {
+    const closing = Promise.allSettled([...this.operations.values()].map(item => item.done))
+      .then(async () => (await client).close())
+      .catch(error => log('client-retirement-failed', { message: safeError(error) }))
+      .finally(() => this.retiredClients.delete(closing));
+    this.retiredClients.add(closing);
+  }
+
   // A new T3 client and shell stream whenever the connection settings change, so an edit applies without a restart.
   private connectRuntime(c: Config) {
     this.stream?.abort();
-    const previous = this.runtime;
-    if (previous) {
-      this.retiredClients.add(previous);
-      void Promise.allSettled([...this.operations.values()].map(item => item.done)).then(() => previous.close()).finally(() => this.retiredClients.delete(previous));
-    }
+    if (this.runtime) this.retire(this.runtime);
     this.runtime = openRuntime(c, { persistent: true }); this.runtimeSettings = JSON.stringify(c.runtime);
     this.watchQuota(this.runtime);
     if (this.stopped) return;
@@ -156,7 +162,7 @@ export class FactoryService {
     await this.drainWork();
     await this.tracker?.then(k => k.close()).catch(() => {});
     await this.runtime.close();
-    await Promise.allSettled([...this.retiredClients].map(client => client.close()));
+    await Promise.allSettled(this.retiredClients);
     clearTimeout(this.statusTimer); this.eventLoop.disable();
     this.flushWork();
     this.store.close();
@@ -392,28 +398,28 @@ export class FactoryService {
   }
 
   private async handle(command: ControlCommand, receivedAt = new Date().toISOString()): Promise<ControlResult> {
-    if (command.type === 'health') {
-      if (!command.catalog) return { code: 0, data: { ok: true, pid: process.pid, ...this.workStatus() } };
+    if (command.type === 'health' && !command.catalog) return { code: 0, data: { ok: true, pid: process.pid, ...this.workStatus() } };
+    if (this.stopped) return { code: 1, data: { message: 'The scheduler is stopping' } };
+    if (command.type === 'health') return this.enqueue(async () => {
       const c = this.configure(), runtime = this.runtime, settings = this.trackerSettings;
       const data = command.catalog === 'sources' ? await sourceCatalog(runtime, await this.ensureTracker(c)) : await modelCatalog(runtime);
       if (runtime !== this.runtime || settings !== this.trackerSettings) throw new Error('Settings changed during the catalog read. Refresh settings.');
       return { code: 0, data };
-    }
-    if (this.stopped) return { code: 1, data: { message: 'The scheduler is stopping' } };
+    }, true, { reason: command.catalog === 'sources' ? 'sources' : 'model-catalog' });
     if (command.type === 'wake') { this.wake(command.reason ?? 'command'); return { code: 0, data: { ok: true } }; }
     if (command.type === 'triage-run') { this.forceTriagePass(command.ticketId ? new Set([command.ticketId]) : undefined); this.triage(); return { code: 0, data: { queued: true } }; }
-    if (command.type === 'triage-report') {
+    if (command.type === 'triage-report') return this.enqueue(async () => {
       const c = this.configure(), result = await resolveReport(c, this.store, await this.ensureTracker(c), command.ticketId, command.action, command.confirmation, command.reason);
-      // A decision that was written and sent with the override is forced like Triage now, so the report reaches its ticket past the pause and the reserve.
-      if (result && command.override && command.action !== 'close') this.forceTriagePass();
-      this.triage();
+      if (!this.stopped) {
+        if (result && command.override && command.action !== 'close') this.forceTriagePass(new Set([command.ticketId]));
+        this.triage();
+      }
       return result ? { code: 0, data: result } : { code: 1, data: { message: 'That report is not open in a configured inbox, and has no confirmed match to take back' } };
-    }
-    if (command.type === 'ticket') {
-      // A read for the web app's ticket panel; nothing is queued and no state changes.
+    }, true, { reason: command.type });
+    if (command.type === 'ticket') return this.enqueue(async () => {
       const c = this.configure(), detail = await ticketDetail(c, await this.ensureTracker(c), command.key, !command.agent);
       return detail ? { code: 0, data: detail } : { code: 1, data: { notFound: true, message: 'Ticket not found' } };
-    }
+    }, true, { reason: command.type });
     // Stamped on receipt, not behind a pass in the queue: one synchronous check and journal write.
     if (command.type === 'job-phase') return markPhase(this.store, command);
     if (command.type === 'job-stop') {
@@ -553,12 +559,12 @@ export class FactoryService {
 
   private ensureTracker(c: Config): Promise<Tracker> {
     return readPhase('kanvil.connect', async signal => {
-      this.tracker ??= new ReadContext().run(async () => {
+      const pending = this.tracker ??= new ReadContext().run(async () => {
         const client = this.openTracker(c);
         await client.connect(this.abort.signal);
         // Without a push feed the pollSeconds timer is the only wake: every pass then reads the tracker.
         void client.subscribe?.(event => {
-          if (this.stopped) return;
+          if (this.stopped || this.tracker !== pending) return;
           if (!event || /^(project|workspace|workflow)\./.test(event.type)) this.store.set('sessionCatalog', 'null');
           // Refresh a collected row as soon as its native ticket changes.
           this.store.invalidateSessionTickets(event);
@@ -566,15 +572,9 @@ export class FactoryService {
         }, this.abort.signal, error => log('kanvil-stream-error', { message: safeError(error) }));
         return client;
       });
-      const pending = this.tracker;
       void pending.catch(() => { if (this.tracker === pending) this.tracker = undefined; });
       return waitFor(pending, signal);
     });
-  }
-  // Closing aborts the HTTP stream before settings are replaced.
-  private async dropTracker() {
-    const dead = this.tracker; this.tracker = undefined;
-    await dead?.then(k => k.close()).catch(() => {});
   }
 
   // The settings on disk after any due schedule timer. Every admission and every launch's last check reads them here,
@@ -596,7 +596,13 @@ export class FactoryService {
     if (JSON.stringify(c.runtime) !== this.runtimeSettings) { log('t3-settings-changed'); this.connectRuntime(c); }
     const projects = c.projects.filter(p => p.trackerWorkspaceId && p.trackerWorkspaceId !== c.tracker.workspaceId).map(p => [p.trackerProjectId, p.trackerWorkspaceId]);
     const trackerSettings = JSON.stringify({ ...c.tracker, ...(projects.length ? { projects } : {}) });
-    if (trackerSettings !== this.trackerSettings) { if (this.trackerSettings) log('kanvil-settings-changed'); this.dropTracker(); this.store.set('sessionCatalog', 'null'); this.trackerSettings = trackerSettings; }
+    if (trackerSettings !== this.trackerSettings) {
+      if (this.trackerSettings) log('kanvil-settings-changed');
+      if (this.tracker) this.retire(this.tracker);
+      this.tracker = undefined;
+      this.store.set('sessionCatalog', 'null');
+      this.trackerSettings = trackerSettings;
+    }
     this.configured = c;
     return c;
   }
