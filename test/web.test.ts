@@ -499,6 +499,7 @@ async function staticFixture(run: (get: (path: string, headers?: Record<string, 
   const files: Record<string, string | Buffer> = {
     "index.html": "<!doctype html>",
     "app.js": "export {}",
+    "styles/base.css": "body {}",
     "vendor/lib.js": "export const v = 1",
     "fonts/face.woff2": Buffer.from("wOF2fixture"),
     "icon.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -538,7 +539,7 @@ async function staticFixture(run: (get: (path: string, headers?: Record<string, 
 
 test("static files carry a content ETag and answer a matching If-None-Match with 304", () =>
   staticFixture(async (get) => {
-    for (const [path, cache] of [["/app.js", "no-cache"], ["/icon.png", "no-cache"], ["/vendor/lib.js", "max-age=86400"], ["/fonts/face.woff2", "max-age=86400"]]) {
+    for (const [path, cache] of [["/app.js", "no-cache"], ["/styles/base.css", "no-cache"], ["/icon.png", "no-cache"], ["/vendor/lib.js", "max-age=86400"], ["/fonts/face.woff2", "max-age=86400"]]) {
       const first = await get(path);
       assert.equal(first.status, 200, path);
       assert.match(first.headers.etag ?? "", /^"[\w-]+"$/, `${path} carries a strong ETag`);
@@ -563,14 +564,24 @@ test("the page names its stylesheet by content, so a changed stylesheet is a new
   staticFixture(async (get, assets) => {
     const page = join(assets, "index.html"), sheet = join(assets, "style.css"), at = new Date("2026-01-01T00:00:00Z");
     writeFileSync(page, '<link rel="stylesheet" href="/style.css" />');
-    writeFileSync(sheet, "a{}"); utimesSync(sheet, at, at);
-    const first = await get("/queue"), link = /href="(\/style\.css\?v=[\w-]+)"/.exec(first.body.toString())?.[1];
-    assert.ok(link, `the page links a versioned stylesheet: ${first.body}`);
-    assert.equal((await get(link)).body.toString(), "a{}", "the versioned address serves the stylesheet");
-    writeFileSync(sheet, "b{}"); utimesSync(sheet, new Date(at.getTime() + 60_000), new Date(at.getTime() + 60_000));
-    const second = await get("/queue", { "If-None-Match": first.headers.etag });
-    assert.equal(second.status, 200, "a page whose stylesheet changed is not answered with 304");
-    assert.notEqual(/href="([^"]+)"/.exec(second.body.toString())?.[1], link);
+    const entry = '@import "styles/base.css";';
+    writeFileSync(sheet, entry);
+    utimesSync(sheet, at, at);
+    const href = (body: Buffer) => /href="(\/style\.css\?v=[\w-]+)"/.exec(body.toString())?.[1];
+    let current = await get("/queue");
+    const link = href(current.body);
+    assert.ok(link, `the page links a versioned stylesheet: ${current.body}`);
+    assert.equal((await get(link)).body.toString(), entry, "the versioned address serves the stylesheet");
+    const later = new Date(at.getTime() + 60_000);
+    for (const [file, body] of [["styles/base.css", "main {}"], ["style.css", entry.replace("base", "main")]]) {
+      writeFileSync(join(assets, file), body);
+      utimesSync(join(assets, file), later, later);
+      const next = await get("/queue", { "If-None-Match": current.headers.etag });
+      assert.equal(next.status, 200, `changing ${file} invalidates the page`);
+      assert.ok(href(next.body));
+      assert.notEqual(href(next.body), href(current.body));
+      current = next;
+    }
   }));
 
 test("an unchanged static file is served from memory and a changed one is read again with a new ETag", () =>

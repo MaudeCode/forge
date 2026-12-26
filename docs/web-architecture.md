@@ -17,7 +17,11 @@ To look at one fixture by hand, serve the repository root with a static HTTP ser
 
 ## Files and delivery
 
-The browser app uses ES modules served by `src/web-static.ts` with no build step. Settings, Storage and Log load on first visit and share the loaded module on subsequent visits. The routed page and the ticket panel’s content each sit in `Contain` (`web/ui/data.js`), so an error while drawing one shows a message in its place; without it Preact would draw a second copy of the whole app. After an interrupted import, Reload page reopens the same address and retries the full dependency graph. The page shell is served with its stylesheet link versioned by the stylesheet's content hash (`/style.css?v=…`), so a browser that kept an old stylesheet cannot pair it with newer scripts.
+The browser app uses ES modules served by `src/web-static.ts` with no build step. Settings, Storage and Log load on first visit and share the loaded module on subsequent visits. The routed page and the ticket panel’s content each sit in `Contain` (`web/ui/data.js`), so an error while drawing one shows a message in its place; without it Preact would draw a second copy of the whole app. After an interrupted import, Reload page reopens the same address and retries the full dependency graph.
+
+The page shell and browser fixtures both load `web/style.css`. It imports tokens, base rules, the shell, controls, views and responsive rules from `web/styles/` in that order. Keep each component’s defaults together and the standalone landscape clearance rule last in the entry sheet.
+
+The page’s `/style.css?v=…` version covers the entry sheet and every `styles/*.css` file in sorted order. Changing an import changes the page ETag too. Each stylesheet uses `no-cache` and its own strong content ETag so browsers can revalidate unchanged files without downloading them again.
 
 `src/web-static.ts` keeps each static file's bytes and a strong `ETag` (a SHA-256 of the content) in memory, refreshed when the file's mtime or size changes, so an unchanged file is never read from disk twice. A request whose `If-None-Match` matches the tag gets a 304 with no body; the comparison is weak, as RFC 9110 requires, so a proxy that sends the tag back as `W/"…"` still matches. Caddy's `encode` suffixes the tag with the encoding and strips it again on the way in. App files keep `Cache-Control: no-cache`, so the browser revalidates every load and gets a 304; `vendor/` and `fonts/` keep `max-age=86400`.
 
@@ -400,7 +404,7 @@ The shell fixture also checks one current-page marker and readable connection li
 
 ### Layout, type and touch
 
-`web/style.css` sizes text from six tokens (`--text-xs` to `--text-2xl`); the three small steps grow under a coarse pointer. Add no literal font size except the 16 px that stops iOS zooming into a focused input. Buttons and tags are tonal fills without outlines; only a neutral state tag keeps a ring. Under a coarse pointer a switch and a help mark stay small and take a 44 px target through a pseudo-element.
+`web/styles/tokens.css` sizes text from six tokens (`--text-xs` to `--text-2xl`); the three small steps grow under a coarse pointer. Add no literal font size except the 16 px that stops iOS zooming into a focused input. Buttons and tags are tonal fills without outlines; only a neutral state tag keeps a ring. Under a coarse pointer a switch and a help mark stay small and take a 44 px target through a pseudo-element.
 
 A page's head (`Page` in `web/ui/data.js`) sticks to the top of its scroller, bled to the page's gutters, and scrolls with the page in a window under 480 px tall. The phone's top bar scrolls away; tapping the current page's own link returns to the top. A list page keeps its controls in the head's tools so a phone head is one row: Search, Filter (the sort leads its panel, and the panel stays mounted when a page has one) and Start options, one button whose panel names the provider, one of that provider's model presets (Auto by default, shown once a provider is chosen) and each override. A chosen preset is sent as the start's model in place of the provider. Pages with a switch of their own keep it in the actions strip.
 

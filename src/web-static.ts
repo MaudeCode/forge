@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { globSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,7 +40,14 @@ export function createStaticHandler(assets = fileURLToPath(new URL("../web/", im
     // scripts: a changed stylesheet is a new address. iOS home-screen apps were seen doing exactly that.
     const sheet = file === "index.html" ? staticFile("style.css") : undefined;
     if (sheet) {
-      const body = Buffer.from(cached.body.toString().replace('href="/style.css"', `href="/style.css?v=${sheet.etag.slice(1, 13)}"`));
+      // Reuse the cached content hashes. Each import still has its own HTTP validator.
+      const hash = createHash("sha256").update(sheet.etag);
+      for (const name of globSync("styles/*.css", { cwd: assets }).sort()) {
+        const part = staticFile(name);
+        if (part) hash.update(name).update(part.etag);
+      }
+      const version = hash.digest("base64url").slice(0, 12);
+      const body = Buffer.from(cached.body.toString().replace('href="/style.css"', `href="/style.css?v=${version}"`));
       cached = { ...cached, body, etag: `"${createHash("sha256").update(body).digest("base64url")}"` };
     }
     // If-None-Match compares weakly (RFC 9110), so a proxy that weakens the tag still gets a 304.

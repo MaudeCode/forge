@@ -1,0 +1,64 @@
+/* Tokens ------------------------------------------------------------------ */
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(/fonts/geist.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(/fonts/geist-mono.woff2) format("woff2");
+}
+:root {
+  color-scheme: dark;
+  --bg: #08090a;
+  --surface: #101113;
+  --surface-2: #1c1d21;
+  --ink: #f7f8f8;
+  --muted: #8a8f98;
+  --line: #23252a;
+  --accent: #5e6ad2;
+  --accent-ink: #ffffff;
+  --accent-text: #8b93ff;
+  --attention: #f2994a;
+  --ok: #4cb782;
+  --danger: #eb5757;
+  --font: "Geist", system-ui, sans-serif;
+  /* Titles are the text face, set tighter and heavier; a theme has one family. */
+  --display: var(--font);
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* One type scale. Touch screens read at arm's length, so the three small steps grow under a coarse pointer. */
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  /* Shape: small corners for controls, larger ones for panels, pills only for counts and switches. */
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+  --side: 244px;
+  --rail: 68px;
+  --tabbar: 56px;
+  --control: 32px;
+  /* A page head: one row of controls inside its padding. Panes that stick under it start here. */
+  --page-head: calc(var(--control) + 2px + var(--space-3) + var(--space-2));
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 28px;
+  --gutter: var(--space-5);
+  --gutter-left: calc(var(--gutter) + env(safe-area-inset-left, 0px));
+  --gutter-right: calc(var(--gutter) + env(safe-area-inset-right, 0px));
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.3, 1.5, 0.5, 1);
+  --fast: 0.18s;
+  --slow: 0.45s;
+}
