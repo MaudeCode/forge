@@ -106,6 +106,8 @@ test('summary links, images, HTML and fences are stripped inside the blockquote'
   assert.ok(quoted.split('\n').every(line => line.startsWith('>')));
   for (const banned of ['](', '![', '```', '<', '>x', 'https://']) assert.ok(!quoted.replace(/^> ?/gm, '').includes(banned), banned);
   assert.match(quoted, /See here and img/);
+  const deep = 'ht'.repeat(12) + 'https://' + 'tps://'.repeat(12);
+  assert.doesNotMatch(quoteSummary(deep), /https?:\/\//i);
 });
 
 test('doctor canary fails when the CLI reads outside the snapshot or runs a shell command', async t => {
