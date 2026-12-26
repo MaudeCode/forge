@@ -500,6 +500,57 @@ test('reconcile, cleanup, quota refresh, the pass tail and the source lanes read
   await Promise.all(lanes.values());
 });
 
+function inboxService(t: test.TestContext) {
+  const f = serviceFixture(t);
+  onCleanup(t, () => f.service.stop());
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify({ ...f.c, triage: { enabled: false },
+    projects: [{ ...f.c.projects[0], scopes: ['app'], inbox: { trackerProjectId: 'IN' } }] }));
+  for (const n of [1, 2]) f.tasks.push({ ...f.task('report-' + n, n, 'todo'), key: 'IN-' + n, projectId: 'IN', version: 1, labels: [{ name: 'intake' }] });
+  t.mock.method(f.t3, 'providers', async () => []); // A forced pass records the first report waiting for a provider.
+  return f;
+}
+
+test('a report override admits only the selected report past the pause', async t => {
+  const f = inboxService(t);
+  t.mock.method(f.kanvil, 'updateTicket', async () => ({}));
+  const result = await f.internal.handle(commandFor(['triage-retry', 'report-2', '--override-limits']));
+  assert.equal(result.code, 0);
+  await f.internal.drainWork();
+  const decision = JSON.parse(f.store.get('triageDecision')!);
+  assert.deepEqual(decision.results.map((row: { ticket: string }) => row.ticket), ['IN-2']);
+});
+
+test('shutdown drains a report decision before closing the tracker and store', async t => {
+  const f = inboxService(t), entered = deferred(), release = deferred(), events: string[] = [];
+  t.mock.method(f.kanvil, 'updateTicket', async () => { entered.resolve(); await release.promise; events.push('written'); return {}; });
+  t.mock.method(f.kanvil, 'close', async () => { events.push('closed'); });
+  const decision = f.internal.handle(commandFor(['triage-retry', 'report-2']));
+  await entered.promise;
+  const stopping = f.service.stop();
+  const health = await f.internal.handle({ type: 'health' });
+  release.resolve();
+  const [result] = await Promise.all([decision, stopping]);
+  assert.equal(result.code, 0);
+  assert.deepEqual(events, ['written', 'closed']);
+  assert.equal(health.data.active?.reason, 'triage-report');
+});
+
+test('changing tracker settings retires the old client after its ticket read', async t => {
+  const f = serviceFixture(t), entered = deferred(), release = deferred(), events: string[] = [];
+  t.mock.method(f.kanvil, 'task', async () => { entered.resolve(); await release.promise; return f.tasks[0]; });
+  t.mock.method(f.kanvil, 'relations', async () => { events.push('relations'); return []; });
+  t.mock.method(f.kanvil, 'close', async () => { events.push('closed'); });
+  const read = f.internal.handle({ type: 'ticket', key: 'FIX-1' });
+  await entered.promise;
+  try {
+    writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify({ ...f.c, tracker: { ...f.c.tracker, workspaceId: 'other' } }));
+    await f.internal.handle({ type: 'health', catalog: 'model-catalog' });
+  } finally { release.resolve(); }
+  assert.equal((await read).data.id, 'root');
+  await f.service.stop();
+  assert.deepEqual(events, ['relations', 'closed']);
+});
+
 test('settings requests share pending catalog reads and keep both workspaces', async t => {
   const f = serviceFixture(t), hold = deferred(), entered = deferred();
   const projects = ['a', 'b'].map(id => ({ id, name: id, slug: id, workspaceId: 'w-' + id, description: 'private' }));
@@ -520,7 +571,9 @@ test('settings requests share pending catalog reads and keep both workspaces', a
   const first = read('sources');
   await entered.promise;
   const second = read('sources');
+  const health = await f.internal.handle({ type: 'health' });
   hold.resolve();
+  assert.equal(health.data.operations.length, 2, 'both catalog requests participate in shutdown');
   const [a, b] = await Promise.all([first, second]);
   assert.deepEqual(a, b);
   assert.deepEqual(a.data.runtime, [{ id: 'a', workspaceRoot: '/fixture', title: 'A' }]);

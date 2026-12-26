@@ -59,7 +59,7 @@ async function fixture(t: TestContext) {
   Object.assign(internal, { store, stateDir: c.stateDir, runtime: new T3(c.runtime), tracker: Promise.resolve(new Kanvil(c.tracker, c.projects)), runtimeSettings: JSON.stringify(c.runtime), trackerSettings: JSON.stringify(c.tracker) });
   // serveControl turns a thrown command into this failure; the tests read the same result the CLI receives.
   const handle = (jobId: string, resetTicket = false) => internal.handle({ type: 'job-dismiss', jobId, resetTicket }).catch((error: Error) => ({ code: 1, data: { message: error.message } }));
-  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname, 'job-dismiss', ...args], { env: { ...process.env, NODE_NO_WARNINGS: '1', FORGE_CONFIG: configPath }, encoding: 'utf8' })
+  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [new URL('../src/main.ts', import.meta.url).pathname, ...args], { env: { ...process.env, NODE_NO_WARNINGS: '1', FORGE_CONFIG: configPath }, encoding: 'utf8' })
     .then(r => ({ code: 0, out: r.stdout }), (e: any) => ({ code: e.code as number, out: `${e.stdout}${e.stderr}` }));
   onCleanup(t, async () => {
     clearTimeout(internal.statusTimer); store.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
@@ -97,10 +97,19 @@ test('repeating a finished job-dismiss succeeds without changing the run', async
 test('job-dismiss without a scheduler claims the state directory and dismisses from the CLI', async t => {
   const f = await fixture(t);
   f.store.save(f.job('offline', 'gone'));
-  const offline = await f.cli('offline');
+  const offline = await f.cli('job-dismiss', 'offline');
   assert.equal(offline.code, 0, offline.out);
   assert.equal(f.store.job('offline')!.state, 'dismissed');
   assert.equal(readStatus(f.c, f.store).jobs.some(j => j.id === 'offline'), false, 'status no longer shows it');
+});
+
+test('offline plan ordering refuses a live store owner even without a control socket', async t => {
+  const f = await fixture(t);
+  assert.ok(f.store.claim());
+  const result = await f.cli('plan-order', 'first');
+  assert.equal(f.store.get('planOrder'), null, 'the fallback must leave the scheduler’s order untouched');
+  assert.equal(result.code, 1);
+  assert.match(result.out, /Scheduler owns this state directory/);
 });
 
 test('job-dismiss refuses readable, ambiguous and unknown evidence without mutation', async t => {
@@ -124,7 +133,7 @@ test('a job-dismiss the scheduler took but never answered is reported, not repea
   dropping.on('request', req => req.once('end', () => req.socket.destroy()));
   await new Promise(resolve => dropping.once('listening', resolve));
   t.after(() => new Promise(resolve => { dropping.closeAllConnections(); dropping.close(resolve); }));
-  const lost = await f.cli('uncertain');
+  const lost = await f.cli('job-dismiss', 'uncertain');
   assert.equal(lost.code, 1);
   assert.match(lost.out, /"uncertain":true/);
   assert.equal(f.store.job('uncertain')!.state, 'running');

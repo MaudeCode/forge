@@ -68,7 +68,10 @@ async function checkLocalCaller(c: Config, store: Store, request: ControlCommand
 }
 async function withStore<T>(c: Config, work: (store: Store) => T | Promise<T>) {
   const store = new Store(c.stateDir);
-  try { return await work(store); } finally { store.close(); }
+  try {
+    if (!store.claim()) throw new Error('Scheduler owns this state directory but is not answering; offline change refused');
+    return await work(store);
+  } finally { store.close(); }
 }
 // Keep authenticated web requests as control commands even without a scheduler. Sending them through
 // the CLI would check the web server's worktree, and trusting JSON on stdin would let a CLI caller opt out.
@@ -227,7 +230,6 @@ if (command === 'web') {
 } else if (command === 'job-dismiss') {
   // The running scheduler dismisses through its writer. Without one, this process claims the state directory first.
   await forwardOrFallback('job-dismiss', 'job-dismiss JOB_ID [--reset-ticket]', (c, owner) => withStore(c, async store => {
-    if (!store.claim()) throw new Error('Scheduler owns this state directory but is not answering; dismissal refused');
     let tracker: Tracker | undefined;
     const connect = async () => { if (!tracker) { tracker = openTracker(c); await tracker.connect(); } return tracker; };
     try { return await dismissDeletedJob(c, store, openRuntime(c), connect, owner.jobId, owner.resetTicket); }

@@ -214,6 +214,8 @@ test('a pass that may not run a review looks up neither the page nor the sites i
   const f = noteFixture(t), stubs = lookups();
   await f.match({ reproUrl: SIGN_IN, adds: adds({ details: 'The cookie banner on the sign-in for maker.example.org stays open.' }) }); await f.confirm();
   const settle = (runs: number) => f.settle({ reproLookups: stubs, budget: admitRuns(runs) });
+  await f.settle({ force: true, only: new Set(['id-TALIN-6']), reproLookups: stubs, budget: admitRuns(1) });
+  assert.deepEqual(stubs.calls, [], 'another report’s override must not admit this pending comment review');
   for (let i = 0; i < 2; i++) await settle(0);
   assert.deepEqual(stubs.calls, []);
   await settle(1); await settle(0);

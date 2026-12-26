@@ -366,6 +366,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
     const [tickets, delivery] = await Promise.all([tracker.tasks(target.inbox.trackerProjectId, undefined, true), tracker.tasks(target.project.trackerProjectId, undefined, true)]);
     return { target, tickets, delivery };
   }));
+  const selected = (ticket: Ticket) => !options.only || options.only.has(ticket.id);
   const reportsOf = (target: Inbox) => read.find(entry => entry.target === target)!.tickets;
   for (const { target, tickets } of read) await recoverFeedback(store, tracker, target, tickets);
   options.onRun?.([]);
@@ -403,6 +404,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   let refusal: Extract<Admission, { blocked: string }> | undefined = paused ? { blocked: 'triage-disabled' } : undefined;
   const budget = async (inFlight: number) => { const admission = refusal ?? await options.budget?.(inFlight) ?? {}; if ('blocked' in admission) refusal = admission; return admission; };
   for (const { target, tickets } of read) for (const ticket of tickets.toSorted(oldestFirst)) {
+    if (!selected(ticket)) continue;
     const note = target.inbox.feedbackOutcomes && !holds.has(target.inbox.trackerProjectId) && !options.signal?.aborted ? matchNote<PendingNote>(store, ticket) : null;
     if (!note) continue;
     let result: Result | undefined;
@@ -424,7 +426,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   // Then the matches Forge can confirm itself. ponytail: one check at a time; share the triage workers if a backlog of matches builds up.
   let checked = false;
   for (const { target, tickets, delivery } of read) for (const ticket of tickets.toSorted(oldestFirst)) {
-    if (options.signal?.aborted || options.only && !options.only.has(ticket.id) || holds.has(target.inbox.trackerProjectId)) continue;
+    if (options.signal?.aborted || !selected(ticket) || holds.has(target.inbox.trackerProjectId)) continue;
     const found = target.inbox.feedbackOutcomes ? match(store, ticket) : null, matched = found && delivery.find(t => t.id === found.targetId);
     if (!matched || !open(ticket, target.inbox)) continue;
     // Any other write to the report moves its version. The match is then offered at the new one; a check that read other text no longer counts.
@@ -449,7 +451,7 @@ export async function triagePass(c: Config, store: Store, tracker: TriageTracker
   // No run decided it under these rules, so its label leaves the recorded rules as they were.
   const relabelled = new Set<string>();
   const relabel = (ticket: Ticket, kept: Failure) => relabelled.add(ticket.id) && fail(store, tracker, ticket, kept.reason, kept.provider, fresh => !!keptFailure(store, fresh));
-  const queue = read.flatMap(({ target, tickets }) => tickets.flatMap(ticket => { const next = (!options.only || options.only.has(ticket.id)) && !holds.has(target.inbox.trackerProjectId) && stage(ticket, target.inbox); return next ? [{ target, ticket, ...next }] : []; }))
+  const queue = read.flatMap(({ target, tickets }) => tickets.flatMap(ticket => { const next = selected(ticket) && !holds.has(target.inbox.trackerProjectId) && stage(ticket, target.inbox); return next ? [{ target, ticket, ...next }] : []; }))
     // Waiting reports first, so a pass that stops for quota still looks at each.
     .toSorted((a, b) => Number('waits' in b) - Number('waits' in a) || oldestFirst(a.ticket, b.ticket));
   const results: (Result | undefined)[] = [], pending = new Set<Promise<void>>(), running = new Map<string, Ticket>();
