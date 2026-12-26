@@ -15,15 +15,22 @@ import { createTempGitRepo, createTestConfig, dispatchFixture, installFakeGh, in
 test('manual override runs the specified ticket/model while paused, but retains dependency and duplicate guards', async (t) => {
   const { dir, repo } = createTempGitRepo(t);
   installFakeGh(t, dir);
-  // The settings of a file written before model presets, which the schema still turns into presets.
-  const c = createTestConfig(dir, repo, { models: undefined, model: { instanceId: 'claudeAgent', model: 'claude-opus-5' },
-    fable: { enabled: true, model: { instanceId: 'claudeAgent', model: 'claude-fable-5-1' } },
-    quota: { maxAgeSeconds: 300, fiveHourReservePercent: 40, weeklyReservePercent: 70 },
+  const c = createTestConfig(dir, repo, {
+    models: [
+      { id: 'fable', name: 'Fable', model: { instanceId: 'claudeAgent', model: 'claude-fable-5-1' }, quotaWindowId: 'seven_day_fable' },
+      { id: 'opus', name: 'Opus', model: { instanceId: 'claudeAgent', model: 'claude-opus-5' } },
+      { id: 'sol', name: 'Sol', model: { instanceId: 'codex', model: 'fixture-sol' } },
+      { id: 'astra', name: 'Astra', model: { instanceId: 'codex', model: 'fixture-astra' } },
+    ],
+    quota: {
+      maxAgeSeconds: 300,
+      claude: { fiveHour: { reservePercent: 40 }, weekly: { reservePercent: 70 }, fable: { reservePercent: 0, minRemainingPercent: 5 } },
+      codex: { weekly: { reservePercent: 70 } },
+    },
     projects: [{ trackerProjectId: 'kp', runtimeProjectId: 'tp', githubRepo: 'fixture/repo' }],
   });
   const other = { ...c.projects[0], name: 'Library', key: 'LIB', trackerProjectId: 'library', runtimeProjectId: 'library' };
   c.projects.push(other);
-  c.models.forEach(m => { m.automatic = false; });
   const file = installTestConfig(t, dir, c);
   writeFileSync(file, '// preserve this comment\n' + JSON.stringify(c));
   const tasks = [1, 2, 3, 4, 5].map(number => ({ id: `task-${number}`, projectId: 'kp', title: 'Fixture', number, description: '', status: 'todo', priority: number === 1 ? 'urgent' : 'low', createdAt: '2026-01-01T00:00:00Z', labels: [{ name: 'sf' }, { name: 'high' }] }));
@@ -165,9 +172,6 @@ test('manual override runs the specified ticket/model while paused, but retains 
   assert.throws(() => configSchema.parse({ ...c, models: [{ ...c.models[0], id: 'auto' }] }));
   assert.throws(() => configSchema.parse({ ...c, models: [c.models[0], c.models[0]] }));
   assert.equal(configSchema.parse({ ...c, models: c.models.filter(p => p.id !== 'fable') }).models.some(p => p.id === 'fable'), false);
-  const { models, ...legacy } = c;
-  const migrated = configSchema.parse({ ...legacy, quota: { maxAgeSeconds: 300, fiveHourReservePercent: 40, weeklyReservePercent: 70 }, model: configuredModel(c, 'opus').model, codex: { sol: { ...configuredModel(c, 'sol').model, options: [{ id: 'reasoningEffort', value: 'ultra' }] }, astra: configuredModel(c, 'astra').model } });
-  assert.equal(configuredModel(migrated, 'sol').model.options[0].value, 'ultra', 'migration preserves existing model choices');
   writeFileSync(file, '// preserve this comment\n' + JSON.stringify(c));
 
   const edited = { ...c, idleMinutes: 45 }; saveSettings({ base: c, config: edited }, file);

@@ -31,6 +31,8 @@ Changes to the JSONC file are read on later cycles. Running jobs retain their or
 
 ## Models
 
+If your file still uses a top-level `model` or `routing`, replace it with `models` and [per-provider quota budgets](#quota-budgets) before upgrading. See [the example configuration](../config.example.jsonc) for the current format.
+
 The order of `models` is the ranking order, highest first. Each entry has a unique local `id`, a display `name`, a T3 `model` selection, an `automatic` flag, and a `maxDifficulty` of `low`, `med`, or `high`.
 
 You can remove a preset while a run is using it. Keep at least one preset. Existing runs keep their model, and automatic starts use the saved list. A plan that names a removed preset waits for that ID to be configured again.
