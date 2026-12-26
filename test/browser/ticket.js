@@ -136,10 +136,11 @@ async function run() {
   sectionRead = new Promise((resolve) => { arrive = resolve; });
   const { upNext, ...withoutQueue } = state.status;
   await show("/?ticket=APP-2", withoutQueue);
-  await until(() => sectionReads.length && panel()?.textContent.includes("Synthetic ticket APP-2"), "the panel asks for Up next and the session tickets");
+  await until(() => sectionReads.length && panel()?.textContent.includes("Synthetic ticket APP-2"), "the panel asks for Up next");
   await until(() => runReads.length, "ticket history arrives");
   assert(runReads.join() === "/api/history?taskId=id-APP-2" && !store.history.value, "the panel requests only matching runs and leaves full history unloaded");
-  assert(sectionReads.join() === "upNext,sessionTickets" && !panel().textContent.includes("Up next:") && !panel().querySelector(".icon-alert") && !button("Retry"), "while Up next is on its way the panel shows the ticket without an error");
+  assert(sectionReads.join() === "upNext", `an ordinary ticket requests only Up next: ${sectionReads}`);
+  assert(!panel().textContent.includes("Up next:") && !panel().querySelector(".icon-alert") && !button("Retry"), "while Up next is on its way the panel shows the ticket without an error");
   arrive();
   await until(() => panel().textContent.includes("Up next: 2 of 3"), "the panel shows the Up next position once the section arrives");
   sectionRead = null;

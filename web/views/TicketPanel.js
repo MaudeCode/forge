@@ -2,7 +2,7 @@
 // Read-only apart from starting a run; the tracker stays one link away. Its Forge tab holds what the scheduler
 // knows about the ticket: where it stands and its latest run.
 import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/h.js";
-import { config, needSection, sessionTicketList, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
+import { config, needSection, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
 import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, isModifiedClick, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
 import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, waitingReason, ticketRefusal, evidenceLines, planHold, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
@@ -61,7 +61,7 @@ function Detail({ ticket: t, tab }) {
   const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict, checking = report?.data.checking;
   const advice = { "needs-info": "The reporter cannot be asked from here. Make a ticket from what the report says, or close it.", duplicate: checking ? "Forge confirms it once a second check agrees. You can decide first." : "Confirm it if that ticket covers this report. If not, make this a ticket of its own.", spam: "Nothing is closed until you confirm it. Not spam sends the report through triage again." }[verdict];
   // Listed on the Queue page as a session's ticket or a user report: where it came from, and that row's other actions.
-  const session = sessionTicketList()?.rows.find((r) => r.taskId === t.id), source = reportOf(t.id);
+  const session = statusSection("sessionTickets").value?.rows?.find((r) => r.taskId === t.id), source = reportOf(t.id);
   // Where the ticket stands, for the panel's bar: a mark and a few words. The property list says it in full.
   const standing = t.inbox ? (report ? { tone: report.data.stage === "owner" ? "attention" : "", label: report.data.stage === "owner" ? "Needs you" : "In progress" } : {})
     : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(waitingReason(current)) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }

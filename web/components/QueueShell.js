@@ -54,10 +54,13 @@ export function QueuePage({ tools, children, ...props }) {
   }, []);
   const up = statusSection("upNext").value;
   const queued = (statusSection("plans").value ?? []).filter(p => p.state === "active");
-  const summary = up && html`<span class="queue-summary">
+  const counts = statusSection("queueCounts").value;
+  const ready = up ? queueTickets(up).filter(t => !startHold(t)).length : counts?.ready;
+  const held = up ? queueHeld(up).filter(t => !startHold(t)).length : counts?.held;
+  const summary = ready != null && html`<span class="queue-summary">
     <span><b>${queued.length}</b> queued</span>
-    <span><b>${queueTickets(up).filter(t => !startHold(t)).length}</b> ready</span>
-    <span><b>${queueHeld(up).filter(t => !startHold(t)).length}</b> held</span>
+    <span><b>${ready}</b> ready</span>
+    <span><b>${held}</b> held</span>
   </span>`;
   const { onAt, offAt } = live.value.schedule;
   const queueSwitch = html`<${SectionSwitch} kind="queue" label="Queued runs" on=${offAt ? html`Holds <${RelativeTime} at=${offAt} form="in" />` : "Queue on"} off=${onAt ? html`Starts <${RelativeTime} at=${onAt} form="in" />` : "Queue held"} />`;

@@ -345,7 +345,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             return json(
               res,
               result.code ? 409 : 200,
-              result.code ? result.data : { ok: true },
+              result.code ? result.data : { ok: true, config: path === "/api/config" ? result.data : undefined },
             );
           } finally {
             settingsBusy = false;

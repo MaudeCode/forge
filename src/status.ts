@@ -1,3 +1,4 @@
+import { queueCounts } from '../web/lib/format.js';
 import type { Config } from './config.ts';
 import { epicRows } from './plans.ts';
 import { startedTickets, projectUnavailable, sessionTicketMetadata, sessionTicketStatus } from './session-tickets.ts';
@@ -34,15 +35,24 @@ export function triageResults(c: Config, store: Store) {
 const iso = (ms: string | null) => (ms && Number(ms) ? new Date(Number(ms)).toISOString() : null);
 // Forge status, read from the Store on demand by the web page, forge_status and `forge status`.
 // Only requested fields are built. Session tickets and triage share the Store's launch projection.
-export function readStatus<K extends keyof ReturnType<typeof statusFields>>(c: Config, store: Store, fields?: readonly K[]) {
+function readFields<K extends keyof ReturnType<typeof statusFields>>(c: Config, store: Store, fields?: readonly K[]) {
   const builders = statusFields(c, store);
   return Object.fromEntries((fields ?? Object.keys(builders) as K[]).map(key => [key, builders[key]()])) as { [P in K]: ReturnType<ReturnType<typeof statusFields>[P]> };
 }
-type StatusSnapshot = ReturnType<typeof readStatus>;
+type Fields = ReturnType<typeof readFields>;
+type StatusSnapshot = Fields & { queueCounts: ReturnType<typeof queueCounts> };
+export function readStatus<K extends keyof Fields>(c: Config, store: Store, fields: readonly K[]): Pick<Fields, K>;
+export function readStatus(c: Config, store: Store): StatusSnapshot;
+export function readStatus(c: Config, store: Store, fields?: readonly (keyof Fields)[]) {
+  if (fields) return readFields(c, store, fields);
+  const status = readFields(c, store);
+  return { ...status, queueCounts: queueCounts(status) };
+}
 const STATUS_PLAN_AGE = 86_400_000;
 export function readCachedStatus(c: Config, store: Store, previous?: { status: StatusSnapshot; revisions: Record<string, number>; expiresAt: number }) {
   const revisions = store.statusRevisions();
-  const fields = previous ? (Object.keys(previous.status) as (keyof StatusSnapshot)[]).filter(key => revisions[key] !== previous.revisions[key]) : [];
+  const fields = previous ? (Object.keys(previous.status) as (keyof StatusSnapshot)[])
+    .filter((key): key is keyof Fields => key !== 'queueCounts' && revisions[key] !== previous.revisions[key]) : [];
   if (previous && previous.expiresAt <= Date.now()) {
     if (!fields.includes('plans')) fields.push('plans');
     if (!fields.includes('repairs')) fields.push('repairs');
@@ -50,6 +60,9 @@ export function readCachedStatus(c: Config, store: Store, previous?: { status: S
   const metadataOnly = previous && !fields.includes('sessionTickets') && revisions.sessionMeta !== previous.revisions.sessionMeta;
   if (previous && !fields.length && !metadataOnly) return previous;
   const status = previous ? { ...previous.status, ...readStatus(c, store, [...fields, 'at']) } : readStatus(c, store);
+  if (previous && fields.some(key => ['upNext', 'epics', 'plans', 'jobs', 'sessionTickets', 'triageResults', 'triageReports'].includes(key))) {
+    status.queueCounts = queueCounts(status);
+  }
   if (metadataOnly) status.sessionTickets = { ...status.sessionTickets, ...sessionTicketMetadata(store) };
   const expiresAt = Math.min(
     ...status.plans.filter(plan => plan.state !== 'active').map(plan => Date.parse(plan.finishedAt ?? plan.createdAt) + STATUS_PLAN_AGE),

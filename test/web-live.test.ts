@@ -107,6 +107,31 @@ async function webCli(f: ReturnType<typeof dispatchFixture>, check: (url: string
   await check(url, await pairSession(url, secret));
 }
 
+test('core Queue counts follow visible rows and cached updates without sending heavy sections', async t => {
+  const f = dispatchFixture(t), { store } = f;
+  const at = '2026-01-01', epic = { id: 'e', title: 'Launch' };
+  const ticket = (number: number, epicId?: string) => ({
+    id: String(number), key: `FIX-${number}`, number, projectId: 'FIX', title: 'Report', status: 'todo', priority: 'high',
+    labels: ['from-user-report'], automationReady: true, createdAt: at, epicId,
+  });
+  const member = ticket(2, epic.id);
+  store.set('upNext', JSON.stringify({ tickets: [ticket(1), member], manual: { tickets: [ticket(3)] } }));
+  store.set('epics', JSON.stringify([{ ...epic, restrictedCount: 0, tickets: [] }]));
+  store.savePlan({ id: 'plan', state: 'active', createdAt: at, epic, tickets: [], model: 'auto', overrideLimits: [] });
+  for (const row of [ticket(1), member]) store.saveSessionTicket({ ...row, taskId: row.id, firstSeenAt: at, refreshedAt: at,
+    sources: [{ threadId: 'thread', messageId: 'message', projectId: 'FIX', title: 'Work', at }] });
+  await webCli(f, async (url, headers) => {
+    const core = async () => (await (await fetch(`${url}/api/state?with=`, { headers })).json()).status;
+    const status = await core();
+    assert.deepEqual(status.queueCounts, { next: 2, epics: 1, sessions: 1, reports: 2, inbox: 0, ready: 3, held: 0 });
+    assert.equal(status.sessionTickets.total, 2);
+    assert.equal(status.upNext, undefined);
+    assert.equal(status.epics, undefined);
+    store.set('upNext', JSON.stringify({ tickets: [member] }));
+    assert.deepEqual((await core()).queueCounts, { ...status.queueCounts, next: 0, reports: 0, ready: 1 });
+  });
+});
+
 test('ticket dispatch checks the live key revision without building unrelated status sections', async t => {
   const f = dispatchFixture(t);
   await webCli(f, async (url, headers) => {

@@ -1,8 +1,8 @@
 import { html } from "../lib/h.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { CLOSE_REASONS, ticketKey, trackerLink, providerName, operationText, streamReason, queueTickets, orderBy, overrideText } from "../lib/format.js";
+import { CLOSE_REASONS, ticketKey, trackerLink, providerName, operationText, streamReason, queueTickets, reportRows, workingInbox, orderBy, overrideText } from "../lib/format.js";
 import { ticketClick } from "../lib/router.js";
-import { actions, busy, config, TRIAGE_ORIGIN as ORIGIN, statusSection, startingRun } from "../lib/store.js";
+import { actions, busy, config, TRIAGE_ORIGIN as ORIGIN, needSection, statusSection, startingRun } from "../lib/store.js";
 import { Button, Icon, Tag, RelativeTime, Section, Empty } from "../ui/index.js";
 import { useListFilters, useListOrder, TICKET_ORDERS, matchesRunFilters, RunFilters, useSelection, TicketSelection, SelectionBar, SelectionCheck } from "./ListFilters.js";
 import { QueuePage } from "./QueueShell.js";
@@ -88,21 +88,10 @@ export function Result({ row, selection, start, progress, decision, held }) {
   return html`<${TicketRow} ticket=${{ id: d.ticketId, projectId: d.inboxId, key: d.ticket, title: row.title }} project=${{ name: d.project }} badge=${badge} selection=${selection} ...${decision} plain><${DuplicateLink} of=${["triaged", "matched", "confirmed", "unconfirmed"].includes(d.outcome) ? d.duplicateOf : d.waitsOn} />${held && html`<b class="tone-attention">${streamReason(held)}</b>`}${provider}${when}<//>`;
 }
 
-// Reports also arrive directly in the delivery project. A journal entry supplies provenance
-// when available, and its listing decision wins over a stale Up next snapshot.
-export function reportTickets(c = config.value) {
-  const rows = new Map();
-  for (const t of queueTickets(statusSection("upNext").value)) {
-    if (t.automationReady && t.labels?.includes("from-user-report") && !openRun(t)) rows.set(t.id, t);
-  }
-  // Apply the newest decision last, including a removal after a launch.
-  for (const event of (statusSection("triageResults").value ?? []).toReversed()) {
-    const t = event.promotedTicket;
-    if (!t) continue;
-    if (t.listed) rows.set(t.taskId, { ...t, id: t.taskId, event, createdAt: event.time });
-    else rows.delete(t.taskId);
-  }
-  return [...rows.values()].map((t) => ({ ...t, reportTicket: true, project: c.projects.find((p) => p.trackerProjectId === t.projectId) }));
+export function reportTickets(up = statusSection("upNext").value) {
+  const tickets = queueTickets(up), c = config.value;
+  return reportRows(tickets, statusSection("triageResults").value ?? [], openRun)
+    .map((t) => ({ ...t, reportTicket: true, project: c.projects.find((p) => p.trackerProjectId === t.projectId) }));
 }
 export const narrowedBy = (filters, query) => query.trim() || Object.values(filters).some((value) => Array.isArray(value) && value.length);
 
@@ -119,7 +108,7 @@ export function heldReason(row) {
 }
 export const triagingNow = (row) => row.event.data.outcome === "triaging";
 // Open reports that Forge will still act on.
-export const workingReports = (c = config.value) => (statusSection("triageReports").value || []).filter((event) => event.data.stage === "working").map((event) => ({ ...reportRow(event, `open-${event.data.ticketId}`, c), stage: "working" }));
+export const workingReports = (c = config.value) => workingInbox(statusSection("triageReports").value ?? []).map((event) => ({ ...reportRow(event, `open-${event.data.ticketId}`, c), stage: "working" }));
 
 // Starts one report's triage or promotion now, past the triage switch, the quota reserve and the daily limit.
 const RunReport = ({ row }) => {
@@ -148,7 +137,7 @@ export function InboxReports({ lead }) {
 export function ReadyReports({ lead }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
   const [order, setOrder] = useListOrder(TICKET_ORDERS, "newest"), sorted = orderBy(order);
-  const start = startOptions(), tickets = reportTickets(config.value);
+  const start = startOptions(), tickets = reportTickets(needSection("upNext").value);
   const starting = (row) => !!startingRun(row.key) || openRun(row);
   const rows = tickets.filter((row) => matchesRunFilters(row, filters, query)).toSorted((a, b) => starting(b) - starting(a) || sorted(a, b));
   const selection = useSelection(rows.map((r) => r.id));

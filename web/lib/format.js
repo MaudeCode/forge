@@ -22,6 +22,56 @@ export const queueTickets = (up) => [...(up?.tickets ?? []), ...(up?.manual?.tic
 // The rows of one list that wait: held by Forge, then the ones Kanvil holds.
 export const heldRows = (list) => [...(list?.held ?? []), ...(list?.onHold ?? [])];
 export const queueHeld = (up) => [...heldRows(up), ...heldRows(up?.manual)];
+
+// Held rows may have only a key. Index both identities once for the whole list.
+export function openTickets(jobs, plans = []) {
+  const ids = new Set(), keys = new Set();
+  const add = (id, key) => {
+    if (id) ids.add(id);
+    const normalized = ticketKey(key);
+    if (normalized) keys.add(normalized);
+  };
+  for (const job of jobs) if (isOpen(job)) add(job.taskId, job.ticketKey);
+  for (const plan of plans) if (plan.state === "active" && plan.target) add(plan.target.id, plan.target.key);
+  return (t) => ids.has(t.id) || keys.has(ticketKey(t.key));
+}
+
+// Running plans replace their catalog entries and can outlive them.
+export function openEpicRows(plans, epics) {
+  const running = plans.filter(p => p.epic && p.state === "active");
+  const ids = new Set(running.map(p => p.epic.id));
+  return [...running, ...epics.filter(row => !ids.has(row.id))];
+}
+
+// Reports also arrive directly in the delivery project. A journal entry supplies provenance
+// when available, and its listing decision wins over a stale Up next snapshot.
+export function reportRows(tickets, results, openRun) {
+  const rows = new Map();
+  for (const t of tickets) {
+    if (t.automationReady && t.labels?.includes("from-user-report") && !openRun(t)) rows.set(t.id, t);
+  }
+  // Apply the newest decision last, including a removal after a launch.
+  for (const event of results.toReversed()) {
+    const t = event.promotedTicket;
+    if (!t) continue;
+    if (t.listed) rows.set(t.taskId, { ...t, id: t.taskId, event, createdAt: event.time });
+    else rows.delete(t.taskId);
+  }
+  return [...rows.values()];
+}
+export const workingInbox = (reports) => reports.filter(event => event.data.stage === "working");
+
+// The unfiltered tab badges count what the list filters show. The header separately
+// counts everything ready or held, including Epic members, except runs already open.
+export function queueCounts({ upNext, epics, plans, jobs, sessionTickets, triageResults, triageReports }) {
+  const tickets = queueTickets(upNext), open = openTickets(jobs, plans);
+  const visible = rows => rows.filter(row => matchesRunFilters(row)).length;
+  return {
+    next: visible(tickets), epics: openEpicRows(plans, epics).length, sessions: visible(sessionTickets.rows),
+    reports: visible(reportRows(tickets, triageResults, open)), inbox: workingInbox(triageReports).length,
+    ready: upNext && tickets.filter(t => !open(t)).length, held: upNext && queueHeld(upNext).filter(t => !open(t)).length,
+  };
+}
 // Project filter choices: the ones this browser picked most recently, then the ones with the most rows, then config order.
 export function projectsByUse(projects, used = {}, rows = []) {
   const count = new Map();
