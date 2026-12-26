@@ -108,6 +108,7 @@ export const actions = {
         await refreshAfterMutation();
       }
       message("Removed from Session tickets. Kanvil tickets are unchanged.");
+      return true;
     }),
   // One forced triage pass in the scheduler, past the pause and the quota reserve.
   triageNow: () =>

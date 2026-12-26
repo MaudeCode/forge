@@ -415,12 +415,11 @@ for (const [name, engine] of engines) {
       ["Sessions opens before its rows arrive, and Select then works on the one page", "session-tickets", "sessionTests", 382, async page => {
         // The server sends this section as a count until a page asks for its rows.
         await page.evaluate(async () => {
-          await sessionTests.show();
-          (await import("/web/lib/router.js")).navigate("/queue");
           const { applyState, statusSection } = await import("/web/lib/store.js"), rows = statusSection("sessionTickets").value;
-          const send = sessionTickets => applyState({ delta: true, status: { sessionTickets } });
-          window.arrive = () => send(rows);
-          send({ at: rows.at, error: null, total: rows.rows.length });
+          // The fixture's field read must also stay light if navigation releases and reacquires Sessions.
+          await sessionTests.show({ sessionTickets: { at: rows.at, error: null, total: rows.rows.length } });
+          (await import("/web/lib/router.js")).navigate("/queue");
+          window.arrive = () => applyState({ delta: true, status: { sessionTickets: rows } });
         });
         await installRail(page);
         await page.getByRole("radio", { name: /^Sessions/ }).tap();

@@ -61,7 +61,10 @@ function Detail({ ticket: t, tab }) {
   const report = t.inbox ? (statusSection("triageReports").value ?? []).find((e) => e.data.ticketId === t.id) : undefined, verdict = report?.data.outcome === "triaged" && report.data.verdict, checking = report?.data.checking;
   const advice = { "needs-info": "The reporter cannot be asked from here. Make a ticket from what the report says, or close it.", duplicate: checking ? "Forge confirms it once a second check agrees. You can decide first." : "Confirm it if that ticket covers this report. If not, make this a ticket of its own.", spam: "Nothing is closed until you confirm it. Not spam sends the report through triage again." }[verdict];
   // Listed on the Queue page as a session's ticket or a user report: where it came from, and that row's other actions.
-  const session = statusSection("sessionTickets").value?.rows?.find((r) => r.taskId === t.id), source = reportOf(t.id);
+  const [removed, setRemoved] = useState(null);
+  const sessions = statusSection("sessionTickets").value, source = reportOf(t.id);
+  const session = removed === t.id ? null : sessions?.rows ? sessions.rows.find(r => r.taskId === t.id)
+    : t.sessionSources?.length && sessions?.total !== 0 ? { key: t.key, taskId: t.id, sources: t.sessionSources } : null;
   // Where the ticket stands, for the panel's bar: a mark and a few words. The property list says it in full.
   const standing = t.inbox ? (report ? { tone: report.data.stage === "owner" ? "attention" : "", label: report.data.stage === "owner" ? "Needs you" : "In progress" } : {})
     : current ? { tone: toneOf(current.state) || "on", label: stateLabel(current.state), detail: current.state === "waiting" ? holdNote(waitingReason(current)) : html`<${RelativeTime} at=${current.createdAt} form="for" />` }
@@ -75,7 +78,7 @@ function Detail({ ticket: t, tab }) {
   // What can be done, least to most likely, so the main action is the last in the bar.
   const bar = html`<${PanelBar} ...${standing}>
     ${tracker && html`<a class="btn btn-icon btn-ghost" href=${tracker} target="_blank" rel="noopener noreferrer" aria-label="Open in tracker" title="Open in tracker"><${Icon} name="issueOpened" /></a>`}
-    ${session && html`<${SessionActions} ticket=${session} />`}
+    ${session && html`<${SessionActions} ticket=${session} onDismiss=${() => setRemoved(t.id)} />`}
     ${(report?.data.stage === "owner" || checking) && decisions(report.data).toReversed().map((a, i, all) => html`<${Button} key=${a.id} variant=${i === all.length - 1 ? "primary" : ""} icon=${a.icon} label=${a.label} disabled=${busy.value} onClick=${a.run} />`)}
     ${project && !t.inbox && !current && block && !pendingRun(t.key) && html`<${Investigate} held=${{ ...block, key: t.key, id: t.id }} onStart=${() => refused && actions.dismissOperation(refused.id)} />`}
     ${!t.inbox && !current && blockedPlans.length > 0 && !pendingRun(t.key) && html`<${DismissPlanTicket} planIds=${blockedPlans.map((x) => x.plan.id)} ticket=${row} />`}

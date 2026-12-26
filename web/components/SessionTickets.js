@@ -17,13 +17,15 @@ function SessionLink({ ticket: t, latest }) {
   return html`<a class="btn btn-sm btn-icon next-run" href=${threadLink(latest)} aria-label=${`Open the session that reported ${t.key} in ${runtimeName()}`} title=${label}><${Icon} name="commentDiscussion" /><span class="next-action-label">Open session</span></a>`;
 }
 
-const dismiss = (tickets) => {
+const dismiss = (tickets, onDismiss) => {
   const ids = tickets.map(t => t.taskId), keys = tickets.map(t => t.key).join(", ");
-  confirmAction({ title: `Remove ${tickets.length === 1 ? keys : `${tickets.length} tickets`} from the session list?`, message: `${keys}. Kanvil tickets, their runs and automatic scheduling are unchanged. Removed entries do not come back when a session reports them again.`, label: "Remove" }, () => actions.dismissSessionTicket(ids));
+  confirmAction({ title: `Remove ${tickets.length === 1 ? keys : `${tickets.length} tickets`} from the session list?`, message: `${keys}. Kanvil tickets, their runs and automatic scheduling are unchanged. Removed entries do not come back when a session reports them again.`, label: "Remove" }, async () => {
+    if (await actions.dismissSessionTicket(ids)) onDismiss?.();
+  });
 };
 // What a listed ticket offers besides Run, on its row and in its panel: the session of its latest report, and leaving the list.
-export const SessionActions = ({ ticket: t }) => html`<${SessionLink} ticket=${t} latest=${t.sources.reduce((a, b) => (b.at > a.at ? b : a))} />
-  <${Button} size="sm" icon class="next-run" aria-label=${`Remove ${t.key} from Session tickets`} title="Remove from this list. The ticket is unchanged." disabled=${busy.value} onClick=${() => dismiss([t])}><${Icon} name="dash" /><span class="next-action-label">Remove</span><//>`;
+export const SessionActions = ({ ticket: t, onDismiss }) => html`<${SessionLink} ticket=${t} latest=${t.sources.reduce((a, b) => (b.at > a.at ? b : a))} />
+  <${Button} size="sm" icon class="next-run" aria-label=${`Remove ${t.key} from Session tickets`} title="Remove from this list. The ticket is unchanged." disabled=${busy.value} onClick=${() => dismiss([t], onDismiss)}><${Icon} name="dash" /><span class="next-action-label">Remove</span><//>`;
 export const sessionNames = (t) => [...new Set(t.sources.map((src) => src.title || `a ${runtimeShortName()} session`))].join(", ");
 
 // The Queue page's Sessions view; `lead` is the Queue's view switch.

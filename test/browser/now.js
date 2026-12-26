@@ -198,7 +198,7 @@ async function blockedTicket() {
     if (url === "/api/plans/e1/dismiss" && init?.method === "POST") {
       const body = JSON.parse(init.body);
       dismissed.push({ url, body });
-      state.status.plans[0].dismissed = [body.taskId];
+      state.status.plans = [{ ...state.status.plans[0], dismissed: [body.taskId] }];
       return Response.json({ ok: true, planId: "e1", taskId: body.taskId, dismissed: [body.taskId], state: "active" });
     }
     if (url === "/api/state") return Response.json(state);
