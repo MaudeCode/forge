@@ -54,10 +54,11 @@ esac
     writeFileSync(job.reportPath, JSON.stringify({ jobId: job.id, status: 'complete', reason, prUrls: scenario.urls }));
     store.save(job);
     const kanvil = { task: async () => ({ status: 'done' }) } as unknown as Tracker;
-    const thread = v2Thread({ id: job.threadId, status: 'completed' });
+    const linked = 'https://github.com/fixture/app/pull/2';
+    const thread = v2Thread({ id: job.threadId, status: 'completed', pullRequests: [{ url: linked, source: 'created' }] });
     await reconcile(config, store, {} as T3, kanvil, projectRuns([thread]), false, false);
     const saved = store.job(job.id)!;
     const rejected = 'error' in scenario;
-    assert.deepEqual([saved.state, saved.reason, saved.prUrls], [rejected ? 'waiting' : 'complete', rejected ? scenario.error : reason, scenario.urls]);
+    assert.deepEqual([saved.state, saved.reason, saved.prUrls], [rejected ? 'waiting' : 'complete', rejected ? scenario.error : reason, rejected ? [linked] : [linked, ...scenario.urls]]);
   });
 }

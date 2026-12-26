@@ -68,6 +68,8 @@ Earlier-work checks read finished jobs' cleanup and PR fields; a held lane that 
 
 ### Reconciliation and final validation
 
+An operator answer makes the preceding `awaiting-human` report obsolete. A turn that ends without a current report gets the usual grace period. After that, reconciliation flags a missing report unless background work still owns the run. The job keeps its linked pull requests and adds report URLs only after verification succeeds.
+
 Reconciliation and dispatch have independent workers. Completed-workspace maintenance coalesces its own sweep, performs one eligible job's guarded cleanup step, then schedules the next step without occupying an admission worker. Each job is visited once per sweep; intermediate steps resume on the next ordinary pass. Startup and fallback passes schedule maintenance even with automation paused, and a failed dispatch still schedules it. Pending cleanup snapshots and blocked-retry timestamps remain in the job record across restarts.
 
 Cleanup failures retain their existing error and backoff without changing the dispatch result. Once no job step is due, the same sweep continues over the persisted cleanup catalog (`reclaimUnusedWorkspace`). It inspects one idle catalog worktree per step and removes it through `manageCleanup`'s unused-removal executor. Candidates are the rows whose projected next action is Delete: idle orphan and T3-only worktrees, and finished Forge jobs whose own verification can no longer complete (missing report or ticket, interrupted removal); a job that has not recorded a cleanup error yet, a shared worktree, and a row awaiting a person stay with their owner.
@@ -147,6 +149,8 @@ The caller then dispatches again with `--chain first`, which starts the highest-
 Only the launches made while the user chooses the chain carry manual policy, so a manual Codex start's implicit idle and reserve waiver stops there; later continuations keep the automatic quota and idle policy for limits not overridden, and use automatic models only when the chain was started with the automatic model. Limits not overridden hold for every launch, and a chain with `providers` overridden keeps launching on a provider later set to Off until it is cancelled or finishes. `forge plan-cancel <id>` and `/api/plans/<id>/cancel` stop a plan; running tickets finish on their own.
 
 `forge plan-dismiss <planId> <taskId>`, `POST /api/plans/<id>/dismiss`, and MCP `dismiss_plan_ticket` dismiss one unfinished ticket from an active plan (`Plan.dismissed`) without mutating Kanvil: `chainReady`, plan completion, and `dispatchOne`'s plan-local `inventory` and final dependency checks treat dismissed tickets as settled without affecting unrelated plans (cancelling a single-ticket queued run when its target is dismissed), in-flight launches of the dismissed ticket abort before dispatch, concurrent `runPlans` passes and Epic refreshes preserve `dismissed`, open runs are refused, and Now, `PlanRows` and `TicketPanel` offer an icon-only Dismiss action on blocked plan tickets.
+
+Automatic chains and Epics try compatible presets in order within the chosen provider, skipping busy providers and continuing past exhausted allowances. When concurrent provider passes save a plan, each keeps the other pass's changes to launch blocks, notes and hold codes on tickets it did not update.
 
 Active plans reach the page as `status.plans`. An Epic is the same plan without a target; see [Epic plans](#epic-plans).
 

@@ -56,8 +56,9 @@ async function verifyClosedWithoutDelivery(project: Project, task: Ticket, job: 
 }
 
 // A report describes the current wait unless it is an awaiting-human report answered since it was written.
-export function currentReport(job: Job, t: RuntimeRun): boolean {
+export function currentReport(job: Job, t?: RuntimeRun): boolean {
   if (!existsSync(job.reportPath)) return false;
+  if (!t) return true;
   const answeredAt = Math.max(0, ...[job.resumedAt, t.latestUserMessageAt].map(at => Date.parse(at ?? '') || 0));
   if (statSync(job.reportPath).mtimeMs > answeredAt) return true;
   try { return JSON.parse(readFileSync(job.reportPath, 'utf8')).status !== 'awaiting-human'; } catch { return true; }
@@ -72,8 +73,8 @@ export function waitForReport(job: Job, thread: RuntimeRun, store: Store, error:
     if (outcome) job.reason = `T3 turn ${outcome} without a completion report; inspect in T3`;
   }
 }
-export function readCompletionReport(job: Job) {
-  if (!existsSync(job.reportPath)) throw new MissingCompletionReport('Turn ended without a completion report; inspect in T3');
+export function readCompletionReport(job: Job, thread?: RuntimeRun) {
+  if (!currentReport(job, thread)) throw new MissingCompletionReport('Turn ended without a completion report; inspect in T3');
   const report = reportSchema.parse(JSON.parse(readFileSync(job.reportPath, 'utf8')));
   if (report.jobId !== job.id) throw new Error('Completion report job ID mismatch');
   return report;

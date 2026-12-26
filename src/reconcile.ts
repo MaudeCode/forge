@@ -15,8 +15,13 @@ import { git } from './workspace.ts';
 
 const TURN_END_GRACE_MS = 60_000;
 
+function mergePullRequests(job: Job, urls: string[]) {
+  if (urls.some(url => !job.prUrls.includes(url))) job.prUrls = [...new Set([...job.prUrls, ...urls])];
+}
+
 // What a verified report records, whether its run completes or the owner settled its thread first.
 async function recordVerifiedReport(c: Config, store: Store, job: Job, report: CompletionReport) {
+  mergePullRequests(job, report.prUrls);
   // Its merge starts a run of each watched workflow, so the next pass reads them.
   if (report.prUrls.length) store.set(`repairExpect:${job.projectId}`, new Date().toISOString());
   if (job.kind === 'repair') job.repair = { ...job.repair!, repaired: report.repairedJobs, unrepaired: report.unrepairedJobs };
@@ -60,11 +65,13 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
       await cleanupCompletedWorkspace(c, store, runtime, tracker, job);
     }
     if (job.state === 'dismissed') return;
+    // Keep the session's links through waits and verification failures.
+    if (t && job.state !== 'complete') mergePullRequests(job, t.pullRequests.filter(p => p.source !== 'stack-dismissed').map(p => p.url));
     if (t?.settlement === 'settled' && t.phase(c.monitoringTimeoutMinutes) !== 'executing') {
       try {
         if (t.phase() === 'waiting-on-human') throw new Error('T3 is awaiting human input');
         if (job.state !== 'complete' || existsSync(job.reportPath)) {
-          const report = readCompletionReport(job);
+          const report = readCompletionReport(job, t);
           if (report.status === 'awaiting-human') throw new Error(report.reason);
           if (job.state !== 'complete') { await verifyCompletionReport(c, tracker, job, t, report); await recordVerifiedReport(c, store, job, report); }
         }
@@ -116,9 +123,6 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
     }
     if (t.phase(c.monitoringTimeoutMinutes) === 'executing' || ['dispatching', 'running'].includes(job.state)) job.lastExecutionAt = t.updatedAt;
     job.thread = { title: t.title, status: t.status, branch: t.branch, worktreePath: t.worktreePath, updatedAt: t.updatedAt, pending: t.pendingInput?.kind ?? null, pendingId: t.pendingInput?.id, pendingAt: t.pendingInput?.createdAt, background: t.backgroundWork.map(b => b.kind) };
-    // The session's linked pull requests, before any report names them, so a run waiting on CI shows its PR.
-    const linked = t.pullRequests.filter(p => p.source !== 'stack-dismissed').map(p => p.url);
-    if (linked.some(url => !job.prUrls.includes(url))) job.prUrls = [...new Set([...job.prUrls, ...linked])];
     if (t.phase() === 'waiting-on-human') { job.state = 'waiting'; job.reason = 'T3 is awaiting human input'; }
     else if (t.phase(c.monitoringTimeoutMinutes) === 'executing') {
       if (job.state === 'waiting') job.resumedAt = new Date().toISOString();
@@ -131,11 +135,10 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
     else if (t.waitingForCommands(c.monitoringTimeoutMinutes) && !currentReport(job, t)) { job.state = 'running'; job.reason = 'Waiting for background commands'; }
     // A provider can end a turn and start the next moments later (T3 lists background work only once the run settles),
     // so a turn that just ended without a report is not yet a human wait. The poll after the grace decides.
-    else if (!existsSync(job.reportPath) && Date.now() - Date.parse(t.latestRunCompletedAt ?? '') < TURN_END_GRACE_MS) { job.state = 'running'; job.reason = 'Turn just ended; waiting to see whether it resumes'; }
+    else if (Date.now() - Date.parse(t.latestRunCompletedAt ?? '') < TURN_END_GRACE_MS && !currentReport(job, t)) { job.state = 'running'; job.reason = 'Turn just ended; waiting to see whether it resumes'; }
     else {
       try {
-        const report = readCompletionReport(job);
-        job.prUrls = report.prUrls;
+        const report = readCompletionReport(job, t);
         if (report.status === 'awaiting-human') { job.state = 'waiting'; job.reason = report.reason; }
         else {
           await verifyCompletionReport(c, tracker, job, t, report);

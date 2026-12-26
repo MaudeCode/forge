@@ -1,4 +1,5 @@
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { githubRepoPattern, PROVIDERS, ticketKeyPattern, formatBytes } from '../web/lib/format.js';
 import { SUPPORTED_DRIVERS, providerKey, providerMeta, loadConfig, type Config, type OverrideLimits, type DispatchProvider, type ProviderConfigKey, type Project } from './config.ts';
@@ -581,11 +582,8 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     // A chain continuation is still user-authorized work, but it starts later and on its own, so only the chain's recorded overrides waive the automatic quota and idle policy.
     // An agent's request is not the owner's, so it keeps the automatic reserve and idle policy too.
     const manualPolicy = !!options.manual && !options.continuation && !options.agent;
-    const quotaBaseline = store.instanceReservations(preset.model.instanceId);
-    const readSelectedQuota = (refresh = false) => {
-      const live = liveModelQuota(runtime, c, quotaBaseline, preset.id, manualPolicy);
-      return live ? Promise.resolve(live) : readModelQuota(runtime, c, store.instanceReservations(preset.model.instanceId), preset.id, manualPolicy, refresh);
-    };
+    const reservations = () => store.instanceReservations(preset.model.instanceId);
+    const readSelectedQuota = (refresh = false) => readModelQuota(runtime, c, reservations(), preset.id, manualPolicy, refresh);
     const quota = await readSelectedQuota();
     if (plan && quota.driver !== plan.driver || options.provider && quota.driver !== options.provider) return decision('provider-mapping-changed');
     const isManualCodex = manualPolicy && quota.provider === 'Codex';
@@ -632,8 +630,8 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     if (!project) return decision('no-eligible-work', { skipped: queue.skipped });
     prepared = await runtime.prepareRun();
     for (;;) {
-      const reservations = () => JSON.stringify(store.instanceReservations(preset.model.instanceId));
-      const quotaGeneration = reservations(), streamingQuota = !!runtime.provider && !!runtime.peekProvider?.(preset.model.instanceId), streamingShell = !!runtime.peekSnapshot?.();
+      const quotaGeneration = reservations(), streamingShell = !!runtime.peekSnapshot?.();
+      const streamingQuota = runtime.provider && runtime.peekProvider?.(preset.model.instanceId);
       const trackerRevision = tracker.generations?.();
       // The ticket this run can deliver. People may follow it through a report linked to it or to a ticket merged into it.
       const subjectId = queue.selected?.id ?? review?.reconcile?.taskId;
@@ -677,10 +675,16 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         fresh = latestShell;
       }
       // Another launch consumed this provider after our quota read began. Revalidate without blocking its worker.
-      const latestQuota = liveModelQuota(runtime, c, quotaBaseline, preset.id, manualPolicy);
-      if (streamingQuota && !latestQuota) continue;
+      const latestReservations = reservations();
+      if (!isDeepStrictEqual(latestReservations, quotaGeneration)) continue;
+      const latestQuota = liveModelQuota(runtime, c, latestReservations, preset.id, manualPolicy);
       if (latestQuota) currentQuota = latestQuota;
-      else if (reservations() !== quotaGeneration) continue;
+      else if (streamingQuota) {
+        // A forced probe can return before the stream catches up. Keep its fresh result only
+        // when the stream still shows the same pre-reservation reading.
+        const predatesReservation = Date.parse(streamingQuota.usageLimits?.checkedAt ?? '') <= (latestReservations.lastCreatedAt ?? 0);
+        if (!predatesReservation || !isDeepStrictEqual(streamingQuota, runtime.peekProvider?.(preset.model.instanceId))) continue;
+      }
       const selected = queue.selected, selectionProject = project;
       const refusal = selected && (() => {
         const readinessOk = checked?.task.readiness?.ready === true

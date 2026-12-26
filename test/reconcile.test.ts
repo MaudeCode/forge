@@ -1,14 +1,34 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { cycle, refreshInventory } from '../src/scheduler.ts';
+import { cycle, reconcile, refreshInventory } from '../src/scheduler.ts';
 import { T3 } from '../src/t3/clients.ts';
 import type { OverrideLimits } from '../src/config.ts';
 import type { ReconcileEvidence } from '../src/store.ts';
-import { v2Thread } from './v2-fixture.ts';
+import { projectRuns, v2Thread } from './v2-fixture.ts';
 import { dispatchFixture } from './dispatch-fixture.ts';
+
+test('an answered wait gets turn-end grace and then a missing report without losing linked PRs', async t => {
+  const f = dispatchFixture(t), now = Date.parse('2026-02-01T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const reportPath = join(f.dir, 'report.json'), linked = 'https://github.com/fixture/app/pull/7';
+  const asked = new Date(now - 60_000), answered = new Date(now - 1000).toISOString();
+  f.store.save({ id: 'job', kind: 'ticket', projectId: 'FIX', taskId: 'root', ticketKey: 'FIX-1', threadId: 'owned', messageId: 'initial',
+    createdAt: asked.toISOString(), state: 'running', reason: 'Resumed', resumedAt: answered, lastPersonalActivity: null, reportPath, prUrls: [], completedAt: null });
+  writeFileSync(reportPath, JSON.stringify({ jobId: 'job', status: 'awaiting-human', reason: 'Choose a layout', prUrls: [] }));
+  utimesSync(reportPath, asked, asked);
+  const runs = projectRuns([v2Thread({ id: 'owned', latestRunCompletedAt: new Date(now).toISOString(), pullRequests: [{ url: linked, source: 'created' }] })]);
+  const check = async () => {
+    await reconcile(f.c, f.store, f.t3, f.kanvil, runs, false, false);
+    const job = f.store.job('job')!;
+    return [job.state, !!job.reportMissing, job.prUrls];
+  };
+  const duringGrace = await check();
+  t.mock.timers.tick(60_000);
+  assert.deepEqual([duringGrace, await check()], [['running', false, [linked]], ['waiting', true, [linked]]]);
+});
 
 type Fixture = ReturnType<typeof dispatchFixture>;
 const none: ReconcileEvidence = { threads: [], refs: [], openPR: false };
