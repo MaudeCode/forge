@@ -177,7 +177,7 @@ export function feedbackFixture(t: TestContext) {
     f.log.push({ name: 'feedback', args });
     const [projectId, id, expected] = args, tickets = f.projects[projectId], at = tickets.findIndex(ticket => ticket.id === id);
     if (tickets[at].version !== expected) throw conflict();
-    tickets[at] = { ...tickets[at], version: expected + 1 };
+    tickets[at] = { ...tickets[at], version: nextVersion() };
     return tickets[at].version!;
   };
   return f;

@@ -114,14 +114,14 @@ const withOutcome = (ticket: Ticket, label: string) => union(names(ticket).filte
 /** One actionable report: the gate, the inbox's daily limit, the safety review, then an idempotent create and readback. */
 export async function promoteTicket(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, saved: Triaged, options: TriageOptions): Promise<Result | undefined> {
   const result = (outcome: string, fields: Partial<Result> = {}): Result => ({ ticket: ticket.key, outcome, ...saved.review?.provider && { provider: saved.review.provider }, ...fields });
-  const open = await unquarantined(tracker, target);
-  if (open) return result('waiting', { reason: open });
+  const unsafe = await unquarantined(tracker, target);
+  if (unsafe) return result('waiting', { reason: unsafe });
   // Labels the report with `done`'s outcome and returns it. A report closed or changed meanwhile keeps no saved output:
   // closed is final, and changed text is triaged again. A created ticket stays promoted whatever the report says now.
   const settle = async (done: Result, changes: Record<string, unknown> = {}, candidate?: Decision['candidate']) => {
     const label = done.outcome, state = await updateWithReconcile(tracker, ticket, label, current => ({ labels: withOutcome(current, label), ...changes }), {
-      sameReport: label !== 'promoted' || !!target.inbox.feedbackOutcomes,
-      still: fresh => !target.inbox.feedbackOutcomes || awaitingPromotion(fresh, target.inbox),
+      sameReport: label !== 'promoted',
+      still: fresh => !target.inbox.feedbackOutcomes || (label === 'promoted' ? open(fresh, target.inbox) : awaitingPromotion(fresh, target.inbox)),
       decision: label === 'promoted' && done.promotedId ? { store, target, feedback: { outcome: { disposition: 'promoted', targetId: done.promotedId }, candidate } } : undefined,
     });
     if (label !== 'promotion-queued' || state !== 'written') store.set(triagedKey(ticket), '');

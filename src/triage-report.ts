@@ -89,11 +89,12 @@ const versionConflict = (error: unknown) => kanvilCode(error, 'version_conflict'
  * Writes `changes(ticket)` at the ticket's version. When someone wrote the ticket meanwhile, refetches it and writes
  * the same intent once more on the fresh ticket, so its labels merge with the edit. Writes nothing when the ticket
  * was closed meanwhile, since that closure is the newer decision, or, with `sameReport`, when its report text changed,
- * since the intent was judged on the old text. `still` adds the caller's own condition on the fresh ticket.
+ * since the intent was judged on the old text. Only undoing a confirmed match may retry on a closed report,
+ * and `still` must confirm that the match stands.
  */
 export async function updateWithReconcile(tracker: TriageTracker, ticket: Ticket, step: string, changes: (ticket: Ticket) => Record<string, unknown>,
-    { sameReport = true, still = () => true, decision }: {
-      sameReport?: boolean; still?: (fresh: Ticket) => boolean;
+    { sameReport = true, allowClosed = false, still = () => true, decision }: {
+      sameReport?: boolean; allowClosed?: boolean; still?: (fresh: Ticket) => boolean;
       decision?: { store: Store; target: Inbox; feedback: Decision };
     } = {}) {
   const write = async (current: Ticket) => {
@@ -105,7 +106,7 @@ export async function updateWithReconcile(tracker: TriageTracker, ticket: Ticket
   catch (error) {
     if (!versionConflict(error)) throw error;
     const fresh = await tracker.task(ticket.id, ticket.projectId);
-    if (CLOSED.includes(fresh.status) || !still(fresh)) return 'closed';
+    if ((!allowClosed && CLOSED.includes(fresh.status)) || !still(fresh)) return 'closed';
     if (sameReport && reportHash(fresh) !== reportHash(ticket)) return 'changed';
     await write(fresh);
   }
@@ -131,7 +132,7 @@ export async function unquarantined(tracker: TriageTracker, target: Inbox) {
  * Clears a report's triage and promotion outcome so the next pass triages it from the start: the owner's retry, and a
  * dead end requeued after the triage rules changed. A plan or kept failure from before is not reused.
  */
-export async function reopenReport(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, step: string) {
+export async function reopenReport(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, step: string, canUndo?: (fresh: Ticket) => boolean) {
   const { inbox } = target;
   const state = await updateWithReconcile(tracker, ticket, step, current => ({
     labels: names(current).filter(name => !['triaged', 'triage-failed', ...PROMOTION_LABELS].includes(name) && !/^(verdict|validation):/.test(name)),
@@ -139,7 +140,10 @@ export async function reopenReport(store: Store, tracker: TriageTracker, target:
     ...(current.holdReason?.startsWith(OWNER_HOLD) ? { holdReason: inbox.intakeHold ?? null } : {}),
     // A closed report comes here only when the owner takes back its confirmed match.
     ...(CLOSED.includes(current.status) ? { status: 'todo' } : {}),
-  }), { sameReport: false, still: fresh => open(fresh, inbox), decision: { store, target, feedback: { outcome: null } } });
+  }), {
+    sameReport: false, allowClosed: !!canUndo, still: canUndo ?? (fresh => open(fresh, inbox)),
+    decision: { store, target, feedback: { outcome: null } },
+  });
   store.set(planKey(ticket), '');
   store.set(failedKey(ticket), '');
   return state;
