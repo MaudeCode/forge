@@ -547,6 +547,27 @@ async function recentlyActive(path: string, bindings: { updatedAt: string; lates
   return Date.now() - last < idleMs;
 }
 
+// Blocked cleanups wait for something outside the scheduler to change, so retrying every cycle only repeats their cost.
+const CLEANUP_RETRY_MINUTES = 15;
+// An unrecorded or unreadable block time retries now.
+const cleanupDue = (job: Job) => !(Date.now() - Date.parse(job.workspaceCleanupBlockedAt ?? '') < CLEANUP_RETRY_MINUTES * 60_000);
+export const cleanupPending = (job: Job) => (job.state === 'complete' || job.state === 'dismissed' || !!job.workspaceCleanup) && !job.workspaceCleanedAt && cleanupDue(job);
+
+// One existing cleanup step per job per sweep. Re-read durable state after every queued command;
+// intermediate steps resume on the next pass, even after a service restart. Forge jobs go first;
+// then the catalog's merged unused worktrees, one removal per step.
+export async function cleanupNextWorkspace(c: Config, store: Store, runtime: Runtime, tracker: Tracker, visited: Set<string>, boundary: Boundary = {}): Promise<boolean> {
+  const job = store.jobSummaries('unsettled').find(job => !visited.has(job.id) && cleanupPending(job));
+  if (!job) return reclaimUnusedWorkspace(c, store, runtime, tracker, visited, boundary);
+  visited.add(job.id);
+  const path = job.workspaceCleanup?.path ?? job.thread?.worktreePath ?? job.dismissedWorktreePath;
+  await store.exclusive([`job:${job.id}`, ...path ? [`path:${canonicalPath(path)}`] : []], async () => {
+    const current = store.job(job.id);
+    if (current && cleanupPending(current)) await cleanupCompletedWorkspace(c, store, runtime, tracker, current);
+  });
+  return true;
+}
+
 // Background maintenance over the persisted catalog: worktrees with no unfinished Forge cleanup, removed by the
 // same serialized unused-removal executor as Delete unused. Returns true while a step ran, false when the sweep is done.
 export async function reclaimUnusedWorkspace(c: Config, store: Store, runtime: Runtime, tracker: Tracker, visited: Set<string>, boundary: Boundary = {}): Promise<boolean> {
