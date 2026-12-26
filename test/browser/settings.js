@@ -139,6 +139,13 @@ async function runRepair() {
   assert(row && /failing/.test(row.textContent) && /812 failure: test \(ubuntu-latest\), lint/.test(row.textContent) && /813 in progress/.test(row.textContent) && /run 807/.test(row.textContent) && /left deploy/.test(row.textContent) && /cooldown ends in/.test(row.textContent), `the workflow row shows its result, followed run, last repair and cooldown: ${row?.textContent}`);
   await checkTimesFollowClock("the Repair tab", () => row.textContent);
   assert(document.documentElement.scrollWidth <= innerWidth, "the Repair tab fits the viewport");
+  // Prevent an unhandled link from unloading the fixture before the assertion.
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  window.addEventListener("click", event => event.preventDefault(), { once: true });
+  row.querySelector('a[href="/runs/r1"]').dispatchEvent(click);
+  assert(here() === "/runs/r1", "last repair navigates within the app");
+  history.back(); await settle();
+  assert(here() === "/settings/repair" && field("Prompt file on your Mac").querySelector("input").value === "/prompts/repair-2.md", "Back keeps unsaved Repair edits");
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
 // Tokens tab: create a token and copy its secret once, a field error, edit, regenerate and revoke.

@@ -1,5 +1,6 @@
 // The Settings area's Repair tab: the switch, how runs are read, each project's watched workflows and what they last did.
 import { html } from "../lib/h.js";
+import { follow } from "../lib/router.js";
 import { config, statusSection, jobs } from "../lib/store.js";
 import { byNewest, repoLink, safeLink, minutesSpan } from "../lib/format.js";
 import { Field, Input, Range, Chips, Tag, Empty, Link, Section, Page, RowBody, RelativeTime } from "../ui/index.js";
@@ -21,7 +22,7 @@ function WorkflowRow({ row: r }) {
     <span class="release-versions">
       <span><small>result</small>${r.finished ? html`${runLink(r.finished)} ${r.finished.conclusion}${failed && r.finished.failedJobs?.length ? `: ${r.finished.failedJobs.join(", ")}` : ""}` : html`<span class="muted">none yet</span>`}</span>
       <span><small>following</small>${r.following ? html`${runLink(r.following)} ${r.following.status.replaceAll("_", " ")}` : html`<span class="muted">nothing running</span>`}</span>
-      <span><small>last repair</small>${r.lastRepair ? html`<a href=${`/runs/${r.lastRepair.jobId}`}>run ${r.lastRepair.runId}</a>${r.lastRepair.endedAt ? html`, <${RelativeTime} at=${r.lastRepair.endedAt} />` : ", running"}${r.lastRepair.unrepaired.length ? html`<em class="muted">, left ${r.lastRepair.unrepaired.join(", ")}</em>` : ""}` : html`<span class="muted">never</span>`}</span>
+      <span><small>last repair</small>${r.lastRepair ? html`<a href=${`/runs/${r.lastRepair.jobId}`} onClick=${follow}>run ${r.lastRepair.runId}</a>${r.lastRepair.endedAt ? html`, <${RelativeTime} at=${r.lastRepair.endedAt} />` : ", running"}${r.lastRepair.unrepaired.length ? html`<em class="muted">, left ${r.lastRepair.unrepaired.join(", ")}</em>` : ""}` : html`<span class="muted">never</span>`}</span>
       <span><small>checked</small>${r.checkedAt ? html`<${RelativeTime} at=${r.checkedAt} />` : html`<span class="muted">not yet</span>`}${r.cooldownEndsAt && html`<em class="muted">, cooldown ends <${RelativeTime} at=${r.cooldownEndsAt} form="in" /></em>`}</span>
       ${failed && !r.pending && !r.repairing && !r.cooldownEndsAt && r.hold && html`<span class="muted">${r.hold}</span>`}
       ${r.checkError && html`<span class="tone-attention">${r.checkError}</span>`}

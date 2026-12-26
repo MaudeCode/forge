@@ -1,10 +1,10 @@
 import { html } from "../lib/h.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { promotionLimit, triageSummary, orderBy, providerName, streamReason } from "../lib/format.js";
-import { useViewState, follow } from "../lib/router.js";
+import { follow } from "../lib/router.js";
 import { config, statusSection, actions, busy, live } from "../lib/store.js";
 import { Tag, RelativeTime, Button, Icon, Page, Empty, Section } from "../ui/index.js";
-import { useListFilters, matchesRunFilters, RunFilters } from "../components/ListFilters.js";
+import { useListFilters, useListOrder, matchesRunFilters, RunFilters } from "../components/ListFilters.js";
 import { DuplicateLink, reportRow, workingReports, triagingNow, narrowedBy, Result, decide, heldReason } from "../components/Reports.js";
 import { TicketRow } from "../components/Rows.js";
 import { SectionSwitch, StartOptions } from "../components/StartControls.js";
@@ -34,7 +34,7 @@ const MatchedTicket = ({ row }) => html`<${TicketRow} ticket=${{ ...row, id: row
 // The Sources page's Inbox triage view; `lead` is its view switch.
 export function Triage({ lead } = {}) {
   const [filters, setFilters, query, setQuery] = useListFilters();
-  const [order, setOrder] = useViewState("inbox.order", "newest");
+  const [order, setOrder] = useListOrder();
   const c = config.value;
   const streams = statusSection("triageStreams").value || [], results = statusSection("triageResults").value || [];
   // Each open report is listed once from the inbox's live state, so newer results never push it out. Needs you: the

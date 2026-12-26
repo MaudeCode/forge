@@ -166,7 +166,7 @@ Missing or stale model predictions in the queue do not disable the button. Pendi
 
 ### Filters
 
-Queue, Runs, Sources and Storage put search inside Filter. Enter closes it after text composition and Escape returns focus to the trigger. Removable chips show active choices. Ticket and run lists keep search in `q` and use repeated URL parameters for selected facets.
+Queue, Runs, Sources and Storage put search inside Filter. Enter closes it after text composition and Escape returns focus to the trigger. Removable chips show active choices. Ticket and run lists keep search in `q` and use repeated URL parameters for selected facets. Runs keeps its tab in `state` and shares the `order` parameter with Inbox triage (newest or oldest first). A bare Runs visit restores the saved tab. The last repair link in Settings uses the same in-app navigation as other run links, so Back returns to the unsaved draft.
 
 Filter includes multi-pick dropdowns (`Select` with `multiple`) for projects and tags, icon-only button rows for difficulty, priority and provider (tooltips name them); picks apply immediately, project and tag choices narrow each other to combinations that exist in the loaded rows, project choices lead with the ones this browser picked most recently (`projectUse`, stored under `factoryProjectUse`), then the projects with the most rows in the list, then config order (`projectsByUse` in `web/lib/format.js`; the web popover keeps the order it opened with so a pick never moves the open list, and the thin client's native sheet records picks only on Apply; `queueTests.projectOrder()` and the native case in `test/browser/duo-regressions.mjs` check both), the tag any/all switch and tag clear appear once tags are picked, a second Without multi-pick under Tags hides any row carrying one of its tags, and Clear all resets everything.
 
@@ -356,7 +356,9 @@ It runs `checkTimesFollowClock` on the Discovery fact. `await projectsTests.orde
 
 ## Storage
 
-The Storage page lists worktrees. [Cleanup management](scheduler-internals.md#cleanup-management) covers the commands behind it.
+Storage keeps `query`, `repository`, `ownership`, `view` and `sort` in the address. A bare visit restores the saved view. An explicit address starts from defaults, so a run’s `?query=<jobId>` link can find its worktree even after a filtered visit. The default All view (`present`) and next-action order (`action`) are omitted. Only search, repository and owner count toward the Filter badge. Clearing filters keeps the view and order.
+
+[Cleanup management](scheduler-internals.md#cleanup-management) covers the commands behind it.
 
 Cleanup commands use the existing serialized service queue and offline claim. Inspection cancellation is a separate control command so it can cancel a read queued behind a pass. The browser reuses saved operations, `RunFilters`, `Segmented`, `RowBody`, `Meta`, `Tag`, `Facts`, `Section` and `Timeline`. The page lists every present worktree except primary checkouts, named by folder with its branch beside it, under one `Segmented` view (All, Unused, Blocked, In use) whose counts come from the inventory's group totals.
 

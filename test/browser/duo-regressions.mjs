@@ -183,6 +183,18 @@ for (const [name, engine] of engines) {
         await working.waitFor();
         assert(await working.getByRole("button", { name: "Show fewer" }).isVisible());
       }],
+      ["Storage applies native filters and order in one address", "cleanup", "cleanupTests", 382, async page => {
+        await installRail(page);
+        const action = await page.waitForFunction(() => window.railItems?.find(a => a.name === "Filter" && a.nativeFilters));
+        const path = (await action.jsonValue()).path;
+        const form = await page.evaluate(path => factoryRail.editFilters(path, {}), path);
+        assert(field(form, "order")?.options.some(o => o.id === "branch"), "Storage offers Branch as an order");
+        const values = { order: ["branch"], repository: ["/workspace/example"], ownership: ["factory"] };
+        await page.evaluate(([path, values]) => factoryRail.editFilters(path, { values, text: "job-6", apply: true }), [path, values]);
+        await page.evaluate(async () => (await import("/test/browser/search.js")).settle());
+        assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { query: "job-6", repository: "/workspace/example", ownership: "factory", sort: "branch" });
+        assert.equal(await page.locator(".filter-chips button").count(), 3);
+      }],
       ["Storage restores ordinary navigation but honors a run's cleanup query", "cleanup", "cleanupTests", 382, async page => {
         const visit = path => page.evaluate(async path => (await import("/web/lib/router.js")).navigate(path), path);
         const inUse = page.getByRole("radio", { name: /^In use/ });

@@ -7,7 +7,8 @@ import { Segmented, Check, Dialog, Popover, Icon, Field, Chips, Button, Select, 
 export { matchesRunFilters };
 
 // A list's sort, from `ORDERS`; newest or oldest first unless `options` names others. It sits in the list's filter panel, named `label`.
-export const orderOptions = (ids = ["newest", "oldest"]) => ids.map((id) => [id, ORDERS[id][0]]);
+const TIME_ORDERS = ["newest", "oldest"];
+export const orderOptions = (ids = TIME_ORDERS) => ids.map((id) => [id, ORDERS[id][0]]);
 export const OrderChoice = ({ label, value, onChange, disabled, options }) => html`<${Segmented} named label=${label} value=${value} onChange=${onChange} disabled=${disabled} icons=${Object.fromEntries(Object.entries(ORDERS).map(([id, [, icon]]) => [id, icon]))} options=${orderOptions(options)} />`;
 
 // Selection mode for a list, by row ID. `ids` are the rows on the page that can be picked, in order: a row that leaves
@@ -39,12 +40,13 @@ export const SelectionCheck = ({ selection: { selecting, picked, toggle }, id, n
 // Shared by ticket, session, report and run lists. Keep only filter fields and the sort in the
 // address. Never carry panel parameters or view choices across destinations.
 const facetsInAddress = ["projects", "tags", "tagsNot", "sessions", "priorities", "difficulties", "providers", "epicTickets"];
-function writeAddress(values) {
+export function writeAddress(values) {
   const url = new URL(location.href);
   for (const [key, list] of Object.entries(values)) {
     url.searchParams.delete(key);
     for (const item of list) if (item) url.searchParams.append(key, item);
   }
+  if (url.search === location.search) return;
   window.history.replaceState(window.history.state, "", url);
   search.value = url.search;
 }
@@ -66,9 +68,9 @@ export function useListFilters() {
 // Up next and Epics have an order of their own to fall back on; Sessions and Reports list newest first.
 // Epics add By project, their default, which groups them instead of sorting.
 export const QUEUE_ORDERS = ["queue", "priority", "newest", "oldest"], EPIC_ORDERS = [...QUEUE_ORDERS, "project"], TICKET_ORDERS = ["priority", "newest", "oldest"];
-// A Queue view's sort, one of `options` (ids in ORDERS). The address keeps it, so it carries across views; a sort
+// A list's sort, one of `options` (ids in ORDERS). The address keeps it, so it carries across views; a sort
 // this view does not offer reads as `fallback`.
-export function useListOrder(options, fallback) {
+export function useListOrder(options = TIME_ORDERS, fallback = "newest") {
   const [order, setOrder] = useState(() => new URLSearchParams(location.search).get("order"));
   return [options.includes(order) ? order : fallback, value => { setOrder(value); writeAddress({ order: [value] }); }];
 }
@@ -133,12 +135,12 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
       fields.push({ key, label, reset, options: choices.map(([id, title]) => ({ id, title })), selected, multiple });
     };
     const mode = values ? values.tagMode?.[0] : filters.tagMode;
+    if (order) field("order", order.label, orderOptions(order.options), values?.order ?? [order.value], false, values?.order ?? [order.value]);
     if (facets) {
       for (const { key, label, options } of facets) {
         field(key, label, options, values?.[key] ?? [filters[key]], false, [options[0][0]]);
       }
     } else {
-      if (order) field("order", order.label, orderOptions(order.options), values?.order ?? [order.value], false, values?.order ?? [order.value]);
       if (sessions) field("sessions", "Session", options.sessionOptions);
       if (epics) field("epicTickets", "Epic tickets", epicChoice);
       field("projects", "Project", options.projectOptions);
@@ -190,7 +192,7 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
     <${FilterPanel} title="Filters" mounted=${!!order} open=${open} onClose=${() => setOpen(false)} anchor=${button} label="Filters" width=${380}>
       ${open && html`<div class="rail-search">${searchField(() => setOpen(false), () => button.current?.querySelector("button")?.focus())}</div>`}
       ${order && html`<${Field} group label="Order"><${OrderChoice} ...${order} /><//>`}
-      ${facets ? facets.map(({ key, label, options }) => html`<${Field} group label=${key === "sort" ? "Order" : label}>
+      ${facets ? facets.map(({ key, label, options }) => html`<${Field} group label=${label}>
         <${Select} label=${label} value=${filters[key]} onChange=${v => change(key, v)} options=${options} /><//>`) : html`
       ${epics && html`<${Toggle} label=${epicChoice[0][1]} checked=${picked("epicTickets").includes("show")} onChange=${e => change("epicTickets", e.target.checked ? ["show"] : [])} />`}
       ${sessions && html`<${Field} group label="Session"><${Select} multiple placeholder="Any" label="Session" value=${filters.sessions ?? []} options=${sessionOptions} onChange=${value => change("sessions", value)} /><//>`}

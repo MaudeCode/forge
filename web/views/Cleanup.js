@@ -1,11 +1,11 @@
 // Worktrees on disk for every configured repository: which are unused, what blocks the rest, and one way to delete them.
-import { html, useEffect, useState, useRef } from "../lib/h.js";
+import { html, useEffect, useLayoutEffect, useState, useRef } from "../lib/h.js";
 import { config, statusSection, operations, loadCleanup, inspectCleanup, startCleanup, stopCleanupQueue, cleanupOperationHolds, actions, message, runtimeName, runtimeShortName } from "../lib/store.js";
 import { cleanupResultSummary, projectCleanupResults, clockTime, formatBytes as bytes, ticketLink, threadLink, safeLink, prLabel } from "../lib/format.js";
 import { useViewState, follow } from "../lib/router.js";
 import { Button, RowBody, Meta, Tag, Help, Icon, Page, Section, Segmented, Facts, Empty, Timeline, Link, RelativeTime } from "../ui/index.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { useSelection, SelectionBar, SelectionCheck, RunFilters, TicketSelection } from "../components/ListFilters.js";
+import { writeAddress, useSelection, SelectionBar, SelectionCheck, RunFilters, TicketSelection } from "../components/ListFilters.js";
 
 const keyOf = item => `${item.projectId}:${item.path}`;
 const targetOf = item => ({ projectId: item.projectId, path: item.path });
@@ -20,6 +20,9 @@ const ageOf = item => item.jobs.map(j => j.completedAt).filter(Boolean).sort()[0
 const GROUPS = { ready: ["Unused", "ok"], attention: ["Blocked", "attention"], retrying: ["Retrying", "on"], protected: ["In use", ""], gone: ["Deleted", "ok"] };
 // Segmented views and the API views behind them.
 const VIEWS = [["present", "All"], ["ready", "Unused"], ["blocked", "Blocked"], ["inuse", "In use"]];
+const SORTS = ["action", "repository", "branch", "path", "attempt", "size"];
+const DEFAULTS = { query: "", repository: "", ownership: "", view: "present", sort: "action" };
+
 const REASON = "Deleted from the Cleanup page";
 
 // Reads up to `want` rows in requests the inventory API accepts, at most 100 rows each.
@@ -114,11 +117,18 @@ function CleanupRow({ item, selection, onRemove, refreshing }) {
 
 export function Cleanup() {
   const [snapshot, setData] = useState(null), [error, setError] = useState(""), [loading, setLoading] = useState(false);
-  // Cleanup review names a job. A previous repository, owner or view could hide its worktree.
-  const query = new URLSearchParams(location.search).get("query");
+  // Explicit addresses start clean, so a saved view cannot hide a run's Cleanup review.
+  const params = new URLSearchParams(location.search);
+  const linked = Object.keys(DEFAULTS).some(key => params.has(key));
   const [filters, setFilters] = useViewState("storage.filters", {
-    query: query ?? "", repository: "", ownership: "", view: "present", sort: "action",
-  }, { restore: query === null });
+    query: params.get("query") ?? "", repository: params.get("repository") ?? "", ownership: params.get("ownership") ?? "",
+    view: VIEWS.find(([key]) => key === params.get("view"))?.[0] ?? DEFAULTS.view,
+    sort: SORTS.includes(params.get("sort")) ? params.get("sort") : DEFAULTS.sort,
+  }, { restore: !linked });
+  // A native Apply can change search, facets and order together. Publish the combined result.
+  useLayoutEffect(() => {
+    writeAddress(Object.fromEntries(Object.entries(DEFAULTS).map(([key, initial]) => [key, filters[key] === initial ? [] : [filters[key]]])));
+  }, [filters]);
   const [revision, setRevision] = useState(0), [preparing, setPreparing] = useState(false);
   const batchRead = useRef(), generation = useRef(0), wasRunning = useRef(false), rescan = useRef(false), scope = useRef("");
   const ops = operations.value.filter(op => op.kind === "cleanup"), running = ops.some(op => ["queued", "running"].includes(op.state));
@@ -140,7 +150,7 @@ export function Cleanup() {
   }, [JSON.stringify(filters), revision, statusSection("cleanupRevision").value ?? statusSection("at").value]);
   useEffect(() => () => batchRead.current?.abort(), []);
   const refresh = () => { rescan.current = true; setRevision(n => n + 1); };
-  const change = (key, value) => { selection.clear(); setFilters(current => ({ ...current, [key]: value })); };
+  const change = patch => { selection.clear(); setFilters(current => ({ ...current, ...patch })); };
   const remove = items => { const id = startCleanup({ type: "remove", targets: items.map(targetOf), reason: REASON }); if (!id) setError("An earlier cleanup request needs verification before these worktrees can be deleted."); return id; };
   const unused = data?.groups?.ready ?? 0;
   const removeBatch = async () => {
@@ -170,12 +180,12 @@ export function Cleanup() {
   const facets = [
     { key: "repository", label: "Repository", options: [["", "All repositories"], ...(data?.repositories ?? []).map(r => [r.path, r.path.split("/").at(-1)])] },
     { key: "ownership", label: "Owner", options: [["", "Any"], ["factory", "Forge run"], ["t3-only", `${runtimeShortName()} thread`], ["shared", "Shared"], ["orphan", "No owner"], ["unknown", "Unknown"]] },
-    { key: "sort", label: "Order worktrees", options: [["action", "Next action, oldest first"], ["repository", "Repository"], ["branch", "Branch"], ["path", "Path"], ["attempt", "Last attempt"], ["size", "Known size"]] },
   ];
-  const activeFilters = [filters.repository, filters.ownership, filters.sort !== "action"].filter(Boolean).length;
-  return html`<${Page} title="Storage" count=${data?.staleResults ? undefined : data?.total} class="cleanup-page" tools=${html`<${RunFilters} rows=${[]} filters=${filters} query=${filters.query} onQuery=${v => change("query", v)} onFilters=${v => { selection.clear(); setFilters(current => ({ ...current, repository: "", ownership: "", sort: "action", ...v })); }} searchLabel="Find a branch or folder" filterLabel="Filter worktrees" activeCount=${activeFilters} facets=${facets} /><${TicketSelection} selection=${selection} what="worktrees" disabled=${false} /><${Button} size="sm" icon="sync" label="Refresh cleanup inventory" disabled=${loading} onClick=${refresh} />
+  const activeFilters = facets.filter(({ key }) => filters[key]).length;
+  const order = { label: "Order worktrees", value: filters.sort, onChange: sort => change({ sort }), options: SORTS };
+  return html`<${Page} title="Storage" count=${data?.staleResults ? undefined : data?.total} class="cleanup-page" tools=${html`<${RunFilters} rows=${[]} filters=${filters} query=${filters.query} onQuery=${query => change({ query })} onFilters=${({ repository = "", ownership = "" }) => change({ repository, ownership })} order=${order} searchLabel="Find a branch or folder" filterLabel="Filter worktrees" activeCount=${activeFilters} facets=${facets} /><${TicketSelection} selection=${selection} what="worktrees" disabled=${false} /><${Button} size="sm" icon="sync" label="Refresh cleanup inventory" disabled=${loading} onClick=${refresh} />
       ${data && !selecting && html`<${Button} size="sm" icon="trash" label=${preparing ? "Preparing…" : `Delete ${unused} unused ${unused === 1 ? "worktree" : "worktrees"}`} disabled=${loading || data.staleResults || preparing || !unused} onClick=${removeBatch} />`}`}>
-    <${Segmented} label="Worktrees" value=${filters.view} onChange=${v => change("view", v)} options=${VIEWS.map(([value, label]) => [value, label, counts[value]])} />
+    <${Segmented} label="Worktrees" value=${filters.view} onChange=${view => change({ view })} options=${VIEWS.map(([value, label]) => [value, label, counts[value]])} />
     ${data?.filesystems?.length > 0 && html`<p class="hint cleanup-free">${data.filesystems.map(f => `${bytes(f.freeBytes)} free`).join(" · ")}</p>`}
     ${error && html`<p role="alert" class="alert">${error}</p>`}
     ${data?.errors.map(e => html`<p role="alert" class="alert">Couldn't scan ${e.repository === "T3" ? `${runtimeShortName()} ownership` : e.repository.split("/").at(-1)}. ${e.message} <${Button} size="sm" icon="sync" label="Retry scan" onClick=${refresh} /></p>`)}

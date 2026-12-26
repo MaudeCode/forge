@@ -5,15 +5,15 @@ import { engines, ready, runCases, serveFixtures } from "./fixtures.mjs";
 const sizes = [[1280, 844], [390, 844], [669, 844]];
 const suites = [
   ["capacity", "capacityTests", ["run", "allowances", "labelModes", "manualModelStatus", "modelRemoval", "settingsLayout", "epicHold", "schedule", "scheduleStatus", "notificationsOff", "notificationChoices", "notificationTest", "milestoneStatus"]],
-  ["cleanup", "cleanupTests", ["run", "failedReady", "deleteUnused", "deckIsolation", "previousFailure", "maintainedInventory", "liveRefresh"]],
+  ["cleanup", "cleanupTests", ["run", "address", "failedReady", "deleteUnused", "deckIsolation", "previousFailure", "maintainedInventory", "liveRefresh"]],
   ["now", "nowTests", ["run", "load", "epicLink", "blockedTicket", "refusedStart"]],
   ["projects", "projectsTests", ["run"]],
   ["queue", "queueTests", ["runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicGroups", "epicMembers", "epicPanel", "queueViews", "countTabs", "manualOnly", "holds", "answerHolds", "foldLists", "hold", "reorder", "progress", "projectOrder", "clockTick"]],
-  ["runs", "runsTests", ["run", "reportReads"]],
+  ["runs", "runsTests", ["run", "address", "reportReads"]],
   ["select", "selectTests", ["run", "runProjects"]],
   ["session-tickets", "sessionTests", ["run", "bulk", "overrides", "providerChoice", "unavailableProjects", "readiness", "compactRows", "overflowEdges"]],
   ["settings", "settingsTests", ["run", "runRepair", "tokens"]],
-  ["sources", "sourcesTests", ["run"]],
+  ["sources", "sourcesTests", ["run", "address"]],
   ["start", "startTests", ["run", "remembers"]],
   ["start", "startTests", ["duoLayout"], [[382, 580], [594, 368], [669, 867], [951, 585], [385, 571], [1280, 800]]],
   ["ticket", "ticketTests", ["run"]],
