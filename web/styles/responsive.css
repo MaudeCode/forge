@@ -349,21 +349,17 @@
 }
 
 @container page (max-width: 550px) {
-  :is(.page[data-view], .view-bar) > .segmented:not(.counted-tabs) {
+  :is(.page[data-view="Sources"], .view-bar) > .segmented:not(.counted-tabs) {
     display: grid;
     width: 100%;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 2px;
   }
-  :is(.page[data-view], .view-bar) > .segmented:not(.counted-tabs) button {
+  :is(.page[data-view="Sources"], .view-bar) > .segmented:not(.counted-tabs) button {
     padding: 6px 2px;
     font-size: var(--text-sm);
     white-space: normal;
   }
-  .page[data-view="Settings"] > .segmented:not(.counted-tabs) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .page[data-view="Log"] > .segmented:not(.counted-tabs) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .page[data-view="Storage"] > .segmented:not(.counted-tabs) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .page[data-view="Storage"] > .segmented button { flex-direction: column; }
 }
 
 @container page (max-width: 700px) {
@@ -422,7 +418,7 @@
   .now-note {
     white-space: normal;
   }
-  .now-head { gap: 4px; min-height: 96px; padding: 10px 0 4px; }
+  .now-head { gap: 4px; min-height: 96px; padding-block: 10px 4px; padding-left: 0; }
   .now-head .identity { min-height: 44px; gap: 12px; }
   .now-head .skyline { width: 60%; height: 56px; object-fit: cover; object-position: 76% bottom; bottom: 42px; }
   .now-counts a { min-height: 44px; font-size: var(--text-sm); }
@@ -501,7 +497,7 @@
     border-bottom: 1px solid var(--line);
   }
   /* A browser has the filter button at the end of the tabs; the app has it in its own toolbar. */
-  .page.queue > .page-top > .view-bar:has(.list-filter) > .segmented { flex-basis: calc(100% - var(--control) - 2 * var(--space-2)); }
+  .page.queue > .page-top > .view-bar:has(.list-filter) > .segmented { flex-basis: calc(100% - var(--control) - var(--space-2)); }
   .queue .counted-tabs button { flex: 1 1 auto; }
   .page-top > .view-bar > span:has(> .list-filter) { order: 2; }
   .page[data-view] > .page-top > .view-bar > .filter-chips {
@@ -539,8 +535,10 @@
     clip-path: inset(50%);
   }
 
-  /* One button per row. The others wait past its right edge until a left swipe slides them in. */
-  .queue .next-more:not(.next-more-always) { display: none; }
+  /* Only touch users can swipe to reveal a row's secondary actions. */
+  @media (pointer: coarse) {
+    .queue .next-more:not(.next-more-always) { display: none; }
+  }
   .queue-list {
     --reveal: 56px;
     margin-inline: calc(-1 * var(--gutter-left)) calc(-1 * var(--gutter-right));
@@ -551,8 +549,8 @@
     position: relative;
     transition: translate var(--fast);
   }
-  .queue .next.swiped:has(.next-secondary) { translate: calc(var(--gutter-right) - var(--reveal)); }
-  .queue .next.swiped:has(.next-secondary > :nth-child(2)) { translate: calc(var(--gutter-right) - 2 * var(--reveal)); }
+  .queue .next.swiped:has(.next-secondary) { translate: calc(var(--gutter) - var(--reveal)); }
+  .queue .next.swiped:has(.next-secondary > :nth-child(2)) { translate: calc(var(--gutter) - 2 * var(--reveal)); }
   .queue .next.swiped .next-secondary {
     position: absolute;
     inset-block: 0;
@@ -574,11 +572,23 @@
   }
 }
 
+/* Borrow the side gutters for the tabs and Filter beside a ticket. The strip can still scroll
+   when its labels need more space than the list has. */
+@container page (max-width: 320px) {
+  .queue .page-top .view-bar > .counted-tabs { margin-left: calc(-1 * var(--gutter)); }
+  .page-top .view-bar > span:has(> .list-filter) { margin-right: calc(-1 * var(--gutter)); }
+  .queue .counted-tabs.segmented { gap: 0; }
+}
+
 /* Ticket panel and runs */
 
 @media (pointer: coarse) {
+  dialog.ticket-panel.docked {
+    --grip-width: 24px;
+    padding-left: max(var(--space-5), var(--grip-width));
+  }
   .docked .panel-grip {
-    width: 24px;
+    width: var(--grip-width);
   }
 }
 

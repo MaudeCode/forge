@@ -70,6 +70,23 @@ const field = (label) => [...main().querySelectorAll(".field")].find((f) => f.qu
 const type = async (input, value) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); await settle(); };
 const sectionOf = (el) => el.closest("section.section").querySelector("h2").textContent.trim();
 
+async function tabStrip(path) {
+  await show(path);
+  const strip = main().querySelector(".page > .segmented"), box = strip.getBoundingClientRect();
+  const buttons = [...strip.querySelectorAll("button")];
+  assert(buttons.length === (path === "/activity" ? 5 : 7), "the whole view switch is present");
+  for (const button of buttons) {
+    const rect = button.getBoundingClientRect(), label = document.createRange();
+    label.selectNodeContents(button);
+    const text = label.getBoundingClientRect();
+    assert(Math.abs(box.bottom - rect.bottom) <= 2, `${button.textContent} meets the bottom rule in a single row`);
+    assert(text.left >= rect.left - 1 && text.right <= rect.right + 1, `${button.textContent} fits its tab`);
+  }
+  buttons.at(-1).click(); await settle();
+  const selected = main().querySelector('.page > .segmented [aria-checked="true"]');
+  assert(selected.textContent === buttons.at(-1).textContent && selected.getBoundingClientRect().right <= box.right + 1, "the last choice scrolls into view");
+}
+
 async function run() {
   // The old addresses land on their tabs; the bare address opens Projects.
   for (const [old, now, name] of [["/projects", "/settings/projects", "Projects"], ["/models", "/settings/models", "Models"], ["/capacity", "/settings/limits", "Limits"], ["/settings", "/settings", "Projects"], ["/settings/sources", "/settings/sources", "Sources"]]) {
@@ -209,5 +226,5 @@ async function tokensTab() {
   assert(document.documentElement.scrollWidth <= innerWidth, "the Tokens tab fits the viewport");
   return { passed: true, viewport: [innerWidth, innerHeight] };
 }
-window.settingsTests = { show, run, runRepair, tokens: tokensTab };
+window.settingsTests = { show, run, runRepair, tokens: tokensTab, tabStrip };
 await show();

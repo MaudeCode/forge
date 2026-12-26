@@ -14,11 +14,10 @@
   .ticket-panel > .dialog-head {
     padding-right: max(0px, var(--corner, 60px) - env(safe-area-inset-right, 0px));
   }
-  main .page-head {
-    padding-right: calc(var(--gutter-right) + max(0px, var(--corner, 60px) - env(safe-area-inset-right, 0px)));
-  }
-  .top .wordmark span { display:none; }
+  main .page-head,
+  main .page-top,
   .top {
     padding-right: calc(var(--gutter-right) + max(0px, var(--corner, 60px) - env(safe-area-inset-right, 0px)));
   }
+  .top .wordmark span { display:none; }
 }

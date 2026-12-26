@@ -22,6 +22,14 @@ for (const [name, engine] of engines) {
   const browser = await engine.launch();
   try {
     const cases = [
+      ["narrow standalone corner", "ticket", "ticketTests", 594, page => page.evaluate(() => ticketTests.landscape()), 368],
+      ["narrow split Queue", "ticket", "ticketTests", 669, page => page.evaluate(() => ticketTests.splitQueue()), 867],
+      ["narrow keyboard actions", "session-tickets", "sessionTests", 594, async page => {
+        const more = page.getByRole("button", { name: "More actions for APP-2" });
+        assert(await more.isVisible(), "a keyboard user can open More actions");
+        await more.press("Enter");
+        await page.locator(".next-menu").getByRole("button", { name: "Remove APP-2 from Session tickets" }).waitFor();
+      }, 368, false],
       ["a failed dependency can reload its route without losing navigation", "start", "startTests", 382, async page => {
         await page.route("**/views/Projects.js", route => route.abort(), { times: 1 });
         await page.evaluate(() => startTests.show("/settings/sources"));
@@ -485,6 +493,24 @@ for (const [name, engine] of engines) {
       await page.locator(".next").filter({ hasText: "APP-5" }).locator(".meta").dispatchEvent("pointerdown", { bubbles: true });
       assert.deepEqual(await shown(), ["Run APP-2 now"]);
     }]);
+    for (const [width, height] of [[360, 680], [382, 580], [385, 571]]) {
+      cases.push(["narrow Storage counts", "cleanup", "cleanupTests", width, page => page.evaluate(() => cleanupTests.countLayout()), height]);
+      for (const path of ["/settings", "/activity"]) cases.push([`narrow tabs ${path}`, "settings", "settingsTests", width,
+        page => page.evaluate(path => settingsTests.tabStrip(path), path), height]);
+    }
+    for (const [fixture, actions] of [["triage", 1], ["session-tickets", 2]]) cases.push([
+      `narrow swipe with ${actions} secondary actions`, fixture, null, 594, async page => {
+        if (fixture === "triage") await page.evaluate(() => triageTests.showReady());
+        await page.locator(".queue").evaluate(el => el.style.setProperty("--gutter-right", "calc(var(--gutter) + 59px)"));
+        const row = page.locator(".next:has(.next-secondary)").first(), before = await row.boundingBox();
+        await swipeLeft(row.locator(".next-ticket"));
+        const buttons = row.locator(".next-secondary > .btn");
+        assert.equal(await buttons.count(), actions);
+        const end = await buttons.last().boundingBox();
+        assert((await row.boundingBox()).x < before.x, "swiping left moves the row left");
+        assert(end.x + end.width <= page.viewportSize().width - 59, "all actions clear the right inset");
+      }, 368,
+    ]);
     // The Queue page's three ticket views share one head; at each width, heads with the same layout must agree in height.
     // At 951px only the Session tickets fixture mounts the sidebar, which narrows its page to the phone head.
     const heads = {};
@@ -531,7 +557,7 @@ for (const [name, engine] of engines) {
     for (const [width, height] of [[382, 580], [594, 368], [385, 571], [669, 867], [951, 585]]) cases.push([
       "workspace project selection", "projects", "projectsTests", width, page => page.evaluate(() => projectsTests.workspaces()), height,
     ]);
-    await runCases(browser, name, fixtures.origin, cases.map(([test, fixture, , width, run, height = 800]) => ({ test, fixture, width, height, hasTouch: true, run })));
+    await runCases(browser, name, fixtures.origin, cases.map(([test, fixture, , width, run, height = 800, hasTouch = true]) => ({ test, fixture, width, height, hasTouch, run })));
   } finally {
     await browser.close();
   }
