@@ -84,7 +84,7 @@ export function callControl(stateDir: string, command: ControlCommand, timeoutMs
 }
 
 // Translate a CLI argument list into a control command, or undefined for commands the scheduler does not take.
-// `input` is the JSON the web app passes beside its arguments, for a command whose options are `-`.
+// `input` supplies the JSON for `-` instead of reading standard input.
 export function commandFor(args: string[], input?: unknown): ControlCommand | undefined {
   // Older schedulers fall through to dispatch for unknown commands. They safely ignore extra health fields.
   if (args[0] === 'sources' || args[0] === 'model-catalog') return { type: 'health', catalog: args[0] };
@@ -158,8 +158,7 @@ export function buildDispatchCommand(input: DispatchInput, callerCwd?: string) {
   const options = Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== undefined)) as DispatchOptions;
   return { type: 'dispatch' as const, options, ...callerCwd === undefined ? {} : { callerCwd } };
 }
-// The CLI's spelling of a dispatch. `-` instead of flags takes the options as JSON: `input` from the web app, or standard input when it
-// starts the CLI because no scheduler is running.
+// The CLI's spelling of a dispatch. The web fallback sends JSON on standard input with `-` instead of flags.
 export function dispatchOptions(args: string[], input?: unknown): DispatchOptions {
   if (args.length === 1 && args[0] === '-') return buildDispatchCommand((input ?? JSON.parse(readFileSync(0, 'utf8'))) as DispatchInput).options;
   const flags: Record<string, keyof DispatchInput> = { '--ticket': 'ticket', '--answer-file': 'answerFile', '--request-id': 'requestId', '--reconcile': 'reconcile', '--upstream': 'upstream', '--epic': 'epic', '--model': 'model', '--provider': 'provider', '--chain': 'chain' };

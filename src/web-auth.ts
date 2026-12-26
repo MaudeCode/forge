@@ -1,0 +1,314 @@
+import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { z } from "zod";
+import type { Config } from "./config.ts";
+import { runtimeMilestones } from "./runtimes.ts";
+import { cookie, oidcSchema, type createOidc } from "./oidc.ts";
+import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
+import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
+
+const privateAddress = (host: string) =>
+  /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) &&
+  /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) &&
+  host.split(".").every((n) => Number(n) <= 255);
+export const webConfigSchema = z
+  .object({
+    host: z
+      .string()
+      .refine(privateAddress, "Bind to a loopback or private LAN address")
+      .default("127.0.0.1"),
+    port: z.number().int().min(1024).max(65535).default(3848),
+    publicOrigin: z.url().default("http://127.0.0.1:3848"),
+  })
+  .strict()
+  .refine((c) => {
+    const url = new URL(c.publicOrigin);
+    return (
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash &&
+      !url.username &&
+      !url.password &&
+      (url.protocol === "https:" ||
+        (url.protocol === "http:" &&
+          (privateAddress(url.hostname) ||
+            ["localhost", "[::1]"].includes(url.hostname))))
+    );
+  }, "The address must be HTTPS, or HTTP on your private network");
+type WebConfig = z.infer<typeof webConfigSchema>;
+
+export function webSettings(env = process.env) {
+  const config = webConfigSchema.parse({
+    host: env.FORGE_WEB_HOST,
+    port: env.FORGE_WEB_PORT ? Number(env.FORGE_WEB_PORT) : undefined,
+    publicOrigin: env.FORGE_PUBLIC_ORIGIN,
+  });
+  const mode = z.enum(["oidc", "pairing"]).parse(env.FORGE_AUTH_MODE);
+  const oidc =
+    mode === "oidc"
+      ? oidcSchema.parse({
+          issuer: env.OIDC_ISSUER,
+          clientId: env.OIDC_CLIENT_ID,
+          clientSecret: env.OIDC_CLIENT_SECRET,
+          requiredGroup: env.OIDC_REQUIRED_GROUP,
+          sessionHours: env.OIDC_SESSION_HOURS,
+          recheckSeconds: env.OIDC_RECHECK_SECONDS,
+        })
+      : undefined;
+  if (oidc && !config.publicOrigin.startsWith("https:"))
+    throw new Error("SSO requires HTTPS");
+  const secret = env.FORGE_WEB_SESSION_SECRET ?? "";
+  if (!oidc && secret.length < 32)
+    throw new Error(
+      "Set FORGE_WEB_SESSION_SECRET to at least 32 random characters",
+    );
+  // Remote MCP clients send a bearer token, so /mcp is served only over HTTPS or on loopback.
+  const origin = new URL(config.publicOrigin);
+  const mcp = origin.protocol === "https:" ||
+    (config.host.startsWith("127.") && /^(?:127\.|localhost$|\[::1\]$)/.test(origin.hostname));
+  return { config, secret, oidc, mcp };
+}
+
+export type WebAuthOptions = {
+  config: WebConfig;
+  secret: string;
+  // Served only where the public origin is HTTPS or loopback; `tokens` authenticate its clients.
+  mcp?: { config: () => Config };
+  tokens?: Tokens;
+  milestone?: NonNullable<ReturnType<typeof runtimeMilestones.open>>["receive"];
+  oidc?: Awaited<ReturnType<typeof createOidc>>;
+  dataDir: string;
+  now?: () => number;
+};
+
+function equal(a: string, b: string) {
+  const x = Buffer.from(a),
+    y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+const hasJsonBody = (req: IncomingMessage) =>
+  req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() === "application/json";
+export const json = (res: ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+};
+const rawBody = async (req: IncomingMessage) => {
+  if (!hasJsonBody(req))
+    throw new Error("Expected application/json");
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of req) {
+    length += chunk.length;
+    if (length > 512_000) throw new Error("Request is too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+};
+export const body = async (req: IncomingMessage) => JSON.parse((await rawBody(req)).toString() || "{}");
+
+export function createWebAuth(options: WebAuthOptions) {
+  const { config, secret, dataDir, now = Date.now } = options;
+  const origin = new URL(config.publicOrigin).origin,
+    localOrigin = `http://127.0.0.1:${config.port}`;
+  const allowedOrigins = [
+    ...new Set([
+      origin,
+      localOrigin,
+      `http://${config.host}:${config.port}`,
+      `http://localhost:${config.port}`,
+    ]),
+  ];
+  const pairs = new Map<string, number>(),
+    attempts = new Map<string, { count: number; until: number }>();
+  const sign = (value: string) =>
+    createHmac("sha256", secret).update(value).digest("base64url");
+  const authenticated = (req: IncomingMessage) => {
+    const session = cookie(req, "factory_session");
+    if (!session || session.length > 300) return false;
+    const [expires, nonce, signature] = session.split(".");
+    return (
+      !!signature &&
+      /^\d+$/.test(expires) &&
+      Number(expires) > now() &&
+      Number(expires) <= now() + 31 * 86_400_000 &&
+      equal(sign(`${expires}.${nonce}`), signature)
+    );
+  };
+
+  // Only a request that can proceed to the router returns its address.
+  const authorize = async (req: IncomingMessage, res: ServerResponse): Promise<URL | void> => {
+    const host = req.headers.host ?? "";
+    if (!allowedOrigins.some((value) => new URL(value).host === host))
+      return json(res, 403, { message: "Host is not allowed" });
+    const address = new URL(req.url ?? "/", localOrigin), path = address.pathname;
+    const admin =
+      !options.oidc &&
+      equal(req.headers.authorization ?? "", `Bearer ${secret}`);
+    const bearer = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
+    if (path === "/mcp") {
+      if (!options.mcp || !options.tokens) return json(res, 404, { message: "Not found" });
+      if (req.headers.origin !== undefined && !allowedOrigins.includes(req.headers.origin))
+        return json(res, 403, { message: "Origin is not allowed" });
+      const token = bearer && options.tokens.authenticate(bearer);
+      if (!token) {
+        res.setHeader("WWW-Authenticate", 'Bearer realm="forge-mcp"');
+        return json(res, 401, { message: "A Forge API token is required" });
+      }
+      if (req.method !== "POST") {
+        res.setHeader("Allow", "POST");
+        return json(res, 405, { message: "Use POST for Forge MCP" });
+      }
+      if (!hasJsonBody(req))
+        return json(res, 415, { message: "Expected application/json" });
+      const reply = await handleHttpMcp(dataDir, req.headers, (await rawBody(req)).toString(), options.mcp.config, token.permissions);
+      if (reply.status === 202) {
+        res.writeHead(202);
+        return void res.end();
+      }
+      return json(res, reply.status, reply.body);
+    }
+    // An API token works only at /mcp: it opens no session, page or owner API, so it cannot manage tokens.
+    if (bearer && isTokenBearer(bearer))
+      return json(res, 403, { message: "Forge API tokens work only at /mcp" });
+    if (path === runtimeMilestones.path && req.method === "POST" && options.milestone) {
+      const reply = options.milestone(req.headers, await rawBody(req));
+      return json(res, reply.status, reply.body);
+    }
+    if (path === "/api/auth" && req.method === "GET")
+      return json(res, 200, {
+        mode: options.oidc ? "oidc" : "pairing",
+        loginUrl: `${origin}/auth/login`,
+        nativeHandoff: Boolean(options.oidc),
+      });
+    if (options.oidc && path === "/auth/login" && req.method === "GET")
+      return await options.oidc.login(req, res);
+    if (options.oidc && path === "/auth/callback" && req.method === "GET") {
+      try {
+        await options.oidc.callback(req, res);
+      } catch {
+        res.writeHead(302, { Location: "/?auth_error=denied" });
+        res.end();
+      }
+      return;
+    }
+    if (
+      options.oidc &&
+      (path === "/api/pair" ||
+        (path === "/api/session" && req.method === "POST"))
+    )
+      return json(res, 403, {
+        message: "Pairing is disabled. Sign in with SSO.",
+      });
+    if (
+      req.method === "POST" &&
+      !admin &&
+      !allowedOrigins.includes(req.headers.origin ?? "")
+    )
+      return json(res, 403, { message: "Origin is not allowed" });
+    if (options.oidc && path === "/api/auth/native/exchange" && req.method === "POST") {
+      if (req.headers.origin !== origin || host !== new URL(origin).host ||
+          !options.oidc.exchange(await body(req), res))
+        return json(res, 403, { message: "App sign-in expired or invalid. Sign in again." });
+      return;
+    }
+    if (path === "/api/pair" && req.method === "POST") {
+      if (!admin)
+        return json(res, 401, {
+          message: "Pairing must be started from the Mac",
+        });
+      for (const [code, expiry] of pairs)
+        if (expiry <= now()) pairs.delete(code);
+      if (pairs.size >= 10)
+        return json(res, 429, { message: "Too many pending pairing links" });
+      const code = randomBytes(24).toString("base64url");
+      pairs.set(code, now() + 10 * 60_000);
+      return json(res, 200, {
+        url: `${origin}/#pair=${code}`,
+        expiresInSeconds: 600,
+      });
+    }
+    if (path === "/api/session" && req.method === "POST") {
+      const ip = req.socket.remoteAddress ?? "unknown",
+        attempt = attempts.get(ip);
+      if (attempt && attempt.until > now() && attempt.count >= 10)
+        return json(res, 429, {
+          message: "Too many attempts. Try again in a minute.",
+        });
+      const { code } = z
+        .object({ code: z.string().max(100) })
+        .strict()
+        .parse(await body(req));
+      const expiry = pairs.get(code);
+      pairs.delete(code);
+      if (!expiry || expiry <= now()) {
+        if (attempts.size > 1000) attempts.clear();
+        attempts.set(ip, {
+          count: attempt && attempt.until > now() ? attempt.count + 1 : 1,
+          until: now() + 60_000,
+        });
+        return json(res, 401, {
+          message:
+            "Pairing link is invalid or expired. Create another from your Mac.",
+        });
+      }
+      const value = `${now() + 30 * 86_400_000}.${randomBytes(18).toString("base64url")}`;
+      const secure = req.headers.origin?.startsWith("https:")
+        ? "; Secure"
+        : "";
+      res.setHeader(
+        "Set-Cookie",
+        `factory_session=${value}.${sign(value)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}`,
+      );
+      return json(res, 200, { ok: true });
+    }
+    if (path.startsWith("/api/")) {
+      const tokenPath = options.tokens && path.match(/^\/api\/tokens(?:\/([\w-]{1,64})(\/regenerate)?)?$/);
+      if (
+        !(tokenPath && admin) &&
+        !(options.oidc
+          ? await options.oidc.authenticated(req)
+          : authenticated(req))
+      )
+        return json(res, 401, {
+          message: options.oidc
+            ? "Sign in to control Forge"
+            : "Pair this device to control Forge",
+        });
+      if (path === "/api/session" && req.method === "DELETE") {
+        if (!allowedOrigins.includes(req.headers.origin ?? ""))
+          return json(res, 403, { message: "Origin is not allowed" });
+        res.setHeader(
+          "Set-Cookie",
+          "factory_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+        );
+        options.oidc?.logout(req, res);
+        return json(res, 200, { ok: true });
+      }
+      // Only the owner manages tokens: a signed-in session or, in pairing mode, the admin bearer.
+      if (tokenPath && options.tokens) {
+        const [, id, regenerate] = tokenPath, tokens = options.tokens;
+        if (req.method !== "GET" && !admin && !allowedOrigins.includes(req.headers.origin ?? ""))
+          return json(res, 403, { message: "Origin is not allowed" });
+        try {
+          if (!id && req.method === "GET") return json(res, 200, { tokens: tokens.list(), permissions: permissionCatalog() });
+          if (!id && req.method === "POST") return json(res, 201, tokens.create(await body(req)));
+          const missing = () => json(res, 404, { message: "Token not found" });
+          if (id && regenerate && req.method === "POST") { const made = tokens.regenerate(id); return made ? json(res, 200, made) : missing(); }
+          if (id && !regenerate && req.method === "PUT") { const token = tokens.update(id, await body(req)); return token ? json(res, 200, { token }) : missing(); }
+          if (id && !regenerate && req.method === "DELETE") {
+            if (!tokens.revoke(id)) return missing();
+            res.writeHead(204);
+            return void res.end();
+          }
+        } catch (error) {
+          if (error instanceof TokenError) return json(res, 400, { message: error.message, fields: error.fields });
+          throw error;
+        }
+        return json(res, 405, { message: "Method not allowed" });
+      }
+    }
+    return address;
+  };
+  const operator = (req: IncomingMessage) => `web-session:${sign(req.headers.cookie ?? "").slice(0, 16)}`;
+  return { authorize, operator };
+}

@@ -75,7 +75,10 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `src/triage.ts`, `src/triage-sandbox.ts`, `src/triage-feedback.ts`, `src/triage-releases.ts` | Inbox triage: admission and promotion, the sandboxed provider CLIs, confirmed feedback, and which version a ticket shipped in |
 | `src/timeline.ts`, `src/time-report.ts` | A run's local activity, hosted CI and hosted review intervals, and the time report built from them |
 | `src/cowtail.ts` | Phone notifications from journal events |
-| `src/web.ts`, `src/oidc.ts` | Web API and authentication |
+| `src/web.ts` | HTTP server, JSON routes, typed scheduler commands and CLI fallback |
+| `src/web-auth.ts`, `src/oidc.ts` | Host and origin checks, pairing, sessions, OIDC, native sign-in and API tokens |
+| `src/web-stream.ts` | Live state snapshots, per-page deltas, shared store watch and event stream heartbeats |
+| `src/web-static.ts` | Static assets, cache headers, ETags and stylesheet versioning |
 | `src/mcp.ts` | Shared Forge tools and their stdio and Streamable HTTP transports |
 | `src/tokens.ts` | Forge API tokens for `/mcp`: hashes, permissions and last use |
 | `web/lib/store.js` | Public exports shared by the web app, the iPhone rail and the browser fixtures |
