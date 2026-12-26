@@ -33,9 +33,11 @@ The app mark is the indigo glass factory, its windows cut out, on a dark tile: t
 | `web/ui/` | Component library: the `Page` frame and `Section` blocks every view is built from, `RowBody` and `Meta` for list rows, controls bound to config paths, the dropdown, segmented filters, the drag-to-reorder list, meters, tags, tables, timelines, dialog, toast |
 | `web/views/` | Pages: login, Now, runs and run detail, session tickets, activity, models, capacity, projects, upstream, and the app root |
 
+Views and the iPhone rail import the store through `web/lib/store.js`. Its [modules](development.md#source-layout) import one another directly so each signal has one owner. When a view asks for more sections, `connection.js` has registered a handler with `state.js` that can widen the live stream. Without an active stream, `state.js` fetches the missing sections itself.
+
 ## Routes and live state
 
-Pages are real paths (`/runs`, `/runs/<id>`, `/settings/models`, and so on) handled by `web/lib/router.js`; the server returns `index.html` for any extensionless path. Server state enters through `applyState` in `web/lib/store.js`. The page opens `/api/events`, a server-sent event stream that pushes the full state whenever the scheduler writes to the state database or the config file changes. While at least one page is subscribed, the web process checks SQLite's `PRAGMA data_version` on its own connection at most once a second (`Store.watch`); with no page open it polls nothing.
+Pages are real paths (`/runs`, `/runs/<id>`, `/settings/models`, and so on) handled by `web/lib/router.js`; the server returns `index.html` for any extensionless path. Server state enters through `applyState` in `web/lib/state.js`. The page opens `/api/events`, a server-sent event stream that pushes the full state whenever the scheduler writes to the state database or the config file changes. While at least one page is subscribed, the web process checks SQLite's `PRAGMA data_version` on its own connection at most once a second (`Store.watch`); with no page open it polls nothing.
 
 Every state read goes through `readStatus` in `src/scheduler.ts`, which queries the Store on demand: live jobs come from the indexed `state` column (`Store.activeJobs`), plus the last 30 completed jobs. Nothing writes a status file; the scheduler persists only its in-memory operations view (`serviceWork`), at most once a second. If the stream is unavailable, the existing top-bar indicator shows Retrying.
 
@@ -74,7 +76,7 @@ which the shell's problem list and the Sources count read through
 `sessionTicketCount`. `/api/state?with=` returns the base sections plus the
 named ones, `/api/state?fields=` returns only the named ones, an unknown name
 answers 400, and `/api/state` with neither returns everything. A view reads an
-on-demand section through `needSection(key)` in `web/lib/store.js` instead of
+on-demand section through `needSection(key)` in `web/lib/state.js` instead of
 `statusSection`, and the session tickets through `sessionTicketList()`, which is
 undefined until their rows arrive. The first ask widens the stream and uses its initial snapshot.
 A silent stream triggers the normal fallback read. When no stream can open,
@@ -85,7 +87,7 @@ is open and is kept across reconnects; the fallback read asks for the same set.
 
 ### Run history
 
-Run history (`history` in `web/lib/store.js`, every job newest first) loads in full once, from `/api/history`. After that, each change to the `recent` status section asks `/api/history?after=<ISO time>` for the jobs changed since the newest change already loaded and merges them by ID, replacing a row or adding one. A job's last change is the latest of its `createdAt`, `completedAt` and `dismissedAt`, so a run settled after it completed comes back; `Store.historySince` reads it through the `jobs_changed` and `history_changed` expression indexes, and the response is `{ jobs, cursor }`, where `cursor` is the newest change it covers.
+Run history (`history` in `web/lib/state.js`, every job newest first) loads in full once, from `/api/history`. After that, each change to the `recent` status section asks `/api/history?after=<ISO time>` for the jobs changed since the newest change already loaded and merges them by ID, replacing a row or adding one. A job's last change is the latest of its `createdAt`, `completedAt` and `dismissedAt`, so a run settled after it completed comes back; `Store.historySince` reads it through the `jobs_changed` and `history_changed` expression indexes, and the response is `{ jobs, cursor }`, where `cursor` is the newest change it covers.
 
 A malformed cursor answers 400; without `after` the endpoint returns the full list. Fields that change after a run ended without moving those times, such as workspace cleanup bookkeeping, are not in the delta; the run report serves them. Reads run one at a time, and a failed one keeps the cursor. The cursor relies on every writer taking those times in the same synchronous step as `Store.save`, so change times follow commit order; `dismissJob` stamps `dismissedAt` after it reads the workspace's head, which `test/job-dismiss.test.ts` owns.
 
