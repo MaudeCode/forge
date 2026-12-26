@@ -383,7 +383,7 @@ test('a failed timing-safe comparison denies a matching token without recording 
   }
 });
 
-test('a token records its last use at most once a minute', () => {
+test('a token reuses authentication statements and records its last use at most once a minute', t => {
   const db = new DatabaseSync(':memory:'), clock = { now: Date.parse('2026-12-04T12:00:00Z') };
   const tokens = new Tokens(db, () => clock.now), { token, secret } = tokens.create({ name: 'cli', permissions: [] });
   const stored = () => db.prepare('SELECT last_used_at FROM api_tokens WHERE id = ?').get(token.id)!.last_used_at;
@@ -392,11 +392,13 @@ test('a token records its last use at most once a minute', () => {
   db.exec("CREATE TRIGGER count_use AFTER UPDATE OF last_used_at ON api_tokens BEGIN SELECT count_write(); END");
   assert.equal(token.lastUsedAt, null);
   assert.deepEqual(tokens.authenticate(secret), { ...token, lastUsedAt: '2026-12-04T12:00:00.000Z' });
+  const prepare = t.mock.method(db, 'prepare');
   clock.now += 59_000;
   assert.equal(tokens.authenticate(secret)?.lastUsedAt, '2026-12-04T12:00:00.000Z');
   assert.equal(writes, 1);
   clock.now += 1_000;
   tokens.authenticate(secret);
+  assert.equal(prepare.mock.callCount(), 0, 'repeat authentication reuses the lookup and last-use update');
   assert.equal(stored(), '2026-12-04T12:01:00.000Z');
   assert.equal(writes, 2);
 });

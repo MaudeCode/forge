@@ -293,7 +293,7 @@ Stopping the service does not stop T3 work. Preserve the ledger, reports, tasks,
 
 ### Time reports
 
-Each completed run gets a time report, `reports/<jobId>.timing.json` beside its completion report. The scheduler's reconcile lane builds it for the 30 most recently completed runs whose file is missing or belongs to an earlier completion, so a restart, a resumed run that completes again and recent runs from before the feature all get one. Dismissed runs get none.
+Each completed run gets a time report, `reports/<jobId>.timing.json` beside its completion report. The scheduler's reconcile lane builds it for the 30 most recently completed runs whose file is missing or belongs to an earlier completion, so a restart, a resumed run that completes again and recent runs from before the feature all get one. Dismissed runs get none. During a scheduler session, the sweep remembers settled reports in that window by job ID and completion timestamp. It checks the files again after a restart.
 
 The report reads the run's T3 thread and its subagents, the journal's phase marks and human requests, and GitHub's check runs and review requests on the run's pull requests. It covers `createdAt` to `completedAt`. `wallClock` splits that time into buckets that do not overlap and sum to the whole run. Where intervals overlap, each moment goes to the first match in this order:
 
@@ -403,7 +403,7 @@ The standard installer uses these paths:
 | `~/.local/share/forge/deploy` | Deployer checkout and last tried tag |
 | `<stateDir>/state.sqlite` | Job ledger |
 | `<stateDir>/reports` | Agent reports |
-| `<stateDir>/web-requests` | Web dispatch request records |
+| `<stateDir>/web-requests` | Web dispatch request records. Startup recovery prunes completed and failed responses older than 24 hours. |
 
 Re-run the relevant installer after source or environment changes. Existing configuration, credentials, and state are preserved. OIDC login sessions are stored privately under `stateDir` and survive web-service restarts. Caddy is operated separately; see [web access](web-access.md).
 

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -95,7 +97,12 @@ test('the sweep writes a partial report, completes it on a later pass, and comme
 
   f.setGitHub(false);
   await f.sweep();
-  await f.sweep();
+  const reads = t.mock.method(fs, 'readFileSync');
+  syncBuiltinESMExports();
+  try {
+    await f.sweep();
+    assert.ok(!reads.mock.calls.some(c => c.arguments[0] === timingPath(job)), 'a settled completion needs no timing file read');
+  } finally { reads.mock.restore(); syncBuiltinESMExports(); }
   assert.equal(f.comments.length, 1, 'later passes post nothing more for the same completion');
   // The journal entry is what tells an open run page to read the report again.
   assert.equal(f.store.events(100, job.id).filter(event => event.kind === 'job.timing').length, 1, 'a written full report is journaled once');

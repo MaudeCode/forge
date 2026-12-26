@@ -10,7 +10,7 @@ import { inboxes, openReports, resolveReport, needsTriage, VERIFYING_HOLD, promo
 import { triageResults } from '../src/scheduler.ts';
 import { FactoryService } from '../src/service.ts';
 import { Store } from '../src/store.ts';
-import { quotaProvider, baseConfig, nextVersion, task, output, reply, fixture, otherReport, MARKER, proposal, promotable, safe, pass, named, current, labelsOf, feedbackFixture, feedback, gate, seed, withLimits } from './triage-fixture.ts';
+import { triageMetadata, quotaProvider, baseConfig, nextVersion, task, output, reply, fixture, otherReport, MARKER, proposal, promotable, safe, pass, named, current, labelsOf, feedbackFixture, feedback, gate, seed, withLimits } from './triage-fixture.ts';
 
 test('an actionable, confirmed bug becomes one templated, factory-ready ticket and closes its report', async t => {
   const f = fixture(t);
@@ -361,7 +361,7 @@ test('a source-supported bug is persisted and promotes after restart without ano
   const saved = JSON.parse(f.store.get(`triageOutput:${f.report.id}`)!);
   assert.equal(saved.validationReviewed, true);
   const values = new Map([[`triageOutput:${f.report.id}`, JSON.stringify(saved)]]);
-  const store = { get: (key: string) => values.get(key) ?? null, set: (key: string, value: string) => { values.set(key, value); }, record: f.store.record };
+  const store = { ...triageMetadata(values), record: f.store.record };
   assert.equal((await pass({ ...f, store }))[0].outcome, 'promoted');
   assert.deepEqual(await pass({ ...f, store }), []);
   assert.equal(f.calls().length, 3, 'the third run is the independent safety review');

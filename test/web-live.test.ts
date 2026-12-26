@@ -14,7 +14,7 @@ import { createFactoryWeb, webConfigSchema } from "../src/web.ts";
 import { dispatchFixture } from "./dispatch-fixture.ts";
 import { matchesRunFilters } from "../web/lib/format.js";
 import { randomUUID } from 'node:crypto';
-import { saveOperation, type Operation } from '../src/operations.ts';
+import { savedOperations, saveOperation, type Operation } from '../src/operations.ts';
 import { Store } from "../src/store.ts";
 
 const freePort = () => new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const port = (s.address() as { port: number }).port; s.close(() => resolve(port)); }); });
@@ -372,4 +372,25 @@ test("each stream carries only the heavy sections it asked for, from one shared 
     publish({ sessionTickets: { ...tick, rows: [] } });
     assert.deepEqual((await compact()).status.sessionTickets.rows, []);
   } finally { server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('operation recovery prunes old settled files and compacts the index while retaining unresolved and recent requests', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-retention-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = (id: string) => join(dir, 'web-requests', id + '.json');
+  const now = Date.now();
+  const save = (state: Operation['state'], age: number) => {
+    const id = randomUUID(), at = new Date(now - age * 3_600_000);
+    saveOperation(dir, { id, state, input: {}, createdAt: at.toISOString() });
+    fs.utimesSync(file(id), at, at);
+    return id;
+  };
+  const done = save('done', 23), recent = save('done', 1);
+  savedOperations(dir, true);
+  const failed = save('failed', 25), pending = save('uncertain', 25);
+  t.mock.timers.enable({ apis: ['Date'], now: now + 2 * 3_600_000 });
+  assert.deepEqual(savedOperations(dir, true).map(op => op.id), [pending]);
+  assert.deepEqual([done, failed, recent, pending].map(id => fs.existsSync(file(id))), [false, false, true, true]);
+  const index = JSON.parse(fs.readFileSync(join(dir, 'web-requests', '.settled-v1'), 'utf8'));
+  assert.deepEqual(index.map(([name]: string[]) => name), [recent + '.json']);
 });

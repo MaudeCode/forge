@@ -121,3 +121,19 @@ test('automatic maintenance enforces its idle retention on the executor\'s fresh
     assert.equal(automatic(f.store)[0]?.state, 'failed'); assert.match(automatic(f.store)[0].outcomes[0].message, /used recently/);
   } finally { f.close(); }
 });
+
+test('catalog refresh prunes expired reviews and orphaned path caches while retaining live entries', async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  const review = await f.review();
+  await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'inspect', ...f.target, size: true }, 'fixture', f.boundary);
+  const [size] = f.store.values('cleanupSize:');
+  assert.ok(size);
+  f.store.set('cleanupReview:old', JSON.stringify({ id: 'old', expiresAt: new Date(0).toISOString() }));
+  f.store.set('cleanupSize:gone', '{}');
+  f.store.set('cleanupReclaimChecked:gone', new Date().toISOString());
+  await refreshCleanupCatalog(f.c, f.store, f.t3);
+  assert.ok(f.store.get('cleanupReview:' + review.reviewId));
+  assert.deepEqual([f.store.get('cleanupReview:old'), f.store.get('cleanupSize:gone'), f.store.get('cleanupReclaimChecked:gone')], [null, null, null]);
+  assert.deepEqual(f.store.values('cleanupSize:'), [size]);
+});
