@@ -56,7 +56,16 @@ export async function processWorkspaces(signal?: AbortSignal): Promise<string[]>
   if (!paths.length) throw cleanupError('in-use', 'Cannot verify running process workspaces');
   return paths;
 }
-export const usesWorkspace = (cwd: string, path: string) => { const p = canonicalPath(cwd); return p === path || p.startsWith(path + sep); };
+export function usesWorkspace(cwd: string, path: string, source?: 'lsof') {
+  let p: string;
+  try { p = canonicalPath(cwd); }
+  catch (error) {
+    // lsof samples unrelated processes too. Keep worktree, binding and report paths strict.
+    if (source !== 'lsof' || !['EACCES', 'EPERM', 'ENOTDIR', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    p = resolve(cwd);
+  }
+  return p === path || p.startsWith(path + sep);
+}
 // Daemons an agent started and left behind (dev servers, sidecars) outlive their terminal and are reparented to launchd.
 // Once every other check has passed, those are the only processes that can still hold a finished worktree.
 export async function reapOrphans(path: string, signal?: AbortSignal): Promise<number[]> {
@@ -66,7 +75,7 @@ export async function reapOrphans(path: string, signal?: AbortSignal): Promise<n
     const orphans: number[] = []; let pid = 0;
     for (const line of stdout.split('\n')) {
       if (line.startsWith('p')) pid = Number(line.slice(1));
-      else if (line.startsWith('n') && pid && usesWorkspace(line.slice(1).replace(/ \(deleted\)$/, ''), path)) {
+      else if (line.startsWith('n') && pid && usesWorkspace(line.slice(1).replace(/ \(deleted\)$/, ''), path, 'lsof')) {
         const ppid = await exec('ps', ['-o', 'ppid=', '-p', String(pid)]).then(r => r.stdout.trim(), () => '');
         if (ppid === '1') orphans.push(pid);
       }

@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
+import { fixture } from './cleanup-fixture.ts';
+import { manageCleanup } from '../src/cleanup.ts';
 import { createFactoryWeb, webConfigSchema } from '../src/web.ts';
 
 test('cleanup inventory is authenticated, read-only and routed through the scheduler', async () => {
@@ -94,4 +96,16 @@ test('cleanup HTTP reads use the maintained snapshot even when the command runne
     assert.equal(result.code, 200); assert.equal(result.data.checkedAt, '2026-01-01T00:00:00Z');
     assert.equal(inputs[0].refresh, true); assert.equal(inputs[0].limit, 6);
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(dir, { recursive: true }); }
+});
+
+test('cleanup inspection resolves an aliased target and preserves a sibling failure', async () => {
+  const f = fixture(); try {
+    f.lostAfter();
+    const targets = [{ ...f.target, path: f.repo }, { ...f.target, path: `${f.dir}//tree` }];
+    const action = await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'remove', id: crypto.randomUUID(), targets, reason: 'Remove unused' }, 'fixture', f.boundary);
+    assert.equal(action.state, 'uncertain');
+    const detail = await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'inspect', ...f.target }, 'fixture', f.boundary);
+    assert.equal(detail.actions[0].state, 'failed');
+    assert.deepEqual(detail.actions[0].outcomes.map((o: { state: string }) => o.state), ['failed', 'confirmed']);
+  } finally { f.close(); }
 });

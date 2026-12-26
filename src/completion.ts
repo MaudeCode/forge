@@ -110,14 +110,16 @@ export async function verifyCompletionReport(c: Config, tracker: Tracker, job: J
 export async function verifyCleanupHead(c: Config, store: Store, tracker: Tracker, job: Job, threads: readonly RuntimeRun[], branch: string, path: string): Promise<string> {
   const project = jobProject(c, job);
   let head: string;
-  if (job.kind === 'ticket' && job.prUrls.length) {
-    const task = await tracker.task(job.taskId!, project.trackerProjectId);
-    if (!ticketClosed(project, task, true)) throw cleanupError('check-incomplete', 'Ticket is no longer Done');
+  if (job.prUrls.length && ['ticket', 'repair', 'reconcile'].includes(job.kind)) {
+    if (job.kind === 'ticket') {
+      const task = await tracker.task(job.taskId!, project.trackerProjectId);
+      if (!ticketClosed(project, task, true)) throw cleanupError('check-incomplete', 'Ticket is no longer Done');
+    }
     const history = await historicalArtifacts(project, [{ ...job, state: 'complete' }], threads, branch, store);
     if (!history.branches.has(branch)) throw cleanupError('unmerged', 'Workspace head is not verified merged');
     head = history.branches.get(branch)!;
   } else {
-    // Discovery and tickets closed without delivery verify their head against the release branch.
+    // Runs without a delivery PR verify their head against the release branch.
     head = job.workspaceCleanup?.head ?? await git(path, ['rev-parse', 'HEAD']);
     if (!await released(project, head)) {
       // The superseding merge may already be on the remote while the local tracking ref is still stale.

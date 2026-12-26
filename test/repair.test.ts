@@ -11,7 +11,9 @@ import type { T3 } from '../src/t3/clients.ts';
 import type { Tracker } from '../src/tracker.ts';
 import { Store, type Job } from '../src/store.ts';
 import { cycle, pendingRepairs, reconcile, repairRows, readStatus } from '../src/scheduler.ts';
-import { createTempDir, createTempGitRepo, createTestConfig, dispatchFixture, installFakeGh, installTestConfig, onCleanup } from './dispatch-fixture.ts';
+import { cleanupCompletedWorkspace } from '../src/cleanup.ts';
+import { fixture as cleanupFixture } from './cleanup-fixture.ts';
+import { git, createTempDir, createTempGitRepo, createTestConfig, dispatchFixture, installFakeGh, installTestConfig, onCleanup } from './dispatch-fixture.ts';
 
 type Run = { databaseId: number; status: string; conclusion: string; headSha: string; url: string; createdAt: string; updatedAt: string };
 // A controlled clock an hour in the past, so a report verified by reconcile is always newer than any read below.
@@ -28,7 +30,7 @@ wf=""; prev=""; for a in "$@"; do [ "$prev" = "--workflow" ] && wf="$a"; prev="$
 case "$1 $2" in
   "run list") cat "${dir}/runs-$wf.json" ;;
   "run view") cat "${dir}/jobs-$3.json" ;;
-  "pr view") cat "${dir}/pr-$3.json" ;;
+  "pr view") cat "${dir}/pr-\${3##*/}.json" ;;
   "pr list") printf "[]\\n" ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
@@ -36,7 +38,7 @@ esac
   return {
     runs: (workflow: string, runs: Run[]) => writeFileSync(join(dir, `runs-${workflow}.json`), JSON.stringify(runs)),
     jobs: (id: number, failed: string[], passed: string[] = []) => writeFileSync(join(dir, `jobs-${id}.json`), JSON.stringify({ jobs: [...failed.map(name => ({ name, conclusion: 'failure' })), ...passed.map(name => ({ name, conclusion: 'success' }))] })),
-    merged: (number: number) => writeFileSync(join(dir, `pr-${number}.json`), JSON.stringify({ state: 'MERGED', baseRefName: 'main', mergeCommit: { oid: 'a'.repeat(40) } })),
+    merged: (number: number, head?: { headRefName: string; headRefOid: string }) => writeFileSync(join(dir, `pr-${number}.json`), JSON.stringify({ state: 'MERGED', ...head, baseRefName: 'main', mergeCommit: { oid: 'a'.repeat(40) } })),
     runReads: () => existsSync(join(dir, 'gh-calls')) ? readFileSync(join(dir, 'gh-calls'), 'utf8').split('\n').filter(line => line.startsWith('run list')).length : 0,
   };
 }
@@ -56,6 +58,22 @@ const repairJob = (overrides: Partial<Job> & { runId?: number; unrepaired?: stri
   return { id: `repair-${runId}`, kind: 'repair', projectId: 'FIX', taskId: null, ticketKey: null, threadId: `thread-${runId}`, messageId: 'm', createdAt: at(-200), state: 'complete', reason: '', lastPersonalActivity: null, reportPath: '/nonexistent', command: null, prUrls: [], completedAt: null,
     repair: { workflow: 'ci.yml', runId, runUrl: `https://github.com/fixture/app/actions/runs/${runId}`, sha: `sha-${runId}`, failedJobs: ['deploy'], ...unrepaired ? { unrepaired } : {} }, ...job };
 };
+
+for (const kind of ['repair', 'reconcile'] as const) test(`merged ${kind} cleanup uses the PR head with stale origin/main`, async t => {
+  const f = cleanupFixture(); try {
+    f.c.projects[0].githubRepo = 'fixture/app';
+    const [owner] = f.owners();
+    writeFileSync(join(f.path, 'file'), 'delivered change\n');
+    git(f.path, 'commit', '-qam', 'delivered change');
+    const head = git(f.path, 'rev-parse', 'HEAD');
+    fakeGitHub(t, f.dir).merged(7, { headRefName: owner.branch!, headRefOid: head });
+    const job = { ...f.job(), kind, prUrls: ['https://github.com/fixture/app/pull/7'] };
+    f.store.save(job);
+    await cleanupCompletedWorkspace(f.c, f.store, f.t3, tracker, job, f.boundary);
+    assert.equal(job.workspaceCleanup?.head, head, job.workspaceCleanupError);
+    assert.equal(owner.worktreePath, null);
+  } finally { f.close(); }
+});
 
 test('repair follow: an unfinished run is read on every pass and its failure is due on the first pass after it ends', async t => {
   const { c, store, gh } = fixture(t);
