@@ -72,7 +72,9 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `src/prompts.ts`, `src/codex-approval.ts` | Agent reporting and merge authorization |
 | `src/workspace.ts`, `src/cleanup.ts` | Worktree inspection and removal, and the cleanup catalog and operator actions built on it |
 | `src/session-tickets.ts` | Collection of tickets that T3 sessions report creating, and the Session tickets list |
-| `src/triage.ts`, `src/triage-sandbox.ts`, `src/triage-feedback.ts`, `src/triage-releases.ts` | Inbox triage: admission and promotion, the sandboxed provider CLIs, confirmed feedback, and which version a ticket shipped in |
+| `src/triage.ts` | Inbox snapshots, triage runs and admission, queue projections and owner decisions. See the [triage module map](triage-internals.md#inbox-triage) |
+| `src/triage-lint.ts`, `src/triage-repro.ts`, `src/triage-promote.ts`, `src/triage-matches.ts` | Proposal and comment checks, reproduction URL review, ticket promotion and match confirmation |
+| `src/triage-report.ts`, `src/triage-review.ts`, `src/triage-sandbox.ts`, `src/triage-feedback.ts`, `src/triage-releases.ts` | Shared report state and writes, review admission, sandboxed provider CLIs, feedback and release history |
 | `src/timeline.ts`, `src/time-report.ts` | A run's local activity, hosted CI and hosted review intervals, and the time report built from them |
 | `src/cowtail.ts` | Phone notifications from journal events |
 | `src/web.ts` | HTTP server, JSON routes, typed scheduler commands and CLI fallback |
