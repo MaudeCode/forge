@@ -1,7 +1,7 @@
 import * as client from "openid-client";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { writeAtomic } from "./operations.ts";
@@ -26,6 +26,11 @@ export function cookie(req: IncomingMessage, name: string) {
     .map((s) => s.trim())
     .find((s) => s.startsWith(`${name}=`))
     ?.slice(name.length + 1);
+}
+export function equalSecret(a: string, b: string) {
+  const x = Buffer.from(a),
+    y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
 }
 const sessionCookie = "__Host-factory_session";
 const flowCookie = "__Host-factory_login";
@@ -186,10 +191,11 @@ export async function createOidc(
         nonce = client.randomNonce(),
         verifier = client.randomPKCECodeVerifier();
       const params = new URL(req.url!, origin).searchParams;
-      const nativeChallenge = proofValue.optional().parse(params.get("native_challenge") ?? undefined);
+      const [nativeChallenge] = proofValue.array().max(1).parse(params.getAll("native_challenge"));
       const destination = params.get("returnTo") ?? "/";
       const target = URL.parse(destination, origin);
-      const returnTo = destination.startsWith("/") && !destination.startsWith("//") && !destination.includes("\\") && target?.origin === origin
+      const returnTo = destination.startsWith("/") && !destination.startsWith("//") && !destination.includes("\\")
+        && target?.origin === origin && !target.pathname.startsWith("//")
         ? target.pathname + target.search
         : "/";
       flows.set(id, { state, nonce, verifier, expires: now() + 600_000, returnTo, nativeChallenge });
@@ -242,11 +248,13 @@ export async function createOidc(
       res.end();
     },
     exchange(input: unknown, res: ServerResponse) {
-      const { code, verifier } = z.object({ code: proofValue, verifier: proofValue }).parse(input);
+      const { code, verifier } = z.object({ code: proofValue, verifier: z.unknown().optional() }).parse(input);
       prune();
       const grant = handoffs.get(code);
-      if (!grant || createHash("sha256").update(verifier).digest("base64url") !== grant.challenge) return false;
       handoffs.delete(code);
+      const proof = proofValue.parse(verifier);
+      if (!grant || !equalSecret(createHash("sha256").update(proof).digest("base64url"), grant.challenge))
+        return false;
       res.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": issueCookie(grant.identity) });
       res.end(JSON.stringify({ returnTo: grant.returnTo }));
       return true;

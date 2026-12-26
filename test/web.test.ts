@@ -17,9 +17,10 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined };
+  const f = { time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined };
   const server = createFactoryWeb({
     config,
+    now: () => f.time,
     secret,
     dataDir: dir,
     readState: () => ({ config: { enabled: false }, status: { jobs: [], ticketKeyRevision: f.ticketKeyRevision } }),
@@ -82,7 +83,10 @@ async function webFixture(t: TestContext) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   });
-  return Object.assign(f, { calls, request, secret, dir });
+  const invalidPair = async (forwarded: string) => (await request("/api/session", {
+    method: "POST", headers: { "X-Forwarded-For": forwarded }, body: '{"code":"invalid"}',
+  })).status;
+  return Object.assign(f, { calls, request, secret, dir, server, invalidPair });
 }
 
 async function signedIn(t: TestContext) {
@@ -110,6 +114,29 @@ test("launch pages serve only the app shell, and nothing behind them answers wit
       .status,
     403,
   );
+});
+
+test("pairing limits the last forwarded client only behind a loopback proxy", async (t) => {
+  const { invalidPair, server } = await webFixture(t);
+  let peer = "127.0.0.1";
+  server.on("connection", socket => Object.defineProperty(socket, "remoteAddress", { get: () => peer }));
+  for (let i = 0; i < 10; i++)
+    assert.equal(await invalidPair(`192.0.2.${i}, 198.51.100.1`), 401);
+  for (peer of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) {
+    assert.equal(await invalidPair("198.51.100.1"), 429);
+    assert.equal(await invalidPair("198.51.100.1, 198.51.100.2"), 401);
+  }
+  peer = "192.0.2.20";
+  assert.equal(await invalidPair("198.51.100.1"), 401, "a remote peer cannot select a forwarded bucket");
+});
+
+test("pairing caps failures across clients until the oldest failures expire", async (t) => {
+  const f = await signedIn(t);
+  const attempt = (client: number) => f.invalidPair(`192.0.2.${client}`);
+  for (let i = 1; i <= 60; i++) assert.equal(await attempt(i), 401, `client ${i}`);
+  assert.equal(await attempt(61), 429);
+  f.time += 60_000;
+  assert.equal(await attempt(61), 401);
 });
 
 test("a pairing code signs in once, with a cookie no other site or script can use", async (t) => {

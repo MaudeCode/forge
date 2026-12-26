@@ -411,7 +411,15 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 try Task.checkCancellation()
                 let verifier = Self.base64URL(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
                 let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
-                let start = login.appending(queryItems: [URLQueryItem(name: "native_challenge", value: challenge)])
+                guard var components = URLComponents(url: login, resolvingAgainstBaseURL: false) else {
+                    throw SignInError.denied
+                }
+                // Keep the exact encoding of returnTo while replacing any challenge supplied by the page.
+                var items = components.percentEncodedQueryItems ?? []
+                items.removeAll { $0.name.removingPercentEncoding == "native_challenge" }
+                items.append(URLQueryItem(name: "native_challenge", value: challenge))
+                components.percentEncodedQueryItems = items
+                guard let start = components.url else { throw SignInError.denied }
                 let callback = try await systemSignIn(start)
                 try Task.checkCancellation()
                 guard let fields = URLComponents(url: callback, resolvingAgainstBaseURL: false),
