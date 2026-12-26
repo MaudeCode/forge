@@ -1,6 +1,6 @@
 import { html, useMemo, useState, useEffect, useRef } from "../lib/h.js";
 import { ORDERS, matchesRunFilters, projectsByUse, PROVIDERS, DIFFICULTIES, PRIORITIES, providerIcon } from "../lib/format.js";
-import { search, route, nativeFiltersEnabled, useRailCommand } from "../lib/router.js";
+import { search, route, railPage, nativeFiltersEnabled, useRailCommand } from "../lib/router.js";
 import { projectUse, noteProjectUse, config, busy } from "../lib/store.js";
 import { Segmented, Check, Dialog, Popover, Icon, Field, Chips, Button, Select, Toggle, Bars } from "../ui/index.js";
 
@@ -136,7 +136,8 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
     const options = !facets && (values || !choices ? catalog(selection) : choices);
     const fields = [];
     const field = (key, label, choices, selected = selection[key] ?? [], multiple = true, reset = []) => {
-      fields.push({ key, label, reset, options: choices.map(([id, title]) => ({ id, title })), selected, multiple });
+      const emptyLabel = key === "tagsNot" ? "None" : "Any";
+      fields.push({ key, label, emptyLabel, reset, options: choices.map(([id, title]) => ({ id, title })), selected, multiple });
     };
     const mode = values ? values.tagMode?.[0] : filters.tagMode;
     if (order) field("order", order.label, orderOptions(order.options), values?.order ?? [order.value], false, values?.order ?? [order.value]);
@@ -172,9 +173,9 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
     }
     return { text, searchLabel, fields };
   }
-  const railPage = ["/queue", "/runs"].includes(route.value.path) ||
-    (nativeFiltersEnabled.value && ["/sources", "/cleanup"].includes(route.value.path));
-  const inRail = useRailCommand(railPage, "filter", "Filter",
+  const eligible = ["/queue", "/runs"].includes(railPage.value) ||
+    (nativeFiltersEnabled.value && ["/sources", "/cleanup"].includes(railPage.value));
+  const inRail = useRailCommand(eligible, "filter", "Filter",
     "line.3.horizontal.decrease", () => setOpen(true), { badge, editFilters });
   const FilterPanel = inRail ? Dialog : Popover;
   // Few options get a row of named chips; projects and tags, which grow, get a multi-pick dropdown.

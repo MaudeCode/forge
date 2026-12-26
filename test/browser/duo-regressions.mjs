@@ -7,7 +7,7 @@ await using fixtures = await serveFixtures(process.env.FACTORY_FIXTURE_URL);
 async function installRail(page) {
   // The production bridge imports /lib/ while the fixtures serve the same modules under /web/lib/.
   await page.addScriptTag({ type: "importmap", content: JSON.stringify({ imports: { "/lib/": "/web/lib/" } }) });
-  await page.evaluate(() => { window.webkit = { messageHandlers: { factoryRail: { postMessage(state) { window.railItems = state.actions; window.railTabs = state.tabs; } } } }; });
+  await page.evaluate(() => { window.webkit = { messageHandlers: { factoryRail: { postMessage(state) { window.railItems = state.actions; window.railTabs = state.tabs; window.railBack = state.back; } } } }; });
   await page.addScriptTag({ url: "/ios/Factory/FactoryRail.js" });
   await page.waitForFunction(() => !!window.factoryRail);
 }
@@ -530,6 +530,66 @@ for (const [name, engine] of engines) {
         assert.equal(await page.locator(".shell").count(), 1);
         assert.equal(await page.locator("main").count(), 1);
       }],
+      ["Duo rail beside a selected run follows the visible list", "runs", "runsTests", 669, async page => {
+        await page.evaluate(() => runsTests.show("/runs/run-1"));
+        await installRail(page);
+        await page.evaluate(async () => (await import("/test/browser/search.js")).settle());
+        assert.deepEqual(await page.evaluate(() => [window.railBack, ...railItems.map(a => a.name)]),
+          [false, "Start a run", "Filter", "Open in T3 Code"]);
+        assert.equal(await page.locator(".runs-list .list-filter").count(), 0);
+        await page.evaluate(() => factoryRail.openAction("/start/new"));
+        await page.getByRole("heading", { name: "Start a run" }).waitFor();
+        await page.evaluate(() => factoryRail.back());
+        await page.locator(".runs-list").waitFor();
+        assert.equal(new URL(page.url()).pathname, "/runs/run-1");
+        await page.waitForFunction(() => !window.railBack && railItems.some(a => a.name === "Filter"));
+        await page.setViewportSize({ width: 385, height: 571 });
+        await page.waitForFunction(() => window.railBack);
+        assert.deepEqual(await page.evaluate(() => railItems.map(a => a.name)), ["Open in T3 Code"]);
+      }, 867],
+      ["Duo rail tracks persistent modal dialogs without toggle events", "runs", "runsTests", 382, async page => {
+        await page.evaluate(async () => {
+          await runsTests.show();
+          document.addEventListener("toggle", e => e.stopImmediatePropagation(), true);
+        });
+        await installRail(page);
+        await page.waitForFunction(() => window.railItems?.some(a => a.name === "Filter"));
+        const actions = await page.evaluate(() => railItems);
+        await page.evaluate(async () => {
+          (await import("/web/lib/confirmation.js")).confirmAction({ title: "Continue?", label: "Continue" }, () => {});
+          await (await import("/test/browser/search.js")).settle();
+        });
+        assert.equal(await page.locator("dialog:modal").count(), 1);
+        assert.deepEqual(await page.evaluate(() => railItems), []);
+        await page.getByRole("button", { name: "Cancel" }).tap();
+        await page.waitForFunction(() => window.railItems.length);
+        assert.deepEqual(await page.evaluate(() => railItems), actions);
+      }],
+      ["Duo rail keeps selection beside an Epic", "session-tickets", "sessionTests", 951, async page => {
+        await page.evaluate(() => sessionTests.show());
+        await installRail(page);
+        await page.evaluate(async () => {
+          (await import("/web/lib/router.js")).navigate("/queue?origin=sessions&epic=example");
+          await (await import("/test/browser/search.js")).settle();
+        });
+        assert(await page.locator("dialog.split-panel[open]").isVisible());
+        assert.deepEqual(await page.evaluate(() => railItems.map(a => a.name)), ["Filter", "Select tickets"]);
+        await tapRail(page, "Select tickets");
+        await page.getByRole("checkbox", { name: "Select visible tickets" }).waitFor();
+      }, 585],
+      ["Duo rail starts with the stored light canvas before app.js", "start", "startTests", 382, async page => {
+        await page.evaluate(() => localStorage.setItem("factoryTheme", JSON.stringify({ appearance: "light" })));
+        await page.route("**/*", async route => {
+          const path = new URL(route.request().url()).pathname;
+          if (path === "/app.js") return route.fulfill({ contentType: "text/javascript", body: "" });
+          return route.fulfill({ response: await route.fetch({ url: fixtures.origin + "/web" + (path === "/" ? "/index.html" : path) }) });
+        });
+        await page.goto(fixtures.origin);
+        assert.deepEqual(await page.evaluate(() => [
+          getComputedStyle(document.documentElement).colorScheme, getComputedStyle(document.body).backgroundColor,
+          document.querySelector("meta[name=theme-color]").content.toLowerCase(),
+        ]), ["light", "rgb(251, 251, 251)", "#fbfbfb"]);
+      }],
       ["rail opens the selected run's T3 thread", "runs", "runsTests", 382, async page => {
         await page.evaluate(() => runsTests.show("/runs/run-1"));
         await installRail(page);
@@ -577,7 +637,7 @@ for (const [name, engine] of engines) {
         assert.equal(await page.locator(".operation").count(), 0);
         assert.equal(await page.locator("dialog:modal").count(), 0);
       }],
-      ["fold with a selected ticket", "ticket", "ticketTests", 382, async page => {
+      ["Duo rail on fold with a selected ticket", "ticket", "ticketTests", 382, async page => {
         await page.evaluate(async () => { await ticketTests.show("/queue"); await ticketTests.open("APP-1"); });
         await installRail(page);
         const panel = page.locator("dialog.ticket-panel[open]");
@@ -587,6 +647,9 @@ for (const [name, engine] of engines) {
             const d = document.querySelector("dialog.ticket-panel[open]");
             return d && d.matches(":modal") !== split && (split === d.classList.contains("split-panel"));
           }, split);
+          await page.evaluate(async () => (await import("/test/browser/search.js")).settle());
+          assert.deepEqual(await page.evaluate(() => railItems.map(a => a.name)), split ? ["Filter"] : []);
+          if (split) assert(await page.evaluate(() => factoryRail.editFilters(railItems[0].path, {})));
           assert.equal(await panel.getAttribute("aria-label"), "APP-1");
           assert.equal(await panel.getByRole("button", { name: "Close", exact: true }).isVisible(), split);
           assert(await panel.getByRole("radio", { name: "Runs" }).isVisible());

@@ -12,9 +12,7 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     static let appearanceKey = "factoryWebAppearance"
     static let lastPageKey = "factoryLastPage"
-    static let canvas = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? (UIColor(named: "LaunchBackground") ?? .black) : .systemBackground.resolvedColor(with: traits)
-    }
+    static let canvas = UIColor(named: "LaunchBackground") ?? .systemBackground
 
     static func style(for appearance: String?) -> UIUserInterfaceStyle {
         switch appearance {
@@ -478,15 +476,32 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private static let callbackScheme = "house.thezoo.t3factory"
 
     private func systemSignIn(_ url: URL) async throws -> URL {
+        // A cold launch can reach the login redirect before the scene can present the sheet.
+        guard let scene = view.window?.windowScene else { throw SignInError.presentation }
+        if scene.activationState != .foregroundActive {
+            for await _ in NotificationCenter.default.notifications(named: UIScene.didActivateNotification, object: scene) {
+                if scene.activationState == .foregroundActive { break }
+            }
+            try Task.checkCancellation()
+        }
         defer { authentication = nil }
         return try await withCheckedThrowingContinuation { continuation in
+            // A failed start can also call the completion handler. Serialize both paths on the main actor.
+            var pending: CheckedContinuation<URL, Error>? = continuation
             let session = ASWebAuthenticationSession(url: url, callback: .customScheme(Self.callbackScheme)) { result, error in
-                if let result { continuation.resume(returning: result) }
-                else { continuation.resume(throwing: error ?? SignInError.denied) }
+                Task { @MainActor in
+                    guard let reply = pending else { return }
+                    pending = nil
+                    if let result { reply.resume(returning: result) }
+                    else { reply.resume(throwing: error ?? SignInError.denied) }
+                }
             }
             authentication = session
             session.presentationContextProvider = self
-            if !session.start() { continuation.resume(throwing: SignInError.presentation) }
+            if !session.start() {
+                pending = nil
+                continuation.resume(throwing: SignInError.presentation)
+            }
         }
     }
 
