@@ -7,6 +7,10 @@ export const Icon = ({ name, label }) => {
   return html`<svg class=${`icon icon-${name}`} viewBox=${`0 0 ${icon.box} ${icon.box}`} width="1em" height="1em" fill="currentColor" role=${label ? "img" : undefined} aria-label=${label} aria-hidden=${label ? undefined : "true"} data-tip=${label}><path d=${icon.d} /></svg>`;
 };
 
+// Both allowance controls draw a percentage track. A meter can also show its reserve marker.
+export const Progress = ({ label, value, children }) => html`<i style=${`--p:${value}%`} role="progressbar"
+  aria-label=${label} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${Math.round(value)}>${children}</i>`;
+
 // A small mark that explains its heading on hover or keyboard focus; a question mark unless another glyph is given.
 export const Help = ({ text, glyph = "?", tone }) =>
   text ? html`<span class=${`help ${tone ? `help-${tone}` : ""}`} tabindex="0" role="note" aria-label=${text} data-tip=${text} onClick=${(e) => e.preventDefault()}>${glyph}</span>` : null;

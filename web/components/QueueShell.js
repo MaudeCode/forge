@@ -83,7 +83,7 @@ export const foldTo = (id, open) => {
   try { globalThis.localStorage?.setItem(FOLDED, JSON.stringify(folded.value)); } catch { /* private window: the choice lasts until reload */ }
 };
 // One list of the Queue page. It closes and opens anywhere on its title bar, and stays as the owner left it.
-export const Fold = ({ id, class: extra, children, ...section }) => html`<${Section} ...${section} collapsible class=${`fold ${extra ?? ""}`}
+export const Fold = ({ id, title, class: extra, children, ...section }) => html`<${Section} ...${section} title=${html`<h2>${title}</h2>`} collapsible class=${`fold ${extra ?? ""}`}
   open=${!folded.value.includes(id)} onToggle=${(e) => foldTo(id, e.currentTarget.open)}>${children}<//>`;
 
 export const planName = (p) => p.epic ? `Epic ${p.epic.title}` : p.queued ? p.target.key : `chain to ${p.target.key}`;

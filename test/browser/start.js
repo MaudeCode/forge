@@ -267,9 +267,12 @@ async function duoLayout() {
   store.set(['pollSeconds'], 90); await settle();
   const save = root.querySelector('.save-bar');
   save.firstElementChild.textContent = '1200 unsaved changes';
+  save.style.maxWidth = '280px';
   await settle();
   store.message('Could not save. Try again.', true); await settle();
   const s = bounds(save), toast = bounds(root.querySelector('.toast'));
+  const count = save.firstElementChild;
+  assert(count.scrollWidth <= count.clientWidth, 'the change count wraps before the actions');
   assert(s.left >= 16 && s.right <= innerWidth - 16, 'unsaved changes and both actions fit the screen');
   assert(toast.bottom < s.top, 'notifications clear the actual save bar height');
   if (phone) assert(s.bottom <= bounds(root.querySelector('.tabbar')).top, 'the save bar clears the tab bar');

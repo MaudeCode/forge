@@ -843,6 +843,8 @@ async function epicPanelTest() {
     title("Shipped").click(); await settle();
     assert(panel().textContent.includes(epicDescription) && panel().querySelector('[data-tip="Epic status"]')?.textContent === "In review" && panel().querySelector(".epic-state")?.textContent.includes("Done"), "finished plans read fresh metadata and keep canonical status apart from Factory state");
     closeEpic(); await settle();
+    navigate("/queue?view=epics&epic=unknown"); await settle();
+    assert(panel()?.querySelector(".ticket-title")?.textContent === "Epic" && panel().textContent.includes(epicDescription), "an unlisted Epic with no title still shows its details");
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { releaseEpic?.(); if (ticketPanel.value) closeTicket(); if (epicPanel.value) closeEpic(); window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); operations.value = []; setSessionProvider("auto"); setSessionOverrides(["idle", "reserve", "labels"]); }
 }

@@ -118,7 +118,7 @@ export function EpicDetail({ epic, detail }) {
       ${epic && !epic.state && html`<${StartOptions} /><${EpicStart} epic=${epic} panel />`}
       ${running && html`<${CancelPlan} plan=${epic} title=${`Cancel Epic ${epic.title}?`} label="Cancel Epic" danger />`}
     <//>
-    <h3 class="ticket-title">${detail?.title ?? epic.title}</h3>
+    <h3 class="ticket-title">${detail?.title ?? epic?.title ?? "Epic"}</h3>
     ${detail && html`<${Meta} all class="ticket-meta" priority=${detail.priority}><${Tag} title="Epic status">${ticketStatusLabel(detail.status)}<//><${Tag} wrap title=${`Assignee: ${detail.assignee ?? "Unassigned"}`}>${detail.assignee ?? "Unassigned"}<//>${detail.archived && html`<${Tag}>Archived<//>`}<//>`}
     ${epic && html`<${Facts} items=${[
       ["Forge", html`<p class="ticket-meta epic-state"><${Tag} tone=${tone}>${label}<//>${progress && html`<span class="muted">${progress}</span>`}</p>

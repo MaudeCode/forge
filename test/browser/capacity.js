@@ -33,7 +33,7 @@ async function showAllowance(fiveHour = false, historicalFiveHour = true) {
 }
 async function allowances() {
   const claudeSection = () => [...root.querySelectorAll('section.section')].find(s => s.querySelector('h2')?.textContent.includes('Claude allowance'));
-  const claudeMachine = () => [...root.querySelectorAll('.machine')].find(m => m.querySelector('h2')?.textContent.includes('Claude'));
+  const claudeMachine = () => [...root.querySelectorAll('.machine')].find(m => m.querySelector('h3')?.textContent.includes('Claude'));
   await show();
   assert(claudeSection().textContent.includes('Five-hour'), 'unknown quota retains the existing no-reading controls');
   await showAllowance(false, false);

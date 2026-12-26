@@ -78,6 +78,81 @@ for (const [name, engine] of engines) {
         await countedButton(button);
         assert.equal(await button.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
       }],
+      ["accessibility skip to main", "now", "nowTests", 1280, async page => {
+        await page.evaluate(() => nowTests.show());
+        await page.keyboard.press("Tab");
+        const skip = page.getByRole("link", { name: "Skip to main content" });
+        assert(await skip.isVisible(), "the first Tab exposes the skip link");
+        assert(await skip.evaluate(el => el.matches(":focus-visible") && el.getBoundingClientRect().width > 1));
+        await page.keyboard.press("Enter");
+        assert(await page.getByRole("main").evaluate(el => el === document.activeElement));
+      }, 800, false],
+      ["accessibility reduced motion tab reset", "runs", "runsTests", 382, async page => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.evaluate(() => runsTests.showLong());
+        const positions = await page.evaluate(async () => {
+          const { pageScroller, visitTab } = await import("/web/lib/router.js");
+          const pane = pageScroller(), top = () => pane === window ? scrollY : pane.scrollTop;
+          pane.scrollTo(0, 500);
+          const before = top();
+          visitTab("/runs");
+          return [before, top()];
+        });
+        assert(positions[0] > 0, "the list starts scrolled");
+        assert.equal(positions[1], 0, "a repeated tab returns immediately when motion is reduced");
+      }],
+      ["accessibility Now links and capacity", "now", "nowTests", 1280, async page => {
+        await page.evaluate(() => nowTests.show());
+        assert(await page.getByRole("link", { name: "PR #2", exact: true }).isVisible(), "Now names the pull request");
+        assert(await page.getByRole("heading", { level: 3, name: /^Claude/ }).isVisible(), "provider under Capacity");
+      }],
+      ["accessibility run identity", "runs", "runsTests", 1280, async page => {
+        await page.evaluate(() => runsTests.show("/runs/run-1"));
+        assert(await page.locator(".run-actions").getByRole("link", { name: "PR #7" }).isVisible(), "run detail names the pull request");
+        assert(await page.locator(".runs-list .next-ticket").first().getByRole("img", { name: "Claude" }).isVisible(), "run names the provider");
+      }],
+      ["accessibility ticket fields and Markdown", "ticket", "ticketTests", 669, async page => {
+        await page.evaluate(async () => { await ticketTests.show(); await ticketTests.open("APP-1"); });
+        const panel = page.locator("dialog.ticket-panel");
+        const meta = await panel.locator(".ticket-meta").first().ariaSnapshot();
+        assert.match(meta, /Priority: high/);
+        assert.match(meta, /Difficulty: med/);
+        assert.match(meta, /More labels: backend, ios/);
+        assert(await panel.getByRole("checkbox", { name: "first criterion", checked: true }).isVisible(), "completed task has a name");
+        const table = panel.getByRole("region", { name: "Table" });
+        assert(await table.isVisible() && await table.evaluate(el => el.tabIndex === 0), "table is a keyboard stop");
+      }],
+      ["accessibility queue heading levels", "queue", "queueTests", 382, async page => {
+        await page.evaluate(() => queueTests.showHolds());
+        const fold = page.locator(".fold").filter({ hasText: "Up next" }).first();
+        assert(await fold.locator("summary h2").isVisible(), "queue section heading");
+        assert(await fold.getByRole("heading", { level: 3, name: /^Held back/ }).isVisible(), "nested holds");
+      }],
+      ["accessibility activity day heading", "now", "nowTests", 382, async page => {
+        await page.evaluate(async () => { await nowTests.show(); (await import("/web/lib/router.js")).navigate("/activity"); });
+        await page.locator(".timeline .event").waitFor();
+        assert(await page.locator(".timeline").getByRole("heading", { level: 2 }).isVisible(), "day directly under Log");
+      }],
+      ["accessibility cleanup row name", "cleanup", "cleanupTests", 382, async page => {
+        const rows = page.locator(".cleanup-row");
+        assert(await rows.getByRole("button", { name: /example-6.*fix\/FIX-7.*Unused.*Example/ }).isVisible(), "folder, branch, status and project");
+      }],
+      ["accessibility allowance bounds", "capacity", "capacityTests", 1280, async page => {
+        await page.evaluate(() => capacityTests.showAllowance());
+        const bounds = () => page.getByRole("progressbar").first().evaluate(el => [el.ariaValueMin, el.ariaValueMax]);
+        const budget = await bounds();
+        await page.evaluate(() => capacityTests.mount("/"));
+        assert.deepEqual([budget, await bounds()], [["0", "100"], ["0", "100"]], "budget and meter ranges");
+      }],
+      ["accessibility sync project path", "projects", "projectsTests", 382, async page => {
+        await page.evaluate(() => projectsTests.show("Setup"));
+        const path = page.getByRole("textbox", { name: /Repository path/ });
+        await path.fill("/old/path");
+        const sync = page.getByRole("button", { name: "Use T3's path" });
+        assert(await sync.isVisible() && await sync.locator("svg").isVisible(), "named sync icon");
+        await sync.click();
+        assert.equal(await path.inputValue(), "/example/app");
+      }],
       ["narrow standalone corner", "ticket", "ticketTests", 594, page => page.evaluate(() => ticketTests.landscape()), 368],
       ["narrow split Queue", "ticket", "ticketTests", 669, page => page.evaluate(() => ticketTests.splitQueue()), 867],
       ["narrow keyboard actions", "session-tickets", "sessionTests", 594, async page => {
@@ -306,7 +381,7 @@ for (const [name, engine] of engines) {
           await rows.first().waitFor();
           assert.equal(await rows.count(), 1);
           if (path === "/cleanup") assert.equal(await inUse.getAttribute("aria-checked"), "true");
-          else assert.equal(await rows.locator(".cleanup-open").getAttribute("aria-label"), "Details /workspace/worktrees/example-6");
+          else assert.equal(await rows.locator(".cleanup-open .key").textContent(), "example-6");
         }
       }],
       ["switching tabs from a run restores its filtered list and row", "runs", "runsTests", 382, async page => {

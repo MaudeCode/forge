@@ -2,7 +2,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState, useId } from "../lib/h.js";
 import { at, set } from "../lib/store.js";
 import { coerce, localInput, selectPosition } from "../lib/format.js";
-import { Help, Icon, useAnchoredPopover } from "./primitives.js";
+import { Help, Icon, Progress, useAnchoredPopover } from "./primitives.js";
 
 export { Help };
 
@@ -197,7 +197,7 @@ export function Budget({ label, remaining, reserved, note, reservePath, floorPat
   return html`<div class=${cls("budget", ready && "ready", low && "budget-low")}>
     <div class="budget-head"><span>${label}</span><em class=${remaining == null ? "none" : ""}>${remaining == null ? "no reading" : html`${Math.round(left)}<small>%</small>`}</em></div>
     <div class="track">
-      <i style=${`--p:${left}%`} role="progressbar" aria-label=${`${label} remaining`} aria-valuenow=${Math.round(left)}></i>
+      <${Progress} label=${`${label} remaining`} value=${left} />
       ${reserved != null && html`<u style=${`left:${pct(reserved)}%`} title=${`Held back now: ${Math.round(reserved)}%`}></u>`}
       ${handle(reservePath, reserve, "reserve at window start", "reserve")}
       ${handle(floorPath, floor, "floor", "floor")}

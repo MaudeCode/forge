@@ -15,7 +15,7 @@ export function Login() {
     <div>
       <${Skyline} />
       <h1>Forge</h1>
-      <p>${sso ? "Sign in with an authorized account to control Forge." : "Pair this device with your Mac to control Forge."}</p>
+      ${!sso && html`<p>Pair this device with your Mac to control Forge.</p>`}
       ${sso
         ? html`<${Button} variant="primary" onClick=${signIn}>Sign in with SSO<//>`
         : html`<form onSubmit=${submit}>

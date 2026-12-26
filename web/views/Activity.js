@@ -22,6 +22,6 @@ export function Activity() {
     e.jobId && known.has(e.jobId) ? html`<a href=${`/runs/${e.jobId}`} onClick=${follow}>${e.text}</a>` : e.text;
   return html`<${Page} title="Log" hint="A check is recorded when its outcome changes." count=${list.length}>
     <${Segmented} label="Kind" value=${kind} onChange=${setKind} options=${KINDS} />
-    ${list.length ? html`<${Timeline} events=${list} renderText=${text} />` : html`<${Empty}>Nothing recorded yet.<//>`}
+    ${list.length ? html`<${Timeline} heading="h2" events=${list} renderText=${text} />` : html`<${Empty}>Nothing recorded yet.<//>`}
   <//>`;
 }

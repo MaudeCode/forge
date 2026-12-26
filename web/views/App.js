@@ -229,6 +229,7 @@ function Shell() {
   const account = html`<${Button} variant="ghost" icon="paintbrush" label="Appearance" onClick=${() => setPicking(true)} />
     <${Button} variant="ghost" icon="signOut" label=${signOut} onClick=${leave} />`;
   return html`<div data-page=${page} class=${`shell${phone ? " phone" : rail.value ? " rail" : ""}`}>
+    <a class="skip-link" href="#main" tabindex="0">Skip to main content</a>
     ${phone
       ? !controls && html`<header class="top">${wordmark}<span class="right"><${Updates} /><${Automation} bare /><${Start} /></span></header>`
       : html`<aside class="side" aria-label="Sidebar">
@@ -239,14 +240,14 @@ function Shell() {
       </aside>`}
     <div class="content">
       <div ref=${ptr} class="ptr" aria-live="polite"></div>
-      <main hidden=${!!composerParent} key=${underlying.startsWith("/runs") ? "/runs" : underlying === "/settings" ? underlying : underlying + (param ?? "")}>${controls ? html`<${PageFrame} title="Controls" tools=${account}>
+      <main id=${composerParent ? undefined : "main"} tabindex="-1" hidden=${!!composerParent} key=${underlying.startsWith("/runs") ? "/runs" : underlying === "/settings" ? underlying : underlying + (param ?? "")}>${controls ? html`<${PageFrame} title="Controls" tools=${account}>
         <div class="factory-control-row"><${Automation} named /><${Updates} /><${Start} /></div>
         <nav class="more-list" aria-label="Forge controls">${MORE_PAGES.map(item => link(item))}</nav>
         ${version.value && html`<p class="more-version">Version ${version.value}</p>`}
       <//>` : html`<${Contain} at=${route.value.path + search.value} fallback=${html`<${LoadFailed} title=${PAGES.findLast(([path]) => underlying.startsWith(path))[1]} />`}>
         <${Page} id=${param} initialTicket=${page === "/start" ? param : undefined} />
       <//>`}</main>
-      ${composerParent && html`<main><${NewRun} /></main>`}
+      ${composerParent && html`<main id="main" tabindex="-1"><${NewRun} /></main>`}
     </div>
     ${phone && html`<nav class="tabbar" aria-label="Pages">
       ${TABS.map(item => link(item, item === CONTROLS && MORE_PAGES.some(([path]) => current(path))))}

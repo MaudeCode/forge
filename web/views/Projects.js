@@ -140,7 +140,7 @@ function Setup({ index, project }) {
       </div>
       <${Field} label="Repository path on your Mac" hint=${`Must match the ${runtimeShortName()} project's workspace root, or ${runtimeShortName()} cannot create worktrees for its runs.`}><${Input} mono path=${[...p, "repoPath"]} /><//>
       ${pathMismatch && html`<p class="hint section-hint tone-attention">${runtimeShortName()} works in <code>${runtimeProject.workspaceRoot}</code>. Dispatch fails until these match.
-        <${Button} variant="ghost" size="sm" onClick=${() => set([...p, "repoPath"], runtimeProject.workspaceRoot)} >${`Use ${runtimeShortName()}'s path`}<//></p>`}
+        <${Button} variant="ghost" size="sm" icon="sync" label=${`Use ${runtimeShortName()}'s path`} onClick=${() => set([...p, "repoPath"], runtimeProject.workspaceRoot)} /></p>`}
     <//>
     <${Section} title="Tickets">
       <div>

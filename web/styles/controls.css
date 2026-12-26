@@ -631,7 +631,7 @@ h2 .help {
   color: var(--ink);
   font-weight: 500;
 }
-/* One-letter field prefix (P, D) inside a priority or difficulty tag, so "low" always says which it is. */
+/* Icons distinguish priority and difficulty visually. Each tag also names its field for screen readers. */
 .meta {
   display: inline-flex;
   flex-wrap: wrap;
@@ -936,7 +936,7 @@ h2 .help {
 .timeline section {
   margin-bottom: var(--space-3);
 }
-.timeline h3 {
+.timeline :is(h2, h3) {
   font-size: var(--text-md);
   font-weight: 550;
   color: var(--ink);
@@ -1159,9 +1159,6 @@ dialog.closing::backdrop {
 .save-bar > span {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.save-bar > span {
-  white-space: nowrap;
 }
 .save-bar > .btn {
   flex: none;

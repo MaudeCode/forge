@@ -19,7 +19,7 @@
   align-items: baseline;
   gap: var(--space-3);
 }
-.machine h2 {
+.machine h3 {
   font-size: var(--text-md);
   font-weight: 600;
 }
@@ -132,6 +132,7 @@ a.key:hover {
   flex: none;
   vertical-align: -0.15em;
 }
+.machine h3 .icon,
 h2 .icon,
 .field-label .icon {
   font-size: 0.9em;
@@ -769,6 +770,7 @@ h1 .crumb::after {
 }
 .disclosure.section { margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .disclosure > summary { padding: var(--space-3) 0; cursor: pointer; font-size: var(--text-sm); color: var(--muted); }
+.fold > summary > h2 { display: inline; font: inherit; letter-spacing: inherit; }
 .disclosure[open] > summary { color: var(--ink); }
 .disclosure > div { padding-bottom: var(--space-3); }
 
@@ -1133,7 +1135,7 @@ h1 .crumb::after {
   flex-wrap: wrap;
   row-gap: var(--space-1);
 }
-.now .machine h2 > .icon { font-size: var(--text-lg); }
+.now .machine h3 > .icon { font-size: var(--text-lg); }
 .machine .icon-claude, .now-icon.ok .icon-claude { color: var(--claude); }
 .machine .icon-openai, .now-icon.ok .icon-openai { color: var(--ink); }
 .machine .icon-antigravity { color: var(--accent-text); }
@@ -1550,7 +1552,7 @@ dialog.ticket-panel[open].closing {
   list-style: none;
   margin-left: -1.4em;
 }
-.ticket-text li.task > input {
+.ticket-text li.task > label > input {
   all: revert;
   margin: 0 var(--space-2) 0 0;
   accent-color: var(--accent);

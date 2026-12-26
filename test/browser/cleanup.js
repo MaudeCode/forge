@@ -37,6 +37,7 @@ window.fetch = async (url, init = {}) => {
 };
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const click = text => { const el = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text || b.getAttribute('aria-label') === text); assert(el, 'button ' + text); el.click(); };
+const details = path => [...document.querySelectorAll('.cleanup-open')].find(button => button.querySelector('.key').textContent === path.split('/').at(-1));
 async function show(path = "/cleanup") {
   render(null, document.querySelector('#root')); operations.value = []; calls = []; reads = []; inspectFailure = false;
   applyState(state, true); navigate(path, true); render(html`<${App} />`, document.querySelector('#root')); await until(() => document.querySelector('.cleanup-row')); await settle();
@@ -79,9 +80,9 @@ async function run() {
   assert(document.querySelector('dialog[open]')?.getAttribute('aria-label') === 'Delete 2 worktrees?', 'bulk removal has one bounded consequence confirmation');
   assert(document.querySelector('dialog[open]').textContent.includes('Ignored files are deleted'), 'bulk confirmation includes the approved ignored-file policy');
   click('Cancel'); click('Done selecting worktrees'); await settle();
-  const search = await openSearch(); search.value = 'FIX-1'; search.dispatchEvent(new Event('input', { bubbles: true })); await until(() => !document.querySelector('[aria-label="Details /workspace/worktrees/example-6"]'));
-  assert(!document.querySelector('[aria-label="Details /workspace/worktrees/example-6"]'), 'search narrows worktrees');
-  document.querySelector('[aria-label="Details /workspace/worktrees/fix-FIX-1"]').click(); await until(() => document.querySelector('.cleanup-inspector'));
+  const search = await openSearch(); search.value = 'FIX-1'; search.dispatchEvent(new Event('input', { bubbles: true })); await until(() => !details(items[6].path));
+  assert(!details(items[6].path), 'search narrows worktrees');
+  details(items[0].path).click(); await until(() => document.querySelector('.cleanup-inspector'));
   assert(document.querySelector('.cleanup-inspector'), 'row details expand inline');
   assert(!document.querySelector('dialog[open]'), 'opening a row never opens a loading modal');
   assert(calls.length === 0, 'expansion reads existing inventory without starting an inspection');
@@ -94,7 +95,7 @@ async function run() {
   assert(document.querySelector('dialog[open]').textContent.includes('will be lost') && !document.querySelector('input[aria-label="Worktree folder name"]'), 'the confirmation names what is lost and needs no typing');
   const confirm = [...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === 'Delete'); confirm.click(); confirm.click(); await until(() => calls.filter(c => c === '/api/cleanup/actions').length === 1 && document.querySelector('.cleanup-row-actions [aria-label^="Deleting…"]'));
   assert(calls.filter(c => c === '/api/cleanup/actions').length === 1, 'double click submits one saved action');
-  const row = document.querySelector('[aria-label="Details /workspace/worktrees/fix-FIX-1"]').closest('.cleanup-row-group'), height = row.querySelector('.cleanup-row').getBoundingClientRect().height;
+  const row = details(items[0].path).closest('.cleanup-row-group'), height = row.querySelector('.cleanup-row').getBoundingClientRect().height;
   assert(row.querySelector('.cleanup-row-actions [aria-label^="Deleting…"]'), 'progress shows in the row action');
   release(); await until(() => row.querySelector('.cleanup-note [data-tip*="Reviewed identity changed"]')); assert(row.querySelector('.cleanup-row').getBoundingClientRect().height === height, 'a result never changes the row height');
   inspectFailure = true; document.querySelector('[aria-label="Check fix-FIX-1"]').click(); await until(() => document.querySelector('.cleanup-inspector [role=alert]')?.textContent.includes('T3 connection unavailable'));
@@ -105,14 +106,14 @@ async function run() {
 async function failedReady() {
   await show();
   const path = '/workspace/worktrees/example-6';
-  document.querySelector(`[aria-label="Details ${path}"]`).closest('.cleanup-row-group').querySelector('.cleanup-row-actions button').click();
+  details(path).closest('.cleanup-row-group').querySelector('.cleanup-row-actions button').click();
   await until(() => calls.includes('/api/cleanup/actions')); const before = reads.length; release();
   await until(() => document.querySelector('.cleanup-note [data-tip*="not verified merged"]'));
   assert(document.body.textContent.includes('0 deleted'), 'a completed request with failed outcomes must explicitly report zero removals');
   assert(!document.body.textContent.includes('Needs you'), 'a failed attempt does not create an operator triage queue');
   await until(() => reads.length > before); await settle();
-  assert(document.querySelector(`[aria-label="Details ${path}"]`), 'failed worktrees remain visible with their result after refresh');
-  document.querySelector(`[aria-label="Details ${path}"]`).closest('.cleanup-row-group').querySelector('.cleanup-row-actions button').click();
+  assert(details(path), 'failed worktrees remain visible with their result after refresh');
+  details(path).closest('.cleanup-row-group').querySelector('.cleanup-row-actions button').click();
   await until(() => calls.length === 2 && document.querySelector('dialog[open]'));
   assert(document.querySelector('dialog[open]').getAttribute('aria-label') === 'Delete example-6 anyway?', 'a failed row offers a reviewed force without expanding'); click('Cancel');
   assert(!calls.includes('/api/cleanup/actions', 1), 'cancelling the confirmation sends nothing');
@@ -149,7 +150,7 @@ async function previousFailure() {
   item.next = { group: 'ready', action: 'remove', reason: 'Rechecked with the current cleanup rules' };
   try {
     await show();
-    const row = document.querySelector(`[aria-label="Details ${item.path}"]`).closest('.cleanup-row-group');
+    const row = details(item.path).closest('.cleanup-row-group');
     assert(row.querySelector('.tag').textContent === 'Unused' && row.querySelector('.cleanup-row-actions button').getAttribute('aria-label') === 'Delete example-6', 'a refusal under an obsolete rule is offered for normal deletion');
     assert(!row.textContent.includes('requires one Factory-owned job'), 'an obsolete Factory-only rule does not appear as a current blocker');
     row.querySelector('.cleanup-open').click(); await until(() => row.querySelector('.cleanup-inspector'));
