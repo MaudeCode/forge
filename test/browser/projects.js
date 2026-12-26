@@ -106,6 +106,7 @@ async function order() {
   }
   store.selectedProject.value = 0; await settle();
   grips()[0].focus(); key(grips()[0], 'ArrowDown'); await settle();
+  assert(root.querySelector('.project-list [aria-live="polite"]')?.textContent.includes('Example app moved to position 2 of 2'), 'the new project position is announced');
   assert(names() === 'Library,Example app' && root.querySelector('.detail-head h2').textContent === 'Example app' && store.dirty.value, `the arrow keys move a project and keep it selected: ${names()}`);
   await store.actions.save(); await mount();
   assert(writes.at(-1).config.projects.map((p) => p.name).join() === 'Library,Example app' && names() === 'Library,Example app', 'the new order is saved as config order');

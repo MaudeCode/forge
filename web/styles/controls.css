@@ -188,8 +188,6 @@ input::placeholder {
 .help:hover,
 .help:focus-visible {
   color: var(--ink);
-  border-color: var(--ink);
-  outline: none;
 }
 h1 .help,
 h2 .help {
@@ -471,6 +469,10 @@ h2 .help {
   border-radius: 0;
   background: transparent;
 }
+.composer :is(.ticket-number, .select > button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .composer .btn {
   border: 0;
   border-left: 1px solid var(--line);
@@ -567,8 +569,11 @@ h2 .help {
   background: var(--surface-2);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }
+.sortable {
+  --grip-width: 14px;
+}
 .grip {
-  width: 14px;
+  width: var(--grip-width);
   height: 22px;
   flex: none;
   border: 0;

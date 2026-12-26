@@ -77,6 +77,22 @@ for (const [name, engine] of engines) {
         await page.keyboard.press("Escape");
         await tooltip.waitFor({ state: "hidden" });
       }],
+      ["help keyboard focus rings", "capacity", "capacityTests", 1280, async page => {
+        await page.keyboard.press("Tab");
+        const help = page.locator(".help:visible").first();
+        await help.focus();
+        assert(await help.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle === "solid"), "Help has a visible keyboard outline");
+      }],
+      ["keyboard focus rings", "start", "startTests", 1440, async page => {
+        await page.evaluate(() => startTests.show("/"));
+        await page.locator(".side").getByRole("button", { name: "Start a run" }).press("Enter");
+        const rings = page.locator(".composer :is([role=combobox], input)");
+        assert.equal(await rings.count(), 4);
+        for (const control of await rings.all()) {
+          await control.focus();
+          assert(await control.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle === "solid"), await control.getAttribute("aria-label"));
+        }
+      }],
       ["Escape closes a picker before the popover around it", "start", "startTests", 1440, async page => {
         await page.evaluate(() => startTests.show("/"));
         const trigger = page.locator(".side").getByRole("button", { name: "Start a run" }), panel = page.getByRole("group", { name: "Start a run" });
@@ -524,6 +540,14 @@ for (const [name, engine] of engines) {
     // The project strip at folded and portrait poses; handles that reorder from 951 up.
     for (const [width, height] of [[382, 580], [594, 368], [385, 571], [669, 867], [951, 585]]) cases.push([
       "project order", "projects", "projectsTests", width, async page => {
+        const rows = page.locator(".project-list [role=listitem]");
+        const select = rows.locator("button:not(.grip)");
+        assert.equal(await select.count(), 2, "each project has its own selection button");
+        for (const [index, key] of [[1, "Space"], [0, "Enter"]]) {
+          await select.nth(index).press(key);
+          assert.equal(await select.nth(index).getAttribute("aria-current"), "true");
+          assert.equal(await page.locator(".detail-head h2").textContent(), index ? "Library" : "Example app");
+        }
         const result = await page.evaluate(() => projectsTests.order());
         assert(result.passed && result.strip === width < 900, `project order ran as ${result.strip ? "the strip" : "handles"}`);
       }, height,

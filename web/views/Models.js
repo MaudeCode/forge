@@ -69,11 +69,10 @@ export function Models({ lead } = {}) {
         items=${list}
         keyOf=${(m) => m.id}
         onMove=${actions.moveModel}
-        render=${(m, i, grip) => {
+        selected=${index} onSelect=${(next) => (selectedModel.value = next)}
+        render=${(m, i) => {
           const live = liveState(m);
-          return html`<div class=${`item ${i === index ? "current" : ""}`} role="option" aria-selected=${i === index} tabindex="0"
-            onClick=${() => (selectedModel.value = i)} onKeyDown=${(e) => e.key === "Enter" && (selectedModel.value = i)}>
-            ${grip}
+          return html`
             <span class="rank">${i + 1}</span>
             <${RowBody} title=${html`<b>${m.name}</b>`}>
               <${Icon} name=${providerIcon(instanceDriver(m.model.instanceId))} label=${providerName(instanceDriver(m.model.instanceId))} /> ${m.model.model || "no model"}
@@ -81,7 +80,7 @@ export function Models({ lead } = {}) {
               ${live.next ? html`<${Tag} tone="on" title="The next automatic run uses this model">next<//>` : live.working ? html`<${Tag} tone="on">working<//>` : null}
             <//>
             <${Icon} name=${m.automatic ? "zap" : "person"} label=${m.automatic ? "Automatic: the scheduler may pick it" : "Manual: only when you choose it"} />
-          </div>`;
+          `;
         }}
       />
       <${Editor} key=${list[index]?.id} index=${index} />

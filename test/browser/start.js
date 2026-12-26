@@ -301,6 +301,7 @@ async function remembers() {
     root.querySelector('.start-btn').click(); await settle();
     assert(!root.querySelector('.composer'), 'closing the panel removes the start bar');
     await openStart();
+    assert(root.querySelector('.composer [aria-label="Override limits: Override 3 of 4"]'), 'the accessible name includes the selected overrides');
     assert(shown('Ticket project') === 'T3F' && shown('Model') === 'Sol' && shown('Override limits') === 'Override 3 of 4',
       `the start bar reopens as it was left: ${shown('Ticket project')}, ${shown('Model')}, ${shown('Override limits')}`);
     root.querySelector('.start-btn').click(); await settle();

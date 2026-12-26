@@ -127,8 +127,8 @@ export function RowActions({ label, menu = false, children }) {
   const [open, setOpen] = useState(false), button = useRef();
   return html`${!menu && html`<div class="next-secondary">${children}</div>`}
     <span ref=${button} class=${menu ? "next-more next-more-always" : "next-more"}><${Button} size="sm" icon="kebab" class="next-run" label=${label} aria-expanded=${open} onClick=${() => setOpen(!open)} /></span>
-    <${Popover} class="next-menu" open=${open} onClose=${() => setOpen(false)} anchor=${button} label=${label} width=${220}>
-      <div onClick=${() => setOpen(false)}>${children}</div>
+    <${Popover} closeOnAction class="next-menu" open=${open} onClose=${() => setOpen(false)} anchor=${button} label=${label} width=${220}>
+      ${children}
     <//>`;
 }
 

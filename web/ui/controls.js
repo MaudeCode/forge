@@ -83,12 +83,28 @@ export function Stepper({ path, value, onChange, min = 0, max = 99, labels = {},
 function useChosenInView(value) {
   const strip = useRef(), last = useRef({});
   useEffect(() => {
-    const el = strip.current, chosen = el?.querySelector('[aria-checked="true"]');
+    const el = strip.current, chosen = el?.querySelector(':focus-visible') ?? el?.querySelector('[aria-checked="true"]');
     if (!el || (last.current.value === value && last.current.width === el.scrollWidth)) return;
     last.current = { value, width: el.scrollWidth };
     if (chosen && el.scrollWidth > el.clientWidth) el.scrollTo({ left: chosen.offsetLeft - (el.clientWidth - chosen.offsetWidth) / 2 });
   });
   return strip;
+}
+
+// Navigate from the focused radio, which can differ from the saved choice after cancelling a custom limit.
+function radioKeyDown(e) {
+  const buttons = [...e.currentTarget.querySelectorAll('button[role="radio"]')];
+  const index = buttons.indexOf(e.target);
+  if (index < 0) return;
+  let next;
+  if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = buttons.length - 1;
+  else if (['ArrowRight', 'ArrowDown'].includes(e.key)) next = (index + 1) % buttons.length;
+  else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) next = (index + buttons.length - 1) % buttons.length;
+  else return;
+  e.preventDefault();
+  buttons[next].focus();
+  buttons[next].click();
 }
 
 // Limit picker: Off, quick picks (1 to `max`, or the given `picks`), and a slot that opens a box for any other limit.
@@ -98,10 +114,17 @@ export function Slots({ path, running = 0, max = 6, picks, label, busyLabel = 'r
   const limit = none ? Infinity : value ?? 0;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
-  const strip = useChosenInView(value);
+  const strip = useChosenInView(value), customButton = useRef(), returnFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!editing && returnFocus.current) {
+      returnFocus.current = false;
+      customButton.current.focus();
+    }
+  }, [editing]);
+  const radio = (checked) => ({ role: "radio", "aria-checked": checked, tabindex: checked && !editing ? 0 : -1 });
   const quick = picks ?? Array.from({ length: max }, (_, i) => i + 1), top = quick.at(-1);
   const custom = !none && limit !== 0 && !quick.includes(limit);
-  const slot = (n, text = n) => html`<button key=${n} type="button" role="radio" aria-checked=${limit === n} class=${cls("slot", n <= limit && "open", n <= running && "busy")}
+  const slot = (n, text = n) => html`<button key=${n} type="button" ...${radio(limit === n)} class=${cls("slot", n <= limit && "open", n <= running && "busy")}
     aria-label=${`${n} ${unit}`} title=${n <= running ? busyLabel : n <= limit && !none ? "free slot" : `allow ${n} ${unit}`} onClick=${() => set(path, n)}>${text}</button>`;
   // Invalid text never reaches the config: Enter shows the field's error and keeps the box open, leaving it restores the saved limit.
   const commit = (el) => {
@@ -111,20 +134,25 @@ export function Slots({ path, running = 0, max = 6, picks, label, busyLabel = 'r
   };
   const onKeyDown = (e) => {
     const el = e.currentTarget;
-    if (e.key === "Enter") { if (el.value !== "" && el.validity.valid) commit(el); else el.reportValidity(); }
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); el.dataset.cancel = "1"; setEditing(false); }
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Enter" && !el.reportValidity()) return;
+    returnFocus.current = true;
+    if (e.key === "Enter") commit(el);
+    else { el.dataset.cancel = "1"; setEditing(false); }
   };
-  return html`<div ref=${strip} class="slots" role="radiogroup" aria-label=${label}>
-    <button type="button" role="radio" aria-checked=${limit === 0} class="slot-off" onClick=${() => set(path, 0)}>${offLabel}</button>
+  return html`<div ref=${strip} class="slots" role="radiogroup" aria-label=${label} onKeyDown=${editing ? undefined : radioKeyDown}>
+    <button type="button" ...${radio(limit === 0)} class="slot-off" onClick=${() => set(path, 0)}>${offLabel}</button>
     ${quick.map((n) => slot(n))}
     ${editing
       ? html`<input type="number" class="slot-custom" min="0" step="1" max=${Number.MAX_SAFE_INTEGER} required value=${draft} onInput=${(e) => setDraft(e.currentTarget.value)}
           aria-label=${`${label}, custom limit`} ref=${(el) => el && el !== document.activeElement && (el.focus(), el.select())}
           onKeyDown=${onKeyDown} onBlur=${(e) => commit(e.currentTarget)} />`
-      : html`<button type="button" role="radio" aria-checked=${custom} class=${cls("slot", custom && "open", custom && running > top && "busy")}
+      : html`<button type="button" ref=${customButton} ...${radio(custom)} class=${cls("slot", custom && "open", custom && running > top && "busy")}
           aria-label=${custom ? `${limit} ${unit}, change` : picks ? `Another number ${unit}` : `More than ${top} ${unit}`} title=${custom ? "Change the limit" : picks ? "Set another limit" : "Set a higher limit"}
           onClick=${() => { setDraft(String(custom ? limit : top + 1)); setEditing(true); }}>${custom ? limit : picks ? "Other" : `${top + 1}+`}</button>`}
-    ${unlimited && html`<button type="button" role="radio" aria-checked=${none} class="slot-off" aria-label=${unlimited} title=${unlimited} onClick=${() => set(path, null)}>∞</button>`}
+    ${unlimited && html`<button type="button" ...${radio(none)} class="slot-off" aria-label=${unlimited} title=${unlimited} onClick=${() => set(path, null)}>∞</button>`}
   </div>`;
 }
 
@@ -237,9 +265,8 @@ export function Select({ path, value, options, onChange, label, size, multiple, 
       role="combobox"
       aria-haspopup="listbox"
       aria-expanded=${open}
-      aria-controls=${open ? id : undefined}
       aria-activedescendant=${open && options[active] ? `${id}-${active}` : undefined}
-      aria-label=${multiple ? label : `${label}: ${text}`}
+      aria-label=${`${label}: ${multiple ? text || placeholder || "None" : text}`}
       data-on=${multiple && picked.length > 0}
       disabled=${disabled}
       onClick=${() => open ? setOpen(false) : show()}
@@ -275,19 +302,7 @@ export const Segmented = ({ path, options, value, onChange, label, icons, named,
   const [current, change] = bind(path, value, onChange);
   const index = Math.max(0, options.findIndex(([v]) => v === current));
   const strip = useChosenInView(current);
-  const keydown = (e) => {
-    if (disabled) return;
-    let next;
-    if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = options.length - 1;
-    else if (['ArrowRight', 'ArrowDown'].includes(e.key)) next = (index + 1) % options.length;
-    else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) next = (index + options.length - 1) % options.length;
-    if (next === undefined) return;
-    e.preventDefault();
-    change(options[next][0]);
-    e.currentTarget.querySelectorAll('button')[next].focus();
-  };
-  return html`<div ref=${strip} class=${icons ? 'slots' : cls('segmented', fitCounts && 'counted-tabs')} role="radiogroup" aria-label=${label} onKeyDown=${keydown}>
+  return html`<div ref=${strip} class=${icons ? 'slots' : cls('segmented', fitCounts && 'counted-tabs')} role="radiogroup" aria-label=${label} onKeyDown=${disabled ? undefined : radioKeyDown}>
     ${options.map(
       ([v, name, count], i) =>
         html`<button key=${v} type="button" role="radio" disabled=${disabled} aria-checked=${v === current} tabindex=${i === index ? 0 : -1} class=${icons && cls('slot', v === current && 'chosen')}
@@ -299,8 +314,10 @@ export const Segmented = ({ path, options, value, onChange, label, icons, named,
 };
 
 // Drag-to-reorder list. Rows render through `render(item, index, grip)`; put `grip` on the handle.
+// With onSelect, the list puts a selection button beside the grip; render supplies its contents.
 // Pointer drags move neighbours out of the way; the arrow keys on a handle move one step.
-export function SortableList({ items, keyOf, render, onMove, label }) {
+export function SortableList({ items, keyOf, render, onMove, label, selected, onSelect }) {
+  const [announcement, announce] = useState("");
   const ref = useRef();
   const [drag, setDrag] = useState(null); // { from, over, height, dy }
   const rows = () => [...ref.current.querySelectorAll(":scope > [data-index]")];
@@ -351,6 +368,7 @@ export function SortableList({ items, keyOf, render, onMove, label }) {
           if (step && i + step >= 0 && i + step < items.length) {
             e.preventDefault();
             onMove(i, i + step);
+            announce(`${keyOf(item)} moved to position ${i + step + 1} of ${items.length}`);
             requestAnimationFrame(() => rows()[i + step]?.querySelector(".grip")?.focus());
           }
         }}
@@ -362,8 +380,9 @@ export function SortableList({ items, keyOf, render, onMove, label }) {
         class=${cls("sortable-row", drag?.from === i && "lifted")}
         style=${drag?.from === i ? `transform:translateY(${drag.dy}px)` : shift(i) ? `transform:${shift(i)}` : ""}
       >
-        ${render(item, i, grip)}
+        ${onSelect ? html`${grip}<button type="button" class=${cls("item", selected === i && "current")}
+          aria-current=${selected === i ? "true" : undefined} onClick=${() => onSelect(i)}>${render(item, i)}</button>` : render(item, i, grip)}
       </div>`;
     })}
-  </div>`;
+  </div><span class="visually-hidden" aria-live="polite">${announcement}</span>`;
 }

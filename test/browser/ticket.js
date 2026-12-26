@@ -147,8 +147,13 @@ async function run() {
   assert(runView.getBoundingClientRect().right <= panel().getBoundingClientRect().right && panel().scrollWidth <= panel().clientWidth, "the run fits the panel");
   tab("Ticket").click(); await settle();
   assert(button("Open in tracker").getAttribute("href") === "https://tracker.example/projects/p/tickets/id-APP-1", "the tracker stays one link away");
-  button("Close").click(); await settle();
-  assert(!panel() && !location.search.includes("ticket=") && document.activeElement === link("APP-1"), "Done closes the panel, clears its address and returns focus to the row");
+  if (panel().matches(":modal")) button("Close").click();
+  else {
+    link("APP-2").focus();
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  }
+  await settle();
+  assert(!panel() && !location.search.includes("ticket=") && document.activeElement === link("APP-1"), "Close or Escape from the adjacent list clears the panel and returns focus to its original row");
   // Run now posts what a row's Run now posts for its own ticket.
   await open("APP-1");
   button("Run now").click(); await settle();
