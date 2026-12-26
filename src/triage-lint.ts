@@ -1,6 +1,7 @@
 // Deterministic checks on the model's prose before promotion or a match comment.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { commitKey, sharedReads } from './read-cache.ts';
 import type { Evidence } from './triage-report.ts';
 import type { Proposal, TriageOutput } from './triage.ts';
 
@@ -108,20 +109,25 @@ export function lintProse(written: Prose, known: ReadonlySet<string> = new Set()
 // A type and its members, as code names them; the keywords that declare a type in the languages Forge delivers.
 const MEMBER_REFERENCE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/;
 const DECLARATIONS = 'enum|struct|class|protocol|actor|extension|typealias|interface|type|namespace|object|record|trait|impl';
+const referenceReads = sharedReads<ReadonlySet<string>>(16);
 export async function knownReferences(repoPath: string, commit: string, fields: Prose) {
   const git = async (...args: string[]) => (await exec('git', ['-C', repoPath, ...args], { timeout: 120_000, maxBuffer: 256 * 1024 * 1024 })).stdout;
-  const known = new Set<string>();
-  for (const file of (await git('ls-tree', '-r', '-z', '--name-only', commit)).split('\0').filter(Boolean)) {
-    const parts = file.split('/');
-    // Each leading part names a directory, and each trailing part, down to the basename, names the file.
-    for (const i of parts.keys()) {
-      known.add(parts.slice(0, i + 1).join('/'));
-      known.add(parts.slice(i).join('/'));
+  const paths = await referenceReads(commitKey(repoPath, commit), async () => {
+    const known = new Set<string>();
+    for (const file of (await git('ls-tree', '-r', '-z', '--name-only', commit)).split('\0').filter(Boolean)) {
+      const parts = file.split('/');
+      // Each leading part names a directory, and each trailing part, down to the basename, names the file.
+      for (const i of parts.keys()) {
+        known.add(parts.slice(0, i + 1).join('/'));
+        known.add(parts.slice(i).join('/'));
+      }
     }
-  }
+    return known;
+  });
   // A token with a control character is refused by the `invisible` rule; it is never a git argument.
-  const unknown = [...new Set(fields.flatMap(([, text]) => unknownReferences(text, known)))].filter(token => !/\p{C}/u.test(token));
-  if (!unknown.length) return known;
+  const unknown = [...new Set(fields.flatMap(([, text]) => unknownReferences(text, paths)))].filter(token => !/\p{C}/u.test(token));
+  if (!unknown.length) return paths;
+  const known = new Set(paths);
   // git grep exits 1 when nothing matches.
   const grepText = (...args: string[]) => git('grep', '-I', ...args).catch(error => { if ((error as { code?: unknown }).code === 1) return ''; throw error; });
   const grep = async (...args: string[]) => (await grepText(...args)).split('\n').filter(Boolean);

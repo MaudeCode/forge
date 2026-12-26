@@ -6,7 +6,8 @@ import type { PreparedRun, Runtime, RuntimeRun } from '../runtime.ts';
 import { callT3Rpc, subscribeT3Shell, T3Rpc, type RpcAction } from './rpc.ts';
 import { ReadContext, readContext, waitFor, readPhase } from '../read-context.ts';
 import { cleanupError } from '../workspace.ts';
-import { ShellProjection, projectSnapshot, immutableProjection } from './shell-projection.ts';
+import { immutableProjection } from '../read-cache.ts';
+import { ShellProjection, projectSnapshot } from './shell-projection.ts';
 import { ConversationReader, projectConversationItem, projectToolCall, parseTurnItem } from './conversation.ts';
 
 export type { Session, TurnItem } from './conversation.ts';

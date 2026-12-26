@@ -1,8 +1,8 @@
 // Which version a finished ticket shipped in, and what a match between a report and a ticket therefore means.
 // Every fact comes from Git, GitHub releases and the intake bridge's own metadata; no model output reaches this file.
 import { execFile } from 'node:child_process';
-import { realpathSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { commitKey, sharedReads } from './read-cache.ts';
 import { safeError } from './log.ts';
 import type { Project } from './config.ts';
 import type { Ticket } from './tracker.ts';
@@ -36,7 +36,16 @@ const compare = (a: string, b: string) => {
  * asked. Throws when tags, releases or a recorded build cannot be read: a tag alone would date a rebuild's fix too late.
  */
 export async function readReleases(repoPath: string, commit: string, published: () => Promise<Release[]>): Promise<Releases> {
-  const git = async (...args: string[]) => (await exec('git', ['-C', repoPath, ...args], { timeout: 120_000, maxBuffer: 64 * 1024 * 1024 })).stdout;
+  const run = async (args: string[], input?: string[]) => {
+    const pending = exec('git', ['-C', repoPath, ...args], { timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+    // A failed Git command can close the pipe before consuming all the refs.
+    let writeError: Error | undefined;
+    if (input) pending.child.stdin?.on('error', error => { writeError = error; }).end(input.join('\n') + '\n');
+    const { stdout } = await pending;
+    if (writeError) throw writeError;
+    return stdout;
+  };
+  const git = (...args: string[]) => run(args);
   const notes = new Set((await git('ls-tree', '-r', '-z', '--full-tree', '--name-only', commit, '--', `${NOTES}/`)).split('\0').filter(Boolean));
   if (!notes.size) return NO_RELEASES;
   // Forge keeps its own copy of the remote's tags, so a moved or deleted one is followed without touching the checkout's.
@@ -45,20 +54,32 @@ export async function readReleases(repoPath: string, commit: string, published: 
   const versions = (await git('for-each-ref', '--format=%(refname:lstrip=3)', TAGS)).split('\n').flatMap(tag => STABLE_TAG.exec(tag)?.[1] ?? []).toSorted(compare);
   if (!versions.length) return NO_RELEASES;
   const bodies = new Map((await published()).filter(release => !release.isDraft).map(release => [release.tagName, release.description ?? '']));
-  // Lowest version first and its tag before its rebuild, each adding only the commits nothing earlier contains.
-  const shipped = new Map<string, Version>(), counted: string[] = [];
-  const count = async (ref: string, version: Version) => {
-    for (const sha of (await git('rev-list', ref, '--not', ...counted)).split('\n')) if (sha) shipped.set(sha, version);
-    counted.push(ref);
-  };
+  // Rank release tips by version, with a tag before its rebuild. Peel annotated tags and
+  // check all recorded builds together, fetching missing objects in one request.
+  const tips: { ref: string; version: Version }[] = [];
   for (const version of versions) {
-    await count(`${TAGS}/v${version}`, { version });
+    tips.push({ ref: `${TAGS}/v${version}`, version: { version } });
     const body = bodies.get(`v${version}`) ?? '', record = BUILD_RECORD.exec(body);
     if (!record && body.includes('<!-- testflight-build:')) throw new Error(`v${version} has an invalid build record`);
-    if (!record) continue;
-    const [, build, sha] = record;
-    await git('cat-file', '-e', `${sha}^{commit}`).catch(() => git('fetch', '--quiet', '--no-write-fetch-head', '--no-tags', 'origin', sha));
-    await count(sha, { version, build });
+    if (record) tips.push({ ref: record[2], version: { version, build: record[1] } });
+  }
+  const resolve = async () => (await run(['cat-file', '--batch-check=%(objectname)'], tips.map(tip => `${tip.ref}^{commit}`))).trim().split('\n');
+  let commits = await resolve();
+  const missing = tips.filter((tip, i) => tip.version.build && commits[i]?.endsWith(' missing')).map(tip => tip.ref);
+  if (missing.length) {
+    await run(['fetch', '--quiet', '--no-write-fetch-head', '--no-tags', '--stdin', 'origin'], missing);
+    commits = await resolve();
+  }
+  if (commits.length !== tips.length || commits.some(sha => !/^[0-9a-f]{40,64}$/.test(sha))) throw new Error('Cannot resolve release commits');
+  // Topological order visits every child before its parents, so the minimum rank
+  // reaching a commit is final when we propagate it, including across merges.
+  const ranks = new Map<string, number>();
+  const mark = (sha: string, rank: number) => ranks.set(sha, Math.min(rank, ranks.get(sha) ?? Infinity));
+  commits.forEach(mark);
+  const history = await run(['rev-list', '--topo-order', '--parents', '--stdin'], [...ranks.keys()]);
+  for (const line of history.trim().split('\n')) {
+    const [sha, ...parents] = line.split(' ');
+    for (const parent of parents) mark(parent, ranks.get(sha)!);
   }
   // The newest commit that added each note: one removed and added again counts from its return.
   const added = new Map<string, string>();
@@ -66,10 +87,13 @@ export async function readReleases(repoPath: string, commit: string, published: 
     const [sha, ...files] = entry.split('\n').filter(Boolean);
     for (const file of files) if (!added.has(file)) added.set(file, sha);
   }
-  return { newest: versions.at(-1)!, fixedIn: key => {
-    const note = `${NOTES}/${key}.json`, sha = notes.has(note) ? added.get(note) : undefined;
-    return sha ? shipped.get(sha) ?? 'unreleased' : null;
-  } };
+  // Keep only note dates in the cache, not the whole commit graph.
+  const dates = new Map<string, FixedIn>();
+  for (const [file, sha] of added) if (notes.has(file)) {
+    const rank = ranks.get(sha);
+    dates.set(file, rank === undefined ? 'unreleased' : tips[rank].version);
+  }
+  return { newest: versions.at(-1)!, fixedIn: key => dates.get(`${NOTES}/${key}.json`) ?? null };
 }
 
 /**
@@ -122,13 +146,11 @@ export function classifyMatch(status: string, fixedIn: FixedIn, newest: string |
 }
 
 // Concurrent reviews share only the fetched commit and its release facts, never a disposable snapshot.
-const snapshotRevisions = new Map<string, Promise<string>>(), releaseReads = new Map<string, Promise<Releases>>();
-const shared = <T>(reads: Map<string, Promise<T>>, key: string, read: () => Promise<T>) => {
-  if (!reads.has(key)) reads.set(key, read().finally(() => reads.delete(key)));
-  return reads.get(key)!;
-};
+const snapshotRevisions = sharedReads<string>(Infinity, 0);
+// Publishing a tag or rebuild need not move the branch tip.
+const releaseReads = sharedReads<Releases>(16, 60_000);
 /** The fetched tip of the project's release branch. */
-export const releaseHead = (project: Project) => shared(snapshotRevisions, JSON.stringify([realpathSync(project.repoPath), project.baseBranch]), async () => {
+export const releaseHead = (project: Project) => snapshotRevisions(commitKey(project.repoPath, project.baseBranch), async () => {
   const branch = project.baseBranch;
   await exec('git', ['-C', project.repoPath, 'fetch', '--quiet', '--no-write-fetch-head', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeout: 120_000 });
   return (await exec('git', ['-C', project.repoPath, 'rev-parse', '--verify', `refs/remotes/origin/${branch}^{commit}`])).stdout.trim();
@@ -136,7 +158,7 @@ export const releaseHead = (project: Project) => shared(snapshotRevisions, JSON.
 /** The release facts at `commit`, or why they cannot be read now. A report then waits: no match is judged from tags alone. */
 export async function projectReleases(project: Project, commit: string, options: TriageOptions): Promise<Releases | { unreadable: string }> {
   try {
-    return await shared(releaseReads, JSON.stringify([realpathSync(project.repoPath), commit]), () => readReleases(project.repoPath, commit, async () => {
+    return await releaseReads(commitKey(project.repoPath, commit), () => readReleases(project.repoPath, commit, async () => {
       if (!options.releases) throw new Error('no GitHub connection');
       return options.releases(project.githubRepo);
     }));

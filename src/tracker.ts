@@ -62,7 +62,7 @@ export interface ChangeFeed {
   projectSynchronized(projectId: string): boolean;
   ensureProjectStream(projectId: string): Promise<void>;
   /** The live projection only: no request, and undefined while it is unsettled. */
-  cachedTickets(projectId: string): Ticket[] | undefined;
+  cachedTickets(projectId: string): readonly Ticket[] | undefined;
 }
 /** Worker claims with expiry. Without them, returning a ticket to ready is a plain status write. */
 export interface Claims {

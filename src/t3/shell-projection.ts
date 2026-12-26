@@ -1,3 +1,4 @@
+import { immutableProjection } from '../read-cache.ts';
 import { z } from 'zod';
 import { threadSchema, humanRequest, projectRuns, checksRunning, ORPHANED_RUN_GRACE_MINUTES, type Thread } from './run.ts';
 import { readContext, waitFor, readAll, readPhase, type ReadContext } from '../read-context.ts';
@@ -17,16 +18,6 @@ type Shell = z.infer<typeof shellSchema>;
 
 export function projectSnapshot(shell: Shell, threads: readonly Thread[] = shell.threads) {
   return { runs: projectRuns(threads), projects: shell.projects };
-}
-
-// Wire values are JSON. Freeze each new node once, retaining already-frozen entities
-// across shell versions so readers can share them without copying the global state.
-export function immutableProjection<T>(value: T): T {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) immutableProjection(child);
-    Object.freeze(value);
-  }
-  return value;
 }
 
 // The thread fields admission classifies jobs, slots and owner activity by. Message content, token counts, updatedAt and

@@ -109,7 +109,7 @@ const exportLine = (t: Ticket, body: boolean, releases?: Releases) => ({
 });
 
 /** Ticket export lines, from the live projections only. With `releases`, each done ticket says which version it shipped in. */
-export function ticketExport(ticket: Ticket, target: Ticket[], inbox: Ticket[], releases?: Releases, now = Date.now()) {
+export function ticketExport(ticket: Ticket, target: readonly Ticket[], inbox: readonly Ticket[], releases?: Releases, now = Date.now()) {
   const targetLines = target.map(t => exportLine(t, !CLOSED.includes(t.status) || now - Date.parse(t.updatedAt ?? '') <= RECENT_CLOSED_MS, releases));
   const others = inbox.filter(t => t.id !== ticket.id && !isSpam(t)).map(t => ({ ...exportLine(t, true), untrusted: true }));
   return { target: targetLines, inbox: others, keys: new Map([...target, ...inbox.filter(t => t.id !== ticket.id && !isSpam(t))].map(t => [t.key!, t])) };
@@ -229,7 +229,7 @@ const isMatch = (output: TriageOutput) => !!output.duplicateOf && (output.verdic
 
 const waitsOn = (store: Pick<Store, 'get'>, t: Ticket) => settledReport(t) || names(t).includes('triaged') ? undefined : savedPlan(store, t)?.waitsOn;
 /** The reports `ticket` waits on, itself first, and whether the last of them waits on it in turn. */
-function waitChain(store: Pick<Store, 'get'>, reports: Ticket[], ticket: Ticket) {
+function waitChain(store: Pick<Store, 'get'>, reports: readonly Ticket[], ticket: Ticket) {
   const chain = [ticket];
   for (;;) {
     const on = waitsOn(store, chain.at(-1)!), next = on && reports.find(t => t.id === on.id);
@@ -277,7 +277,7 @@ function applyConcluded(store: Store, tracker: TriageTracker, target: Inbox, tic
  * report led to. Undefined when the report no longer waits and needs a run of its own: of reports that wait on each
  * other, the oldest goes ahead.
  */
-async function settleWait(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, plan: Plan, reports: Ticket[], options: TriageOptions): Promise<Result | undefined> {
+async function settleWait(store: Store, tracker: TriageTracker, target: Inbox, ticket: Ticket, plan: Plan, reports: readonly Ticket[], options: TriageOptions): Promise<Result | undefined> {
   const { waitsOn: on, ...rest } = plan, other = reports.find(t => t.id === on!.id);
   if (other && !settledReport(other)) {
     const { chain, circular } = waitChain(store, reports, ticket);
@@ -634,13 +634,33 @@ export function triageQueue(c: Pick<Config, 'projects'>, tracker: Pick<TriageTra
 
 export type TriageRow = ReturnType<typeof triageQueue>[number];
 
+// Build a target index only for projects the current projection actually needs.
+function targetIndex(tracker: Pick<TriageTracker, 'cachedTickets'>) {
+  const projects = new Map<string, { byId: Map<string, Ticket>; byKey: Map<string, Ticket> }>();
+  return (projectId: string) => {
+    if (!projects.has(projectId)) {
+      const byId = new Map<string, Ticket>(), byKey = new Map<string, Ticket>();
+      for (const ticket of tracker.cachedTickets?.(projectId) ?? []) {
+        byId.set(ticket.id, ticket);
+        if (ticket.key) byKey.set(ticket.key, ticket);
+      }
+      projects.set(projectId, { byId, byKey });
+    }
+    return projects.get(projectId)!;
+  };
+}
+
 /** Each recent promoted result's ticket from the live target projection, keyed by journal event id, so the Triage page can start it. */
 export function promotedTickets(c: Pick<Config, 'projects'>, tracker: Pick<TriageTracker, 'cachedTickets'>, results: { id: number; data: Record<string, unknown> }[]) {
   const found: Record<number, { taskId: string; projectId: string; key: string; title: string; status: string; priority: string; difficulty: string | null; labels: string[]; automationReady: boolean; epicId: string | null }> = {};
+  const targets = new Map(inboxes(c).map(({ inbox, project }) => [inbox.trackerProjectId, project.trackerProjectId]));
+  const index = targetIndex(tracker);
   for (const { id, data } of results) {
     if (typeof data.promoted !== 'string') continue;
-    const target = inboxes(c).find(i => i.inbox.trackerProjectId === data.inboxId)?.project;
-    const t = target && tracker.cachedTickets?.(target.trackerProjectId)?.find(t => data.promotedId ? t.id === data.promotedId : t.key === data.promoted);
+    const target = typeof data.inboxId === 'string' && targets.get(data.inboxId);
+    if (!target) continue;
+    const tickets = index(target);
+    const t = data.promotedId ? tickets.byId.get(data.promotedId as string) : tickets.byKey.get(data.promoted);
     if (t) found[id] = { taskId: t.id, projectId: t.projectId, key: t.key ?? data.promoted, title: t.title, status: t.status, priority: t.priority, difficulty: t.difficulty ?? null, labels: names(t), automationReady: !!t.automationReady, epicId: t.epicId ?? null };
   }
   return found;
@@ -679,9 +699,16 @@ const OWNER_OUTCOMES = ['triage-failed', 'promotion-failed', 'needs-owner', 'pro
  * supply fallback rows; a current projection always wins over those older worker snapshots.
  */
 export function openReports(c: Pick<Config, 'projects'>, tracker: Pick<TriageTracker, 'cachedTickets'>, results: { id: number; time: string; kind: string; text: string; data: Record<string, unknown> }[], running: Ticket[] = [], store?: Store) {
+  const index = targetIndex(tracker), active = new Set(running.map(t => t.id));
+  const eventKey = (id: unknown, outcome: unknown, verdict: unknown) => JSON.stringify([id, outcome, outcome === 'triaged' ? verdict : null]);
+  const latest = new Map<string, typeof results[number]>();
+  for (const event of results) {
+    const key = eventKey(event.data.ticketId, event.data.outcome, event.data.verdict);
+    if (!latest.has(key)) latest.set(key, event);
+  }
   return inboxes(c).flatMap(({ project, inbox }) => (tracker.cachedTickets?.(inbox.trackerProjectId) ?? running).filter(t => open(t, inbox)).flatMap(t => {
     const labels = names(t), verdict = labels.find(l => l.startsWith('verdict:'))?.slice(8);
-    const outcome = running.some(r => r.id === t.id) ? 'triaging' : needsTriage(t, inbox) ? 'waiting'
+    const outcome = active.has(t.id) ? 'triaging' : needsTriage(t, inbox) ? 'waiting'
       : OWNER_OUTCOMES.find(l => labels.includes(l)) ?? (labels.includes('triaged') && OWNER_VERDICTS.includes(verdict!) ? 'triaged'
       : awaitingPromotion(t, inbox) ? labels.includes('promotion-queued') ? 'promotion-queued' : 'awaiting-promotion'
       // An actionable report the operator put on hold is kept out of promotion until the hold is lifted.
@@ -690,12 +717,13 @@ export function openReports(c: Pick<Config, 'projects'>, tracker: Pick<TriageTra
     const on = store && inbox.feedbackOutcomes && outcome === 'waiting' ? waitsOn(store, t) : undefined;
     const rebuilt = outcome === 'triaged' ? `triaged: ${verdict}` : outcome === 'waiting' ? on ? waitText(on.key) : 'waiting for triage' : outcome === 'awaiting-promotion' ? 'waiting for promotion'
       : outcome === 'held' ? `on hold: ${t.holdReason}` : outcome === 'needs-owner' && t.holdReason?.startsWith(OWNER_HOLD) ? `needs the owner: ${t.holdReason.slice(OWNER_HOLD.length)}` : outcome.replaceAll('-', ' ');
-    const event = results.find(e => e.data.ticketId === t.id && e.data.outcome === outcome && (outcome !== 'triaged' || e.data.verdict === verdict))
+    const event = latest.get(eventKey(t.id, outcome, verdict))
       ?? { id: 0, time: outcome === 'waiting' ? t.createdAt : t.updatedAt ?? t.createdAt, kind: 'triage', text: `${t.key} ${rebuilt}`, data: {} };
     // The journal can age out or refer to an older match. Bind the displayed key
     // and confirmation to the same recorded target, never to a guessed relation.
     const candidate = store && inbox.feedbackOutcomes && outcome === 'triaged' && verdict === 'duplicate' ? match(store, t) : null;
-    const duplicate = candidate && tracker.cachedTickets?.(project.trackerProjectId)?.find(other => other.id === candidate.targetId && !other.archived);
+    const target = candidate && index(project.trackerProjectId).byId.get(candidate.targetId);
+    const duplicate = target?.archived ? undefined : target;
     const decision = candidate && duplicate?.key ? { duplicateOf: duplicate.key, confirmation: { version: candidate.version, targetId: candidate.targetId } } : {};
     const checking = !!store && unsettledMatch(store, inbox, t, duplicate || undefined) !== undefined, unconfirmed = !checking && duplicate && candidate?.check && !candidate.check.same ? candidate.check.reason : undefined;
     const stage = checking || ['triaging', 'waiting', 'promotion-queued', 'awaiting-promotion'].includes(outcome) ? 'working' : 'owner';
