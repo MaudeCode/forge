@@ -1,0 +1,762 @@
+/* Page layout and touch targets */
+
+@container page (max-width: 700px) {
+  .strip {
+    grid-template-columns: 1fr;
+  }
+  .machine + .machine {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+@container page (max-width: 600px) {
+  /* Storage has five tools; its tabs already carry the count. */
+  .cleanup-page .page-head .title-meta > small {
+    display: none;
+  }
+  /* A phone row's facets are one line; what does not fit is in the ticket itself. */
+  .next-ticket .meta {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
+  .next-ticket .meta > * {
+    flex: none;
+  }
+  /* Every report link of a matched ticket stays reachable, so this line wraps with room to tap each one. */
+  .next-ticket .meta:has(> .report-link) {
+    flex-wrap: wrap;
+    mask-image: none;
+  }
+  .report-link > a {
+    padding-block: 6px;
+  }
+  .queued-item {
+    gap: var(--space-2);
+  }
+  /* The title alone comes first; its key leads the facets under it. */
+  .row-body:has(.row-key) > span > .key {
+    display: none;
+  }
+  .row-key {
+    display: inline-flex !important;
+  }
+  /* A queued run's hollow mark says nothing its place in the list does not; the title takes its room. */
+  .queued-run > .chain-row > .mark:not([class*="mark-"]) {
+    display: none;
+  }
+  .queued-run > .chain-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .queued-run .next-actions {
+    gap: 0;
+  }
+}
+@property --strip-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --strip-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes strip-fade {
+  from {
+    --strip-fade-start: 0px;
+    --strip-fade-end: 36px;
+  }
+  to {
+    --strip-fade-start: 36px;
+    --strip-fade-end: 0px;
+  }
+}
+/* A sideways strip fades the edge that hides more controls. The scroll timeline is inactive when nothing
+   overflows, so a strip that fits shows no fade. Engines without scroll timelines keep plain edges:
+   unguarded, the zero-length animation would hold its last keyframe and fade the leading edge for good. */
+@supports (animation-timeline: scroll(self inline)) {
+  .page-actions,
+  .segmented,
+  .slots {
+    mask-image: linear-gradient(to right, transparent, #000 var(--strip-fade-start), #000 calc(100% - var(--strip-fade-end)), transparent);
+    animation: strip-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+
+@container page (max-width: 900px) {
+  :is(.next-ticket, .chain-row, .held-ticket) .row-body > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .next-secondary {
+    display: none;
+  }
+  .next-more {
+    display: inline-flex;
+  }
+  .next-ticket {
+    padding-top: var(--space-1);
+    padding-bottom: var(--space-1);
+  }
+  .next-actions {
+    gap: var(--space-1);
+  }
+  main,
+  .page {
+    --gutter: var(--space-4);
+    --gutter-left: calc(var(--gutter) + env(safe-area-inset-left, 0px));
+    --gutter-right: calc(var(--gutter) + env(safe-area-inset-right, 0px));
+  }
+  .cols,
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+  .composer {
+    flex-wrap: wrap;
+  }
+  /* Two rows: project and number, then model, overrides and start, which share the width. */
+  .composer .ticket-number {
+    flex: 1 1 140px;
+    width: auto;
+  }
+  .composer .select:not(.ticket-project) {
+    flex: 1 1 120px;
+    min-width: 0;
+    border-left: 0;
+  }
+  .composer .select.overrides {
+    border-left: 1px solid var(--line);
+  }
+  .composer > .select:not(.ticket-project),
+  .composer > .btn {
+    border-top: 1px solid var(--line);
+  }
+  /* The title keeps its tools on the right. The controls travel as one strip: beside the title while
+     they fit, otherwise on a row of their own where they scroll sideways instead of wrapping, so every
+     list page starts the same way and a changing count never moves a control. */
+  .page-head {
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-1);
+  }
+  /* A zero basis keeps the tools on the title row however long the title is; the title wraps instead.
+     It never shrinks below its longest word, so a strip that cannot fit beside it takes its own row. */
+  .page-head > div:first-child {
+    flex: 1 1 0%;
+    min-width: min-content;
+    max-width: 100%;
+  }
+  .page-head h1 {
+    font-size: var(--text-lg);
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .page-tools {
+    display: flex;
+    gap: var(--space-1);
+    order: 1;
+  }
+  .page-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    order: 2;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .page-actions > *,
+  .page-actions .chips,
+  .page-actions .slots {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  /* The Queue's views carry different controls; a row of their own keeps the head, and the view switch under it,
+     at one height whichever view is open. */
+  .queue .page-actions {
+    flex-basis: 100%;
+  }
+  .page-head .chips button,
+  .page-head .slots button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .run-grid {
+    grid-template-columns: 1fr;
+  }
+  .run-grid > .section {
+    padding-top: var(--space-4);
+  }
+  .table.stack thead {
+    display: none;
+  }
+  .table.stack tr {
+    display: block;
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .table.stack td {
+    display: block;
+    border: 0;
+    padding: 2px 0;
+  }
+  .table.stack td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+}
+/* iOS zooms into any input under 16px when it takes focus, and the page stays zoomed. */
+@media (pointer: coarse) {
+  :root {
+    --control: 44px;
+    --text-xs: 12px;
+    --text-sm: 13px;
+    --text-md: 15px;
+  }
+  .btn-sm,
+  .side nav a,
+  .now-main,
+  .wordmark,
+  .segmented button,
+  .chips button,
+  .popover .chips button,
+  .slots > *,
+  .next-toggle,
+  .select li {
+    min-height: 44px;
+  }
+  .btn-icon.btn-sm,
+  .wordmark,
+  .segmented button,
+  .chips button,
+  .popover .chips button,
+  .slots button {
+    min-width: 44px;
+  }
+  /* The page head sizes these at 32px for pointers; touch keeps its targets at every width. */
+  .page-head .chips button,
+  .page-head .slots button,
+  .page-head .segmented button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  input,
+  textarea,
+  input.mono {
+    font-size: 16px;
+  }
+  .now-counts a,
+  .now-section .now-more,
+  .filter-chips button,
+  .next-actions .next-run,
+  .queued-run .next-run {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* A small dropdown is small for pointers only. */
+  .select-sm > button {
+    min-height: 44px;
+  }
+  /* A linked tag keeps its size; its tap area grows to 44px. */
+  .tag-link::after {
+    content: "";
+    position: absolute;
+    inset: -12px -6px;
+  }
+  /* A switch and a help mark stay small to the eye and take a full touch target. */
+  .switch {
+    --switch-h: 26px;
+  }
+  .switch::before,
+  .help::before {
+    content: "";
+    position: absolute;
+    inset: -9px -4px;
+  }
+  .help::before {
+    inset: -14px;
+  }
+  .queue .next-ticket { min-height: 56px; }
+  .event {
+    padding-block: 7px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Headers, tabs and filters */
+
+/* Beside the head's controls the skyline joins the row and ends where they start, as on other pages. */
+@container page (min-width: 701px) {
+  .page-top > .page-head:has(.page-actions) .skyline { position: static; flex: 0 1 auto; min-width: 0; align-self: flex-end; margin: 0 0 calc(-1 * var(--space-2)) auto; object-fit: cover; object-position: 75% bottom; }
+}
+/* Where the head is one row of controls, the skyline is that row's height. */
+@container page (min-width: 701px) and (max-width: 1060px) {
+  .page-top > .page-head:has(.page-actions) .skyline { height: calc(var(--control) + 1px); }
+}
+
+@container page (max-width: 1060px) {
+  .page-top > .page-head { min-height: var(--page-head); }
+  .page-top > .page-head h1 { font-size: var(--text-2xl); }
+  .queue .skyline { max-height: calc(var(--page-head) - 5px); object-fit: cover; object-position: 75% bottom; width: min(38%, 260px); }
+}
+
+@media (max-height: 440px) {
+  .skyline { display: none!important; }
+  .now .now-head { min-height: 0; flex-direction: row; align-items: center; justify-content: space-between; }
+  .now .now-counts { flex-basis: auto; }
+  .page .page-head { position: relative; top: auto; }
+}
+
+@container page (max-width: 550px) {
+  .page-head:has(.filter-chips) { flex-wrap: wrap; }
+  .page-head:has(.filter-chips) .page-tools { display: contents; }
+  .page-head:has(.filter-chips) > div:first-child { margin-right: auto; }
+  .filter-chips { order: 5; flex: 1 0 100%; max-width: 100%; }
+  .filter-chips span { max-width: 48cqi; }
+}
+
+@container page (min-width: 1061px) {
+  .page[data-view]:not(.queue) > .page-head {
+    min-height: clamp(108px, 10cqi, 132px);
+    margin-bottom: 12px;
+  }
+  .page[data-view]:not(.queue) > .page-head h1 { font-size: clamp(32px, 3.6cqi, 44px); }
+  .page[data-view]:not(.queue) > .page-head .skyline { height: clamp(96px, 9.5cqi, 122px); }
+}
+@container page (max-width: 900px) {
+  .page[data-view]:not(.queue) > .page-head .skyline { width: 35%; flex: 1 1 0; max-width: 260px; }
+  .page[data-view="Sources"] > .page-head:has(.page-actions) .skyline { display: none; }
+  .settings-page .page-head .page-actions { mask-image: none; }
+  .settings-page .page-head:has(.page-actions) .skyline { max-width: 38%; }
+}
+@container page (max-width: 440px) {
+  .page[data-view="Storage"] > .page-head .skyline { display: none; }
+  .page[data-view="Storage"] > .page-head h1 { font-size: var(--text-lg); }
+  .page[data-view="Sources"] > .page-head .page-actions { mask-image: none; }
+  .page[data-view]:not(.queue) > .page-head > div:first-child { flex-shrink: 1; }
+}
+
+@container page (max-width: 550px) {
+  :is(.page[data-view], .view-bar) > .segmented:not(.counted-tabs) {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+  }
+  :is(.page[data-view], .view-bar) > .segmented:not(.counted-tabs) button {
+    padding: 6px 2px;
+    font-size: var(--text-sm);
+    white-space: normal;
+  }
+  .page[data-view="Settings"] > .segmented:not(.counted-tabs) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .page[data-view="Log"] > .segmented:not(.counted-tabs) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .page[data-view="Storage"] > .segmented:not(.counted-tabs) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .page[data-view="Storage"] > .segmented button { flex-direction: column; }
+}
+
+@container page (max-width: 700px) {
+  .view-bar { grid-template-columns: minmax(0, max-content) auto; justify-content: start; }
+  .view-bar .filter-chips { grid-column: 1 / -1; max-width: 100%; padding-bottom: var(--space-2); }
+}
+@container page (max-width: 550px) {
+  .view-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .view-bar .segmented { width: 100%; }
+  .view-bar .counted-tabs button { flex: 1 1 auto; padding-inline: 2px; }
+}
+
+/* Now and provider meters */
+
+@container page (min-width: 1061px) {
+  .now { display: grid; grid-template-columns: minmax(0, 1fr) 318px; align-items: start; }
+  .now-head, .now > .composer, .now-decision { grid-column: 1/-1; }
+  .now .strip {
+    grid-column: 2;
+    order: 1;
+    grid-template-columns: 1fr;
+    margin-top: 22px;
+    border-left: 1px solid var(--line);
+    padding: 0 0 0 26px;
+  }
+  .now-grid { grid-column: 1; padding-top: 22px; margin-right: 30px; }
+  .capacity-heading { margin: 0; }
+  .now .machine { padding: 20px var(--gutter-right) 20px 0; }
+  .now .machine + .machine { border-left: 0; border-top: 1px solid var(--line); }
+  .now .machine header { display: grid; grid-template-columns: 1fr auto; }
+  .now .machine .reason { margin: 0; text-align: left; grid-row: 2; }
+  .now .machine header .btn { grid-row: 1/3; grid-column: 2; }
+}
+
+@container page (max-width: 700px) {
+  .now {
+    display: flex;
+    flex-direction: column;
+  }
+  .now > .strip {
+    order: 1;
+    margin-bottom: var(--space-5);
+  }
+  .now-grid {
+    padding-bottom: var(--space-4);
+    gap: 18px;
+  }
+  .now-counts { gap: 4px 9px; }
+  .now-section:not(.open) li:nth-child(n + 3),
+  .now-more.wide {
+    display: none;
+  }
+  .now-more.narrow {
+    display: block;
+  }
+  .now-note {
+    white-space: normal;
+  }
+  .now-head { gap: 4px; min-height: 96px; padding: 10px 0 4px; }
+  .now-head .identity { min-height: 44px; gap: 12px; }
+  .now-head .skyline { width: 60%; height: 56px; object-fit: cover; object-position: 76% bottom; bottom: 42px; }
+  .now-counts a { min-height: 44px; font-size: var(--text-sm); }
+  .now-counts a + a::before { margin-right: 8px; }
+  .now-row .now-main { gap: 3px 8px; }
+  .now-main .now-title { order: -1; flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .now-main .now-note { max-width: 100%; flex: 1 1 90px; font-size: var(--text-sm); }
+  .now .strip { border-top: 1px solid var(--line); }
+  .now .machine header { gap: 6px; }
+  .now-section .now-more { min-height: 44px; }
+  .counted-tabs.segmented { gap: 2px; }
+  .factory-rail .now-head { min-height: 0; }
+}
+
+@container page (max-width: 360px) {
+  .now-head .skyline { width: 52%; }
+  .now-counts a + a::before { display: none; }
+}
+
+/* Leave enough room for a visible reserve marker even in the smallest provider column. */
+
+@container provider (max-width: 330px) {
+  .meter { grid-template-columns: 62px minmax(0, 1fr) 38px; gap: 2px 8px; }
+  .meter-note { grid-column: 2 / -1; }
+  .meter-note:empty { display: none; }
+  .meter i::before { background: repeating-linear-gradient(90deg, transparent 0 4px, var(--bg) 4px 6px); }
+}
+
+/* Queue */
+
+@media (pointer: coarse) {
+  .queue .fold { padding-top: 3px; }
+  .queue .fold > summary { padding-top: 11px; }
+}
+
+@container page (max-width: 1060px) {
+  .queue .page-head:has(.queue-summary) p { display: none; }
+}
+
+/* The Queue on a phone, on a foldable's inner portrait display and beside an open ticket: the view tabs, one row of
+   controls, then tickets. The page lays out both groups of the head and the view bar itself, so the filter's chips
+   share the controls' row. */
+@container page (max-width: 700px) {
+  .page.queue { padding-top: 0; }
+  /* One solid bar, bled to the page's edges, that the rows pass under. */
+  .page-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-2);
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    margin: 0 calc(var(--gutter-right) * -1) 0 calc(var(--gutter-left) * -1);
+    padding: var(--space-1) var(--gutter-right) 0 var(--gutter-left);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .page-top > :is(.page-head, .view-bar) { display: contents; }
+  /* The tabs name the page; its heading stays for assistive technology. */
+  .page-top > .page-head > div:first-child {
+    position: absolute;
+    align-self: flex-start;
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .page-top > .page-head :is(.title-meta, .skyline) { display: none; }
+  .page.queue > .page-top > .view-bar > .segmented {
+    order: 1;
+    flex: 1 0 100%;
+    width: auto;
+    min-width: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  /* A browser has the filter button at the end of the tabs; the app has it in its own toolbar. */
+  .page.queue > .page-top > .view-bar:has(.list-filter) > .segmented { flex-basis: calc(100% - var(--control) - 2 * var(--space-2)); }
+  .queue .counted-tabs button { flex: 1 1 auto; }
+  .page-top > .view-bar > span:has(> .list-filter) { order: 2; }
+  .page[data-view] > .page-top > .view-bar > .filter-chips {
+    order: 3;
+    flex: 1 1 calc(var(--control) + 2 * var(--space-2));
+    max-width: none;
+    padding: 0;
+  }
+  .queue .filter-chips span { max-width: 30cqi; }
+  /* A small chip inside a full touch target. */
+  .queue .filter-chips button {
+    border-block: 7px solid transparent;
+    border-radius: 8px / 15px;
+    background-clip: padding-box;
+    padding-block: 0;
+  }
+  .page-top > .page-head > .page-tools { order: 4; margin-left: auto; }
+  .page-top > .page-head > .page-actions { order: 5; flex: none; overflow: visible; mask-image: none; }
+  .queue .section { padding-block: 0 var(--space-3); }
+  .queue .section > header { padding-top: var(--space-3); }
+  .queue .epic + .epic { border-top: 1px solid var(--line); }
+
+  /* A row's facets wrap, and leave the project, session and readiness to the ticket's own page. */
+  .queue .next-ticket { padding-block: var(--space-2); }
+  .queue .next-ticket .meta { flex-wrap: wrap; align-items: baseline; mask-image: none; }
+  .queue .next-ticket .meta .facet { align-items: baseline; }
+  .queue .next-ticket .meta .facet > .icon { translate: 0 0.15em; }
+  .queue .next-ticket .meta > * { flex: 0 1 auto; }
+  .queue .meta > :is(.meta-project, .session-sources, .meta-ready) { display: none; }
+  .queue .meta-level {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* One button per row. The others wait past its right edge until a left swipe slides them in. */
+  .queue .next-more:not(.next-more-always) { display: none; }
+  .queue-list {
+    --reveal: 56px;
+    margin-inline: calc(-1 * var(--gutter-left)) calc(-1 * var(--gutter-right));
+    padding-inline: var(--gutter-left) var(--gutter-right);
+    overflow-x: clip;
+  }
+  .queue .next {
+    position: relative;
+    transition: translate var(--fast);
+  }
+  .queue .next.swiped:has(.next-secondary) { translate: calc(var(--gutter-right) - var(--reveal)); }
+  .queue .next.swiped:has(.next-secondary > :nth-child(2)) { translate: calc(var(--gutter-right) - 2 * var(--reveal)); }
+  .queue .next.swiped .next-secondary {
+    position: absolute;
+    inset-block: 0;
+    left: 100%;
+    display: flex;
+    gap: 0;
+  }
+  .queue .next.swiped .next-secondary > .btn {
+    width: var(--reveal);
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: color-mix(in srgb, var(--accent) 28%, var(--bg));
+    color: var(--accent-text);
+  }
+  .queue .next.swiped .next-secondary > button.btn {
+    background: color-mix(in srgb, var(--danger) 26%, var(--bg));
+    color: var(--danger);
+  }
+}
+
+/* Ticket panel and runs */
+
+@media (pointer: coarse) {
+  .docked .panel-grip {
+    width: 24px;
+  }
+}
+
+@media (max-width: 700px) {
+  dialog.ticket-panel {
+    width: 100%;
+    border-width: 0;
+    padding-left: calc(var(--space-4) + env(safe-area-inset-left));
+    padding-right: calc(var(--space-4) + env(safe-area-inset-right));
+  }
+}
+
+@container page (min-width: 600px) {
+  .runs-split,
+  .runs-split.has-run {
+    display: grid;
+    grid-template-columns: minmax(285px, 2fr) minmax(0, 3fr);
+    align-items: start;
+  }
+  /* Each side lays out by its own width, so the list reads as it does on a phone. */
+  .runs-split .runs-list,
+  .runs-split.has-run .runs-list,
+  .runs-split .runs-detail {
+    display: block;
+    min-width: 0;
+    container: page / inline-size;
+  }
+  .runs-split .runs-detail {
+    position: sticky;
+    top: 0;
+    max-height: 100dvh;
+    overflow-y: auto;
+    border-inline-start: 1px solid var(--line);
+    min-height: 100dvh;
+    --runs-crumb: none;
+  }
+}
+
+/* Sources and storage */
+
+/* On a phone the tags keep the first line and the queue summary wraps below them. */
+@container page (max-width: 900px) {
+  .triage-inbox {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+  .triage-inbox > .muted {
+    flex-basis: 100%;
+    white-space: normal;
+  }
+  .triage-provider > .muted {
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A disclosure keeps its list-item marker, so its touch height comes from padding. */
+@media (pointer: coarse) { .disclosure > summary { padding-block: 14px; } }
+
+@container page (max-width: 600px) {
+  .cleanup-row { gap: var(--space-2); }
+  .cleanup-age { display: none; }
+  .cleanup-inspector { padding-left: 0; }
+}
+
+/* Settings */
+
+@container page (min-width: 701px) {
+  /* The list and the form scroll apart: the list holds under the page head with its own scroll. */
+  .runs-split .runs-detail {
+    scrollbar-width: thin;
+  }
+  .split > :first-child {
+    position: sticky;
+    top: var(--page-head);
+    max-height: calc(100dvh - var(--page-head));
+    /* Room for a row's fill, which reaches past the list's own edges. */
+    margin-inline: calc(var(--space-2) * -1);
+    padding-inline: var(--space-2);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  /* Beside a control of several rows, the name lines up with the first. */
+  .settings-page .section .field:has(.timer) {
+    align-items: start;
+  }
+  .settings-page .section .field:has(.timer) > .field-label {
+    line-height: var(--control);
+  }
+}
+@container page (max-width: 700px) {
+  .settings-page .section .field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page .section .toggle {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  /* A phone picks the project from one sideways strip of names, so its settings start on the first screen. The strip
+     does not reorder; a wider window does. */
+  .split > .project-list > .sortable {
+    display: flex;
+    gap: var(--space-2);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    border-top: 0;
+    /* Underlined, so the strip does not read as a second row of the page's tabs. */
+    border-bottom: 1px solid var(--line);
+  }
+  .split > .project-list .sortable-row {
+    flex: none;
+  }
+  .split > .project-list .grip {
+    display: none;
+  }
+  .split > .project-list .item {
+    margin: 0;
+    padding: 0 var(--space-3);
+    min-height: var(--control);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    color: var(--muted);
+  }
+  .split > .project-list .item b {
+    font-weight: 500;
+  }
+  .split > .project-list .item.current {
+    border-radius: 0;
+    box-shadow: inset 0 -2px 0 var(--accent-text);
+    color: var(--ink);
+  }
+  .split > .project-list .item small,
+  .split > .project-list .item > .tag {
+    display: none;
+  }
+}
+
+@container page (min-width: 901px) {
+  .settings-page .split { grid-template-columns: minmax(250px, .85fr) minmax(0, 2fr); gap: 34px; }
+  .settings-page .split .detail { border-inline-start: 1px solid var(--line); padding-inline-start: 28px; }
+}
+
+/* Installed as an app, the window is the frame: the sidebar is a fixed column and only the page beside it scrolls, so
+   no scroll or bounce of the document can carry the sidebar with it. A browser tab keeps the document as the scroller,
+   which lets the browser's own bar shrink as the page moves. */
+@media (display-mode: standalone) {
+  /* The phone layout too: the shell is the scroller. A fixed or sticky bar is only ever carried off by a scrolling
+     document, and here the document never scrolls. The shell fills the window and keeps its bottom padding for the
+     tab bar: iOS clips a fixed child to its scroller, so a shell that stopped at the bar's top edge blanked the bar. */
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+  }
+  .shell.phone {
+    position: fixed;
+    inset: 0;
+    min-height: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .shell:not(.phone) {
+    position: fixed;
+    inset: 0;
+    min-height: 0;
+  }
+  .shell:not(.phone) > .side {
+    position: static;
+    height: auto;
+  }
+  .shell:not(.phone) > .content {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}

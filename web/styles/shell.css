@@ -1,0 +1,496 @@
+/* Login ------------------------------------------------------------------- */
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--space-5) + env(safe-area-inset-top)) var(--gutter-right) calc(var(--space-5) + env(safe-area-inset-bottom)) var(--gutter-left);
+}
+.login > div {
+  width: min(420px, 100%);
+  animation: fade-in 0.4s var(--ease);
+}
+.login .skyline { position: static; display: block; width: 100%; border-bottom: 1px solid var(--line); }
+.login h1 {
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.055em;
+  margin: 24px 0 var(--space-1);
+}
+.login p {
+  color: var(--muted);
+  margin-bottom: var(--space-4);
+}
+.login .btn {
+  width: 100%;
+  min-height: 44px;
+}
+.login .alert {
+  margin-top: var(--space-4);
+}
+.alert {
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: rgba(255, 123, 134, 0.14);
+  color: var(--danger);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+/* Shell ------------------------------------------------------------------- */
+/* Page layouts follow the width of the content column, not the window: the sidebar takes its share first.
+   A fixture renders a page straight into body, so body is the fallback container. */
+body,
+.content {
+  container: page / inline-size;
+}
+.shell {
+  display: grid;
+  grid-template-columns: var(--side) minmax(0, 1fr);
+  min-height: 100dvh;
+  /* The sidebar eases between its two widths; what is in it takes its new layout at once and is clipped to the column. */
+  transition: grid-template-columns 0.2s var(--ease);
+}
+.shell.rail {
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+}
+.shell.phone {
+  display: block;
+  padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
+}
+.side {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-3) 0 calc(var(--space-3) + env(safe-area-inset-left));
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 68%, var(--bg));
+}
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: var(--space-2);
+  min-height: 44px;
+}
+.wordmark {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: -0.04em;
+  color: var(--ink);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wordmark svg { width: 26px; height: 26px; color: var(--accent-text); }
+.wordmark:hover {
+  text-decoration: none;
+}
+/* The switch, its state, the clock and Start a run: one row in the sidebar, a stack in the rail. */
+.side-run {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 6px;
+  border-block: 1px solid var(--line);
+}
+.side-run .auto {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding: 0;
+}
+.side-run .start {
+  flex: none;
+}
+.side-run .start-btn {
+  width: var(--control);
+  min-height: var(--control);
+  border-radius: var(--radius);
+}
+.shell.rail .side-run {
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+}
+.shell.rail .side-run .start-btn {
+  width: max(38px, var(--control));
+  min-height: max(38px, var(--control));
+  border-radius: var(--radius-lg);
+}
+.auto {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+}
+/* One word of state beside a switch that has no room for its sentence: the rail and the phone's top bar. */
+.auto-short {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+.shell.rail .auto-short,
+.top .auto-short {
+  font-size: var(--text-xs);
+}
+/* When the scheduler last looked, or looks next: a clock and a compact time at the row's end. */
+.auto-time {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.shell.rail .side .auto-time {
+  display: none;
+}
+/* Octicons draw the sidebar on the right; ours is on the left. */
+.icon-sidebar,
+.icon-sidebarExpand {
+  transform: scaleX(-1);
+}
+.side nav {
+  display: grid;
+  gap: 4px;
+}
+.side nav + nav { padding-top: 18px; border-top: 1px solid var(--line); }
+/* Seven pages need no group names; the two groups stand apart by their spacing. */
+.side nav h2 {
+  display: none;
+}
+.side nav a,
+.more-list a {
+  display: flex;
+  align-items: center;
+  transition:
+    color var(--fast),
+    background var(--fast);
+}
+.side nav a {
+  color: var(--muted);
+  gap: 12px;
+  min-height: 42px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-weight: 500;
+}
+.side nav a .icon { font-size: 17px; }
+.side nav a:hover,
+.more-list a:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+.side nav a[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 17%, transparent);
+  color: var(--accent-text);
+  box-shadow: inset 3px 0 var(--accent-text);
+}
+.more-list a[aria-current="page"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  font-weight: 500;
+}
+.side nav .badge {
+  margin-left: auto;
+}
+/* The foot stays at the bottom of the window however short it is; the navigation scrolls behind it. */
+.side-foot {
+  margin-top: auto;
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 14px 0 calc(var(--space-3) + env(safe-area-inset-bottom)) var(--space-2);
+  background: inherit;
+  border-top: 1px solid var(--line);
+}
+/* The running version: a pill set apart from the connection dot in the sidebar and the wordmark in the top bar. */
+.tag.version {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.side-foot > .version {
+  margin-left: var(--space-2);
+}
+/* Appearance and sign-out end the row whether or not a version shows. */
+.side-foot > :nth-last-child(2) {
+  margin-left: auto;
+}
+/* The icon rail and connection dot keep accessible text even when labels are clipped. */
+.start-btn > span,
+.conn-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.shell.rail .side {
+  align-items: center;
+  padding-left: calc(var(--space-2) + env(safe-area-inset-left));
+  padding-right: var(--space-2);
+  gap: 6px;
+}
+.shell.rail .wordmark {
+  display: none;
+}
+.shell.rail .side-head,
+.shell.rail .side .auto {
+  padding: 0;
+}
+.shell.rail .side .auto {
+  flex-direction: column;
+  gap: var(--space-1);
+}
+/* The rail keeps the connection dot under its expand button, always in view; its foot scrolls with the navigation. */
+.shell.rail .side-head {
+  flex-direction: column-reverse;
+  gap: var(--space-2);
+}
+.shell.rail .side-foot {
+  position: static;
+  justify-content: center;
+  padding-left: 0;
+}
+.shell.rail .side nav {
+  width: 100%;
+}
+.shell.rail .side nav + nav { padding-top: 8px; }
+.shell.rail .side nav a > span, .shell.rail .side-foot > a > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.shell.rail .side nav a {
+  position: relative;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 4px 0;
+  font-size: var(--text-xs);
+}
+.shell.rail .side nav a .icon {
+  font-size: var(--text-lg);
+}
+.shell.rail .side nav .badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  margin: 0;
+}
+/* Phone: a top bar and a bottom tab bar stand in for the sidebar. */
+.top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--gutter-right) var(--space-2) var(--gutter-left);
+  background: var(--bg);
+}
+.top .right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.top .auto {
+  padding: 0;
+}
+/* Docked to the bottom edge and solid down to it: Safari's own floating bar sits over the page, and a tab bar that
+   floated above it left a strip of page showing between the two. */
+.tabbar {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 18;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: var(--space-1) calc(var(--space-2) + env(safe-area-inset-right)) calc(var(--space-1) + env(safe-area-inset-bottom)) calc(var(--space-2) + env(safe-area-inset-left));
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.tabbar a {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: none;
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  cursor: pointer;
+}
+.tabbar a:hover {
+  text-decoration: none;
+}
+.tabbar [aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.tabbar .icon {
+  font-size: var(--text-xl);
+}
+.tabbar .badge {
+  position: absolute;
+  top: 0;
+  left: 60%;
+  margin: 0;
+}
+.more-list {
+  display: grid;
+  gap: 2px;
+}
+.more-version {
+  padding: var(--space-3) var(--space-2) 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.more-list a {
+  gap: var(--space-3);
+  min-height: 54px;
+  padding: 6px var(--space-2);
+  border-bottom: 1px solid var(--line);
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.more-list a::after { content: ""; margin-left: auto; width: 7px; height: 7px; transform: rotate(45deg); border-top: 1.5px solid var(--muted); border-right: 1.5px solid var(--muted); }
+.more-list .icon, .factory-control-row .auto-short { color: var(--accent-text); }
+/* The native Controls destination owns automation, Start and connection status. */
+.factory-rail .shell > :is(.top, .side) { display: none; }
+.factory-rail .shell { grid-template-columns: minmax(0, 1fr); }
+.factory-rail body { --tabbar: 0px; }
+.factory-control-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-height: 72px;
+  padding-block: var(--space-3);
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+.factory-control-row .conn-label {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  clip-path: none;
+}
+@container page (max-width: 450px) {
+  .factory-control-row .auto-time { display: none; }
+}
+.factory-control-row .start { margin-left: auto; }
+.side-foot > a { display: grid; place-items: center; min-width: 44px; min-height: 44px; color: var(--muted); }
+.side-foot > a span { font-size: var(--text-xs); }
+.tabbar [aria-current="location"] { color: var(--ink); background: var(--surface-2); }
+/* The floating bars sit above the tab bar. */
+body:has(.tabbar) .save-bar {
+  bottom: calc(var(--space-4) + var(--tabbar) + env(safe-area-inset-bottom));
+}
+body:has(.tabbar) .toast {
+  --toast-bottom: calc(var(--space-4) + var(--tabbar) + env(safe-area-inset-bottom));
+}
+body:has(.tabbar) .save-bar + .toast {
+  --toast-bottom: calc(var(--space-4) + var(--tabbar) + var(--save-bar-height, 60px) + var(--space-2) + env(safe-area-inset-bottom));
+}
+.conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.conn i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: background var(--fast);
+}
+.conn.live i {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(158, 226, 184, 0.18);
+}
+.conn.retrying i,
+.conn.polling i {
+  background: var(--attention);
+}
+.conn.offline i {
+  background: var(--danger);
+}
+button.conn {
+  font: inherit;
+  font-size: var(--text-sm);
+  min-height: var(--control);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+}
+button.conn:hover,
+button.conn[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+.conn .badge { margin-left: 0; }
+.issues { padding: 0; }
+.issue-source + .issue-source { border-top: 1px solid var(--line); }
+.issue-source header { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); font-size: var(--text-sm); color: var(--muted); }
+.issue-source header a { color: var(--ink); font-weight: 600; }
+.issue { padding: var(--space-3); font-size: var(--text-md); color: var(--muted); overflow-wrap: anywhere; }
+.issue + .issue { border-top: 1px solid var(--line); }
+.issue-title { color: var(--ink); font-weight: 600; }
+/* A request's dismiss sits beside its title; its other actions follow the cause. */
+.issue:has(> .issue-actions) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); align-items: start; }
+.issue > :not(.issue-actions) { grid-column: 1; }
+/* Every action is an icon: they sit in a row at the end of the problem, never on top of each other. */
+.issue > .issue-actions { grid-column: 2; grid-row: 1 / span 3; display: flex; align-items: center; gap: var(--space-1); }
+.issue details { margin-top: var(--space-2); font-size: var(--text-sm); }
+.issue summary { width: max-content; cursor: pointer; }
+.issue summary:hover,
+.issue details[open] > summary { color: var(--ink); }
+.issue details > * + * { margin-top: var(--space-2); }
+.issue-subjects { display: flex; flex-wrap: wrap; gap: var(--space-1); list-style: none; padding: 0; }
+.issue-subjects .tag { color: var(--ink); font-weight: 400; }
+.stale-list { display: flex; align-items: center; gap: var(--space-2); }
+.ptr {
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.ptr.settle {
+  transition: height 0.15s;
+}
