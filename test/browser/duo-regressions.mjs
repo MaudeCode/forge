@@ -144,6 +144,24 @@ for (const [name, engine] of engines) {
         assert(await page.getByRole("switch", { name: "Automation" }).isVisible());
         assert(await page.getByRole("button", { name: "Start a run" }).isVisible());
       }],
+      ["rail posts only changed states", "now", "nowTests", 382, async page => {
+        await page.evaluate(() => nowTests.show());
+        await installRail(page);
+        await page.waitForFunction(() => window.railTabs);
+        const posts = await page.evaluate(async () => {
+          const { authenticated } = await import("/web/lib/store.js");
+          const sent = [];
+          window.webkit.messageHandlers.factoryRail.postMessage = state => sent.push(state.signedIn);
+          // Refresh on separate frames so frame coalescing cannot hide duplicate messages.
+          for (const signedIn of [true, false, false, true]) {
+            authenticated.value = signedIn;
+            dispatchEvent(new Event("resize"));
+            await new Promise(requestAnimationFrame);
+          }
+          return sent;
+        });
+        assert.deepEqual(posts, [false, true]);
+      }],
       ["the native tabs carry their icons, the owner inbox and each background problem", "now", "nowTests", 382, async page => {
         await page.evaluate(() => nowTests.show());
         await installRail(page);
