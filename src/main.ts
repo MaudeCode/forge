@@ -20,7 +20,7 @@ import type { Tracker } from './tracker.ts';
 import { openTracker } from './trackers.ts';
 import { ticketDetail, epicDetail } from './ticket-detail.ts';
 import { timingDetail } from './time-report.ts';
-import { createFactoryWeb, runFactory, webSettings } from './web.ts';
+import { createFactoryWeb, runWebControl, webSettings } from './web.ts';
 import { Tokens } from './tokens.ts';
 import { serveMcp } from './mcp.ts';
 import { CowtailNotifier, cowtailSettings } from './cowtail.ts';
@@ -78,13 +78,6 @@ if (command === 'web') {
   };
   const knownTitle = (taskId: string | null) => taskId ? (titles ??= store.runTitles()).get(taskId) : undefined;
   const compact = (j: any) => ({ id: j.id, historyOnly: j.historyOnly, taskId: j.taskId, title: j.title || j.reconcile?.title || knownTitle(j.taskId), projectId: j.projectId, ticketKey: j.ticketKey, kind: j.kind, upstream: j.upstream, repair: j.repair, label: jobLabel(j), state: j.state, reason: j.reason, createdAt: j.createdAt, completedAt: j.completedAt, dismissedAt: j.dismissedAt, threadId: j.threadId, thread: j.thread, workspaceCleanup: j.workspaceCleanup, workspaceCleanedAt: j.workspaceCleanedAt, workspaceCleanupError: j.workspaceCleanupError, workspaceCleanupBlockedAt: j.workspaceCleanupBlockedAt, prUrls: j.prUrls, modelSelection: j.modelSelection, modelReason: j.modelReason, providerDriver: j.providerDriver, difficulty: j.difficulty, labels: j.labels, priority: j.priority, lastExecutionAt: j.lastExecutionAt, lastPersonalActivity: j.lastPersonalActivity });
-  // Dispatches and stops go straight to the running scheduler; without one, the CLI does the work.
-  const viaService = async (args: string[], input?: unknown) => {
-    const command = args[0] === 'cleanup' ? { type: 'cleanup' as const, input: cleanupRequestSchema.parse(input), operator: args[1] } : commandFor(args, input);
-    const reply = command && await callControl(c.stateDir, command);
-    if (command?.type === 'health' && command.catalog && (reply?.data as { ok?: boolean })?.ok) return runFactory(args, input);
-    return reply ?? runFactory(args, input);
-  };
   let inventoryRefresh: Promise<unknown> | undefined, inventoryError: string | undefined;
   let cachedStatus: ReturnType<typeof readCachedStatus> | undefined;
   let cachedConfig: ReturnType<typeof loadConfig> | undefined, configJSON: string | undefined;
@@ -94,7 +87,7 @@ if (command === 'web') {
   const hooks = runtimeMilestones.open(store, () => loadConfig(configPath), config.publicOrigin);
   const leases = new AbortController();
   store.onEvent = new CowtailNotifier(store, () => cowtailSettings(loadConfig(configPath))).notify;
-  const server = createFactoryWeb({ config, secret, milestone: hooks.receive, oidc: oidc ? await createOidc(oidc, config.publicOrigin, undefined, Date.now, join(c.stateDir, "web-sessions.json")) : undefined, dataDir: c.stateDir, run: viaService,
+  const server = createFactoryWeb({ config, secret, milestone: hooks.receive, oidc: oidc ? await createOidc(oidc, config.publicOrigin, undefined, Date.now, join(c.stateDir, "web-sessions.json")) : undefined, dataDir: c.stateDir,
     mcp: mcp ? { config: () => loadConfig(configPath) } : undefined, tokens: new Tokens(store.db),
     readState: () => {
       refreshRequested = true;
@@ -119,7 +112,7 @@ if (command === 'web') {
       const current = loadConfig(configPath), data = readCleanupCatalog(current, store, input.offset, input.limit, input);
       if ((input.refresh || !data.checkedAt) && !inventoryRefresh) {
         inventoryError = undefined;
-        inventoryRefresh = viaService(['cleanup'], input).then(result => { if (result.code) inventoryError = safeError(result.data?.message ?? 'Inventory refresh failed'); }).catch(error => { inventoryError = safeError(error); }).finally(() => { inventoryRefresh = undefined; });
+        inventoryRefresh = runWebControl(c.stateDir, { type: 'cleanup', input }).then(result => { if (result.code) inventoryError = safeError(result.data?.message ?? 'Inventory refresh failed'); }).catch(error => { inventoryError = safeError(error); }).finally(() => { inventoryRefresh = undefined; });
       }
       return { ...data, errors: inventoryError ? [...data.errors, { repository: 'Inventory', message: inventoryError }] : data.errors, refreshing: !inventoryError && (data.refreshing || !!input.refresh) };
     },

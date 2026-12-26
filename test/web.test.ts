@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { createFactoryWeb, webConfigSchema } from "../src/web.ts";
+import { serveControl, type ControlCommand } from "../src/control.ts";
 
 // The control server over a scripted scheduler: `calls` records each command, and a dispatch stays running until `finish`.
 async function webFixture(t: TestContext) {
@@ -81,7 +82,7 @@ async function webFixture(t: TestContext) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   });
-  return Object.assign(f, { calls, request, secret });
+  return Object.assign(f, { calls, request, secret, dir });
 }
 
 async function signedIn(t: TestContext) {
@@ -223,6 +224,28 @@ test("each scheduler switch refuses another origin and edits only its own settin
     200,
   );
   assert.deepEqual(calls.at(-1)?.args, ["triage-pause"], "the triage switch edits only triage.enabled");
+});
+
+test("web controls use the scheduler socket and never replay an uncertain decision through the CLI", async t => {
+  const { dir, request, cookie, calls } = await signedIn(t);
+  const commands: ControlCommand[] = [];
+  const control = serveControl(dir, async command => {
+    commands.push(command);
+    return { code: 1, data: { uncertain: true } };
+  });
+  try {
+    await new Promise<void>(resolve => control.once("listening", resolve));
+    const confirmation = { targetId: "t-8", version: 17 };
+    const response = await request("/api/triage/reports/t-6/close", {
+      method: "POST", headers: { Cookie: cookie }, body: JSON.stringify({ confirmation, override: true }),
+    });
+    assert.deepEqual(commands, [{ type: "triage-report", ticketId: "t-6", action: "close", confirmation }]);
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { uncertain: true });
+    assert.deepEqual(calls, [], "the scheduler may already have acted");
+  } finally {
+    await new Promise<void>(resolve => control.close(() => resolve()));
+  }
 });
 
 test("a triage decision names its report and its action, and refuses another origin", async (t) => {
