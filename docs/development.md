@@ -54,8 +54,14 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `src/config.ts`, `src/settings.ts` | Configuration validation and edits |
 | `src/config-migration.ts` | Legacy configuration keys shared by loading and editing |
 | `src/migration.ts`, `src/imported-tickets.ts` | Kaneo state migration and the import footer that identifies a migrated ticket |
-| `src/scheduler.ts` | Inventory, reconciliation, and dispatch |
-| `src/completion.ts` | Completion reports and verification of delivered or untouched work for reconciliation, duplicate detection and cleanup |
+| `src/scheduler.ts` | Dispatch, admission checks, provider capacity and quota refresh. Also re-exports the scheduler API for existing callers |
+| `src/git-verify.ts` | Shared repository reads, pull request and release verification, and branch evidence for duplicate detection |
+| `src/watches.ts` | Upstream release comparisons, failed workflow watches and their status rows |
+| `src/reconcile.ts` | Reconciliation of runtime runs with jobs and completion reports, phase marks, stops and dismissal |
+| `src/inventory.ts` | Personal activity and idle deadlines, ticket eligibility, dependency checks and the Up next queue |
+| `src/plans.ts` | Blocker chains, Epic plans, queued starts, ordering and overrides. The scheduler passes its dispatch functions to `createPlanRunner` so plan starts use the same admission checks |
+| `src/status.ts` | On-demand status fields, cached snapshots and triage projections |
+| `src/completion.ts` | Completion reports and the evidence required to close a job or clean up its workspace |
 | `src/log.ts` | Event logging, quiet decisions and error redaction |
 | `src/service.ts`, `src/control.ts` | The long-lived scheduler, its triggers, and the control socket |
 | `src/manual-request.ts`, `src/operations.ts` | Manual requests, their recovery after a restart, and the saved request record that the web app, CLI and scheduler share |
@@ -70,7 +76,7 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 | `src/github-client.ts` | Service-owned GitHub connection: open PR reads and a PR's check, status, comment and review timeline |
 | `src/store.ts` | SQLite ownership and job history |
 | `src/prompts.ts`, `src/codex-approval.ts` | Agent reporting and merge authorization |
-| `src/workspace.ts`, `src/cleanup.ts` | Worktree inspection and removal, and the cleanup catalog and operator actions built on it |
+| `src/workspace.ts`, `src/cleanup.ts` | Worktree inspection and removal, completed job cleanup, the cleanup catalog and operator actions |
 | `src/session-tickets.ts` | Collection of tickets that T3 sessions report creating, and the Session tickets list |
 | `src/triage.ts`, `src/triage-sandbox.ts`, `src/triage-feedback.ts`, `src/triage-releases.ts` | Inbox triage: admission and promotion, the sandboxed provider CLIs, confirmed feedback, and which version a ticket shipped in |
 | `src/timeline.ts`, `src/time-report.ts` | A run's local activity, hosted CI and hosted review intervals, and the time report built from them |
