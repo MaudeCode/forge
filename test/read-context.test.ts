@@ -8,7 +8,7 @@ import { ReadContext, ManualDeadline, readPhase } from '../src/read-context.ts';
 import { T3 } from '../src/t3/clients.ts';
 import { Kanvil } from '../src/kanvil.ts';
 import { callT3Rpc } from '../src/t3/rpc.ts';
-import { readAll, safeError } from '../src/scheduler.ts';
+import { log, readAll, safeError } from '../src/scheduler.ts';
 import { runManualRequest } from '../src/manual-request.ts';
 import { readOperation } from '../src/operations.ts';
 import { dispatchFixture } from './dispatch-fixture.ts';
@@ -59,7 +59,26 @@ test('safeError bounds nested causes and redacts credentials at every level', ()
   assert.ok(safeError(new Error('x'.repeat(100_000), { cause })).length <= 800);
   assert.match(safeError(Object.assign(new Error('fetch failed'), { cause: Object.assign(new Error('timeout'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) })), /UND_ERR_CONNECT_TIMEOUT/);
   assert.doesNotMatch(safeError(new Error('api_key="quoted-key" token=bare-token sk-proj-openai-key')), /quoted-key|bare-token|sk-proj-openai-key/);
+  assert.equal(safeError('phaseKey=one phase_key: two Basic YTpi whsec_abc+/= ghp_first github_pat_more_parts'),
+    'phaseKey=[redacted] phase_key: [redacted] [redacted] [redacted] [redacted] [redacted]');
+  assert.equal(safeError('house.thezoo.t3factory://sign-in?code=once wss://fixture.invalid/socket https://fixture.invalid'),
+    '[redacted URL] [redacted URL] [redacted URL]');
   assert.equal(safeError({ _tag: 'RpcError', detail: 'fixture failure', body: 'private-body' }), 'RpcError: fixture failure');
+});
+
+test('log redacts credentials in structured fields and messages while keeping job and PR details', t => {
+  const lines: string[] = [], prUrls = ['https://github.com/fixture/app/pull/7'];
+  t.mock.method(console, 'log', (line: string) => lines.push(line));
+  log('job-complete', { jobId: 'job-1', prUrls, nested: { phaseKey: 'private', password: 'a "quoted" password', token: 123 },
+    message: 'Bearer session Basic YTpi whsec_a+/= gho_one ghu_two ghs_three github_pat_x_y sk-example token=private',
+    links: ['house.thezoo.t3factory://sign-in?code=once', 'https://user:pass@fixture.invalid/path', 'wss://user@fixture.invalid'] });
+  assert.equal(lines.length, 1);
+  const { time, ...entry } = JSON.parse(lines[0]);
+  assert.match(time, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual(entry, { event: 'job-complete', jobId: 'job-1', prUrls,
+    nested: { phaseKey: '[redacted]', password: '[redacted]', token: '[redacted]' },
+    message: '[redacted] [redacted] [redacted] [redacted] [redacted] [redacted] [redacted] [redacted] token=[redacted]',
+    links: ['[redacted URL]', '[redacted URL]', '[redacted URL]'] });
 });
 
 test('an actual truncated HTTP body reports the transport code without a read context', async t => {

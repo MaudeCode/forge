@@ -100,6 +100,8 @@ Integration failures use the shared `readPhase` boundary to retain the original 
 
 Cancellation keeps its original thrown value and deadline semantics; diagnostic formatting never retries a request or changes launch ownership. The T3 HTTP client separately permits one retry of an idempotent GET cut off with UND_ERR_SOCKET, sharing the original timeout/cancellation budget; POSTs are never replayed.
 
+Event logs and error messages share credential redaction for API tokens, authorization headers, phase keys, webhook secrets and native sign-in links. Logs preserve ordinary PR links and mask URLs containing user credentials. Error messages also hide all HTTP and WebSocket URLs. Release comparisons sanitize GitHub CLI diagnostics before passing failures to the scheduler.
+
 `test/read-context.test.ts` covers a real truncated HTTP response, a later-draining sibling, persisted failure output, cancellation and redaction. The historical cause of an already-saved bare `terminated` message cannot be recovered by this change.
 
 ## State store

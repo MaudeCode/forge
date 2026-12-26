@@ -104,7 +104,7 @@ for (const [scenario, firstBase, published, candidate, error] of [
   ['the newest strict descendant is chosen over a later ancestor', 'exp-3', ['v2.1', 'exp-4'], { candidate: 'exp-4', baseCommit: 'c4', candidateCommit: 'c5' }, null],
   ['a diverged release is reported, not reviewed', 'exp-3', ['fork'], null, /fork diverged from exp-3/],
   ['a release GitHub cannot compare blocks the range', 'exp-3', ['gone', 'exp-4'], null, /GitHub could not compare gone with exp-3/],
-  ['an unresolvable watermark blocks the range', 'lost', ['exp-4'], null, /Could not resolve head ref 'lost'/],
+  ['an unresolvable watermark blocks the range', 'lost', ['exp-4'], null, /Could not resolve head ref 'lost'\. Authorization: \[redacted\]$/],
 ] as const) test(`upstream detection: ${scenario}`, async t => {
   const releases = [...published.map((tag, i) => prerelease(tag, String(10 - i))), prerelease('exp-3', '03'), ...stable];
   const { c, store } = fixture(t, [{ name: 'Exp', repo: 'up/exp', prereleases: true, firstBase }], { releases: { 'up/exp': releases } });

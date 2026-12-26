@@ -21,7 +21,7 @@ if (args[0] === 'release' && args[1] === 'list') {
   const commit = ref => world.tags[ref.replace(/^refs\/tags\//, '')] ?? (ref in world.parents ? ref : undefined);
   const ancestors = id => { const seen = new Set(), stack = [id]; while (stack.length) { const next = stack.pop(); if (!seen.has(next)) { seen.add(next); stack.push(...world.parents[next]); } } return seen; };
   const head = commit(vars.base);
-  if (!head) fail(`gh: Could not resolve head ref '${vars.base}'.`);
+  if (!head) fail(`gh: Could not resolve head ref '${vars.base}'. Authorization: Basic YTpi`);
   const repository = {};
   for (const key of Object.keys(vars).filter(key => /^c\d+$/.test(key))) {
     const base = commit(vars[key]);

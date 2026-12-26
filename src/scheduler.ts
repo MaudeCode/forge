@@ -49,7 +49,7 @@ async function compareReleases(repo: string, watermark: string, tags: string[]) 
   const refs = tags.map((_, i) => `c${i}: ref(qualifiedName: $c${i}) { compare(headRef: $base) { status baseTarget { oid } headTarget { oid } } }`).join(' ');
   const query = `query($owner: String!, $name: String!, $base: String!${vars}) { repository(owner: $owner, name: $name) { ${refs} } }`;
   const reply = await backgroundRead(() => gh(['api', 'graphql', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `base=${watermark}`, ...tags.flatMap((tag, i) => ['-f', `c${i}=refs/tags/${tag}`])]))
-    .catch((error: any) => { throw new Error(`GitHub could not compare ${repo} releases with ${watermark}: ${String(error?.stderr ?? '').trim() || safeError(error)}`); });
+    .catch((error: any) => { throw new Error(`GitHub could not compare ${repo} releases with ${watermark}: ${safeError(String(error?.stderr ?? '').trim() || error)}`); });
   const repository = comparisonSchema.parse(reply).data.repository;
   return tags.map((tag, i) => {
     const compare = repository?.[`c${i}`]?.compare;

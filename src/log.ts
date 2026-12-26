@@ -14,6 +14,19 @@ export function quietDecision(d: Outcome): boolean {
   const held = (reason: string) => reason === 'ready' || QUIET.has(reason); // a ready model or stream that had nothing to start
   return QUIET.has(String(d.reason)) && streams.every(s => held(s.reason) && (s.models ?? []).every(m => held(m.reason))) && ((d.dispatches ?? []) as Outcome[]).every(quietDecision);
 }
+
+const secretKey = '(?:api[_-]?key|phase[_-]?key|access[_-]?token|wsTicket|token|password|secret)';
+const secretField = new RegExp(secretKey + '$', 'i');
+const assignment = new RegExp(String.raw`(${secretKey}["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^&\s"']+)`, 'gi');
+
+function redactSecrets(text: string, hideUrls = false): string {
+  return redactTokens(text)
+    .replace(/(?:house\.thezoo\.t3factory|https?|wss?):\/\/[^\s"'<>]+/gi, url =>
+      hideUrls || /^house\.thezoo\.t3factory:|:\/\/[^/?#]*@/i.test(url) ? '[redacted URL]' : url)
+    .replace(/\b(?:(?:Bearer|Basic)\s+[^\s"']+|sk-[^\s"']+|whsec_[a-z0-9+/=]+|(?:gh[pous]|github_pat)_[a-z0-9_]+)/gi, '[redacted]')
+    .replace(assignment, '$1[redacted]');
+}
+
 export function log(event: string, fields: Record<string, unknown> = {}) {
   if (event === 'decision') {
     if (!fields.dryRun && !verboseLog() && quietDecision(fields)) return;
@@ -23,24 +36,24 @@ export function log(event: string, fields: Record<string, unknown> = {}) {
       skipped: skipped?.slice(0, 5).map(({ key, reason }) => ({ key, reason })), triageSandbox: fields.triageSandbox,
       dryRun: fields.dryRun, wouldStart: fields.wouldStart, wouldWait: fields.wouldWait };
   }
-  console.log(redactTokens(JSON.stringify({ time: new Date().toISOString(), event, ...fields })));
+  // Mask whole fields regardless of type. Scrub each JSON string (including keys) without consuming delimiters or escapes.
+  const line = JSON.stringify({ time: new Date().toISOString(), event, ...fields }, (key, value) => secretField.test(key) ? '[redacted]' : value);
+  console.log(line.replace(/"(?:\\.|[^"\\])*"/g, part => JSON.stringify(redactSecrets(JSON.parse(part)))));
 }
 export function safeError(error: unknown): string {
   // Read only diagnostic fields, never headers, bodies, stacks or socket/SDK objects.
-  const redact = (text: string) => redactTokens(text).replace(/(?:https?|wss?):\/\/[^\s"'<>]+/gi, '[redacted URL]')
-    .replace(/(?:Bearer\s+|sk-)[^\s"']+/gi, '[redacted]')
-    .replace(/((?:api[_-]?key|access[_-]?token|wsTicket|token|password|secret)["']?\s*[:=]\s*)(["']?)[^&\s"']+\2/gi, '$1$2[redacted]$2');
+  const redact = (text: string) => redactSecrets(text, true).slice(0, 180);
   const parts: string[] = [], seen = new Set<unknown>();
   let value = error;
   for (let depth = 0; depth < 4 && !seen.has(value); depth++) {
     seen.add(value);
-    if (value === null || typeof value !== 'object') { parts.push(redact(String(value)).slice(0, 180)); break; }
+    if (value === null || typeof value !== 'object') { parts.push(redact(String(value))); break; }
     const fields = value as Record<string, unknown>;
     const type = value instanceof Error ? value.name === 'Error' ? undefined : value.name : fields._tag;
     const code = typeof fields.code === 'string' || typeof fields.code === 'number' ? `[${fields.code}]` : undefined;
     const message = value instanceof Error ? value.message : fields.message ?? fields.detail;
     const text = [type, code, message].filter(v => typeof v === 'string' && v).join(': ') || 'Unknown error';
-    parts.push(redact(text).slice(0, 180));
+    parts.push(redact(text));
     if (fields.cause === undefined) break;
     value = fields.cause;
   }
