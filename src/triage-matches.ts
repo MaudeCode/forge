@@ -94,7 +94,9 @@ export async function noteMatch(store: Store, tracker: TriageTracker, target: In
     if (!refused && !note.review) {
       const uncleared = await unclearedSite(fields, page, repro, false, ticket, options, now);
       if ('wait' in uncleared) return { ticket: ticket.key, outcome: 'waiting', ...uncleared.wait };
-      refused = uncleared.value;
+      const wait = uncleared.failed && waiting('details', uncleared.failed);
+      if (wait) return wait;
+      refused = uncleared.failed ? `${uncleared.value}: ${gaveUp(uncleared.failed)}` : uncleared.value;
     }
     if (!refused && !note.review) {
       const review = await admitted(ticket, options, o => safetyReview(posted.text, ticket, o, union(sensitiveProse(fields)), !!repro && ('url' in repro || repro.site), 'comment'));

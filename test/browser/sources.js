@@ -9,7 +9,9 @@ import { settle, checkFilterPlacement, checkTimesFollowClock } from "./search.js
 
 const root = document.querySelector("#root");
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
-const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString(), ahead = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+// Reports of the same age must tie in the newest-first sort.
+const now = Date.now();
+const ago = (minutes) => new Date(now - minutes * 60_000).toISOString(), ahead = (minutes) => new Date(now + minutes * 60_000).toISOString();
 const report = (key, outcome, stage) => ({ id: key, time: ago(4000), kind: "triage", text: `${key} ${outcome}`, data: { ticket: key, ticketId: `r-${key}`, inboxId: "pin", project: "Example", outcome, stage, ...(outcome === "triaged" ? { verdict: "needs-info" } : {}) } });
 const base = (inbox = true) => ({
   config: {
