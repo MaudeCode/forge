@@ -34,7 +34,9 @@ Ticket and epic details use that same canvas beside the rail. In full-screen det
 
 ### Reconnecting
 
-If the private site cannot load, the native shell offers Retry connection and attempts the original page again when the app returns to the foreground. Retry replaces an attempt that is still loading and shows Reconnecting while it runs; `testRetryReplacesALoadThatHangs` holds an attempt the way a dead route does. The web client owns recovery once its scripts are running. When the phone's network route changes in the foreground (Wi-Fi, cellular, a VPN coming up), the shell retries the failed page at once, or asks a running page to reconnect through `factoryRail.reconnect`.
+If the private site cannot load, the native shell offers Retry connection. Opening a dashboard link on this screen starts reconnecting to the new page, including its query. Retry replaces a stalled attempt and shows Reconnecting while it runs. Returning to the foreground or changing network routes also retries the latest page.
+
+Once the site's scripts are running, the web client owns recovery. When the phone's network route changes in the foreground (Wi-Fi, cellular, a VPN coming up), the shell asks the running page to reconnect through `factoryRail.reconnect`.
 
 ### Tests
 

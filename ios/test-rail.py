@@ -27,6 +27,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
     mode = "fail"
     lock = Lock()
     held = Event()
+    retried = Event()
     release = Event()
 
     def reply(self, status, body=b"", **headers):
@@ -40,16 +41,22 @@ class SignInFixture(SimpleHTTPRequestHandler):
         url = urlsplit(self.path)
         with SignInFixture.lock:
             mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
-        if url.path in ("/runs/link-first", "/runs/link-held") and mode == "fail":
-            return self.reply(404)  # The public gateway serves only Apple's association file.
-        if url.path == "/runs/link-held" and mode == "hold":
-            # A load on a route that has gone hangs. Only a retry that replaces it reaches the page.
-            held.set()
+            retried = SignInFixture.retried
+        if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
+            if mode == "fail":
+                return self.reply(404)  # The public gateway serves only Apple's association file.
+            # Opening a link can foreground the app and retry the old page. That request
+            # must neither dismiss the offline screen nor signal arrival of the new link.
+            if url.path == "/runs/link-held":
+                held.set()
             release.wait()
             return
         if url.path.startswith("/runs/link-"):
             # A unique page and query show which URL the scene actually loaded.
-            return self.reply(200, f"<p>{escape(self.path)}</p>".encode(), **{"Content-Type": "text/html"})
+            self.reply(200, f"<p>{escape(self.path)}</p>".encode(), **{"Content-Type": "text/html"})
+            if url.path == "/runs/link-held" and mode == "serve":
+                retried.set()
+            return
         if url.path == "/" and mode == "fail":
             return self.reply(503)
         if url.path == "/api/auth":
@@ -80,6 +87,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.release.set()
             cls.release = Event()
             cls.held = Event()
+            cls.retried = Event()
             cls.mode = "fail"
             cls.grants.clear()
             cls.cookie = "fixture=" + secrets.token_urlsafe()
@@ -97,6 +105,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 return self.reply(409)
             SignInFixture.mode = "serve"
             return self.reply(204)
+        if self.path == "/__retried":
+            return self.reply(204 if SignInFixture.retried.wait(30) else 409)
         if self.path != "/api/auth/native/exchange":
             return self.reply(404)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
