@@ -178,12 +178,14 @@ export function useTooltips() {
     tip.id = "factory-tooltip";
     tip.setAttribute("role", "tooltip");
     tip.popover = "manual";
-    let owner, timer;
+    let owner, timer, frame;
     const events = new AbortController();
     const listen = (node, name, handler) => node.addEventListener(name, handler, { capture: true, signal: events.signal });
     const clear = () => {
       clearTimeout(timer);
       changes.disconnect();
+      cancelAnimationFrame(frame);
+      frame = undefined;
       if (!owner) return;
       const ids = owner.getAttribute("aria-describedby")?.split(/\s+/).filter(id => id !== tip.id);
       if (ids?.length) owner.setAttribute("aria-describedby", ids.join(" "));
@@ -192,7 +194,8 @@ export function useTooltips() {
       owner = null;
     };
     const show = () => {
-      const rect = owner?.getClientRects()[0], text = owner?.dataset.tip;
+      if (!owner?.isConnected) return clear();
+      const rect = owner.getClientRects()[0], text = owner.dataset.tip;
       if (!rect || !text) return clear();
       if (tip.textContent !== text) tip.textContent = text;
       if (!tip.isConnected) {
@@ -213,8 +216,13 @@ export function useTooltips() {
       tip.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
     };
     const changes = new MutationObserver(() => {
-      if (!owner?.isConnected || !owner.getClientRects().length) clear();
-      else if (owner.dataset.tip !== tip.textContent) show();
+      if (!owner?.isConnected) return clear();
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        if (!owner?.isConnected) return clear();
+        if (owner.dataset.tip !== tip.textContent) show();
+        else if (!owner.getClientRects().length) clear();
+      });
     });
     const enter = e => {
       if (e.pointerType === "touch" || (e.type === "focusin" && !e.target.matches(":focus-visible"))) return;

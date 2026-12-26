@@ -447,5 +447,15 @@ async function matches() {
   } finally { state.status.triageReports = openReports; }
 }
 async function phoneHeader() { await showReady(); return checkPageHead(); }
-window.triageTests = { phoneHeader, show, showReady, showInbox, inbox, run, ready, promotion, triageNow, showProviders, providers, showFeedback, feedback, showMatches, matches };
+async function paging() {
+  await show();
+  const reports = (event) => Array.from({ length: 61 }, (_, id) => ({ ...event, id, data: { ...event.data, ticket: `PIN-${id + 100}`, ticketId: `r${id}` } }));
+  applyState({ ...state, status: { ...state.status, triageReports: reports(state.status.triageReports[0]), triageResults: reports(state.status.triageResults.at(-1)) } });
+  await settle();
+  assert(rows("Needs you").length === 60, `expected 60 owner reports, got ${rows("Needs you").length}`);
+  const more = [...section("History").querySelectorAll("button")].find(el => el.textContent.trim() === "Show 1 more of 1");
+  more.click(); await settle();
+  assert(rows("History").length === 61 && rows("Needs you").length === 60, "history expands independently of open reports");
+}
+window.triageTests = { paging, phoneHeader, show, showReady, showInbox, inbox, run, ready, promotion, triageNow, showProviders, providers, showFeedback, feedback, showMatches, matches };
 await show();

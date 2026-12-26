@@ -624,7 +624,8 @@ export function cleanupOutcomePresentation(outcome) {
 }
 
 export function cleanupMatches(item, filters = {}) {
-  return (!filters.repository || item.repository === filters.repository) && (!filters.ownership || item.ownership === filters.ownership) && (!filters.state || item.state === filters.state) && JSON.stringify([item.path, item.branch, item.repository, item.jobs, item.bindings, item.lastOutcome]).toLowerCase().includes((filters.query ?? "").toLowerCase());
+  return (!filters.repository || item.repository === filters.repository) && (!filters.ownership || item.ownership === filters.ownership) && (!filters.state || item.state === filters.state) &&
+    (!filters.query || JSON.stringify([item.path, item.branch, item.repository, item.jobs, item.bindings, item.lastOutcome]).toLowerCase().includes(filters.query.toLowerCase()));
 }
 
 // Keep known results visible while a slower inventory refresh is still showing an older scan.

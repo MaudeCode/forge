@@ -3,6 +3,7 @@
 // knows about the ticket: where it stands and its latest run.
 import { html, useState, useEffect, useLayoutEffect, useRef } from "../lib/h.js";
 import { config, needSection, statusSection, jobs, history, busy, launchOperations, actions, pendingRun, runtimeName } from "../lib/store.js";
+import { useBodyClass } from "../lib/display.js";
 import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, isModifiedClick, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
 import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, waitingReason, ticketRefusal, evidenceLines, planHold, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
@@ -234,6 +235,7 @@ export function TicketPanel() {
   const epic = epicKey ? epicById(epicKey) : undefined;
   // A member ticket opens over its Epic; closing it remounts the Epic with a fresh tracker read.
   const mode = usePanelMode(Boolean(path)), side = mode !== "modal";
+  useBodyClass("panel-open", !!path && mode === "split");
   useLayoutEffect(() => {
     if (!path || mode !== "split") return;
     const selected = document.querySelector('main [data-anchor][aria-current=true], main [data-anchor] .next-ticket[aria-current=true]');

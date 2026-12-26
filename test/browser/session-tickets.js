@@ -500,7 +500,16 @@ async function providerChoice() {
 
 // A three-digit count makes the title as wide as it gets on a real list.
 async function phoneHeader() { await show({ sessionTickets: { at, error: null, rows: Array.from({ length: 149 }, (_, i) => row(`t${i}`, `APP-${i}`, 'high')) } }); return checkPageHead(); }
-window.sessionTests = { phoneHeader, overrides, providerChoice, unavailableProjects, readiness, run, startNotices, show, showControls, controls, bulk, compactRows, rowHeight, density, overflowEdges, showLongTitles, showError, showEmpty };
+async function paging() {
+  await show({ sessionTickets: { at, rows: Array.from({ length: 121 }, (_, i) => row(`t${i}`, `APP-${i + 1}`, "high")) } });
+  assert(keys().length === 60, `expected 60 session tickets, got ${keys().length}`);
+  button("Select tickets").click(); await settle();
+  button("Select visible tickets").click(); await settle();
+  const more = [...root.querySelectorAll("button")].find(el => el.textContent.trim() === "Show 60 more of 61");
+  more.click(); await settle();
+  assert(keys().length === 120 && root.querySelectorAll(".next input:checked").length === 60, "newly revealed tickets were not selected in bulk");
+}
+window.sessionTests = { paging, phoneHeader, overrides, providerChoice, unavailableProjects, readiness, run, startNotices, show, showControls, controls, bulk, compactRows, rowHeight, density, overflowEdges, showLongTitles, showError, showEmpty };
 await show();
 
 async function unavailableProjects() {

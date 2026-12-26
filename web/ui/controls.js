@@ -81,13 +81,21 @@ export function Stepper({ path, value, onChange, min = 0, max = 99, labels = {},
 // It also runs when the strip's own width changes, as when counts arrive after the first paint, and never otherwise:
 // a strip the owner has scrolled by hand stays where they left it.
 function useChosenInView(value) {
-  const strip = useRef(), last = useRef({});
+  const strip = useRef();
   useEffect(() => {
-    const el = strip.current, chosen = el?.querySelector(':focus-visible') ?? el?.querySelector('[aria-checked="true"]');
-    if (!el || (last.current.value === value && last.current.width === el.scrollWidth)) return;
-    last.current = { value, width: el.scrollWidth };
-    if (chosen && el.scrollWidth > el.clientWidth) el.scrollTo({ left: chosen.offsetLeft - (el.clientWidth - chosen.offsetWidth) / 2 });
-  });
+    const el = strip.current;
+    if (!el) return;
+    const reveal = () => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const chosen = el.querySelector(':focus-visible') ?? el.querySelector('[aria-checked="true"]');
+      if (chosen) el.scrollTo({ left: chosen.offsetLeft - (el.clientWidth - chosen.offsetWidth) / 2 });
+    };
+    // The first observation also reveals a new choice. Counts can resize a button without resizing the strip.
+    const observer = new ResizeObserver(reveal);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [value]);
   return strip;
 }
 

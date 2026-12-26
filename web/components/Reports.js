@@ -6,7 +6,7 @@ import { actions, busy, config, TRIAGE_ORIGIN as ORIGIN, needSection, statusSect
 import { Button, Icon, Tag, RelativeTime, Section, Empty } from "../ui/index.js";
 import { useListFilters, useListOrder, TICKET_ORDERS, matchesRunFilters, RunFilters, useSelection, TicketSelection, SelectionBar, SelectionCheck } from "./ListFilters.js";
 import { QueuePage } from "./QueueShell.js";
-import { TicketRow } from "./Rows.js";
+import { TicketRow, useRowPage, PagedRows } from "./Rows.js";
 import { startHold, RunNow, openRun, startOptions, runSelected } from "./StartControls.js";
 
 const verdictTone = { actionable: "on", "needs-info": "attention", duplicate: "ok", "already-exists": "ok", spam: "label" };
@@ -126,7 +126,7 @@ export function InboxReports({ lead }) {
     filter=${html`<${RunFilters} rows=${all} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} order=${{ label: "Report order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`}>
     <${Section} class="list">
       ${rows.length
-        ? rows.map((row) => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} decision=${{ actions: html`<${RunReport} row=${row} />` }} />`)
+        ? html`<${PagedRows} id="queue.inbox" rows=${rows}>${row => html`<${Result} key=${row.id} row=${row} held=${heldReason(row)} decision=${{ actions: html`<${RunReport} row=${row} />` }} />`}<//>`
         : html`<${Empty}>${narrowedBy(filters, query) ? "No reports match." : "No reports waiting for triage."}<//>`}
     <//>
   <//>`;
@@ -140,8 +140,9 @@ export function ReadyReports({ lead }) {
   const start = startOptions(), tickets = reportTickets(needSection("upNext").value);
   const starting = (row) => !!startingRun(row.key) || openRun(row);
   const rows = tickets.filter((row) => matchesRunFilters(row, filters, query)).toSorted((a, b) => starting(b) - starting(a) || sorted(a, b));
-  const selection = useSelection(rows.map((r) => r.id));
-  const picked = rows.filter((r) => selection.picked.includes(r.id));
+  const { visible, more } = useRowPage("queue.reports", rows);
+  const selection = useSelection(visible.map((r) => r.id));
+  const picked = visible.filter((r) => selection.picked.includes(r.id));
   const held = picked.map((r) => startHold(r) ?? r.unavailable).find(Boolean);
   return html`<${QueuePage} class="queue" tabs=${lead} count=${rows.length}
     filter=${html`<${RunFilters} rows=${tickets} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} epics order=${{ label: "Report order", value: order, onChange: setOrder, options: TICKET_ORDERS }} />`} tools=${html`<${TicketSelection} selection=${selection} />`}>
@@ -150,9 +151,10 @@ export function ReadyReports({ lead }) {
         <${Button} size="sm" icon="play" label="Run selected tickets" disabled=${!picked.length || !!held} title=${held ?? `${overrideText(start.overrideLimits)} and start selected tickets.`} onClick=${() => runSelected(picked, ORIGIN, start, selection.clear)} />
       <//>`}
       ${rows.length
-        ? rows.map((row) => html`<${Result} key=${row.id} row=${row} start=${start} progress=${startingRun(row.key)}
+        ? visible.map((row) => html`<${Result} key=${row.id} row=${row} start=${start} progress=${startingRun(row.key)}
             selection=${html`<${SelectionCheck} selection=${selection} id=${row.id} name=${row.key} disabled=${busy.value} />`} />`)
         : html`<${Empty}>${tickets.length ? "No tickets match." : "No report tickets waiting to start."}<//>`}
+      ${more}
     <//>
   <//>`;
 }
