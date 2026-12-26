@@ -191,10 +191,11 @@ export async function openPullRequests(project: Project, store?: Store, fresh = 
 export async function ticketArtifacts(project: Project, key: string, taskId: string, threads: readonly RuntimeRun[], jobs: Job[], store: Store, prs: Promise<Awaited<ReturnType<typeof openPullRequests>>>, persist: boolean) {
   // As with threads, the title and branch say which ticket a PR delivers. Its description also names related tickets.
   const openPR = (await prs).some(pr => mentionsTicket(`${pr.title}\n${pr.headRefName}`, key));
-  const history = jobs.filter(j => j.taskId === taskId && ['complete', 'dismissed'].includes(j.state));
+  const history = store.history(taskId).filter(j => !j.historyOnly && ['complete', 'dismissed'].includes(j.state));
   const artifacts = await historicalArtifacts(project, history, threads, undefined, store, persist);
   for (const thread of threadsReferencingTicket(threads, project.runtimeProjectId, key)) {
-    if (jobs.some(j => j.threadId === thread.id) || thread.settlement !== 'settled' || thread.phase() === 'executing' || thread.phase() === 'waiting-on-human' || thread.hasActiveRun || thread.pendingInput || thread.backgroundWork.length || !thread.branch || !thread.worktreePath || !existsSync(thread.worktreePath)) continue;
+    if (thread.settlement !== 'settled' || thread.phase() === 'executing' || thread.phase() === 'waiting-on-human' || thread.hasActiveRun || thread.pendingInput || thread.backgroundWork.length || !thread.branch || !thread.worktreePath || !existsSync(thread.worktreePath)) continue;
+    if (jobs.some(j => j.threadId === thread.id) || store.jobIdsForThreads([thread.id]).length) continue;
     // A shared checkout or branch can still belong to work whose title does not mention this ticket.
     if (threads.some(t => t.id !== thread.id && (t.worktreePath === thread.worktreePath || t.projectId === project.runtimeProjectId && t.branch === thread.branch))) continue;
     try {

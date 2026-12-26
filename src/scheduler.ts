@@ -52,11 +52,12 @@ function preparingLabels(store: Store) {
 // Queue display is independent of provider admission and completion verification.
 export async function refreshInventory(c: Config, store: Store, runtime: Runtime, tracker: Tracker) {
   const { runs } = await runtime.snapshot();
-  await publishQueue(c, store, tracker, runs, await inventory(c, tracker, runs, store.jobs(), store));
+  const jobs = store.activeJobs();
+  await publishQueue(c, store, tracker, runs, jobs, await inventory(c, tracker, runs, jobs, store));
 }
-async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], queue: QueueRead) {
+async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], queue: QueueRead) {
   // Nothing starts from this read, so its failure keeps the last rows and never holds up the automatic queue.
-  const manual = await inventory(c, tracker, threads, store.jobs(), store, undefined, { off: true }).catch(error => { log('manual-queue-read-failed', { message: safeError(error) }); return null; });
+  const manual = await inventory(c, tracker, threads, jobs, store, undefined, { off: true }).catch(error => { log('manual-queue-read-failed', { message: safeError(error) }); return null; });
   store.set('upNext', JSON.stringify(upNext(c, store, queue, manual)));
   await refreshEpics(c, store, tracker);
   await dropAnswersHeldAgain(store, tracker);
@@ -240,7 +241,7 @@ async function answerHold(c: Config, store: Store, options: CycleOptions, client
       const shown = answer.automationReady === undefined || answer.automationReady === task.automationReady && (answer.holdReason ?? null) === (task.holdReason ?? null);
       if (!shown) return refuse('hold-changed', { message: `Nothing changed: the hold on ${key} changed after you opened it. ${hold}` });
       if (task.holdReason && !answer.text) return refuse('answer-required', { message: `Nothing changed: answer the hold on ${key} first. ${hold}` });
-      const { ready, skipped } = await inventory(c, tracker, (await runtime.snapshot()).runs, store.jobs(), store, key, { answered: true });
+      const { ready, skipped } = await inventory(c, tracker, (await runtime.snapshot()).runs, store.activeJobs(), store, key, { answered: true });
       if (!ready.length) return refuse('no-eligible-ticket', { skipped, message: 'Nothing changed: the answer does not settle what else holds this ticket.' });
       const preset = options.model && options.model !== 'auto' ? c.models.find(p => p.id === options.model) : undefined;
       if (options.model && options.model !== 'auto' && !preset) throw new Error('Unknown model; select a configured model');
@@ -279,7 +280,7 @@ async function queueManual(c: Config, store: Store, options: CycleOptions, clien
   try {
     const [shell, providers] = await readAll([runtime.snapshot(), runtime.providers()]);
     const instances = new Map(providers.map(provider => [provider.instanceId, provider.driver]));
-    const inventoryNow = await inventory(c, tracker, shell.runs, store.jobs(), store, options.ticket?.trim().toUpperCase());
+    const inventoryNow = await inventory(c, tracker, shell.runs, store.activeJobs(), store, options.ticket?.trim().toUpperCase());
     const models = dispatchModels(c, instances, options);
     // Provider capacity can refuse before quota is read; only existing hard allowance may become queued intent.
     const compatible = models.filter(model => inventoryNow.ready.some(ticket => acceptsDifficulty(model, ticket)));
@@ -324,7 +325,7 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
       const dispatches = await runPlans(c, store, runtime, tracker, instances, shell.runs, undefined, clients.providerDriver, clients.currentConfig, clients.decide);
       if (clients.workKind === 'chains') return decision(dispatches.some(result => result.reason === 'dispatched') ? 'dispatched' : 'plans-checked', { dispatches });
     }
-    const jobs = store.jobs();
+    const jobs = store.jobSummaries('capacity');
     const busy = busyProviders(jobs, shell.runs, instances, c.monitoringTimeoutMinutes, c.concurrency, undefined, options);
     const streams: ProviderStream[] = PROVIDERS.map(({ driver, concurrency, name }) => ({
       driver, provider: name,
@@ -378,8 +379,8 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
     let queue: Queue = { ready: [], skipped: [], selected: undefined }, queueRead = true;
     try {
       if (!options.upstream && !options.reconcile && clients.workKind !== 'upstream' && (ticketsOn || !clients.workKind)) {
-        const hints = clients.backgroundInventory && !options.ticket && !options.doctor ? preparedInventory(c, store) : undefined;
-        queue = hints ?? await inventory(c, tracker, shell.runs, store.jobs(), store, options.ticket?.trim().toUpperCase(), { persist: !preview });
+        const hints = clients.backgroundInventory && !options.ticket && !options.doctor ? preparedInventory(c, store, jobs) : undefined;
+        queue = hints ?? await inventory(c, tracker, shell.runs, jobs, store, options.ticket?.trim().toUpperCase(), { persist: !preview });
       }
     }
     catch (error) { if (ticketsOn) throw error; queueRead = false; log('queue-read-failed', { message: safeError(error) }); }
@@ -390,12 +391,12 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
     await backgroundCheckpoint();
     // The service inventory lane owns this catalogue. Other lanes may read a scoped
     // or empty queue; publishing those would hide ready tickets from manual starts.
-    if (!preview && !clients.backgroundInventory && !options.ticket && !options.upstream && queueRead) await publishQueue(c, store, tracker, shell.runs, queue);
+    if (!preview && !clients.backgroundInventory && !options.ticket && !options.upstream && queueRead) await publishQueue(c, store, tracker, shell.runs, jobs, queue);
     // Fully paused: provider status, quota, and the queue stay fresh, nothing is dispatched. With only reviews on, only reviews dispatch.
     if (!ticketsOn && !reviewsOn && !repairsOn) { saveStreams(); return decision('disabled', { streams, eligible: queue.ready.length }); }
     // Repairs and upstream reviews are bounded and time-sensitive, so they go ahead of ticket work; a red base branch goes first.
     const refreshSources = !clients.workKind && !options.dryRun && !options.doctor;
-    const cleanupRun = options.reconcile ? await pendingReconcile(c, store, tracker, shell.runs, store.jobs(), options.reconcile, !preview) : undefined;
+    const cleanupRun = options.reconcile ? await pendingReconcile(c, store, tracker, shell.runs, jobs, options.reconcile, !preview) : undefined;
     if (cleanupRun && 'reason' in cleanupRun) return decision(cleanupRun.reason, { message: cleanupRun.message });
     const reviews = cleanupRun ? [cleanupRun] : options.upstream ? (await pendingReviews(c, store, store.jobSummaries('upstream'), Date.now(), false)).filter(r => r.upstream?.repo === options.upstream!.toLowerCase()) : [
       ...options.manual || (!repairsOn && !options.doctor) ? [] : await pendingRepairs(c, store, store.jobSummaries('repair'), Date.now(), refreshSources),
@@ -495,11 +496,11 @@ function discoveryAvailable(project: Project, jobs: Job[], store: Store, skipPro
 }
 
 // A reconcile starts only for an identified ticket the queue refuses, and never beside another open run for it.
-async function pendingReconcile(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Pick<Job, 'state' | 'ticketKey'>[], key: string, persist: boolean): Promise<PendingReview | { reason: string; message: string }> {
+async function pendingReconcile(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], key: string, persist: boolean): Promise<PendingReview | { reason: string; message: string }> {
   const ticketKey = key.trim().toUpperCase(), project = c.projects.find(p => ticketKey.startsWith(`${p.key}-`));
   if (!ticketKeyPattern.test(ticketKey) || !project) throw new Error('Ticket project is not configured in the Forge settings');
   if (jobs.some(job => job.ticketKey === ticketKey && !['complete', 'dismissed'].includes(job.state))) return { reason: 'reconcile-running', message: `${ticketKey} already has an open run.` };
-  const held = (await inventory(c, tracker, threads, store.jobs(), store, ticketKey, { persist })).skipped.find(s => s.key === ticketKey);
+  const held = (await inventory(c, tracker, threads, jobs, store, ticketKey, { persist })).skipped.find(s => s.key === ticketKey);
   if (!held?.id) return { reason: 'reconcile-not-needed', message: held?.reason ?? `${ticketKey} can start normally.` };
   const task = held.ticket ?? await tracker.task(held.id, project.trackerProjectId);
   const evidence = held.evidence ?? { threads: [], refs: [], openPR: false };
@@ -548,7 +549,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
   let prepared: Awaited<ReturnType<Runtime['prepareRun']>> | undefined, releaseTicket: (() => void) | undefined, clearPreparation: (() => void) | undefined;
   try {
     if (!plan && !options.manual && !clients.deferReconcile) await reconcile(c, store, runtime, tracker, shell.runs, !options.dryRun && !options.doctor, !clients.deferCleanup);
-    const jobs = store.jobs();
+    const jobs = store.jobSummaries('capacity');
     const running = jobs.filter(j => ['running', 'dispatching'].includes(j.state));
     const parked = jobs.filter(j => j.state === 'waiting');
     const planDismissed = new Set(activePlanId ? store.plan(activePlanId)?.dismissed : undefined);
@@ -560,10 +561,10 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     if (providerBusy && !ticketKey) return providerHold();
     const cleanupRun = !plan?.review && options.reconcile ? await pendingReconcile(c, store, tracker, shell.runs, jobs, options.reconcile, !preview) : undefined;
     if (cleanupRun && 'reason' in cleanupRun) return decision(cleanupRun.reason, { message: cleanupRun.message });
-    const review = plan?.review ?? cleanupRun ?? (options.upstream ? (await pendingReviews(c, store, jobs, Date.now(), false)).find(r => r.upstream?.repo === options.upstream!.toLowerCase()) : undefined);
+    const review = plan?.review ?? cleanupRun ?? (options.upstream ? (await pendingReviews(c, store, store.jobSummaries('upstream'), Date.now(), false)).find(r => r.upstream?.repo === options.upstream!.toLowerCase()) : undefined);
     if (options.upstream && !review) return decision('upstream-not-due', { message: 'This repository has no review due. Refresh its status before trying again.' });
     // A review needs no ticket queue, so ticket-only reads cannot block it.
-    const queue = plan?.queue ?? (clients.backgroundInventory && options.manual && !ticketKey && !review && !options.doctor ? preparedInventory(c, store) : undefined) ?? (review && !plan?.inspect ? { ready: [], skipped: [], selected: undefined } as Queue : await inventory(c, tracker, shell.runs, jobs, store, ticketKey, { persist: !preview, ignoredDone: planDismissed }));
+    const queue = plan?.queue ?? (clients.backgroundInventory && options.manual && !ticketKey && !review && !options.doctor ? preparedInventory(c, store, jobs) : undefined) ?? (review && !plan?.inspect ? { ready: [], skipped: [], selected: undefined } as Queue : await inventory(c, tracker, shell.runs, jobs, store, ticketKey, { persist: !preview, ignoredDone: planDismissed }));
     const discovery = !ticketKey && !options.manual && !review;
     if (discovery && (queue.ready.length || queue.skipped.some(needsDifficulty))) return decision('ticket-work-takes-priority');
     queue.ready = queue.ready.filter(t => acceptsDifficulty(preset, t));
@@ -591,9 +592,9 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     // exhausted allowance. Auto selection keeps moving on to a model that still has allowance.
     const spendCredits = manualPolicy && !options.auto && !review && skip.has('reserve');
     // Reviews do not wait for idle time, so they never read (or fail on) personal activity.
-    const readActivity = async (threads: readonly RuntimeRun[]) => review || isManualCodex || skip.has('idle') ? { active: false, last: '', idleMinutes: Infinity }
-      : personalActivity(runtime, threads, store.jobs(), store, c.monitoringTimeoutMinutes, quota.driver, instances, !preview);
-    const activity = await readActivity(shell.runs);
+    const readActivity = async (threads: readonly RuntimeRun[], owners: Job[]) => review || isManualCodex || skip.has('idle') ? { active: false, last: '', idleMinutes: Infinity }
+      : personalActivity(runtime, threads, owners, store, c.monitoringTimeoutMinutes, quota.driver, instances, !preview);
+    const activity = await readActivity(shell.runs, jobs);
     const waitLimit = waitingGate(c, jobs, shell.runs);
     const gate = !quota.hasAllowance && !spendCredits ? isManualCodex ? 'codex-quota-exhausted' : 'quota-exhausted'
       : !skip.has('reserve') && !quota.allowed ? discovery ? 'discovery-quota-reserve' : 'quota-reserve'
@@ -656,13 +657,15 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
           c.minFreeSpaceBytes ? availableBytes(project!.repoPath).then(bytes => ({ bytes }), (error: unknown) => ({ error })) : Promise.resolve(undefined),
           subjectId ? feedbackTarget(store, tracker, project!.trackerProjectId, subjectId) : Promise.resolve(false),
         ]);
+        const owners = store.activeJobs();
         const [artifacts, currentActivity] = await readAll([
-          checked && queue.selected ? ticketArtifacts(project!, queue.selected.key, checked.task.id, fresh.runs, store.jobs(), store, Promise.resolve(checked.prs), !preview) : Promise.resolve(undefined),
-          readActivity(fresh.runs),
+          checked && queue.selected ? ticketArtifacts(project!, queue.selected.key, checked.task.id, fresh.runs, owners, store, Promise.resolve(checked.prs), !preview) : Promise.resolve(undefined),
+          readActivity(fresh.runs, owners),
         ]);
         return { fresh, currentQuota, checked, artifacts, currentActivity, space, followed };
       });
-      const currentJobs = store.jobSummaries();
+      const currentJobs = review?.upstream ? store.jobSummaries('capacity', 'upstream')
+        : review?.repair ? store.jobSummaries('capacity', 'repair') : store.jobSummaries('capacity');
       const latestShell = runtime.peekSnapshot?.();
       if (streamingShell && !latestShell) continue; // Lost trust: read the authoritative fallback in a new pass.
       if (latestShell) {
@@ -839,17 +842,18 @@ export async function refreshQuota(c: Config, store: Store, runtime: Runtime, cu
       results.push(...await read(instance, presets.filter(preset => preset.model.instanceId === instance).map(preset => preset.id)));
       evaluatedProviders.set(instance, runtime.peekProvider?.(instance));
     }
-    const providerConstraint = () => {
-      const busy = busyProviders(store.activeJobs(), threads, instances, c.monitoringTimeoutMinutes, c.concurrency);
+    const providerConstraint = (jobs: Job[]) => {
+      const busy = busyProviders(jobs, threads, instances, c.monitoringTimeoutMinutes, c.concurrency);
       return c.concurrency[providerKey(stream.driver)] === 0 ? 'provider-disabled' : busy.has(stream.driver) ? 'provider-running' : !c.enabled ? 'disabled' : undefined;
     };
-    let constraint = providerConstraint();
+    const jobs = store.jobSummaries('capacity');
+    let constraint = providerConstraint(jobs);
     let activity = shellError;
     if (!constraint && presets.some(preset => preset.automatic)) {
-      try { if (!shellError && idleBlocked(c, await personalActivity(runtime, threads, store.jobs(), store, c.monitoringTimeoutMinutes, stream.driver, instances))) activity = 'waiting-for-idle'; }
+      try { if (!shellError && idleBlocked(c, await personalActivity(runtime, threads, jobs, store, c.monitoringTimeoutMinutes, stream.driver, instances))) activity = 'waiting-for-idle'; }
       catch (error) { activity = safeError(error); }
     }
-    constraint = providerConstraint();
+    constraint = providerConstraint(store.jobSummaries('capacity'));
     // Events received during another model/activity read remain authoritative at publication.
     results = results.map(result => {
       const preset = presets.find(preset => preset.id === result.id)!, current = runtime.peekProvider?.(preset.model.instanceId);

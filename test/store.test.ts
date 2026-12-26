@@ -347,3 +347,25 @@ test('opening an older ledger prunes empty per-report markers without dropping f
   assert.equal(store.get('triagePlan:old'), null);
   assert.equal(store.get('epicsError'), '');
 });
+
+test('workspace and thread indexes select current jobs once in ledger order without commands', t => {
+  const store = new Store(fixture(t));
+  t.after(() => store.close());
+  store.save({ ...job('first', launch), workspaceCleanup: { path: '/tree', branch: 'main', head: 'old' } });
+  store.save({ ...job('second'), dismissedWorktreePath: '/tree' });
+  store.save(job('third'));
+  store.save(job('unrelated'));
+  store.archiveJob({ ...job('archive'), dismissedWorktreePath: '/tree', threadId: 'thread-third' });
+  const prepared = t.mock.method(store.db, 'prepare');
+  const threads = store.jobIdsForThreads(['thread-third', 'thread-first']);
+  const paths = store.workspaceJobIds(new Set(['/tree']), path => path);
+  assert.deepEqual(paths.sort(), ['first', 'second']);
+  const rows = store.jobsByIds([...threads, ...paths, 'missing']);
+  assert.deepEqual(rows.map(row => row.id), ['first', 'second', 'third']);
+  assert.ok(rows.every(row => !('command' in row)));
+  const plans = prepared.mock.calls.map(({ arguments: [sql] }) => store.db.prepare('EXPLAIN QUERY PLAN ' + sql)
+    .all(...sql.includes('?') ? ['[]'] : []).map(row => row.detail).join(' '));
+  assert.match(plans[0], /SEARCH jobs USING .*jobs_thread/);
+  assert.match(plans[1], /USING COVERING INDEX jobs_workspaces/);
+  assert.match(plans[2], /SEARCH jobs USING .*INDEX/);
+});

@@ -1,3 +1,4 @@
+import { immutableProjection } from './read-cache.ts';
 import { CLEANUP_CODES, cleanupMatches, cleanupOutcomePresentation, cleanupTextCode, firstCleanupCode, projectCleanupResults, type CleanupNext, type CleanupReasonCode } from '../web/lib/format.js';
 import { backgroundCheckpoint, backgroundRead, readContext } from './read-context.ts';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
@@ -15,7 +16,7 @@ import { subagentDescendants } from './policy.ts';
 import { log, safeError } from './log.ts';
 import { jobProject, ticketClosed, verifyCleanupHead, verifyReleasedWorkspaceHead, verifyCompletionReport, readCompletionReport } from './completion.ts';
 import { timingPath } from './time-report.ts';
-import { git, dirtyEntries, canonicalPath, cleanupCodeOf, cleanupError, inspectWorkspace, worktrees, freeBytes, filesystemSpace, processWorkspaces, reapOrphans, usesWorkspace, removeWorkspace } from './workspace.ts';
+import { git, dirtyEntries, canonicalPath, canonicalPaths, processInWorkspace, cleanupCodeOf, cleanupError, inspectWorkspace, worktrees, freeBytes, filesystemSpace, processWorkspaces, reapOrphans, usesWorkspace, removeWorkspace } from './workspace.ts';
 
 const target = { projectId: z.string().min(1).max(200), path: z.string().startsWith('/').max(4096) };
 export const cleanupRequestSchema = z.discriminatedUnion('type', [
@@ -72,9 +73,11 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
   };
   let workspace: Awaited<ReturnType<typeof inspectWorkspace>> | null = null;
   // A recorded Forge assignment is the evidence that lets a leftover directory (no .git link) count as removable.
-  const allJobs = store.jobs(), recorded = allJobs.some(j => jobPaths(j).some(p => canonicalPath(p) === canonicalPath(input.path)));
+  const canonical = canonicalPaths(), targetPath = canonical(input.path);
+  const recorded = store.workspaceJobIds(new Set([targetPath]), canonical);
+  const uses = (cwd: string, path: string) => usesWorkspace(cwd, path, undefined, canonical);
   await check('Repository and worktree identity', false, async () => {
-    workspace = await inspectWorkspace(project.repoPath, input.path, !!input.size, signal, recorded);
+    workspace = await inspectWorkspace(project.repoPath, input.path, !!input.size, signal, recorded.length > 0);
     if ((workspace.present || workspace.registered) && !workspace.removable) throw cleanupError('check-failed', 'Preserve primary, locked or unregistered checkout');
     return workspace.present ? 'Registered worktree belongs to the configured repository' : workspace.registered ? 'Directory absent; stale Git registration remains' : 'Directory and Git registration absent';
   });
@@ -85,25 +88,26 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
   await check('Live ownership and activity', false, async () => {
     const shell = await runtime.snapshot(true); threads = shell.runs; shellKnown = true;
     const configured = shell.projects.find(p => p.id === project.runtimeProjectId);
-    if (!configured || canonicalPath(configured.workspaceRoot) !== canonicalPath(project.repoPath)) throw cleanupError('check-failed', 'T3 project repository mapping is unknown or changed');
-    const bound = threads.filter(t => t.worktreePath && (usesWorkspace(t.worktreePath, path) || usesWorkspace(path, canonicalPath(t.worktreePath))));
+    if (!configured || canonical(configured.workspaceRoot) !== canonical(project.repoPath)) throw cleanupError('check-failed', 'T3 project repository mapping is unknown or changed');
+    const bound = threads.filter(t => t.worktreePath && (uses(t.worktreePath, path) || uses(path, canonical(t.worktreePath))));
     owners = [...new Map(bound.flatMap(t => [t, ...subagentDescendants(threads, t.id)]).map(t => [t.id, t])).values()];
     for (const t of owners) {
       signal.throwIfAborted();
-      if (t.worktreePath && canonicalPath(t.worktreePath) !== path) throw cleanupError('check-failed', 'Overlapping binding uses a different workspace identity');
+      if (t.worktreePath && canonical(t.worktreePath) !== path) throw cleanupError('check-failed', 'Overlapping binding uses a different workspace identity');
       if (t.projectId !== project.runtimeProjectId) throw cleanupError('check-failed', 'Worktree is bound to another project');
       if (t.hasActiveRun || t.pendingInput || t.orphaned || t.hasQueuedWork || t.backgroundWork.length) throw cleanupError('in-use', `Thread ${t.id} has active or pending work`);
       projections.push(await runtime.verifyIdle(t));
     }
     return owners.length ? `${owners.length} idle bindings and subagents verified` : 'No live T3 binding';
   });
-  const jobs = allJobs.filter(j => owners.some(t => t.id === j.threadId) || jobPaths(j).some(p => canonicalPath(p) === path));
+  const pathIds = path === targetPath ? recorded : store.workspaceJobIds(new Set([path]), canonical);
+  const jobs = store.jobsByIds([...pathIds, ...store.jobIdsForThreads(owners.map(t => t.id))]);
   await check('Forge activity', false, () => {
     if (!shellKnown) throw cleanupError('check-failed', 'T3 ownership is unknown');
-    if (c.stateDir && usesWorkspace(c.stateDir, path)) throw cleanupError('check-failed', 'Preserve Forge state and completion reports');
-    if (c.projects.some(p => usesWorkspace(p.repoPath, path))) throw cleanupError('check-failed', 'Preserve configured repository checkouts');
+    if (c.stateDir && uses(c.stateDir, path)) throw cleanupError('check-failed', 'Preserve Forge state and completion reports');
+    if (c.projects.some(p => uses(p.repoPath, path))) throw cleanupError('check-failed', 'Preserve configured repository checkouts');
     for (const job of jobs) {
-      if ([job.reportPath, timingPath(job)].some(report => usesWorkspace(report, path))) throw cleanupError('check-failed', 'A completion report is stored inside this worktree; preserve it before removal');
+      if ([job.reportPath, timingPath(job)].some(report => uses(report, path))) throw cleanupError('check-failed', 'A completion report is stored inside this worktree; preserve it before removal');
       if (!['complete', 'dismissed'].includes(job.state)) throw cleanupError('check-failed', `Job ${job.id} is ${job.state}`);
     }
     return `${jobs.length} historical jobs, none active`;
@@ -121,13 +125,13 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
   await check('Terminals', false, async () => {
     const all = await runtime.terminals();
     if (all.some(t => ['starting', 'running'].includes(t.status) && !t.cwd)) throw cleanupError('in-use', 'A live terminal has an unknown working directory');
-    terminals = all.filter(t => (t.status === 'running' || t.status === 'starting') && (usesWorkspace(t.cwd, path) || (!!t.worktreePath && usesWorkspace(t.worktreePath, path)) || owners.some(o => o.id === t.threadId))).map(t => ({ threadId: t.threadId, terminalId: t.terminalId, status: t.status, hasRunningSubprocess: t.hasRunningSubprocess }));
+    terminals = all.filter(t => (t.status === 'running' || t.status === 'starting') && (uses(t.cwd, path) || (!!t.worktreePath && uses(t.worktreePath, path)) || owners.some(o => o.id === t.threadId))).map(t => ({ threadId: t.threadId, terminalId: t.terminalId, status: t.status, hasRunningSubprocess: t.hasRunningSubprocess }));
     if (terminals.length) throw cleanupError('in-use', 'Open T3 terminals retain this workspace; close idle terminals or retry normal maintenance first');
     return 'No open terminals use this workspace';
   });
   let processes: string[] = [], processKnown = false;
   await check('Process working directories', false, async () => {
-    processes = (await (boundary.processes ?? processWorkspaces)(signal)).filter(cwd => usesWorkspace(cwd, path, 'lsof'));
+    processes = (await (boundary.processes ?? processWorkspaces)(signal)).filter(processInWorkspace(path, canonical));
     processKnown = true;
     if (processes.length) throw cleanupError('in-use', 'A running process is using the worktree');
     return 'No process working directory uses this worktree';
@@ -163,7 +167,7 @@ export async function inspectCleanup(c: Config, store: Store, runtime: Runtime, 
   signal.throwIfAborted();
   const hard = checks.filter(c => !c.override && c.state !== 'pass'), overridden = checks.filter(c => c.override && c.state !== 'pass').map(c => `${c.name}: ${c.detail}`);
   const fingerprint = digest([project, physical?.fingerprint, owners.map(threadIdentity), projections, jobs.map(j => jobIdentity(store, j.id)), checks.map(c => [c.name, c.state, c.override, c.detail])]);
-  const actions = store.cleanupActions().filter(a => a.targets.some(t => t.projectId === input.projectId && canonicalPath(t.path) === path));
+  const actions = store.cleanupActions().filter(a => a.targets.some(t => t.projectId === input.projectId && canonical(t.path) === path));
   return { projectId: input.projectId, repository: project.repoPath, path, checkedAt, workspace: physical && { ...physical, status: undefined },
     checks, ownership: !shellKnown ? 'unknown' : jobs.length > 1 || owners.length > 1 ? 'shared' : jobs.length ? 'factory' : owners.length ? 't3-only' : 'orphan',
     jobs: jobs.map(publicJob), bindings: owners.map(threadIdentity), terminals, processCount: processKnown ? processes.length : null, reports, actions,
@@ -226,11 +230,7 @@ async function scanCleanupInventory(c: Config, store: Store, runtime: Runtime, p
   // Service discovery uses its operation lifetime; offline scans retain their bounded deadline.
   signal = AbortSignal.any([readContext()?.signal ?? AbortSignal.timeout(30_000), ...signal ? [signal] : []]);
   // Reuse path readings only within this inventory; destructive reviews still inspect fresh identity.
-  const canonicalPaths = new Map<string, string>();
-  const canonical = (path: string) => {
-    if (!canonicalPaths.has(path)) canonicalPaths.set(path, canonicalPath(path));
-    return canonicalPaths.get(path)!;
-  };
+  const canonical = canonicalPaths();
   let work = 0;
   const checkpoint = async () => {
     signal!.throwIfAborted();
@@ -239,7 +239,7 @@ async function scanCleanupInventory(c: Config, store: Store, runtime: Runtime, p
   const append = <T>(index: Map<string, T[]>, path: string, value: T) => {
     const values = index.get(path) ?? []; values.push(value); index.set(path, values);
   };
-  const at = new Date().toISOString(), jobs = store.jobs(), actions = store.cleanupActions(), errors: { repository: string; message: string }[] = [];
+  const at = new Date().toISOString(), actions = store.cleanupActions(), errors: { repository: string; message: string }[] = [];
   let threads: readonly RuntimeRun[] = [], shellKnown = false;
   try { threads = (await backgroundRead(() => runtime.inventorySnapshot())).runs; shellKnown = true; } catch (e) { errors.push({ repository: 'T3', message: safeError(e) }); }
   const bindingsByPath = new Map<string, RuntimeRun[]>(), threadPaths = new Map<string, string>();
@@ -249,6 +249,7 @@ async function scanCleanupInventory(c: Config, store: Store, runtime: Runtime, p
     }
     await checkpoint();
   }
+  const jobs = store.jobsByIds([...store.workspaceJobIds(), ...store.jobIdsForThreads([...threadPaths.keys()])]);
   const items: CleanupInventoryItem[] = [], repositories: { path: string; freeBytes: number | null }[] = [];
   const filesystems: { id: string | null; freeBytes: number | null; repositories: string[] }[] = [];
   for (const project of c.projects) {
@@ -364,7 +365,9 @@ function catalogProjection(c: Config, store: Store) {
   const observedAt = new Date().toISOString(), saved = savedCatalog(c, store);
   const refresh = JSON.parse(store.get('cleanupCatalogRefresh') ?? '{}');
   const empty: CleanupSnapshot = { items: [], checkedAt: '', resultsCheckedAt: observedAt, errors: [], repositories: c.projects.map(p => ({ path: p.repoPath, freeBytes: null })), filesystems: [], terminalAccess: null, lastSuccessfulScan: null, stalled: false, policy: { ignoredFiles: 'disposable' }, automationEnabled: c.enabled, maintenance: null, actions: [] };
-  const data = saved ?? empty, jobs = new Map(store.jobSummaries().map(job => [job.id, job]));
+  const data = saved ?? empty;
+  const ids = data.items.flatMap(item => item.jobs.map(job => job.id));
+  const jobs = new Map(store.jobsByIds(ids).map(job => [job.id, job]));
   data.items = data.items.map(item => {
     const current = item.jobs.map(job => jobs.get(job.id)).filter(job => job !== undefined);
     const bindings = item.bindings.map(binding => {
@@ -378,7 +381,7 @@ function catalogProjection(c: Config, store: Store) {
   });
   const actions = store.cleanupActions();
   const projected = projectCleanupResults(data, actions.toSorted((a, b) => a.updatedAt.localeCompare(b.updatedAt)).map(action => ({ id: action.id, input: { targets: action.targets }, result: { data: action } })));
-  for (const item of projected.items) item.next = cleanupPresentation(item, data.terminalAccess ? data.terminalAccess.state === 'available' : undefined);
+  for (const item of projected.items) item.next = { ...cleanupPresentation(item, data.terminalAccess ? data.terminalAccess.state === 'available' : undefined) };
   return { data: { ...projected, actions: actions.slice(0, 50), errors: refresh.errors?.length ? refresh.errors : data.errors }, refreshing: !saved || !!refresh.refreshing };
 }
 
@@ -388,28 +391,29 @@ export function readCleanupCatalog(c: Config, store: Store, offset = 0, limit = 
   const key = `${catalogIdentity(c)}:${revisions.cleanupRevision}:${revisions.jobs}`;
   let cached = projections.get(store);
   if (cached?.key !== key) {
-    cached = { key, value: catalogProjection(c, store) };
+    cached = { key, value: immutableProjection(catalogProjection(c, store)) };
     projections.set(store, cached);
   }
   const { data, refreshing } = cached.value;
   const result = inventoryView({ ...data, resultsCheckedAt: new Date().toISOString(), automationEnabled: c.enabled,
     maintenance: JSON.parse(store.get('cleanupMaintenance') ?? 'null') }, offset, limit, filters);
-  return structuredClone({ ...result, refreshing, staleResults: false });
+  return { ...result, refreshing, staleResults: false };
 }
 
 function confirmAbsentActions(store: Store, detail: Awaited<ReturnType<typeof inspectCleanup>>) {
   if (!detail.workspace || detail.workspace.present || detail.workspace.registered || detail.bindings.length || detail.checks.some(c => !c.override && c.state !== 'pass')) return;
-  for (const action of store.cleanupActions().filter(a => cleanupActionPending(a, detail.path) || a.state === 'pending' && a.targets.some(t => canonicalPath(t.path) === detail.path))) {
-    action.outcomes = action.outcomes.filter(o => canonicalPath(o.path) !== detail.path);
+  const canonical = canonicalPaths();
+  for (const action of store.cleanupActions().filter(a => cleanupActionPending(a, detail.path, canonical) || a.state === 'pending' && a.targets.some(t => canonical(t.path) === detail.path))) {
+    action.outcomes = action.outcomes.filter(o => canonical(o.path) !== detail.path);
     action.outcomes.push({ path: detail.path, state: 'confirmed', message: 'Already-absent finalization after pending or uncertain cleanup; removal attribution unknown', physicalRemoval: false, freeSpaceChange: null });
     action.updatedAt = new Date().toISOString();
-    const resolved = action.targets.every(t => cleanupTargetResolved(action, canonicalPath(t.path)));
+    const resolved = action.targets.every(t => cleanupTargetResolved(action, canonical(t.path), canonical));
     action.state = !resolved ? 'uncertain' : action.outcomes.some(o => o.state === 'failed') ? 'failed' : 'confirmed';
     store.saveCleanupAction(action);
     store.record('cleanup.confirmed', 'Verified already-absent outcome after uncertain response', { actionId: action.id, path: detail.path, physicalRemoval: false, fingerprint: detail.fingerprint });
-    for (const job of store.jobs().filter(j => detail.jobs.some(o => o.id === j.id))) { job.workspaceCleanedAt = action.updatedAt; job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job); }
+    for (const job of store.jobsByIds(detail.jobs.map(j => j.id))) { job.workspaceCleanedAt = action.updatedAt; job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job); }
   }
-  detail.actions = store.cleanupActions().filter(a => a.targets.some(t => t.projectId === detail.projectId && canonicalPath(t.path) === detail.path));
+  detail.actions = store.cleanupActions().filter(a => a.targets.some(t => t.projectId === detail.projectId && canonical(t.path) === detail.path));
 }
 
 export async function manageCleanup(c: Config, store: Store, runtime: Runtime, tracker: Tracker, raw: unknown, operator = 'authenticated operator', boundary: Boundary = {}): Promise<any> {
@@ -417,9 +421,9 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
   const input = cleanupRequestSchema.parse(raw);
   const paths: string[] = 'path' in input ? [input.path] : 'targets' in input ? input.targets.map(target => target.path)
     : input.type === 'force' ? [JSON.parse(store.get(`cleanupReview:${input.reviewId}`) ?? 'null')?.input?.path].filter(Boolean) : [];
-  const canonical = paths.map(canonicalPath);
-  const jobs = store.jobSummaries().filter(job => jobPaths(job).some(path => canonical.includes(canonicalPath(path))));
-  return store.exclusive([...canonical.map(path => `path:${path}`), ...jobs.map(job => `job:${job.id}`), ...'id' in input ? [`cleanup:${input.id}`] : []], async () => {
+  const lockPath = canonicalPaths(), targetsToLock = paths.map(lockPath);
+  const lockIds = store.workspaceJobIds(new Set(targetsToLock), lockPath);
+  return store.exclusive([...targetsToLock.map(path => `path:${path}`), ...lockIds.map(id => `job:${id}`), ...'id' in input ? [`cleanup:${input.id}`] : []], async () => {
     boundary.signal?.throwIfAborted();
     if (input.type === 'inventory') {
       await refreshCleanupCatalog(c, store, runtime, boundary.signal);
@@ -458,7 +462,8 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
       let mutated = false;
       try {
         const project = projectFor(c, target.projectId), beforeFree = await freeBytes(project.repoPath);
-        if (store.cleanupActions().some(a => a.id !== action.id && cleanupActionPending(a, target.path))) throw cleanupError('check-failed', 'An earlier cleanup response is uncertain. Inspect its result; destructive requests are never replayed');
+        const canonical = canonicalPaths();
+        if (store.cleanupActions().some(a => a.id !== action.id && cleanupActionPending(a, target.path, canonical))) throw cleanupError('check-failed', 'An earlier cleanup response is uncertain. Inspect its result; destructive requests are never replayed');
         if (input.type !== 'retry') {
           const forced = input.type === 'force';
           const inspection = { ...target, size: forced, ...!forced ? { policy: 'unused' as const } : {} };
@@ -478,7 +483,7 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
             const refusals = fresh.checks.filter(check => check.state !== 'pass');
             throw cleanupError(firstCleanupCode(refusals.map(check => check.code)), refusals.map(check => check.detail).join('; '));
           }
-          for (const job of store.jobs().filter(j => fresh.jobs.some(o => o.id === j.id))) { job.workspaceCleanup = { path: fresh.path, branch: fresh.workspace!.branch, head: fresh.workspace!.head }; store.save(job); }
+          for (const job of store.jobsByIds(fresh.jobs.map(j => j.id))) { job.workspaceCleanup = { path: fresh.path, branch: fresh.workspace!.branch, head: fresh.workspace!.head }; store.save(job); }
           const owned = () => digest(fresh.jobs.map(j => jobIdentity(store, j.id))), ownedIdentity = owned();
           // Detach only the reviewed idle bindings, using T3's expected-path contract. No Stop is authorized here.
           for (const binding of fresh.bindings.filter(t => t.worktreePath)) {
@@ -508,12 +513,14 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
           }, () => { mutated = true; }, assigned);
           action.outcomes.push({ path: target.path, state: 'confirmed', message: result.outcome, physicalRemoval: result.physicalRemoval,
             freeSpaceChange: beforeFree === null ? null : await freeBytes(project.repoPath).then(n => n === null ? null : n - beforeFree) });
-          for (const job of store.jobs().filter(j => fresh.jobs.some(o => o.id === j.id))) { job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job); }
+          for (const job of store.jobsByIds(fresh.jobs.map(j => j.id))) { job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job); }
         } else {
-          const path = canonicalPath(target.path);
+          const path = canonical(target.path);
           if (path !== resolve(target.path)) throw cleanupError('check-failed', 'Worktree path contains a symlink or alias; inspect its canonical registered path');
           const shell = await runtime.snapshot(true);
-          const jobs = store.jobs().filter(j => j.projectId === target.projectId && (jobPaths(j).some(p => canonicalPath(p) === path) || shell.runs.some(t => t.id === j.threadId && t.worktreePath && canonicalPath(t.worktreePath) === path)));
+          const threads = shell.runs.filter(t => t.worktreePath && canonical(t.worktreePath) === path);
+          const ids = [...store.workspaceJobIds(new Set([path]), canonical), ...store.jobIdsForThreads(threads.map(t => t.id))];
+          const jobs = store.jobsByIds(ids).filter(j => j.projectId === target.projectId);
           if (jobs.length !== 1) throw cleanupError('one-owner-required', 'Normal maintenance requires one Forge-owned job; use a force review for uncertain historical ownership');
           const job = jobs[0];
           if (!['complete', 'dismissed'].includes(job.state) && !job.workspaceCleanup) throw cleanupError('check-failed', 'Job is active; cleanup cannot dispatch or finish work');
@@ -734,7 +741,7 @@ export async function cleanupCompletedWorkspace(c: Config, store: Store, runtime
     const removal = await removeWorkspace(project.repoPath, path, false, async () => {
       if (!boundary.processes) await reapOrphans(path);
       const cwds = await (boundary.processes ?? processWorkspaces)();
-      if (cwds.some(cwd => usesWorkspace(cwd, path, 'lsof'))) throw cleanupError('in-use', 'A running process is still using the workspace');
+      if (cwds.some(processInWorkspace(path))) throw cleanupError('in-use', 'A running process is still using the workspace');
       const latest = await runtime.snapshot(true), confirmed = latest.runs.find(t => t.id === thread.id), latestSubagents = subagentDescendants(latest.runs, thread.id);
       if (!confirmed || confirmed.updatedAt !== snapshotAt || confirmed.worktreePath !== null || confirmed.phase(c.monitoringTimeoutMinutes) === 'executing' || confirmed.phase() === 'waiting-on-human' || confirmed.backgroundWork.length || shared(latest.runs, latestSubagents) || latestSubagents.some(t => bound(t) || busy(t) || resumed(t) || t.backgroundWork.length)) throw cleanupError('check-failed', 'Thread or workspace changed before removal');
       await runtime.verifyIdle(confirmed, job.commandStop?.status === 'confirmed');

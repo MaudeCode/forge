@@ -215,8 +215,10 @@ test('maintained cleanup inventory survives restart and serves filters without f
       assert.equal(page.total, 1); assert.equal(page.items.length, 1); assert.equal(page.items[0].path, f.path);
       assert.equal(page.items[0].jobs[0].state, 'complete', 'finished run state is projected immediately from the ledger');
       assert.notEqual(page.items[0].next!.group, 'protected');
-      readCleanupCatalog(f.c, f.store, 1, 1, { sort: 'branch' });
-      assert.deepEqual([jobs.mock.callCount(), actions.mock.callCount()], [1, 1], 'paging reuses the job and action projection');
+      const again = readCleanupCatalog(f.c, f.store).items.find(item => item.path === f.path)!;
+      assert.equal(again, page.items[0], 'pages share the cached row');
+      assert.ok(Object.isFrozen(again) && Object.isFrozen(again.jobs[0].prUrls));
+      assert.deepEqual([jobs.mock.callCount(), actions.mock.callCount()], [0, 1], 'paging reuses the projection without reading all jobs');
       writer.save({ ...job, state: 'running' });
       const resumed = readCleanupCatalog(f.c, f.store).items.find(item => item.path === f.path)!;
       assert.equal(resumed.next!.group, 'protected', 'a different connection changed ownership');

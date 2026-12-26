@@ -32,6 +32,14 @@ export function canonicalPath(path: string): string {
     return join(canonicalPath(parent), basename(path));
   }
 }
+// Share only within one reading. A detach, removal or new process sample needs fresh identities.
+export function canonicalPaths() {
+  const paths = new Map<string, string>();
+  return (path: string) => {
+    if (!paths.has(path)) paths.set(path, canonicalPath(path));
+    return paths.get(path)!;
+  };
+}
 export async function worktrees(repo: string, signal?: AbortSignal) {
   const text = await workspaceGit(repo, ['worktree', 'list', '--porcelain', '-z'], signal);
   return text.split('\0\0').filter(Boolean).map(block => {
@@ -56,9 +64,9 @@ export async function processWorkspaces(signal?: AbortSignal): Promise<string[]>
   if (!paths.length) throw cleanupError('in-use', 'Cannot verify running process workspaces');
   return paths;
 }
-export function usesWorkspace(cwd: string, path: string, source?: 'lsof') {
+export function usesWorkspace(cwd: string, path: string, source?: 'lsof', canonical = canonicalPath) {
   let p: string;
-  try { p = canonicalPath(cwd); }
+  try { p = canonical(cwd); }
   catch (error) {
     // lsof samples unrelated processes too. Keep worktree, binding and report paths strict.
     if (source !== 'lsof' || !['EACCES', 'EPERM', 'ENOTDIR', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
@@ -66,16 +74,25 @@ export function usesWorkspace(cwd: string, path: string, source?: 'lsof') {
   }
   return p === path || p.startsWith(path + sep);
 }
+// Keep every PID and the original process count, but check each distinct cwd only once,
+// including unreadable directories for which lsof needs the lexical fallback.
+export function processInWorkspace(path: string, canonical = canonicalPaths()) {
+  const matches = new Map<string, boolean>();
+  return (cwd: string) => {
+    if (!matches.has(cwd)) matches.set(cwd, usesWorkspace(cwd, path, 'lsof', canonical));
+    return matches.get(cwd)!;
+  };
+}
 // Daemons an agent started and left behind (dev servers, sidecars) outlive their terminal and are reparented to launchd.
 // Once every other check has passed, those are the only processes that can still hold a finished worktree.
 export async function reapOrphans(path: string, signal?: AbortSignal): Promise<number[]> {
   const killed: number[] = [];
   for (let round = 0; round < 3; round++) {
     const { stdout } = await exec('lsof', ['-b', '-n', '-d', 'cwd', '-Fpn'], { timeout: 20_000, maxBuffer: 4_000_000, signal });
-    const orphans: number[] = []; let pid = 0;
+    const orphans: number[] = [], matches = processInWorkspace(path); let pid = 0;
     for (const line of stdout.split('\n')) {
       if (line.startsWith('p')) pid = Number(line.slice(1));
-      else if (line.startsWith('n') && pid && usesWorkspace(line.slice(1).replace(/ \(deleted\)$/, ''), path, 'lsof')) {
+      else if (line.startsWith('n') && pid && matches(line.slice(1).replace(/ \(deleted\)$/, ''))) {
         const ppid = await exec('ps', ['-o', 'ppid=', '-p', String(pid)]).then(r => r.stdout.trim(), () => '');
         if (ppid === '1') orphans.push(pid);
       }

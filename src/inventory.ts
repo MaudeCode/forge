@@ -30,6 +30,10 @@ export async function personalActivity(runtime: Runtime, threads: readonly Runti
   const rebuild = store.get(scopeKey) !== scope;
   let last = (!rebuild && store.get(clockKey)) || '1970-01-01T00:00:00.000Z';
   const owned = new Map(jobs.map(j => [j.threadId, j]));
+  // Completed threads still distinguish a Forge launch from an owner's reply.
+  const matchesDriver = (t: RuntimeRun) => (instances.get(t.providerInstanceId) ?? t.providerInstanceId) === driver || t.modelProviderId === driver;
+  const missing = threads.filter(t => matchesDriver(t) && !owned.has(t.id)).map(t => t.id);
+  for (const job of store.jobsByIds(store.jobIdsForThreads(missing))) owned.set(job.threadId, job);
   const threadsById = new Map(threads.map(t => [t.id, t]));
   const autonomous = new Set(autonomousRoots);
   const children = new Map<string, string[]>();
@@ -48,7 +52,7 @@ export async function personalActivity(runtime: Runtime, threads: readonly Runti
   let active = false;
   for (const t of threads) {
     if (autonomous.has(t.id)) continue;
-    if ((instances.get(t.providerInstanceId) ?? t.providerInstanceId) !== driver && t.modelProviderId !== driver) continue;
+    if (!matchesDriver(t)) continue;
     const job = owned.get(t.id);
     if (job?.state === 'dismissed' && t.settlement === 'settled' && t.phase(monitoringTimeoutMinutes) !== 'executing') continue;
     if ((!job || ['complete', 'dismissed'].includes(job.state)) && t.providerExecuting(monitoringTimeoutMinutes, threadsById)) {
@@ -310,13 +314,13 @@ export async function inventory(c: Config, tracker: Tracker, threads: readonly R
 }
 
 // Prepared rows are selection hints. The shared final boundary still authorizes the selected ticket.
-export function preparedInventory(c: Config, store: Store): Queue | undefined {
+export function preparedInventory(c: Config, store: Store, jobs = store.activeJobs()): Queue | undefined {
   let value: unknown;
   try { value = JSON.parse(store.get('upNext') ?? 'null'); } catch { return; }
   const rows = z.object({ tickets: z.array(z.unknown()), held: z.array(z.object({ key: z.string(), code: z.custom<HoldCode>(isHoldCode), reason: z.string() })) }).safeParse(value);
   if (!rows.success) return;
   const rowSchema = z.object({ id: z.string(), key: z.string(), projectId: z.string(), title: z.string(), priority: z.string(), createdAt: z.string(), difficulty: z.enum(optionValues(DIFFICULTIES)), automationReady: z.literal(true), labelRank: z.number().nullable().optional(), labels: z.array(z.string()), after: z.array(z.string()) });
-  const ready: Candidate[] = [], owned = taskOwners(store.activeJobs()), running = runningPlanHold(store);
+  const ready: Candidate[] = [], owned = taskOwners(jobs), running = runningPlanHold(store);
   for (const row of rows.data.tickets) {
     const parsed = rowSchema.safeParse(row);
     if (!parsed.success) return; // Older projections are warmed once, not silently reinterpreted.
@@ -329,8 +333,7 @@ export function preparedInventory(c: Config, store: Store): Queue | undefined {
 
 // One list of the Queue page: its tickets in order, which automatic model would take each, and the held ones.
 // A blocked ticket whose blockers are all queued ahead of it or already running joins the queue behind them.
-function queueRows(c: Config, store: Store, queue: QueueRead, projects: Project[]) {
-  const activeJobs = store.activeJobs();
+function queueRows(c: Config, store: Store, queue: QueueRead, projects: Project[], activeJobs: Job[]) {
   const owned = new Set(activeJobs.map(job => job.taskId));
   const order: (Candidate & { after?: string[] })[] = queueOrder(queue.ready.filter(ticket => !owned.has(ticket.id)), store.get('lastProject'), projects.map(p => p.trackerProjectId));
   const placed = new Map(order.map(t => [t.id, t.key]));
@@ -356,11 +359,11 @@ function queueRows(c: Config, store: Store, queue: QueueRead, projects: Project[
 // What Forge would start next. `manual` holds the projects left out of automatic work apart, because admission starts
 // from `tickets`; null keeps the rows of the last read that worked.
 export function upNext(c: Config, store: Store, queue: QueueRead, manual: QueueRead | null = { ready: [], skipped: [] }) {
-  const previous = JSON.parse(store.get('upNext') ?? 'null');
+  const activeJobs = store.activeJobs(), previous = JSON.parse(store.get('upNext') ?? 'null');
   const off = c.projects.filter(p => !p.enabled), kept = (rows: { projectId?: string }[] = []) => rows.filter(row => off.some(p => p.trackerProjectId === row.projectId));
   const result = {
-    ...queueRows(c, store, queue, c.projects.filter(p => p.enabled)),
-    manual: manual ? queueRows(c, store, manual, off) : { tickets: kept(previous?.manual?.tickets), held: kept(previous?.manual?.held), onHold: kept(previous?.manual?.onHold) },
+    ...queueRows(c, store, queue, c.projects.filter(p => p.enabled), activeJobs),
+    manual: manual ? queueRows(c, store, manual, off, activeJobs) : { tickets: kept(previous?.manual?.tickets), held: kept(previous?.manual?.held), onHold: kept(previous?.manual?.onHold) },
   };
   const { at, ...before } = previous ?? {};
   return { at: isDeepStrictEqual(before, JSON.parse(JSON.stringify(result))) ? at as string : new Date().toISOString(), ...result };

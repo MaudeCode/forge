@@ -5,7 +5,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
-  initializeSchema, statementCache, uncleaned, unsettled, jobThread, jobCompleted, complete, decisionKeys, STATE_TEXT, LIVE_STATES, statusJobs, jobInstance, jobCreated, jobChanged,
+  initializeSchema, statementCache, uncleaned, unsettled, jobThread, workspacePaths, hasWorkspace, jobCompleted, complete, decisionKeys, STATE_TEXT, LIVE_STATES, statusJobs, jobInstance, jobCreated, jobChanged,
   planState, planFinished, excludedSession, refreshableSession, sessionProject, listedSessionTicket,
 } from './store-schema.ts';
 import type {
@@ -110,6 +110,28 @@ export class Store {
   jobSummaries(...filters: (keyof typeof statusJobs)[]): Omit<Job, 'command'>[] {
     const source = filters.length ? 'jobs WHERE ' + filters.map(filter => `(${statusJobs[filter]}) = 1`).join(' OR ') : 'jobs';
     return this.statement(`SELECT data FROM ${source} ORDER BY rowid`).all().map(row => JSON.parse(row.data as string));
+  }
+  // Match list-read semantics, including ledger order, when several owners point to the same job.
+  jobsByIds(ids: string[]): Omit<Job, 'command'>[] {
+    if (!ids.length) return [];
+    return this.statement('SELECT data FROM jobs WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid')
+      .all(JSON.stringify(ids)).map(row => JSON.parse(row.data as string));
+  }
+  jobIdsForThreads(ids: string[]): string[] {
+    if (!ids.length) return [];
+    return this.statement(`SELECT id FROM jobs WHERE ${jobThread} IN (SELECT value FROM json_each(?))`)
+      .all(JSON.stringify(ids)).map(row => row.id as string);
+  }
+  // A recorded path can be an alias whose target changes after the write. Compare current
+  // identities from the covering index, without decoding job bodies or persisting realpaths.
+  workspaceJobIds(paths?: ReadonlySet<string>, canonical = canonicalPath): string[] {
+    if (paths?.size === 0) return [];
+    const ids: string[] = [];
+    const rows = this.statement(`SELECT id, ${workspacePaths.join(', ')} FROM jobs INDEXED BY jobs_workspaces WHERE ${hasWorkspace}`);
+    for (const row of rows.iterate()) {
+      if (!paths || workspacePaths.some(key => row[key] && paths.has(canonical(row[key] as string)))) ids.push(row.id as string);
+    }
+    return ids;
   }
   // Fetch only the lock identities. The job itself is read once under its lock. UNION keeps
   // a listed thread with unfinished cleanup from being processed twice.
