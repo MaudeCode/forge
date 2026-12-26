@@ -15,22 +15,26 @@ const configSchema = z.object({
   apiKeyFile: z.string().refine(isAbsolute, "Use an absolute API key path"),
 });
 
-export function readDnsConfig(path: string) {
-  return configSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-}
-
-export function readDnsApiKey(path: string) {
+function readPrivateFile(path: string, description: string) {
   const file = openSync(path, "r");
   try {
     const stat = fstatSync(file);
     if (!stat.isFile() || stat.uid !== process.getuid!() || (stat.mode & 0o077) !== 0)
-      throw new Error("UniFi API key file must be owned by the current user and accessible only to that user");
-    const key = readFileSync(file, "utf8").trim();
-    if (!key || /[\r\n]/.test(key)) throw new Error("Invalid UniFi API key");
-    return key;
+      throw new Error(`${description} must be owned by the current user and accessible only to that user`);
+    return readFileSync(file, "utf8");
   } finally {
     closeSync(file);
   }
+}
+
+export function readDnsConfig(path: string) {
+  return configSchema.parse(JSON.parse(readPrivateFile(path, "DNS configuration file")));
+}
+
+export function readDnsApiKey(path: string) {
+  const key = readPrivateFile(path, "UniFi API key file").trim();
+  if (!key || /[\r\n]/.test(key)) throw new Error("Invalid UniFi API key");
+  return key;
 }
 
 export function selectLanAddress(

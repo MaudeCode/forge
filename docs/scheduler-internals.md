@@ -32,7 +32,9 @@ Deletion, movement, revocation and disconnect still invalidate trust. Scoped fee
 
 On startup the scheduler and web process share a disposable index of terminal operation file identities. New, replaced and unrecognized files always enter the recovery scan. Only a record already read as done or failed can be skipped. Losing the index causes one full scan. Historical responses remain in their original files.
 
-CLI, web and native requests use the same `control.sock` endpoint, durable operation records and request IDs. `manualPrelaunchSeconds` includes the originating web/native receipt when its record already exists, transport handoff and read-only validation. Progress records retain queued/checking/launching and add `controlReceivedAt` and `schedulerAcceptedAt` alongside the original acceptance/deadline timestamps. `manual-accepted` diagnostics distinguish handoff delay from checking. Expiry before ownership never launches later.
+CLI, web and native requests use the same `control.sock` endpoint, durable operation records and request IDs. The socket runs with mode `0600`. Requests over 512 KiB receive HTTP 413 with a JSON error before dispatch. The local client checks the same byte limit to prevent a rejected upload from triggering local fallback.
+
+`manualPrelaunchSeconds` includes the originating web/native receipt when its record already exists, transport handoff and read-only validation. Progress records retain queued/checking/launching and add `controlReceivedAt` and `schedulerAcceptedAt` alongside the original acceptance/deadline timestamps. `manual-accepted` diagnostics distinguish handoff delay from checking. Expiry before ownership never launches later.
 
 Accepted operations recover through `recoverOperation`; uncertain legacy IDs cannot be resent. An eligible ticket with unavailable providers returns `no-ready-model` and its safe causes rather than claiming no eligible ticket exists.
 

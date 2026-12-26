@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { once } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
+import { json } from 'node:stream/consumers';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
-import { createHash } from 'node:crypto';
+import crypto, { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { callControl, commandFor, refuseRunCaller, serveControl, type ControlCommand } from '../src/control.ts';
+import { callControl, commandFor, controlPath, refuseRunCaller, serveControl, type ControlCommand } from '../src/control.ts';
 import { handleMcp } from '../src/mcp.ts';
 import type { Job } from '../src/store.ts';
 import type { Config } from '../src/config.ts';
@@ -38,6 +41,37 @@ async function scheduler(t: import('node:test').TestContext, jobs: Job[] = [], t
   await new Promise(resolve => server.once('listening', resolve));
   return { dir, seen };
 }
+
+test('the control socket is owner-only', async t => {
+  const { dir } = await scheduler(t);
+  assert.equal(statSync(controlPath(dir)).mode & 0o777, 0o600);
+});
+
+test('the control socket accepts 512 KiB and rejects the next byte without dispatching', async t => {
+  const { dir, seen } = await scheduler(t);
+  const body = '{"type":"health"}'.padEnd(512 * 1024);
+  for (const extra of ['', ' ']) {
+    const req = request({ socketPath: controlPath(dir), method: 'POST' });
+    const response = once(req, 'response');
+    req.write(body); // Chunked, with no Content-Length to rely on.
+    req.end(extra);
+    const [res] = await response;
+    const result = await json(res);
+    assert.equal(res.statusCode, extra ? 413 : 200);
+    if (extra) {
+      assert.equal(res.headers.connection, 'close');
+      assert.deepEqual(result, { code: 1, data: { message: 'Request is too large' } });
+    }
+    assert.deepEqual(seen, [{ type: 'health' }]);
+  }
+});
+
+test('an oversized control command returns a rejection instead of allowing local fallback', async t => {
+  const { dir, seen } = await scheduler(t);
+  const result = await callControl(dir, { type: 'wake', reason: '環'.repeat(512 * 1024) });
+  assert.deepEqual(result, { code: 1, data: { message: 'Request is too large' } });
+  assert.deepEqual(seen, []);
+});
 
 test('agent dispatch without overrides reaches the scheduler as an agent request', async t => {
   const { dir, seen } = await scheduler(t);
@@ -334,6 +368,21 @@ test('the token API returns field errors for names and permissions', async t => 
   assert.equal((await call(`/api/tokens/${token.id}`, 'PUT', { name: 'laptop', permissions: [] })).status, 200, 'a token keeps its own name');
 });
 
+test('a failed timing-safe comparison denies a matching token without recording use', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const tokens = new Tokens(db), { secret } = tokens.create({ name: 'cli' });
+  const comparison = t.mock.method(crypto, 'timingSafeEqual', () => false);
+  syncBuiltinESMExports();
+  try {
+    assert.equal(tokens.authenticate(secret), undefined);
+    assert.equal(tokens.list()[0].lastUsedAt, null);
+  } finally {
+    comparison.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test('a token records its last use at most once a minute', () => {
   const db = new DatabaseSync(':memory:'), clock = { now: Date.parse('2026-12-04T12:00:00Z') };
   const tokens = new Tokens(db, () => clock.now), { token, secret } = tokens.create({ name: 'cli', permissions: [] });
@@ -342,7 +391,7 @@ test('a token records its last use at most once a minute', () => {
   db.function('count_write', () => ++writes);
   db.exec("CREATE TRIGGER count_use AFTER UPDATE OF last_used_at ON api_tokens BEGIN SELECT count_write(); END");
   assert.equal(token.lastUsedAt, null);
-  assert.equal(tokens.authenticate(secret)?.lastUsedAt, '2026-12-04T12:00:00.000Z');
+  assert.deepEqual(tokens.authenticate(secret), { ...token, lastUsedAt: '2026-12-04T12:00:00.000Z' });
   clock.now += 59_000;
   assert.equal(tokens.authenticate(secret)?.lastUsedAt, '2026-12-04T12:00:00.000Z');
   assert.equal(writes, 1);
