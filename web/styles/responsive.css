@@ -253,10 +253,80 @@
   .now-counts a,
   .now-section .now-more,
   .filter-chips button,
+  .check,
+  .cleanup-spacer,
+  .ticket-related a,
+  .range input,
+  .issue summary,
+  .ticket-text details > summary,
+  .links-row a,
+  .release-versions a,
+  .queue-columns :is(.slots, .chips) button,
   .next-actions .next-run,
   .queued-run .next-run {
     min-height: 44px;
     min-width: 44px;
+  }
+  .check { justify-content: center; }
+  .next > .check { margin: 0; }
+  .selection-bar > .check { padding-left: 14px; }
+  .links-row a,
+  .release-versions a {
+    display: inline-flex;
+    align-items: center;
+    vertical-align: middle;
+  }
+  /* Reserve the actual space beside the row action, keeping the grip's dots at 14 × 22. */
+  .sortable-row .grip {
+    width: 44px;
+    height: 44px;
+    padding: 11px 15px;
+    background-clip: content-box;
+    background-origin: content-box;
+  }
+  .sortable-row > .grip {
+    position: static;
+    transform: none;
+    align-self: center;
+  }
+  .sortable-row > .item { margin-left: 0; padding-left: var(--space-2); }
+  .queued-item > .grip { margin-top: 0; }
+  .queued-item > .grip::after { content: none; }
+  /* Reserve and floor can coincide. Give each its own side of the scale and line up
+     the ends of the progress bar with the centres of the native thumbs. */
+  .budget .track { height: 88px; margin-inline: 22px; }
+  .budget .track i { top: 42px; }
+  .budget .track u { top: 38px; bottom: 38px; }
+  .budget .thumb {
+    inset: 0 auto auto -22px;
+    width: calc(100% + 44px);
+    height: 44px;
+    pointer-events: auto;
+    touch-action: pan-y;
+    --handle-border: 18px 15px 4px;
+  }
+  .budget .thumb-floor {
+    top: 44px;
+    --handle-border: 4px 15px 18px;
+  }
+  .budget .thumb::-webkit-slider-runnable-track { height: 44px; }
+  .budget .thumb:is(:active, :focus-visible)::-webkit-slider-thumb { transform: none; }
+  .budget .thumb::-webkit-slider-thumb {
+    width: 44px;
+    height: 44px;
+    border: solid transparent;
+    border-width: var(--handle-border);
+    border-radius: 20px;
+    background-clip: content-box;
+  }
+  .budget .thumb::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    border: solid transparent;
+    border-width: var(--handle-border);
+    border-radius: 20px;
+    background-clip: content-box;
   }
   /* A small dropdown is small for pointers only. */
   .select-sm > button {

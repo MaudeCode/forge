@@ -8,11 +8,11 @@ export { Help };
 
 const cls = (...parts) => parts.filter(Boolean).join(" ");
 
-// `icon` names a glyph; with `label` and no children the button is icon-only and `label` is its name and tooltip.
+// A numeric count keeps the compact icon treatment. The label supplies the name and tooltip.
 export const Button = ({ variant, size, icon, label, class: extra, type = "button", children, ...props }) =>
   html`<button
     type=${type}
-    class=${cls("btn", variant && `btn-${variant}`, size && `btn-${size}`, icon && (icon === true || !children) && "btn-icon", extra)}
+    class=${cls("btn", variant && `btn-${variant}`, size && `btn-${size}`, icon && (icon === true || !children || typeof children === "number") && "btn-icon", extra)}
     aria-label=${props["aria-label"] ?? label}
     title=${props.title ?? label}
     ...${props}
