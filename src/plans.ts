@@ -190,18 +190,19 @@ function applyEpicReading(store: Store, plan: Plan, reading: PlanReading) {
 // Runs with the Up next inventory rather than on every status write. A failed read keeps the last list.
 export async function refreshEpics(c: Config, store: Store, tracker: Tracker) {
   try {
-    const rows = await backgroundRead(async () => {
-      const limit = readLimiter(), epics = (await epicCatalog(tracker)).filter(epic => !epic.archived);
-      return readAll(epics.map(epic => limit(async () => {
+    const { catalog, rows } = await backgroundRead(async () => {
+      const limit = readLimiter(), catalog = await epicCatalog(tracker);
+      const rows = await readAll(catalog.filter(epic => !epic.archived).map(epic => limit(async () => {
         const { tickets, restrictedCount, memberIds } = await epicTree(c, tracker, epic.id, true);
-        return { epic, memberIds: [...memberIds].sort(), row: { id: epic.id, title: epic.title, restrictedCount, tickets } };
+        return { memberIds: [...memberIds].sort(), row: { id: epic.id, title: epic.title, restrictedCount, tickets } };
       })));
+      return { catalog, rows };
     });
     const plans = activeEpicPlans(store);
     const members = new Set([...rows.flatMap(row => row.memberIds), ...plans.flatMap(plan => plan.tickets.map(t => t.id))]);
     const jobs = members.size ? store.activeJobs().filter(j => j.taskId && members.has(j.taskId)).map(j => [j.id, j.taskId, j.state]) : [];
     // Catalog metadata (including any version fields) and finished members need not appear in the queue.
-    const fingerprint = createHash('sha256').update(JSON.stringify([rows, plans, jobs])).digest('hex');
+    const fingerprint = createHash('sha256').update(JSON.stringify([catalog, rows, plans, jobs])).digest('hex');
     if (fingerprint !== store.get('epicDetailsFingerprint')) {
       const epics = JSON.stringify(rows.map(r => r.row).filter(row => row.tickets.length || row.restrictedCount));
       const revision = Number(store.get('epicDetailsRevision') ?? 0) + 1;

@@ -564,6 +564,17 @@ test('Epic details change only with metadata, membership or running work', async
   assert.equal(await refresh(), running);
 });
 
+test('an archived Epic can refresh its open detail without entering the queue', async t => {
+  const f = epicFixture(t, 'a');
+  f.epics[0].archived = true;
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  const before = Number(f.store.get('epicDetailsRevision'));
+  f.epics[0].title = 'Revised archive';
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.equal(Number(f.store.get('epicDetailsRevision')), before + 1);
+  assert.deepEqual(readStatus(f.c, f.store).epics, []);
+});
+
 test('an Epic starts its members in a project with automatic work off', async t => {
   const f = epicFixture(t, 'a');
   setConfig(f, () => { f.c.projects.push({ ...f.c.projects[0], name: 'Paused', key: 'OFF', trackerProjectId: 'OFF', runtimeProjectId: 'OFF', enabled: false }); });

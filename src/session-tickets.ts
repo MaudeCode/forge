@@ -229,15 +229,13 @@ async function readTicket(tracker: Tracker, id: string, cached = false) {
   }
 }
 // The tracker's own record for a reference, or null when the reference cannot be a ticket in this workspace.
-async function lookup(c: Config, t3: Runtime, tracker: Tracker, cat: Catalog, threadId: string, ref: SessionRef, imports: (cat: Catalog, key?: string) => Promise<Map<string, Ticket>>) {
+async function lookup(c: Config, t3: Runtime, tracker: Tracker, cat: Catalog, threadId: string, ref: SessionRef, imported: (cat: Catalog, ref: SessionRef) => Promise<Ticket | undefined>) {
   const created = ref.kind === 'tool' ? await toolTicketId(t3, threadId, ref.value) : ref.value;
   let task: z.infer<typeof trackerTask> | null = ref.kind === 'legacy-task'
-    ? (await imports(cat)).get(ref.value) ?? null : created ? await readTicket(tracker, created) : null;
+    ? await imported(cat, ref) ?? null : created ? await readTicket(tracker, created) : null;
   // Old keys may now name another ticket. Search explicit source keys before applying creation-time evidence.
   if (ref.kind === 'key' && (!task || Date.parse(task.createdAt) > Date.parse(ref.at) + CLOCK_SKEW_MS)) {
-    const matches = [...(await imports(cat, ref.value)).values()].filter(ticket => importedTicketSource(ticket)?.key === ref.value);
-    if (matches.length > 1) throw new Error('Ambiguous Kaneo source key');
-    task = matches[0] ?? task;
+    task = await imported(cat, ref) ?? task;
   }
   if (!task || !ticketProject(c, cat, task)) return null;
   const source = importedTicketSource(task);
@@ -313,11 +311,11 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
   // A key identifies its project. Only bare legacy task IDs need the workspace-wide import index.
   const snapshots = new Map<string, Promise<Ticket[]>>();
   const indexes = new Map<string, Promise<Map<string, Ticket>>>();
-  const imports = (catalog: Catalog, key?: string) => {
-    const prefix = key?.split('-')[0];
+  const imported = async (catalog: Catalog, ref: SessionRef) => {
+    const prefix = ref.kind === 'key' ? ref.value.split('-')[0] : undefined;
     const projects = Object.values(catalog.projects).filter(p => !prefix || p.slug === prefix);
     const revision = tracker.readingKey ?? tracker.revision;
-    return cachedRead(indexes, JSON.stringify([revision, projects.map(p => p.id)]), async () => {
+    const index = await cachedRead(indexes, JSON.stringify([revision, projects.map(p => p.id)]), async () => {
       const tickets: Ticket[] = [];
       for (const project of projects) {
         await backgroundCheckpoint();
@@ -325,6 +323,18 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
       }
       return importedTickets(tickets);
     });
+    if (!prefix) return index.get(ref.value);
+    const matches = (tickets: Map<string, Ticket>) => [...tickets.values()].filter(ticket => importedTicketSource(ticket)?.key === ref.value);
+    let found = matches(index);
+    // A moved import keeps its original source key. Ask the workspace index for just that footer on a miss.
+    if (!found.length && projects.length && tracker.searchTickets) {
+      const workspace = projects[0].workspaceId ?? c.tracker.workspaceId;
+      const moved = await cachedRead(indexes, JSON.stringify([revision, workspace, ref.value]), async () =>
+        importedTickets(await backgroundRead(() => tracker.searchTickets!(workspace, `Kaneo source: ${ref.value}`))));
+      found = matches(moved);
+    }
+    if (found.length > 1) throw new Error('Ambiguous Kaneo source key');
+    return found[0];
   };
   const due = [...threads.values()].filter(rec => includeSource(rec.id) && rec.upstreamReview === false && rec.pending.some(ref => !ref.retryAfter || Date.parse(ref.retryAfter) <= now)).toSorted(recentFirst);
   if (due.length) {
@@ -340,9 +350,9 @@ export async function collectSessionTickets(c: Config, store: Store, t3: Runtime
       lookups++;
       try {
         const revision = tracker.revision;
-        let task = await backgroundRead(() => lookup(c, t3, tracker, cat!, rec.id, ref, imports));
+        let task = await backgroundRead(() => lookup(c, t3, tracker, cat!, rec.id, ref, imported));
         // A project created since the catalog was cached is read once, fresh, before its reference is discarded.
-        if (!task && !refreshedCatalog) { refreshedCatalog = true; cat = await catalog(c, store, tracker, true); task = await lookup(c, t3, tracker, cat, rec.id, ref, imports); }
+        if (!task && !refreshedCatalog) { refreshedCatalog = true; cat = await catalog(c, store, tracker, true); task = await lookup(c, t3, tracker, cat, rec.id, ref, imported); }
         const created = task ? Date.parse(task.createdAt) : NaN;
         // Creation evidence: the ticket came into being during this session, no later than the report.
         if (task && created >= Date.parse(rec.createdAt) - CLOCK_SKEW_MS && created <= Date.parse(ref.at) + CLOCK_SKEW_MS) {

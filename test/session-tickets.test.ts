@@ -1,4 +1,4 @@
-import { mockTracker } from './tracker-fixture.ts';
+import { mockTracker, ticket as nativeTicket } from './tracker-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, existsSync } from 'node:fs';
@@ -207,6 +207,26 @@ test('historical creation confirmation uses imported original dates instead of n
   assert.equal(f.store.sessionTickets().length, 9, 'all nine original creations are confirmed');
   assert.equal(f.keys().length, 8, 'only the eight To do records are actionable');
   assert.ok(f.store.sessionTickets().every(row => row.createdAt === AT.created));
+});
+
+test('a moved import is confirmed by its exact source key without scanning unrelated projects', async t => {
+  const f = collectorFixture(t);
+  f.sessions.push(f.session('s1'));
+  f.bounded.set('s1', { items: [message('filed', 'assistant_message', 'Filed FIX-7', 1, AT.reported, 's1')], cursor: null, more: false });
+  const projects = t.mock.method(f.kanvil, 'tasks');
+  const search = t.mock.method(f.kanvil, 'request', async (path: string) => {
+    const url = new URL(path, 'https://tracker.example');
+    assert.equal(url.pathname, '/tickets/search');
+    assert.equal(url.searchParams.get('q'), '"Kaneo source: FIX-7"');
+    assert.equal(url.searchParams.get('workspaceId'), 'workspace');
+    const ticket = nativeTicket({ projectId: 'OTH', id: 'moved', number: 88, key: 'OTH-88',
+      description: `Original.\n---\nKaneo source: FIX-7\nSource task ID: old\nSource created: ${AT.created}\n` });
+    return { items: [{ ticket, project: { id: 'OTH' } }] };
+  });
+  await f.collect();
+  assert.deepEqual(f.keys(), ['OTH-88']);
+  assert.equal(search.mock.callCount(), 1);
+  assert.deepEqual(projects.mock.calls.map(call => call.arguments[0]), ['FIX']);
 });
 
 test('version-3 histories recover all imported creations by stable legacy IDs after renumbering', async t => {
@@ -658,6 +678,10 @@ function collectorFixture(t: test.TestContext) {
     const history = route.match(/^\/api\/orchestration\/threads\/([^/]+)\/history\?cursor=([^&]+)&view=activity$/);
     if (history) { const page = f.history.get(decodeURIComponent(history[2])); if (!page) throw new Error('T3 history page returned HTTP 404'); return { items: page.items.map((item: any) => ({ sourceThreadId: item.sourceThreadId ?? history[1], item })), nextCursor: page.cursor, hasMoreHistory: page.more }; }
     throw new Error(`Unexpected T3 route ${route}`);
+  });
+  t.mock.method(f.kanvil, 'request', async (path: string) => {
+    if (path.startsWith('/tickets/search?')) return { items: [] };
+    throw new Error(`Unexpected Kanvil request ${path}`);
   });
   // The bounded snapshot omits tool output; the full item comes from T3's getTurnItem RPC.
   (f.t3 as any).turnItem = async (threadId: string, itemId: string) => {

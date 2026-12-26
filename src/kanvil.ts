@@ -313,6 +313,17 @@ export class Kanvil implements Tracker {
     const { pending } = this.eligibility.get(projectId)!;
     return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
   }
+  async searchTickets(workspaceId: string, phrase: string) {
+    const query = new URLSearchParams({ workspaceId, q: `"${phrase}"`, view: 'full', limit: '50' });
+    const { items } = z.object({ items: z.array(z.object({ ticket: nativeTicket, project: z.object({ id: z.string() }) })) })
+      .parse(await this.request(`/tickets/search?${query}`));
+    if (items.length >= 50) throw new Error('Incomplete Kanvil ticket search');
+    return items.map(({ ticket, project }) => {
+      if (ticket.projectId !== project.id || (ticket.workspaceId !== undefined && ticket.workspaceId !== workspaceId))
+        throw new Error('Kanvil search ownership mismatch');
+      return { ...normalized(ticket), workspaceId };
+    });
+  }
   async findTask(key: string, projectId: string) { await this.ownedProject(projectId); return this.task(key, projectId); }
   private rememberTask(task: Ticket) {
     // A new parent cannot yet have the child in its cached relations.

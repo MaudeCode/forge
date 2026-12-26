@@ -99,6 +99,8 @@ export interface Tracker extends Partial<ChangeFeed>, Partial<Claims>, Partial<E
   labels(projects?: { id: string }[]): Promise<string[]>;
   task(id: string, projectId?: string, cached?: boolean): Promise<Ticket>;
   tasks(projectId: string, statuses?: string[], includeArchived?: boolean): Promise<Ticket[]>;
+  /** Exact phrase lookup for moved imports without enumerating other projects. */
+  searchTickets?(workspaceId: string, phrase: string): Promise<Ticket[]>;
   findTask(key: string, projectId: string): Promise<Ticket>;
   /** The ticket with current readiness, reusing a reading of the same version when the tracker holds one. */
   eligibleTask(ticket: Ticket): Promise<Ticket>;

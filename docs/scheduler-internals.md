@@ -182,7 +182,7 @@ An Epic is a plan with no `target`. `Plan.target` is optional, `plan.epic` holds
 
 With live T3 and tracker feeds, the service reuses the last successful Up next inventory until the T3 admission revision, tracker reading key, jobs, plans, project rotation or configuration changes, or the Epic reading expires. An unchanged serialized queue keeps its timestamp. The service retries incomplete reads on the next wake.
 
-`epicDetailsRevision` advances when the catalog metadata, membership (including finished members), projected tickets, active Epic plans or their jobs change. `refreshEpics` reads with the Up next inventory through `publishQueue`, using the live projection; failures keep the last list and appear as `status.epicsError` in the top-bar notification area.
+`epicDetailsRevision` advances when the catalog metadata (including archived Epics), membership (including finished members), projected tickets, active Epic plans or their jobs change. `refreshEpics` reads with the Up next inventory through `publishQueue`, using the live projection; failures keep the last list and appear as `status.epicsError` in the top-bar notification area.
 
 `runPlans` applies the plan's reading (`applyEpicReading`) before advancing an Epic plan. It replaces the list with the read tree, keeps finished members and tickets with a run from this plan, and drops the rest. A failed read sets `plan.epic.error`, keeps the list and writes the error to unfinished tickets' notes, and the plan cannot finish until a good read clears it or while `restrictedCount` is above zero.
 
