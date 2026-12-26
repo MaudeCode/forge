@@ -4,9 +4,32 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { createWebStream } from "../src/web-stream.ts";
 import { createFactoryWeb, webConfigSchema } from "../src/web.ts";
 import { serveControl, type ControlCommand } from "../src/control.ts";
+
+for (const failure of ["snapshot", "heartbeat", "response"]) test(`event stream stops watching and sending after a ${failure} failure`, t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const req = new IncomingMessage(new Socket()), res = new ServerResponse(req);
+  let watching = false, writes = 0;
+  const stream = createWebStream({
+    readState: () => ({}),
+    watch: () => { watching = true; return () => { watching = false; }; },
+  });
+  t.mock.method(res, "write", (frame: string) => {
+    writes++;
+    if (failure === "snapshot" || frame.startsWith("event: heartbeat")) throw new Error("socket closed");
+    return true;
+  });
+  stream.subscribe(req, res, new Set(), false);
+  if (failure === "response") assert.doesNotThrow(() => res.emit("error", new Error("socket error")));
+  if (failure === "heartbeat") assert.doesNotThrow(() => t.mock.timers.tick(25_000));
+  assert.equal(watching, false);
+  t.mock.timers.tick(25_000);
+  assert.equal(writes, failure === "heartbeat" ? 2 : 1);
+});
 
 // The control server over a scripted scheduler: `calls` records each command, and a dispatch stays running until `finish`.
 async function webFixture(t: TestContext) {

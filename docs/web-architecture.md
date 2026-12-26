@@ -68,7 +68,9 @@ full snapshot followed by section deltas. The browser applies each delta in a
 single signal batch. Cleanup refreshes on its own catalog and action revision.
 The backend concurrency and web live tests cover revision dependencies,
 indexed read plans, idle subscriptions, and reconnects. The web UI test
-covers delta convergence and subscriber isolation.
+covers delta convergence and subscriber isolation. A failed state or heartbeat
+write, a response error or a closed request stops that stream's heartbeat.
+The last subscriber to leave also stops the shared store watch.
 
 Clients that hold session rows opt in to `sessionMeta=1` on the event stream. Timestamp and error changes retain the same rows and send only the metadata. A separate SQLite counter tracks that subset of the original revision so older readers and writers keep working. Snapshots and reconnects always include the requested rows.
 
@@ -83,16 +85,21 @@ named ones, `/api/state?fields=` returns only the named ones, an unknown name
 answers 400, and `/api/state` with neither returns everything. A view reads an
 on-demand section through `needSection(key)` in `web/lib/state.js` instead of
 `statusSection`, and the session tickets through `sessionTicketList()`, which is
-undefined until their rows arrive. The first ask widens the stream and uses its initial snapshot.
+undefined until their rows arrive. Before authentication, the browser holds
+section requests for the first state read. Once signed in, the first ask
+widens the stream and uses its initial snapshot.
 A silent stream triggers the normal fallback read. When no stream can open,
 the browser requests the missing fields directly. The set only grows while the page
-is open and is kept across reconnects; the fallback read asks for the same set.
+is open and is kept across reconnects. The fallback read asks for the same set.
+Retry connection shows progress only when it starts a recovery read.
 `test/web-live.test.ts` covers the server narrowing and
 `test/web-reconnect.test.ts` the store's read, reopen and reconnect.
 
 ### Run history
 
 Run history (`history` in `web/lib/state.js`, every job newest first) loads in full once, from `/api/history`. After that, each change to the `recent` status section asks `/api/history?after=<ISO time>` for the jobs changed since the newest change already loaded and merges them by ID, replacing a row or adding one. A job's last change is the latest of its `createdAt`, `completedAt` and `dismissedAt`, so a run settled after it completed comes back; `Store.historySince` reads it through the `jobs_changed` and `history_changed` expression indexes, and the response is `{ jobs, cursor }`, where `cursor` is the newest change it covers.
+
+The cursor includes its boundary millisecond so a later commit with the same timestamp reaches the browser. The browser merges repeated IDs. Signing out or receiving HTTP 401 clears the rows and cursor and discards any outstanding history reads.
 
 A malformed cursor answers 400; without `after` the endpoint returns the full list. Fields that change after a run ended without moving those times, such as workspace cleanup bookkeeping, are not in the delta; the run report serves them. Reads run one at a time, and a failed one keeps the cursor. The cursor relies on every writer taking those times in the same synchronous step as `Store.save`, so change times follow commit order; `dismissJob` stamps `dismissedAt` after it reads the workspace's head, which `test/job-dismiss.test.ts` owns.
 
@@ -252,7 +259,7 @@ Serve the repository root, open `/test/browser/start.html`, and run `await start
 
 Manual submissions in the browser and native app are accepted into ordered request rows, even while another ticket is being checked. Each row captures its ticket, model and override choices. One drain checks them in submission order through the existing endpoint or CLI; it advances when the dispatch check settles, without waiting for the implementation run. Refusals and errors retain their own row and do not stop later checks. Chain choices use the originating row's captured input and enqueue a new check. Confirmed run and chain starts leave the request queue immediately; answered prompts are replaced by their new check. Refusals, errors and unresolved choices remain until dismissed, or until the native app quits.
 
-The browser persists pending and unsuccessful rows under `factoryOperations`, migrating the previous `factoryOperation` value and retiring previously saved successes and answered prompts. Reloading reconciles sent requests by ID before advancing the saved queue. Unsent rows retain their order and IDs. Uncertain outcomes are retained and never resent automatically; only a request confirmed absent from the server offers an explicit retry with the same ID. Retries join the end of the queue. The scheduler owns independent admission, fresh eligibility checks and duplicate protection.
+The browser persists pending and unsuccessful rows under `factoryOperations`, migrating the previous `factoryOperation` value and retiring previously saved successes and answered prompts. A dispatch or cleanup rejected with HTTP 4xx keeps its failure message. HTTP 408 and 429, server errors and lost responses leave delivery uncertain, so the browser checks the request ID. Reloading reconciles sent requests by ID before advancing the saved queue. Unsent rows retain their order and IDs. Uncertain outcomes are retained and never resent automatically; only a request confirmed absent from the server offers an explicit retry with the same ID. Retries join the end of the queue. The scheduler owns independent admission, fresh eligibility checks and duplicate protection.
 
 After an operator renumbers tracker tickets, the SQLite metadata key `ticketKeyRevision` records the cutover identity. Status exposes that value, and newly queued named browser requests capture it. The dispatch endpoint records a terminal, not-launched refusal for requests from an older revision, including saved requests without a revision. Recovery never stamps old requests with the current revision. During this maintenance, drain server requests and plans, and migrate stored snapshots by ticket ID before restarting the service. Historical reports and idempotency receipts retain their original inputs.
 

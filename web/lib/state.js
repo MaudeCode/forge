@@ -47,7 +47,7 @@ export function needSection(key) {
 async function readWanted() {
   const keys = wanted;
   wanted = null;
-  if (widen?.()) return;
+  if (!authenticated.peek() || widen?.()) return;
   const before = new Map(keys.map(key => [key, statusSection(key).peek()]));
   try {
     const { status = {} } = await api(`/api/state?fields=${keys}`);
@@ -205,24 +205,32 @@ export async function loadSources() {
 }
 
 // The first read loads every job; later reads ask for the jobs changed since the newest change already loaded and merge them by ID.
-// Reads run one at a time, so a slower read never overwrites a newer one.
-let historyCursor, historyRead = Promise.resolve();
+// Serialize reads within a session. A new sign-in neither waits for nor accepts old responses.
+let historySession;
+export function resetHistory() {
+  historySession = undefined;
+  history.value = null;
+}
 const changedAt = (j) => Math.max(Date.parse(j.createdAt) || 0, Date.parse(j.completedAt) || 0, Date.parse(j.dismissedAt) || 0);
 export function loadHistory() {
-  const read = historyRead.then(readHistory, readHistory);
-  historyRead = read.catch(() => {});
+  const session = historySession ??= { read: Promise.resolve() };
+  const read = session.read.then(() => readHistory(session));
+  session.read = read.catch(() => {});
   return read;
 }
-async function readHistory() {
-  if (!history.value || !historyCursor) {
+async function readHistory(session) {
+  if (session !== historySession) return;
+  if (!history.value || !session.cursor) {
     const rows = await api("/api/history");
+    if (session !== historySession) return;
     history.value = rows;
     const newest = Math.max(0, ...rows.map(changedAt));
-    historyCursor = newest ? new Date(newest).toISOString() : undefined;
+    session.cursor = newest ? new Date(newest).toISOString() : undefined;
     return;
   }
-  const { jobs: changed, cursor } = await api(`/api/history?after=${encodeURIComponent(historyCursor)}`);
-  historyCursor = cursor;
+  const { jobs: changed, cursor } = await api(`/api/history?after=${encodeURIComponent(session.cursor)}`);
+  if (session !== historySession) return;
+  session.cursor = cursor;
   if (!changed.length) return;
   const byId = new Map(changed.map((j) => [j.id, j])), rows = history.value.map((j) => { const next = byId.get(j.id); byId.delete(j.id); return next ?? j; });
   history.value = byId.size ? [...byId.values(), ...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : rows;
