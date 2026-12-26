@@ -23,14 +23,15 @@ const prLinks = (urls: string[]) => urls.map(url => ({ label: url.replace(/^http
 const KINDS = { needsYou: 'question', failed: 'failure', quotaHold: 'fyi', noPr: 'done', finished: 'done', intake: 'fyi', intakeProblems: 'failure', intakePromoted: 'done', intakeHeld: 'fyi', intakeNeedsYou: 'question' } as const satisfies Record<keyof CowtailEvents, CowtailItem['kind']>;
 
 // The journal events that reach the owner's phone and the setting each one belongs to. Every other event posts nothing.
-function eventSetting(event: FactoryEvent, urls: string[]): { key: keyof CowtailEvents; title?: string; body?: string } | undefined {
+function eventSetting(event: FactoryEvent, events: CowtailEvents, urls: () => string[]): { key: keyof CowtailEvents; title?: string; body?: string } | undefined {
   const { state, reason, stage, message } = event.data;
   if (event.kind === 'thread.needs_input' && !event.data.inactive) return { key: 'needsYou' };
   if (event.kind === 'job.state' && event.jobId) {
     if (state === 'waiting' && event.data.requestId) return; // The request owns its Cowtail item.
     if (state === 'waiting' && event.data.reportMissing === true) return { key: 'failed' };
     if (state === 'waiting') return { key: 'needsYou' };
-    if (state === 'complete') return urls.length ? { key: 'finished' } : { key: 'noPr', title: `${event.text} without a PR` };
+    if (state === 'complete' && (events.finished !== 'off' || events.noPr !== 'off'))
+      return urls().length ? { key: 'finished' } : { key: 'noPr', title: `${event.text} without a PR` };
     if (state === 'dismissed' && reason === UNCONFIRMED_LAUNCH) return { key: 'failed' };
   }
   if (event.kind === 'dispatch.failed') return { key: 'failed', body: `${stage}: ${message}` };
@@ -61,11 +62,15 @@ const failureReason = (event: FactoryEvent) => event.kind === 'triage' && ['tria
 export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => string[], events: CowtailEvents, origin = process.env.FORGE_PUBLIC_ORIGIN): CowtailItem | undefined {
   const { reason, projectId } = event.data, ticketKey = event.data.ticketKey ?? event.data.ticket, state = event.data.state ?? event.data.outcome;
   const id = event.jobId ?? event.data.planId ?? event.data.requestId ?? event.data.holdId ?? event.data.ticketId;
-  const urls = event.jobId ? prUrls(event.jobId) : [], setting = eventSetting(event, urls), urgency = setting && events[setting.key];
-  if (!setting || !urgency || urgency === 'off' || typeof id !== 'string') return undefined;
+  if (typeof id !== 'string') return undefined;
+  // Completion needs the links to choose between finished and noPr. Other events need them only for delivery.
+  let linksForJob: string[] | undefined;
+  const urls = () => linksForJob ??= event.jobId ? prUrls(event.jobId) : [];
+  const setting = eventSetting(event, events, urls), urgency = setting && events[setting.key];
+  if (!setting || !urgency || urgency === 'off') return undefined;
   const requestId = setting.key === 'needsYou' && typeof event.data.requestId === 'string' ? event.data.requestId : undefined;
   const approval = requestId && event.data.kind === 'approval';
-  const links = prLinks(urls);
+  const links = prLinks(urls());
   if (requestId && origin && typeof event.data.threadId === 'string')
     links.unshift({ label: 'Open in T3', url: new URL('/api/threads/' + encodeURIComponent(event.data.threadId) + '/open', origin).href });
   if (setting.key === 'intakeNeedsYou' && origin && typeof ticketKey === 'string')
@@ -83,16 +88,16 @@ export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => stri
 
 // Posts mapped journal events to Cowtail without waiting: a slow or failing Cowtail never holds up or fails a store write.
 export class CowtailNotifier {
-  private readonly store: Pick<Store, 'job'>;
+  private readonly store: Pick<Store, 'jobPrUrls'>;
   private readonly settings: () => CowtailSettings | undefined;
   private readonly request: typeof fetch;
-  constructor(store: Pick<Store, 'job'>, settings: () => CowtailSettings | undefined, request: typeof fetch = (...args) => fetch(...args)) {
+  constructor(store: Pick<Store, 'jobPrUrls'>, settings: () => CowtailSettings | undefined, request: typeof fetch = (...args) => fetch(...args)) {
     this.store = store; this.settings = settings; this.request = request;
   }
   readonly notify = (event: FactoryEvent) => {
     const settings = this.settings();
     if (!settings) return;
-    const item = cowtailItem(event, jobId => this.store.job(jobId)?.prUrls ?? [], settings.events);
+    const item = cowtailItem(event, jobId => this.store.jobPrUrls(jobId), settings.events);
     if (item) void this.post(settings, item).then(outcome => { if (!outcome.ok) log('cowtail-error', { dedupeKey: item.dedupeKey, message: outcome.message }); });
   };
   // The owner's check from Settings: pushes at once and ignores the per-event settings.

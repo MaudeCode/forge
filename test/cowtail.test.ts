@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { StatementSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { Store, type Job, type Plan } from '../src/store.ts';
 import { CowtailNotifier, cowtailSettings, type CowtailSettings } from '../src/cowtail.ts';
@@ -33,6 +34,23 @@ function fixture(t: TestContext, request: (url: URL, init: RequestInit) => Promi
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const quotaCheck = (store: Store, at: string, reason = 'quota-budget') =>
   store.decisionRecorder({ workKind: 'tickets', providerDriver: 'codex' })({ reason: 'watching-streams', at, eligible: 1, streams: [{ driver: 'codex', provider: 'Codex', reason }] });
+
+test('Cowtail reads only PR links and only for events that can notify', t => {
+  const events: CowtailSettings['events'] = { ...DEFAULTS, needsYou: 'off', finished: 'off', noPr: 'off' };
+  const { store, notifier, sent } = fixture(t, undefined, () => ({ url: URL_, token: TOKEN, events }));
+  const run = job({ prUrls: [PR], command: { prompt: 'private prompt' } });
+  store.save(run);
+  const read = t.mock.method(StatementSync.prototype, 'get');
+  const notify = (kind: string, state = '') => notifier.notify({ id: 1, time: run.createdAt, kind, jobId: run.id, text: 'APP-1', data: { state } });
+  for (const kind of ['job.created', 'job.phase', 'job.pr', 'job.timing', 'cleanup.started']) notify(kind);
+  notify('job.state', 'waiting');
+  notify('job.state', 'complete');
+  assert.equal(read.mock.callCount(), 0, 'irrelevant and disabled events skip SQLite');
+  events.finished = 'today';
+  notify('job.state', 'complete');
+  assert.deepEqual(read.mock.calls.map(call => Object.values(call.result!)), [[JSON.stringify([PR])]]);
+  assert.equal(sent[0].body.links[0].url, PR);
+});
 
 test('a run that needs the owner and then merges its PR posts one question and one done item', t => {
   const f = fixture(t);

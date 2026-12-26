@@ -15,7 +15,7 @@ import { Store } from './store.ts';
 import { PERMISSIONS, type Permission } from './tokens.ts';
 
 const id = z.string().regex(/^[\w-]{1,64}$/);
-type Tool = { permission: Permission; description: string; input: z.ZodObject; command?: (input: any) => ControlCommand; read?: (c: Config) => unknown };
+type Tool = { permission: Permission; description: string; input: z.ZodObject; command?: (input: any) => ControlCommand; read?: (c: Config, store?: Store) => unknown };
 // Status fields an agent needs to pick a run, plan or report; the rest of the status feeds the web page.
 const statusFields = ['enabled', 'concurrency', 'work', 'decision', 'upNext', 'plans', 'jobs', 'recent'] as const;
 const dispatchDescription = 'Queue Forge work now: one ticket (optionally with its dependency chain), an Epic plan, or an upstream review. Omit all targets to let Forge pick the next ticket.';
@@ -32,7 +32,8 @@ export const tools: Record<string, Tool> = {
     permission: 'read',
     description: 'Forge state: whether dispatch is enabled, concurrency, the current decision, up next, Epic plans, and runs (jobs) and recent runs.',
     input: z.object({}).strict(),
-    read: c => {
+    read: (c, shared) => {
+      if (shared) return readStatus(c, shared, statusFields);
       const store = new Store(c.stateDir);
       try { return readStatus(c, store, statusFields); } finally { store.close(); }
     },
@@ -106,6 +107,10 @@ const httpTools = { ...tools, dispatch: {
     'Starting an Epic over HTTP MCP is not available because HTTP callers cannot prove their worktree. Use dryRun: true or start the Epic from Forge.'),
   description: 'Queue a ticket (optionally with its dependency chain) or an upstream review. Omit all targets to let Forge pick the next ticket. For an Epic, only a preview (dryRun: true) is available over HTTP. Start the Epic from Forge. Normal scheduler limits apply. Forge selects an automatic model and reports why work did not start.',
 } };
+const catalog = (available: Record<string, Tool>) => Object.entries(available).map(([name, tool]) => ({
+  name, description: tool.description, inputSchema: z.toJSONSchema(tool.input, { io: 'input' }),
+}));
+const stdioCatalog = catalog(tools), httpCatalog = catalog(httpTools);
 const legacyVersions = ['2025-11-25', '2025-06-18'];
 const modernVersion = '2026-07-28';
 const supportedVersions = [modernVersion, ...legacyVersions];
@@ -118,10 +123,10 @@ const rpcError = (id: RpcId | null | undefined, code: number, message: string, d
 });
 const text = (value: unknown, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], ...isError ? { isError } : {} });
 
-async function callTool(stateDir: string, tool: Tool, args: unknown, config: () => Config, local: boolean) {
+async function callTool(stateDir: string, tool: Tool, args: unknown, config: () => Config, local: boolean, store?: Store) {
   try {
     const input = tool.input.parse(args ?? {});
-    if (tool.read) return text(tool.read(config()));
+    if (tool.read) return text(tool.read(config(), store));
     const command = tool.command!(input);
     const result = await callControl(stateDir, local ? localCommand(command) : command);
     if (!result) return text({ message: 'The Forge scheduler is not running' }, true);
@@ -133,7 +138,7 @@ async function callTool(stateDir: string, tool: Tool, args: unknown, config: () 
 
 // One JSON-RPC message in, its response out (undefined for notifications).
 // `granted` limits an HTTP token to its permissions; the local stdio server has them all.
-export async function handleMcp(stateDir: string, message: McpMessage, config: () => Config, transport: 'stdio' | 'http' | 'http-modern' = 'stdio', granted?: readonly Permission[]) {
+export async function handleMcp(stateDir: string, message: McpMessage, config: () => Config, transport: 'stdio' | 'http' | 'http-modern' = 'stdio', granted?: readonly Permission[], store?: Store) {
   const available: Record<string, Tool> = transport === 'stdio' ? tools : httpTools;
   const modern = transport === 'http-modern';
   const cacheHints = modern ? { ttlMs: 0, cacheScope: 'private' } : {};
@@ -148,17 +153,14 @@ export async function handleMcp(stateDir: string, message: McpMessage, config: (
     return reply({ supportedVersions, capabilities, _meta: { 'io.modelcontextprotocol/serverInfo': serverInfo }, ...cacheHints });
   if (message.method === 'ping') return reply({});
   if (message.method === 'tools/list') {
-    const catalog = Object.entries(available).map(([name, tool]) => ({
-      name, description: tool.description, inputSchema: z.toJSONSchema(tool.input, { io: 'input' }),
-    }));
-    return reply({ tools: catalog, ...cacheHints });
+    return reply({ tools: transport === 'stdio' ? stdioCatalog : httpCatalog, ...cacheHints });
   }
   if (message.method === 'tools/call') {
     const name = message.params?.name;
     if (typeof name === 'string' && Object.hasOwn(available, name)) {
       const { permission } = available[name];
       if (granted && !granted.includes(permission)) return reply(text({ message: `This token lacks the ${permission} permission needed for ${name}` }, true));
-      return reply(await callTool(stateDir, available[name], message.params?.arguments, config, transport === 'stdio'));
+      return reply(await callTool(stateDir, available[name], message.params?.arguments, config, transport === 'stdio', store));
     }
     const error = `Unknown tool: ${name}`;
     return modern ? rpcError(message.id, -32602, error) : reply(text({ message: error }, true));
@@ -174,7 +176,7 @@ const httpMessage = z.object({
 });
 
 // Streamable HTTP allows one JSON response per POST. Forge tools have no server-initiated messages or sessions.
-export async function handleHttpMcp(stateDir: string, headers: IncomingHttpHeaders, body: string, config: () => Config, granted: readonly Permission[]) {
+export async function handleHttpMcp(stateDir: string, headers: IncomingHttpHeaders, body: string, config: () => Config, granted: readonly Permission[], store?: Store) {
   let payload: unknown;
   try { payload = JSON.parse(body); }
   catch { return { status: 400, body: rpcError(null, -32700, 'Parse error') }; }
@@ -195,7 +197,7 @@ export async function handleHttpMcp(stateDir: string, headers: IncomingHttpHeade
         (message.method === 'tools/call' && (typeof toolName !== 'string' || toolName !== message.params?.name)))
       return { status: 400, body: rpcError(message.id, -32020, 'MCP request headers must match the message') };
   }
-  const response = await handleMcp(stateDir, message, config, modern ? 'http-modern' : 'http', granted);
+  const response = await handleMcp(stateDir, message, config, modern ? 'http-modern' : 'http', granted, store);
   if (!response) return { status: 202 };
   return { status: modern && 'error' in response && response.error.code === -32601 ? 404 : 200, body: response };
 }
