@@ -331,7 +331,7 @@ The helper supplies review evidence, not the whole merge gate. Follow the suppli
 
 ## T3 session milestone webhooks
 
-Deployer starts Forge web as part of the normal release installation. On startup the web service uses its configured T3 session to request a read-only app grant. T3 requires that session to have `access:write` and `orchestration:read`. Forge keeps the grant and signing key in the private state directory across upgrades and renews expiring grants automatically. To disable this integration set `runtime.milestones` to `false` in Forge configuration.
+Deployer starts Forge web as part of the normal release installation. On startup the web service uses its configured T3 session to request a read-only app grant. T3 requires that session to have `access:write` and `orchestration:read`. Forge keeps the grant and signing key in the private state directory across upgrades and renews expiring grants automatically. If T3 returns HTTP 401 for the current grant, the feeds share one replacement request on retry and keep the signing key for existing webhook leases. To disable this integration set `runtime.milestones` to `false` in Forge configuration.
 
 T3 attempts signed delivery to `/api/t3/milestones` at `FORGE_PUBLIC_ORIGIN`. When T3 refuses the callback, including a private address, Forge opens an authenticated MCP event stream for each feed. Streaming needs no inbound callback. When streaming is unavailable or stops, Forge polls from the last validated cursor and periodically retries push delivery.
 

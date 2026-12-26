@@ -36,20 +36,23 @@ export function milestoneHooks(store: Store, config: () => Config, publicOrigin:
   let saved: ReturnType<typeof milestoneGrant>;
   try { saved = milestoneGrant(config()); }
   catch { console.warn('Stored milestone grant is unreadable; Forge will request a replacement'); }
+  // A rejected bearer token does not revoke the signing secret on existing webhook leases.
+  let signing = saved && { origin: saved.origin, secret: saved.secret };
   let provisioning: ReturnType<typeof provisionGrant> | undefined;
   async function credential(c: Config, signal: AbortSignal) {
     const origin = new URL(c.runtime.url).origin;
     if (saved?.origin === origin && (!saved.expiresAt || saved.expiresAt > Date.now() + 30_000)) return saved;
-    provisioning ??= provisionGrant(c, signal, saved?.origin === origin ? saved.secret : undefined).finally(() => { provisioning = undefined; });
+    provisioning ??= provisionGrant(c, signal, signing?.origin === origin ? signing.secret : undefined).finally(() => { provisioning = undefined; });
     const issued = await provisioning;
     if (issued.origin !== origin) throw new Error('T3 changed during milestone setup');
     saved = issued;
+    signing = { origin, secret: issued.secret };
     return issued;
   }
 
   function receive(headers: IncomingHttpHeaders, raw: Buffer) {
-    if (!saved || config().runtime.milestones === false) return { status: 410 };
-    const key = Buffer.from(saved.secret.slice(6), 'base64');
+    if (!signing || config().runtime.milestones === false) return { status: 410 };
+    const key = Buffer.from(signing.secret.slice(6), 'base64');
     const msg = headers['webhook-id'], stamp = headers['webhook-timestamp'], signatures = headers['webhook-signature'];
     if (typeof msg !== 'string' || !msg || typeof stamp !== 'string' || typeof signatures !== 'string' ||
         !/^\d+$/.test(stamp) || Math.abs(Date.now() / 1000 - Number(stamp)) > 300) return { status: 401 };
@@ -68,7 +71,7 @@ export function milestoneHooks(store: Store, config: () => Config, publicOrigin:
       console.warn('T3 milestone subscription reported', body.type);
       return { status: 204 };
     }
-    return ingest(body, saved.origin);
+    return ingest(body, signing.origin);
   }
 
   function ingest(body: unknown, origin: string, transport: 'polling' | 'streaming' | 'webhook' = 'webhook') {
@@ -172,8 +175,7 @@ export function milestoneHooks(store: Store, config: () => Config, publicOrigin:
             headers: { authorization: 'Bearer ' + token, accept: 'application/json, text/event-stream', 'content-type': 'application/json', 'mcp-name': name, 'mcp-method': method, 'mcp-protocol-version': '2026-07-28' },
             body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
           if (!response.ok && response.status !== 400) {
-            // Grants saved by the original interactive login did not record their expiry.
-            if (response.status === 401 && saved?.token === token && !saved.expiresAt) saved = undefined;
+            if (response.status === 401 && saved?.token === token) saved = undefined;
             throw new Error('MCP returned HTTP ' + response.status);
           }
           if (streaming) {

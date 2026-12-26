@@ -106,33 +106,41 @@ export class T3Rpc {
     const pending = this.connection; this.connection = undefined; this.ready = undefined;
     void pending?.then(value => { value.retired = true; if (!value.active) return value.dispose(); }).catch(() => {});
   }
-  connect() {
+  private connectionAttempt() {
+    if (this.closed) throw new Error('T3 RPC client closed');
     if (this.ready && !this.ready.open) this.reset();
     if (!this.connection) {
       const epoch = ++this.epoch;
       const pending = this.lifetime.run(async () => {
-        for (let attempt = 0; ; attempt++) {
-          try {
-            const value = await openConnection(await this.socketUrl(), this.lifetime.controller.signal, () => {
-              if (this.connection === pending && this.ready?.epoch === epoch) this.reset();
-            });
-            const connected = Object.assign(value, { epoch, active: 0, retired: false, dispose: () => value.runtime.dispose().finally(() => { this.scopes.delete(pending); }) });
-            if (this.connection === pending) this.ready = connected;
-            else { connected.retired = true; void connected.dispose(); }
-            return connected;
-          } catch (error) {
-            const reason = error && typeof error === 'object' && 'reason' in error ? error.reason : undefined;
-            const retryable = reason && typeof reason === 'object' && '_tag' in reason && ['SocketOpenError', 'SocketCloseError', 'SocketReadError'].includes(String(reason._tag));
-            if (attempt || !retryable || this.lifetime.controller.signal.aborted) throw error;
-            // No command was submitted: a second preflight gets a new ticket and scope.
-          }
-        }
+        const disconnect = () => { if (this.connection === pending) this.reset(); };
+        const value = await openConnection(await this.socketUrl(), this.lifetime.controller.signal, disconnect);
+        const connected = Object.assign(value, { epoch, active: 0, retired: false, dispose: () => value.runtime.dispose().finally(() => { this.scopes.delete(pending); }) });
+        // The probe and a close can arrive together, even before the close event fires.
+        if (!connected.open) disconnect();
+        if (this.connection === pending) this.ready = connected;
+        else connected.retired = true;
+        return connected;
       });
       this.connection = pending; this.scopes.add(pending);
-      void pending.catch(() => { this.scopes.delete(pending); if (this.connection === pending) { this.connection = undefined; this.ready = undefined; } });
+      void pending.catch(() => { this.scopes.delete(pending); if (this.connection === pending) this.reset(); });
     }
-    const pending = this.connection;
-    return readPhase('t3.rpc.connect', signal => waitFor(pending, signal));
+    return this.connection;
+  }
+  connect() {
+    return readPhase('t3.rpc.connect', async signal => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const connected = await waitFor(this.connectionAttempt(), signal);
+          if (connected.open && !connected.retired) return connected;
+          if (attempt || connected.open || this.closed) throw new Error('T3 RPC connection closed during preflight');
+        } catch (error) {
+          const reason = error && typeof error === 'object' && 'reason' in error ? error.reason : undefined;
+          const retryable = reason && typeof reason === 'object' && '_tag' in reason && ['SocketOpenError', 'SocketCloseError', 'SocketReadError'].includes(String(reason._tag));
+          if (attempt || !retryable || this.closed || signal?.aborted) throw error;
+        }
+        // No command was submitted: a second preflight gets a new ticket and scope.
+      }
+    });
   }
   async call(action: RpcAction, prepared?: Connection): Promise<unknown> {
     if (this.closed) throw new Error('T3 RPC client closed');

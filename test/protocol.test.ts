@@ -408,6 +408,32 @@ test('a delayed quota refresh cannot replace a newer provider stream update', as
   } finally { controller.abort(); await stream; }
 });
 
+test('an empty Antigravity poll timeout preserves the connected provider catalog', async t => {
+  const ready = Promise.withResolvers<void>(), polling = Promise.withResolvers<void>();
+  const provider = { instanceId: 'antigravity', driver: 'antigravity', status: 'ready', installed: true, enabled: true, models: [],
+    usageLimits: { checkedAt: new Date().toISOString(), windows: [] } };
+  const f = fixtureRpc(t, request => {
+    if (request.tag === 'subscribeServerConfig') return [{ _tag: 'Chunk', requestId: request.id, values: [{ type: 'snapshot', config: { providers: [provider] } }] }];
+    if (request.tag === 'orchestration.subscribeShell') return [];
+    if (request.tag === 'server.refreshProviders') return [{ ...success(request), exit: { _tag: 'Success', value: { providers: [] } } }];
+    if (request.tag === 'server.getConfig') { polling.resolve(); return []; }
+    return [success(request)];
+  }, true);
+  const controller = new AbortController(), stream = f.t3.subscribe(() => ready.resolve(), controller.signal);
+  try {
+    await ready.promise;
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    // Simulate the feed being unavailable when the empty limitsOnly reply selects the fallback poll.
+    const feed = t.mock.getter(f.t3, 'liveProviders', () => false);
+    const refresh = f.t3.providers('antigravity');
+    await polling.promise;
+    feed.mock.restore();
+    t.mock.timers.tick(10_000);
+    assert.deepEqual(await refresh, []);
+    assert.deepEqual(await f.t3.providers(), [provider]);
+  } finally { controller.abort(); await stream; }
+});
+
 test('a physically closed cached socket fails preflight and the next read gets a new scope', async t => {
   const provider = { instanceId: 'codex', driver: 'codex', status: 'ready', installed: true, enabled: true, models: [] };
   const f = fixtureRpc(t, request => [{ ...success(request), exit: { _tag: 'Success', value: { providers: [provider] } } }], true);
