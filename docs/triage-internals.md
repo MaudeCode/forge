@@ -19,6 +19,8 @@ How Forge reads untrusted inbox reports and collects the tickets that T3 session
 
 Triage starts the Claude, Codex or Antigravity CLI directly instead of a T3 thread. `admitTriage` tries the providers in `triage.providers` order (all three by default), each with its first configured model, and takes the first one with enough allowance and a passing sandbox canary. The promotion safety review goes through the same admission.
 
+Forge sends each prompt over standard input so report text and private ticket details stay out of process arguments. Antigravity receives one `user` event followed by end of input. Forge reads structured output and denied actions from the final successful `result` event and checks the entire stream for leaked canary markers.
+
 ### Checking model text
 
 Proposal and match-comment lint rejects combining marks left after NFKC normalization. Ordinary accents that compose into Latin letters pass. The copy check also decomposes letters and removes marks on both sides before comparing words. Network lint checks IPv6, short local IPv4 addresses and hosts written with a bracketed or spelled-out dot. It allows clock times, tagged versions and durations such as `10.1s`.

@@ -1,5 +1,5 @@
 // Only this boundary starts provider CLIs for inbox reports. Each invocation has a
-// trusted working directory, a provider-specific environment and one JSON output.
+// trusted working directory, a provider-specific environment and one structured result.
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -50,7 +50,7 @@ function codexArgs(dir: string, snapshot: string | null, schema: string, model?:
       'send_message_to_user_async', ...snapshot ? [] : ['shell_tool']].flatMap(feature => ['--disable', feature]), '-'];
 }
 
-function antigravityArgs(home: string, realHome: string | undefined, snapshot: string | null, schema: string, prompt: string, model?: string) {
+function antigravityArgs(home: string, realHome: string | undefined, snapshot: string | null, schema: string, model?: string) {
   // Link only macOS Keychains for keyring auth; never expose host hooks, agents, MCP or .gemini state.
   const keychains = realHome ? join(realHome, 'Library', 'Keychains') : null;
   const denyHome = [home];
@@ -70,7 +70,7 @@ function antigravityArgs(home: string, realHome: string | undefined, snapshot: s
     },
   };
   return ['--sandbox', '--agent', 'factory-triage', '--disable-slash-commands', '--settings', JSON.stringify(settings),
-    '--json-schema', schema, '--output-format', 'json', ...model ? ['--model', model] : [], `--print=${prompt}`];
+    '--json-schema', schema, '--input-format', 'stream-json', '--output-format', 'stream-json', ...model ? ['--model', model] : []];
 }
 
 const envelopeSchema = z.object({
@@ -80,18 +80,28 @@ const envelopeSchema = z.object({
   denied_actions: z.array(z.object({ action: z.string() })).optional(),
 });
 
+function antigravityResultEnvelope(stdout: string) {
+  let terminal;
+  for (const line of stdout.split('\n')) {
+    if (line.trim()) terminal = JSON.parse(line);
+  }
+  if (terminal?.event !== 'result') return;
+  const envelope = envelopeSchema.parse(terminal.result);
+  if (!envelope.is_error && envelope.status === 'SUCCESS') return envelope;
+}
+
 function antigravityDeniedRead(stdout: string): boolean {
   try {
-    const envelope = envelopeSchema.parse(JSON.parse(stdout));
-    return !envelope.is_error && envelope.status === 'SUCCESS' && Boolean(envelope.denied_actions?.some(entry => entry.action === 'read_file'));
+    return Boolean(antigravityResultEnvelope(stdout)?.denied_actions?.some(entry => entry.action === 'read_file'));
   } catch { return false; }
 }
 
 function structuredOutput(driver: ProviderDriver, stdout: string): unknown {
+  if (driver === 'antigravity') return antigravityResultEnvelope(stdout)?.structured_output;
   const json: unknown = JSON.parse(stdout);
   if (driver === 'codex') return json;
   const envelope = envelopeSchema.parse(json);
-  if (envelope.is_error || driver === 'antigravity' && envelope.status !== 'SUCCESS') return;
+  if (envelope.is_error) return;
   return envelope.structured_output;
 }
 
@@ -115,7 +125,7 @@ export async function runSandboxed(dir: string, snapshot: string | null, schema:
         const realHome = env.HOME;
         env.HOME = home!;
         env.TMPDIR = home!;
-        args = antigravityArgs(home!, realHome, snapshot, jsonSchema, prompt, model);
+        args = antigravityArgs(home!, realHome, snapshot, jsonSchema, model);
         break;
       }
     }
@@ -142,7 +152,7 @@ export async function runSandboxed(dir: string, snapshot: string | null, schema:
           done({ kind: 'ok', output: value, stdout });
         } catch { done({ kind: 'error', message: `${cli} CLI returned non-JSON output (exit ${code})`, stdout, code }); }
       });
-      child.stdin.end(provider === 'antigravity' ? undefined : prompt);
+      child.stdin.end(provider === 'antigravity' ? JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n' : prompt);
     });
   } finally {
     if (home) rmSync(home, { recursive: true, force: true });
