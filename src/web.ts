@@ -263,7 +263,14 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         if (record && req.method === "GET" && (record[1] === "epics" || boundedTicketKeyPattern.test(record[2]))) {
           const epic = record[1] === "epics", noun = epic ? "Epic" : "Ticket";
           const result = await control(epic ? { type: "epic", id: record[2] } : { type: "ticket", key: record[2].toUpperCase() });
-          const data = result.data as { notFound?: boolean } | undefined;
+          const data = result.data as { id?: string; notFound?: boolean } | undefined;
+          // A ticket opened outside Sessions still needs its own source links. Use
+          // the same cached, filtered rows the Sessions list would receive.
+          if (!result.code && !epic && data?.id) {
+            const status = options.readState().status as { sessionTickets?: ReturnType<typeof import("./session-tickets.ts").sessionTicketStatus> } | undefined;
+            const session = status?.sessionTickets?.rows.find(row => row.taskId === data.id);
+            if (session) return json(res, 200, { ...data, sessionSources: session.sources });
+          }
           return json(res, result.code === 0 ? 200 : data?.notFound ? 404 : 502, result.code === 0 ? data : { message: data?.notFound ? `${noun} not found` : `Could not read the ${epic ? "Epic" : "ticket"}` });
         }
         // `run` forces a pass for this report alone, past the same limits as Triage now; the others are the owner's decisions.
@@ -345,7 +352,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             return json(
               res,
               result.code ? 409 : 200,
-              result.code ? result.data : { ok: true },
+              result.code ? result.data : { ok: true, config: path === "/api/config" ? result.data : undefined },
             );
           } finally {
             settingsBusy = false;

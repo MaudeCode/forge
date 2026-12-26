@@ -41,14 +41,14 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined };
+  const f = { time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
     secret,
     dataDir: dir,
     ticketKeyRevision: () => f.ticketKeyRevision,
-    readState: () => ({ config: { enabled: false }, status: { jobs: [], ticketKeyRevision: f.ticketKeyRevision } }),
+    readState: () => ({ config: { enabled: false }, status: { jobs: [], sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
@@ -57,7 +57,7 @@ async function webFixture(t: TestContext) {
           f.finish = resolve;
         });
       if (args[0] === "epic") return args[1] === "epic-404" ? { code: 1, data: { notFound: true } } : args[1] === "epic-500" ? { code: 1, data: { message: "Private diagnostics" } } : { code: 0, data: { id: args[1], title: "Fixture Epic" } };
-      if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { key: args[1], title: "Fixture ticket" } };
+      if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { id: "t8", key: args[1], title: "Fixture ticket" } };
       return { code: 0, data: { ok: true } };
     },
   });
@@ -348,10 +348,12 @@ test("a plan's overrides, provider, order and dismissals reach the scheduler onl
 });
 
 test("a ticket read returns the allowlisted detail, and a failed or malformed one gives nothing away", async (t) => {
-  const { calls, request, cookie } = await signedIn(t);
+  const f = await signedIn(t), { calls, request, cookie } = f;
+  const sources = [{ threadId: "work", title: "Import", at: "2026-01-01" }];
+  f.sessionTickets = { rows: [{ taskId: "other", sources: [] }, { taskId: "t8", sources, title: "Stale title" }] };
   const read = await request("/api/tickets/app-8", { headers: { Cookie: cookie } });
   assert.equal(read.status, 200);
-  assert.deepEqual(await read.json(), { key: "APP-8", title: "Fixture ticket" }, "the ticket read returns the scheduler's allowlisted detail");
+  assert.deepEqual(await read.json(), { id: "t8", key: "APP-8", title: "Fixture ticket", sessionSources: sources }, "only the matching session sources accompany the scheduler detail");
   assert.deepEqual(calls.at(-1)?.args, ["ticket", "APP-8"], "the key is normalised before it reaches the scheduler");
   assert.equal((await request("/api/tickets/APP-404", { headers: { Cookie: cookie } })).status, 404, "an unknown ticket or project is not found");
   const failed = await request("/api/tickets/APP-500", { headers: { Cookie: cookie } });

@@ -11,47 +11,70 @@ export const unavailable = signal(false); // A failed state read or an offline b
 export const connection = signal("connecting"); // connecting | live | retrying | polling | offline
 const sectionSignals = new Map();
 const sectionKeys = signal([]);
+// A newer snapshot supersedes outstanding field reads even when its values compare equal.
+const pendingFields = new Map();
 export function statusSection(key) {
   if (!sectionSignals.has(key)) sectionSignals.set(key, signal(undefined));
   return sectionSignals.get(key);
 }
 function writeStatus(next, delta = false) {
   batch(() => {
+    if (!delta) pendingFields.clear();
     const previous = sectionKeys.peek();
     const keys = delta ? [...new Set([...previous, ...Object.keys(next)])] : Object.keys(next);
     if (previous.length !== keys.length || keys.some((key, i) => key !== previous[i])) sectionKeys.value = keys;
     if (!delta) for (const key of previous) {
       if (!Object.hasOwn(next, key)) statusSection(key).value = undefined;
     }
-    for (const [key, value] of Object.entries(next)) statusSection(key).value = value;
+    for (const [key, value] of Object.entries(next)) {
+      pendingFields.delete(key);
+      const section = statusSection(key), current = section.peek();
+      // The stream already compares deltas, including metadata-only session updates.
+      if (!delta && current !== value && typeof value === "object" && JSON.stringify(current) === JSON.stringify(value)) continue;
+      section.value = value;
+    }
   });
 }
 
 // Epics, Up next and session-ticket rows come only to a page that asks: a view reads one through `needSection`.
 // Batch new sections into the next stream snapshot. Without a stream request just the missing fields.
-const held = new Set();
+const held = new Set(), active = new Set(), demand = new Map();
 export const requestedSections = () => [...held];
-let wanted = null, widen;
-// The active subscription can serve new sections instead of a separate read.
+let resize, release, scheduled = false;
 export function setSectionHandler(handler) {
-  widen = handler;
+  resize = handler;
 }
+// Only consumers of the on-demand signal count. A passive status read (e.g. the
+// shell's session count) must neither fetch the rows nor keep them subscribed.
 export function needSection(key) {
-  if (!held.has(key)) {
-    held.add(key);
-    if (!wanted) { wanted = []; queueMicrotask(readWanted); }
-    wanted.push(key);
-  }
-  return statusSection(key);
+  if (!demand.has(key)) demand.set(key, computed(() => statusSection(key).value, {
+    watched() {
+      active.add(key);
+      if (!held.has(key) && !scheduled) {
+        scheduled = true;
+        queueMicrotask(readWanted);
+      }
+    },
+    unwatched() {
+      active.delete(key);
+      clearTimeout(release);
+      release = setTimeout(readWanted, 200);
+    },
+  }));
+  return demand.get(key);
 }
 async function readWanted() {
-  const keys = wanted;
-  wanted = null;
-  if (!authenticated.peek() || widen?.()) return;
-  const before = new Map(keys.map(key => [key, statusSection(key).peek()]));
+  scheduled = false;
+  clearTimeout(release);
+  const keys = [...active].filter(key => !held.has(key));
+  if (!keys.length && active.size === held.size) return;
+  for (const key of held) if (!active.has(key)) held.delete(key);
+  for (const key of keys) held.add(key);
+  if (!authenticated.peek() || resize?.() || !keys.length) return;
+  for (const key of keys) pendingFields.set(key, keys);
   try {
     const { status = {} } = await api(`/api/state?fields=${keys}`);
-    const missing = keys.filter(key => Object.hasOwn(status, key) && before.get(key) === statusSection(key).peek());
+    const missing = keys.filter(key => held.has(key) && Object.hasOwn(status, key) && pendingFields.get(key) === keys);
     writeStatus(Object.fromEntries(missing.map(key => [key, status[key]])), true);
   } catch { /* the next stream or fallback read includes the requested sections */ }
 }
@@ -147,6 +170,19 @@ export function message(text, error = false) {
   notice.value = text ? { text, error, at: Date.now() } : null;
 }
 
+export function applyConfig(saved, reset) {
+  syncDraft(saved, reset);
+  live.value = {
+    enabled: saved.enabled,
+    schedule: saved.schedule ?? {},
+    queue: saved.queue?.enabled !== false,
+    upstream: !!saved.upstream?.enabled,
+    repair: !!saved.repair?.enabled,
+    triage: !!saved.triage?.enabled,
+    concurrency: saved.concurrency,
+  };
+}
+
 export function applyState(data, reset = false) {
   batch(() => {
     const update = data.delta && data.sessionMeta;
@@ -155,18 +191,7 @@ export function applyState(data, reset = false) {
     if (data.now) serverOffset = Date.parse(data.now) - Date.now();
     if (!data.delta || Object.hasOwn(data, "version")) version.value = data.version ?? "";
     if (data.runtimeName && data.runtimeShortName) runtimeLabels.value = { name: data.runtimeName, shortName: data.runtimeShortName };
-    if (data.config) {
-      syncDraft(data.config, reset);
-      live.value = {
-        enabled: data.config.enabled,
-        schedule: data.config.schedule ?? {},
-        queue: data.config.queue?.enabled !== false,
-        upstream: !!data.config.upstream?.enabled,
-        repair: !!data.config.repair?.enabled,
-        triage: !!data.config.triage?.enabled,
-        concurrency: data.config.concurrency,
-      };
-    }
+    if (data.config) applyConfig(data.config, reset);
     unavailable.value = false;
     authenticated.value = true;
     if (!["live", "retrying"].includes(connection.value)) connection.value = "polling";
@@ -196,6 +221,11 @@ export async function load(reset = false, { quiet = false, signal } = {}) {
     if (!quiet && authenticated.value) message(error.message, true);
     throw error;
   }
+}
+// Explicit refreshes and recovery still read state. A successful mutation already
+// has a push on the way when the event stream is live.
+export async function refreshAfterMutation(reset = false) {
+  if (connection.peek() !== "live") return load(reset);
 }
 export async function catalog() {
   providers.value = (await api("/api/models")).providers ?? [];

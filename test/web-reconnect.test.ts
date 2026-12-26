@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as store from '../web/lib/store.js';
+import { effect } from '../web/lib/h.js';
 import { freshStore } from './web-store.ts';
 
 const state = () => ({ config: { enabled: false, concurrency: {}, projects: [], models: [] }, status: { jobs: [] } });
@@ -262,6 +263,7 @@ test('cold sections wait for authentication and join the first state read', asyn
     return Response.json({ status: { epics: ['e'] } });
   });
   const epics = page.needSection('epics');
+  t.after(effect(() => { void epics.value; }));
   await Promise.resolve(); // flush the batched section request before authentication
   await page.load(true);
   assert.deepEqual(reads, ['/api/state?with=epics']);
@@ -280,7 +282,8 @@ test('a healthy stream delivers requested sections once and silent or failed str
   h.streams[0].state();
   const before = store.statusSection('jobs').value;
   // The Queue and its ticket panel both read Up next in the same render.
-  store.needSection('upNext'); store.needSection('upNext');
+  const watch = (key: string) => effect(() => { void store.needSection(key).value; });
+  const queue = watch('upNext'), panel = watch('upNext');
   await h.advance(0);
   assert.deepEqual(reads, [], 'the widened stream supplies the section without an HTTP field read');
   assert.equal(store.statusSection('jobs').value, before, 'existing rows remain visible until the snapshot');
@@ -288,20 +291,26 @@ test('a healthy stream delivers requested sections once and silent or failed str
   assert.deepEqual(store.statusSection('upNext').value.tickets, [{ id: 't1' }]);
   assert.equal(h.streams.length, 2); assert.equal(h.streams[0].closed, true);
   assert.equal(h.streams[1].url, '/api/events?with=upNext');
-  store.needSection('upNext');
-  await h.advance(0);
+  panel();
+  await h.advance(1000);
   assert.equal(reads.length, 0); assert.equal(h.streams.length, 2, 'a held section needs no read and no reopen');
   h.streams[1].fail();
   await h.advance(2000);
   assert.equal(h.streams.at(-1)!.url, '/api/events?with=upNext', 'a reconnect keeps the widened set');
   assert.equal(reads.at(-1), '/api/state?with=upNext', 'the fallback read asks for the held set too');
   h.streams.at(-1)!.state();
-  store.needSection('epics'); store.needSection('sessionTickets');
+  const epics = watch('epics'), sessions = watch('sessionTickets');
   await h.advance(0);
   assert.equal(h.streams.at(-1)!.url, '/api/events?with=upNext,epics,sessionTickets&sessionMeta=1');
   await h.advance(3000);
   assert.equal(reads.at(-1), '/api/state?with=upNext,epics,sessionTickets', 'a silent stream cannot strand new sections');
   assert.deepEqual(store.statusSection('sessionTickets').value.rows, []);
+  epics(); sessions(); queue();
+  const wide = h.streams.at(-1)!;
+  await h.advance(0);
+  assert.equal(wide.closed, false, 'release is debounced');
+  await h.advance();
+  assert.equal(h.streams.at(-1)!.url, '/api/events?with=', 'leaving the page releases every unused section');
 });
 
 test('session metadata preserves the subscribed rows until a full replacement', () => {

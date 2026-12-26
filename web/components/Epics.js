@@ -1,5 +1,5 @@
 import { signal, html } from "../lib/h.js";
-import { hasRunFilters, orderBy, overrideText, isOpen, safeLink, ticketStatusLabel } from "../lib/format.js";
+import { openEpicRows, hasRunFilters, orderBy, overrideText, isOpen, safeLink, ticketStatusLabel } from "../lib/format.js";
 import { epicClick, epicPanel } from "../lib/router.js";
 import { statusSection, needSection, pendingEpic, jobs, busy, actions, config } from "../lib/store.js";
 import { Button, Icon, Mark, Tag, Meta, Facts, Empty, Text, RelativeTime, Section } from "../ui/index.js";
@@ -13,10 +13,9 @@ const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tic
 
 // Every Epic the tab can list. A running Epic reads from its plan, which keeps finished members and notes;
 // the rest come from status.epics with the scheduler's answer on whether they can start.
-export const epicLists = () => {
+export const epicLists = (rows = needSection("epics").value ?? []) => {
   const plans = (statusSection("plans").value ?? []).filter((p) => p.epic).map((p) => ({ ...p, title: p.epic.title, restrictedCount: p.epic.restrictedCount }));
-  const running = plans.filter((p) => p.state === "active");
-  const open = [...running, ...(needSection("epics").value ?? []).filter((row) => !running.some((p) => p.epic.id === row.id))];
+  const open = openEpicRows(plans, rows);
   // One row per Epic: its open row, else its newest finished run. A run cancelled and then run again is not listed.
   const listed = new Set(open.map((e) => e.epic?.id ?? e.id)), latest = new Map();
   for (const p of plans) if (p.state !== "active" && !listed.has(p.epic.id) && !(latest.get(p.epic.id)?.createdAt > p.createdAt)) latest.set(p.epic.id, p);

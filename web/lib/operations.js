@@ -1,7 +1,7 @@
 import { signal } from "./h.js";
 import { api, post } from "./api.js";
 import { clone, uuid, ticketKey, cleanupOperationState, OVERRIDES, PROVIDERS } from "./format.js";
-import { authenticated, blocked, load, message, operations, serverOffset, statusSection } from "./state.js";
+import { authenticated, blocked, refreshAfterMutation, message, operations, serverOffset, statusSection } from "./state.js";
 
 const storage = globalThis.localStorage;
 const defaultSessionOverrides = OVERRIDES.map(([key]) => key).filter(key => key !== "providers");
@@ -100,7 +100,7 @@ async function drainOperations() {
         continue;
       }
       showBlockedChoice(op.id);
-      if (authenticated.peek()) void load().catch(() => {});
+      if (authenticated.peek()) void refreshAfterMutation().catch(() => {});
     }
   } finally { draining = false; }
 }

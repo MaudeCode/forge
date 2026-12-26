@@ -3,12 +3,12 @@
 import { useState, html, useLayoutEffect } from "../lib/h.js";
 import { queueTickets, queueHeld } from "../lib/format.js";
 import { search, navigate, viewAddress, visitView } from "../lib/router.js";
-import { statusSection, actions, busy, pendingRun, needSection, sessionTicketList } from "../lib/store.js";
+import { statusSection, actions, busy, pendingRun, needSection } from "../lib/store.js";
 import { Button, Mark, RowBody, Meta, SortableList, Segmented } from "../ui/index.js";
 import { epicLists, EpicRow, openEpics, showGroupOf, matchEpics, Epics } from "../components/Epics.js";
 import { carryListFilters, filtersIn, matchesRunFilters, useListFilters, QUEUE_ORDERS, EPIC_ORDERS, useListOrder, RunFilters } from "../components/ListFilters.js";
 import { planName, CancelPlan, planProgress, Fold, PlanProviderDialog, QueuePage } from "../components/QueueShell.js";
-import { reportTickets, workingReports, ReadyReports, InboxReports } from "../components/Reports.js";
+import { narrowedBy, reportTickets, workingReports, ReadyReports, InboxReports } from "../components/Reports.js";
 import { PlanRows, RowActions, swipeActions, Operations, UpNext } from "../components/Rows.js";
 import { SessionTickets } from "../components/SessionTickets.js";
 import { forceStart, planProviderIcon, planProviderBadge, startOptions } from "../components/StartControls.js";
@@ -20,7 +20,7 @@ function Queued() {
   const [providerPlanId, setProviderPlanId] = useState(null);
   if (!plans.length) return null;
   const editingPlan = providerPlanId ? plans.find((p) => p.id === providerPlanId) ?? null : null;
-  const epics = epicLists().open;
+  const epics = epicLists([]).open;
   const move = (from, to) => { const ids = plans.map((p) => p.id); ids.splice(to, 0, ...ids.splice(from, 1)); actions.orderPlans(ids); };
   // A queued run waits on a limit or on its model's allowance. Starting it now asks again with every limit overridden and
   // the page's provider and model choice; the scheduler replaces the queued run with that request.
@@ -61,24 +61,33 @@ export function Queue() {
     q.delete("open");
     navigate(`/queue?${q}`, true, true);
   }, [search.value]);
-  const start = startOptions(), epics = epicLists(), up = needSection("upNext").value;
-  // Each tab counts the rows its view shows under the filters in the address it opens, so opening one never changes
-  // its number. Sessions holds the place with a dash until its rows arrive.
-  const held = { next: queueTickets(up), sessions: sessionTicketList()?.rows, reports: reportTickets(), inbox: workingReports() };
+  // Count against the address each tab would open, including a saved Sessions facet.
+  // Reports includes tickets directly from Up next. Inbox uses only core status.
+  const counts = statusSection("queueCounts").value;
   const count = (id) => {
     const address = id === view ? search.value : viewAddress("queue." + id, VIEWS[id], carryListFilters).split("?")[1];
     const { filters, query } = filtersIn(address);
-    return id === "epics" ? matchEpics(epics.open, filters, query).length : held[id]?.filter((row) => matchesRunFilters(row, filters, query)).length ?? "–";
+    const filtered = narrowedBy(filters, query);
+    if (!filtered && counts) return counts[id];
+    const section = filtered ? needSection : statusSection;
+    if (id === "epics") return matchEpics(epicLists(section("epics").value ?? []).open, filters, query).length;
+    const rows = id === "next" ? queueTickets(section("upNext").value)
+      : id === "sessions" ? section("sessionTickets").value?.rows
+      : id === "reports" ? reportTickets(section("upNext").value) : workingReports();
+    return rows?.filter(row => matchesRunFilters(row, filters, query)).length ?? "–";
   };
   const tabs = html`<${Segmented} fitCounts label="Queue view" value=${view} onChange=${v => visitView("queue." + view, "queue." + v, VIEWS[v], carryListFilters)}
     options=${[["next", "Up next"], ["epics", "Epics"], ["sessions", "Sessions"], ["reports", "Reports"], ["inbox", "Inbox"]].map(([id, name]) => [id, name, count(id)])} />`;
   if (view === "sessions") return html`<${SessionTickets} lead=${tabs} />`;
   if (view === "reports") return html`<${ReadyReports} lead=${tabs} />`;
   if (view === "inbox") return html`<${InboxReports} lead=${tabs} />`;
-  return html`<${QueueList} key=${view} view=${view} tabs=${tabs} up=${up} epics=${epics} start=${start} />`;
+  return html`<${QueueList} key=${view} view=${view} tabs=${tabs} />`;
 }
 
-function QueueList({ view, tabs, up, epics, start }) {
+function QueueList({ view, tabs }) {
+  const start = startOptions();
+  const up = view === "next" ? needSection("upNext").value : statusSection("upNext").value;
+  const epics = view === "epics" ? epicLists() : epicLists(statusSection("epics").value ?? []);
   const [filters, setFilters, query, setQuery] = useListFilters();
   const orders = view === "next" ? QUEUE_ORDERS : EPIC_ORDERS;
   const [order, setOrder] = useListOrder(orders, view === "next" ? "queue" : "project");

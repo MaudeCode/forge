@@ -1,6 +1,6 @@
-import { html, useState, useEffect, useRef } from "../lib/h.js";
+import { html, computed, useState, useEffect, useRef } from "../lib/h.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { OVERRIDES, providerName, ticketKey, parseTicketInput, isOpen, PROVIDERS, providerIcon, overrideText } from "../lib/format.js";
+import { OVERRIDES, providerName, ticketKey, parseTicketInput, openTickets, PROVIDERS, providerIcon, overrideText } from "../lib/format.js";
 import { useViewState } from "../lib/router.js";
 import { config, startRun, live, busy, actions, pendingRun, jobs, statusSection, knownDriver, providers, catalog, sessionProvider, sessionModel, sessionOverrides, setSessionOverrides, setSessionProvider, setSessionModel, runtimeShortName } from "../lib/store.js";
 import { Switch, Select, Button, Icon, Segmented, Chips, Popover } from "../ui/index.js";
@@ -70,10 +70,10 @@ export function Composer({ initialTicket } = {}) {
 }
 
 // A ticket that already has an open run or is the target of an active chain.
-// Held queue rows carry a key without a tracker ID.
-const sameTicket = (t) => { const key = ticketKey(t.key); return (id, otherKey) => (t.id && id === t.id) || (key && ticketKey(otherKey) === key); };
-const openJob = (t) => { const matches = sameTicket(t); return jobs.value.some(j => matches(j.taskId, j.ticketKey) && isOpen(j)); };
-export const openRun = (t) => { const matches = sameTicket(t); return openJob(t) || (statusSection("plans").value ?? []).some(p => p.state === "active" && p.target && matches(p.target.id, p.target.key)); };
+const running = computed(() => openTickets(jobs.value));
+const started = computed(() => openTickets(jobs.value, statusSection("plans").value ?? []));
+const openJob = (t) => running.value(t);
+export const openRun = (t) => started.value(t);
 
 // Why a ticket cannot be started from here right now, or null when it can.
 export function startHold(t) {

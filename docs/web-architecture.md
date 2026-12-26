@@ -93,8 +93,15 @@ undefined until their rows arrive. Before authentication, the browser holds
 section requests for the first state read. Once signed in, the first ask
 widens the stream and uses its initial snapshot.
 A silent stream triggers the normal fallback read. When no stream can open,
-the browser requests the missing fields directly. The set only grows while the page
-is open and is kept across reconnects. The fallback read asks for the same set.
+the browser requests the missing fields directly. A section stays subscribed while
+any view reads its on-demand signal. The last reader leaving schedules a narrower
+subscription after 200 ms, so a remount can reuse the stream. Reconnects and
+fallback reads use the current set.
+
+A full snapshot keeps unchanged section signals intact and clears omitted fields.
+While the stream is live, successful mutations rely on pushed changes. Saves
+return the normalized config so the draft can reset immediately. A disconnected
+client reloads state, as does a rejected optimistic reorder.
 Retry connection shows progress only when it starts a recovery read.
 `test/web-live.test.ts` covers the server narrowing and
 `test/web-reconnect.test.ts` the store's read, reopen and reconnect.
@@ -131,7 +138,7 @@ Serve the repository root, open `/test/browser/now.html`, and run `await nowTest
 
 Queue (`web/views/Queue.js`, at `/queue`) is the one place for work that can start. Its view is part of the address, read from the router's `search` signal: Up next (`/queue`) lists the owner's queued runs, chains and running Epics in one Queued section, in the order the scheduler offers them free slots, then pending requests, then the scheduler's Up next list in its own order with the held tickets under it, then Manual only, the tickets of projects left out of automatic work (`enabled: false`); Epics (`?view=epics`) is the Epic list, and `&open=<epic id>` names the one Epic to show open: the page opens it, closes the others and drops the parameter from the address, which is how a running Epic's row on Now links here; Sessions (`?origin=sessions`) is the tickets T3 sessions reported creating; Reports (`?origin=reports`) combines listed promotions with automation-ready Up next and Manual only tickets labelled `from-user-report`.
 
-Both the count and list use `reportTickets`. Each tab counts the rows its view shows under the filters in the address the tab opens (`viewAddress` in `web/lib/router.js`, read by `filtersIn` in `web/components/ListFilters.js`), so opening a tab never changes its number. That needs the session ticket rows on every Queue view, and Sessions shows a dash until they arrive.
+Core `status.queueCounts` carries the unfiltered tab counts and the ready and held totals. The scheduler derives them from the same snapshot and row rules as the lists. Up next and Reports request `upNext`, Epics requests `epics`, Sessions requests `sessionTickets`, and Inbox uses core status. Each filtered tab counts the rows for the address it would open (`viewAddress` in `web/lib/router.js`, read by `filtersIn` in `web/components/ListFilters.js`). Shared filters therefore request all three sections. A saved Session facet requests only the extra session rows and shows a dash until they arrive.
 
 `queueTests.countTabs()` checks the counts with and without filters. A ticket appears once by tracker ID. A current promotion record controls listing and supplies the original report link. Without that record, the row uses the ticket’s creation date and omits the inbox link. Switching views carries search, the shared filters and the sort: `visitView` takes a `carry` rewrite, and `carryListFilters` in `web/components/ListFilters.js` copies `q`, the project, tag, difficulty and priority facets, `tagMode`, `epicTickets` and `order` from the current address onto the destination's.
 
@@ -237,7 +244,7 @@ A running one has Cancel and `OverrideChips` bound to its plan's `overrideLimits
 
 `test/labels.test.ts`, `test/ticket-detail.test.ts` and `test/web.test.ts` own client compatibility/ownership, safe projection and authenticated transport. `queueTests.epicPanel()` checks rendering, inert Markdown, refresh/retry, plan controls and ticket navigation in the existing browser fixture; the Runs regression runner includes it.
 
-Serve the repository root, open `/test/browser/ticket.html`, and run `await ticketTests.run()` at 1440 and 382 px wide. The fixture opens on Now, which reads no on-demand section, so `run()`'s first step can see the panel ask for Up next: the store asks for a section once per page. It also checks the Ticket and Forge tabs, the transition from waiting for promotion to an owner hold (also selectable as `await ticketTests.intake()`), where Close sits in the panel's head, the corner clearance by switching that media rule on, a window beside the column by stubbing `outerWidth`, since no test browser is a home-screen app. Its tickets carry `inbox: false` as the API sends it.
+Serve the repository root, open `/test/browser/ticket.html`, and run `await ticketTests.run()` at 1440 and 382 px wide. The fixture opens on Now, which reads no on-demand section, so `run()`'s first step can see the panel ask for Up next: an ordinary ticket only requests Up next. Epic members also request Epics. The panel uses loaded session rows when available. Otherwise the ticket response supplies only its own reporting sessions in `sessionSources`. It also checks the Ticket and Forge tabs, the transition from waiting for promotion to an owner hold (also selectable as `await ticketTests.intake()`), where Close sits in the panel's head, the corner clearance by switching that media rule on, a window beside the column by stubbing `outerWidth`, since no test browser is a home-screen app. Its tickets carry `inbox: false` as the API sends it.
 
 It checks that a modified click leaves the tracker link alone, that a click opens the panel on the same page with its address, the panel's contents against a description containing markup and Markdown, that only an https link becomes a link and a long code line and a wide table wrap inside the panel, Run now's payload and hold reasons, closing by Done, Back and the backdrop with focus returned to the row, the not-found and failed states with Retry, and the panel's geometry. Escape closes the native dialog; check it with a real key press.
 

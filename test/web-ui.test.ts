@@ -444,6 +444,44 @@ test('server pushes replace status but keep local config edits until saved', () 
   assert.equal(store.dirty.value, false);
 });
 
+test('live mutations wait for the stream while disconnected mutations refresh state', async t => {
+  const page = await freshStore(), requests: string[] = [];
+  page.applyState(fixture(), true);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    requests.push(url);
+    return Response.json(url.startsWith('/api/state') ? fixture() : { ok: true });
+  });
+  page.connection.value = 'live';
+  await page.actions.cancelPlan('live');
+  page.connection.value = 'retrying';
+  await page.actions.cancelPlan('offline');
+  assert.deepEqual(requests, ['/api/plans/live/cancel', '/api/plans/offline/cancel', '/api/state?with=']);
+});
+
+test('live switches preserve edits and saves adopt the normalized response without a state read', async t => {
+  const page = await freshStore(), requests: string[] = [];
+  page.applyState(fixture(), true);
+  page.connection.value = 'live';
+  page.set(['models', 0, 'name'], 'Draft');
+  const saved = fixture().config;
+  saved.enabled = false;
+  saved.models[0].name = 'Normalized';
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    requests.push(url);
+    if (url.startsWith('/api/state')) return Response.json({ status: {}, config: requests.includes('/api/config') ? saved : { ...fixture().config, enabled: false } });
+    return Response.json(url === '/api/config' ? { ok: true, config: saved } : { ok: true });
+  });
+  await page.actions.toggle('enabled');
+  assert.equal(page.live.value.enabled, false);
+  assert.equal(page.base.value.enabled, false);
+  assert.equal(page.config.value.models[0].name, 'Draft');
+  assert.equal(page.dirty.value, true);
+  await page.actions.save();
+  assert.deepEqual(page.config.value, saved);
+  assert.equal(page.dirty.value, false);
+  assert.deepEqual(requests, ['/api/enabled', '/api/config']);
+});
+
 test('a jobs delta preserves other section identities and converges with a full snapshot', async () => {
   const { effect } = await import('../web/lib/h.js');
   const initial = { ...fixture(), status: { jobs: [], plans: [{ id: 'plan' }], journal: [{ id: 1 }] } };
@@ -460,8 +498,12 @@ test('a jobs delta preserves other section identities and converges with a full 
     const journal = [{ id: 2 }];
     store.applyState({ delta: true, status: { journal } });
     const after = store.status.value;
-    store.applyState({ ...initial, status: { ...initial.status, jobs, journal } });
+    store.applyState(structuredClone({ ...initial, status: { ...initial.status, jobs, journal } }));
     assert.deepEqual(store.status.value, after);
+    assert.equal(reads, 1, 'a full reload with identical plans leaves subscribers alone');
+    store.applyState({ status: { plans: [] } });
+    assert.equal(reads, 2);
+    assert.equal(store.statusSection('journal').value, undefined);
   } finally { dispose(); store.applyState(fixture(), true); }
 });
 

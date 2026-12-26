@@ -69,6 +69,11 @@ interface RunRow {
   sources?: { threadId: string }[]; key?: string; label?: string; title?: string;
 }
 export function matchesRunFilters(row: RunRow, filters?: RunFilters, query?: string): boolean;
+export function queueCounts(status: {
+  upNext: { tickets?: RunRow[]; manual?: { tickets?: RunRow[] } } | null;
+  epics: { id: string }[]; plans: Plan[]; jobs: Job[]; sessionTickets: { rows: RunRow[] };
+  triageResults: { data: object }[]; triageReports: { data: object }[];
+}): { next: number; epics: number; sessions: number; reports: number; inbox: number; ready: number | null; held: number | null };
 export function projectsByUse<T extends { trackerProjectId: string }>(
   projects: readonly T[], used?: Record<string, number>, rows?: readonly { projectId: string }[]
 ): T[];

@@ -4,6 +4,7 @@ import { settle, until, openSearch, checkPageHead, tickRenders, checkTickRenders
 import { html, render } from "../../web/lib/h.js";
 import "../../web/lib/theme.js";
 import { applyState, operations, status, history, config, providers as catalog, setSessionProvider, setSessionModel, setSessionOverrides, startRun, clock, projectUse } from "../../web/lib/store.js";
+import { requestedSections } from "../../web/lib/state.js";
 import { Operations, UpNext } from "../../web/components/Rows.js";
 import { openRun } from "../../web/components/StartControls.js";
 import { Runs } from "../../web/views/Runs.js";
@@ -633,6 +634,7 @@ async function countTabs() {
   const oldUrl = location.href, oldFetch = window.fetch;
   try {
     const { epicState, sessionRow } = await showEpicMembers();
+    assert(requestedSections().join() === "upNext", `unfiltered Queue requests only Up next: ${requestedSections()}`);
     const at = new Date().toISOString(), { status } = epicState;
     const report = (t) => ({ ...t, automationReady: true, labels: ["from-user-report"] });
     const inboxReport = (n, projectId) => ({ id: 0, time: at, kind: "triage", text: `PIN-${n} waiting for triage`, data: { ticket: `PIN-${n}`, ticketId: `r${n}`, inboxId: "pin", projectId, stage: "working", outcome: "waiting" } });
@@ -641,7 +643,12 @@ async function countTabs() {
       upNext: { ...status.upNext, tickets: status.upNext.tickets.map(t => ["WEB-2", "APP-6"].includes(t.key) ? report(t) : t) },
       epics: [["launch", "p"], ["other", "q"]].map(([id, projectId]) => ({ id, title: `Epic ${id}`, restrictedCount: 0, planId: null, startBlock: null, tickets: [epicTicket(20, { id: `${id}-1`, projectId })] })),
       triageReports: [inboxReport(1, "p"), inboxReport(2, "q")] });
-    applyState(epicState, true);
+    status.queueCounts = { next: 3, epics: 2, sessions: 2, reports: 1, inbox: 2 };
+    applyState({ ...epicState, status: { ...status, epics: undefined, sessionTickets: { total: 3 } } }, true);
+    await settle();
+    assert(tabCounts() === "3,2,2,1,2", `core counts before opening other tabs: ${tabCounts()}`);
+    navigate("/queue?projects=p", true); await settle();
+    assert(tabCounts() === "2,1,1,0,1", `filters fetch the other tabs' rows: ${tabCounts()}`);
     for (const [address, expected] of [["/queue", "3,2,2,1,2"], ["/queue?epicTickets=show", "4,2,3,2,2"], ["/queue?projects=p", "2,1,1,0,1"], ["/queue?q=APP-9", "0,0,1,0,0"]]) {
       navigate(address, true); await settle();
       assert(tabCounts() === expected, `${address} counts what each tab would show: ${tabCounts()}, not ${expected}`);
