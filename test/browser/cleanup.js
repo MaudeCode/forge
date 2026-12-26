@@ -53,6 +53,15 @@ async function address() {
   click("Next action, oldest first"); await settle();
   assert(location.search === "?view=ready", "the default worktree order needs no parameter");
 }
+async function countLayout() {
+  const strip = document.querySelector('[aria-label="Worktrees"]');
+  assert(strip.scrollWidth <= strip.clientWidth + 1, 'all worktree views fit');
+  for (const button of strip.querySelectorAll('button')) {
+    const label = document.createRange();
+    label.selectNodeContents(button.firstChild);
+    assert(label.getBoundingClientRect().bottom <= button.querySelector('small').getBoundingClientRect().top, `count below ${button.firstChild.textContent}`);
+  }
+}
 async function run() {
   await show();
   assert(document.querySelector('.cleanup-row').getBoundingClientRect().top < (innerWidth < 600 ? 430 : 300), 'worktrees appear before diagnostics');
@@ -190,6 +199,6 @@ async function liveRefresh() {
     return { passed: true, viewport: [innerWidth, innerHeight], reads: reads.length };
   } finally { items[7].next = original; items.splice(24); }
 }
-window.cleanupTests = { show, address, run, failedReady, deleteUnused, deckIsolation, previousFailure, maintainedInventory, liveRefresh }; await show();
+window.cleanupTests = { show, address, run, countLayout, failedReady, deleteUnused, deckIsolation, previousFailure, maintainedInventory, liveRefresh }; await show();
 
 if (new URLSearchParams(location.search).has('run')) (new URLSearchParams(location.search).has('live') ? liveRefresh() : new URLSearchParams(location.search).has('catalog') ? maintainedInventory() : new URLSearchParams(location.search).has('history') ? previousFailure() : new URLSearchParams(location.search).has('deck') ? deckIsolation() : new URLSearchParams(location.search).has('unused') ? deleteUnused() : new URLSearchParams(location.search).has('failed') ? failedReady() : run()).then(result => { document.body.dataset.result = JSON.stringify(result); }, error => { document.body.dataset.result = JSON.stringify({ failed: error.message }); });

@@ -6,7 +6,7 @@ import { backFromRun, navigate } from "../../web/lib/router.js";
 import { measure } from "../../web/lib/display.js";
 import { App } from "../../web/views/App.js";
 import { finishConfirmation } from "../../web/lib/confirmation.js";
-import { until, settle } from "./search.js";
+import { until, settle, checkFilterPlacement } from "./search.js";
 
 const root = document.querySelector("#root");
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
@@ -74,6 +74,36 @@ const open = async (key) => { link(key).focus(); link(key).click(); await settle
 const button = (name) => [...panel().querySelectorAll("button, a.btn")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name);
 const tab = (name) => [...panel().querySelectorAll('[aria-label="Ticket view"] [role="radio"]')].find((t) => t.textContent === name);
 const factory = async () => { tab("Runs").click(); await settle(); };
+
+const cornerRule = () => [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).find((r) => /display-mode: standalone.*orientation: landscape/.test(r.media?.mediaText));
+
+async function landscape() {
+  const rule = cornerRule(), condition = rule.media.mediaText;
+  try {
+    rule.media.mediaText = "all";
+    for (const [path, selector] of [["/", ".now-counts"], ["/queue", ".page-top .list-filter"]]) {
+      await show(path);
+      const box = root.querySelector(selector).getBoundingClientRect();
+      assert(box.width && innerWidth - box.right >= 76, `${selector} clears the standalone corner, gap ${innerWidth - box.right}px`);
+    }
+  } finally { rule.media.mediaText = condition; }
+}
+
+async function splitQueue() {
+  await show("/queue?ticket=APP-1");
+  const grip = panel().querySelector(".panel-grip").getBoundingClientRect();
+  const content = panel().querySelector(".dialog-head").getBoundingClientRect();
+  const strip = root.querySelector('[aria-label="Queue view"]'), tabs = [...strip.querySelectorAll("button")];
+  assert(tabs.length === 5 && tabs.at(-1).textContent.startsWith("Inbox"), "all five destinations are available beside a ticket");
+  const label = document.createRange();
+  label.selectNodeContents(tabs.at(-1).firstChild);
+  const clipped = label.getBoundingClientRect().right - strip.getBoundingClientRect().right;
+  assert(grip.width && grip.right <= content.left && clipped <= 1, `split Queue: grip overlap ${grip.right - content.left}px, Inbox clipped by ${clipped}px`);
+  strip.scrollLeft = strip.scrollWidth;
+  checkFilterPlacement();
+  const inbox = tabs.at(-1).getBoundingClientRect(), filter = root.querySelector(".list-filter").getBoundingClientRect();
+  assert(inbox.right <= strip.getBoundingClientRect().right + 1 && filter.right <= grip.left, "Inbox and Filter fit beside the ticket");
+}
 
 async function intake() {
   const data = { ticket: "IN-2", ticketId: "id-IN-2", inboxId: "pin", projectId: "p", project: "Example" };
@@ -222,7 +252,7 @@ async function run() {
   // A home-screen app in landscape on a touch screen draws under the live-activity pill in the top right corner.
   // No browser here can be that display, so the rule is switched on to measure what it does.
   const gap = (el) => innerWidth - el.getBoundingClientRect().right;
-  const corner = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).find((r) => /display-mode: standalone.*orientation: landscape/.test(r.media?.mediaText));
+  const corner = cornerRule();
   assert(corner && /pointer: coarse/.test(corner.media.mediaText), "the corner clearance applies to a standalone, landscape, touch display only");
   const rootStyle = document.documentElement.style, before = gap(button("Close")), condition = corner.media.mediaText;
   assert(before < 40 && panel().querySelector(".dialog-head h2").getBoundingClientRect().right < button("Close").getBoundingClientRect().left, `Close sits at the panel's outer edge, after the key: ${before}`);
@@ -242,6 +272,6 @@ async function run() {
   assert(document.documentElement.scrollWidth <= innerWidth, "the clearance adds no sideways scroll");
   return { passed: true, viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches };
 }
-window.ticketTests = { show, run, open, intake, origins };
+window.ticketTests = { show, run, open, intake, origins, landscape, splitQueue };
 // The fixture opens on Now, which reads no on-demand section: run()'s first step needs a page that has not asked for Up next.
 await show("/");
