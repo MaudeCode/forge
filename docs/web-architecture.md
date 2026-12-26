@@ -29,6 +29,8 @@ Compression is the proxy's job: the Node server has none (see [Web access](web-a
 
 After changing those versions in `package.json`, run `npm run vendor:web` and commit the result; `npm run check` fails until the committed files match the installed packages. The fonts (Geist for text and titles, Geist Mono for keys and code) are bundled in `web/fonts/` with their OFL licence files, so the installed app works offline and requests no font from another origin. Colours are CSS variables set by `web/lib/theme.js`; `web/lib/themes.js` is generated from a T3 Code checkout by `npm run vendor:themes -- <path>` and holds T3 Code's palettes, so the Theme picker offers the same themes as T3 Code in light and dark.
 
+Keep palette adjustments in `web/lib/theme.js` so the picker, page and Skyline use the same colours. `test/theme-contrast.test.ts` checks text at 4.5:1 and graphics at 3:1 in each appearance. Mix tag, alert and danger button tints against `--bg` so a raised parent cannot change their contrast. Use the six `--text-*` sizes in `web/styles/tokens.css` for type. The small sizes grow on touch screens, where inputs stay at 16px to prevent focus zoom.
+
 The app mark is the indigo glass factory, its windows cut out, on a dark tile: the Icon Composer document `design/Factory.icon`, with its 1024 px render in `design/icon.png`. `python3 scripts/render-icon.py` (Xcode and Pillow) renders it and writes `web/favicon.png` (64 px), `web/apple-touch-icon.png` (180 px), `web/icon-192.png` (192 px) and `web/icon.png` (512 px) with the tile.
 
 | Directory | Responsibility |

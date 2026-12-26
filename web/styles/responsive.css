@@ -332,7 +332,7 @@
     min-height: clamp(108px, 10cqi, 132px);
     margin-bottom: 12px;
   }
-  .page[data-view]:not(.queue) > .page-head h1 { font-size: clamp(32px, 3.6cqi, 44px); }
+  .page[data-view]:not(.queue) > .page-head h1 { font-size: clamp(calc(1.25 * var(--text-2xl)), 3.6cqi, calc(1.7 * var(--text-2xl))); }
   .page[data-view]:not(.queue) > .page-head .skyline { height: clamp(96px, 9.5cqi, 122px); }
 }
 @container page (max-width: 900px) {
@@ -563,7 +563,7 @@
     height: 100%;
     border: 0;
     border-radius: 0;
-    background: color-mix(in srgb, var(--accent) 28%, var(--bg));
+    background: color-mix(in srgb, var(--accent-text) 15%, var(--bg));
     color: var(--accent-text);
   }
   .queue .next.swiped .next-secondary > button.btn {

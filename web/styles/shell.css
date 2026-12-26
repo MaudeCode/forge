@@ -11,7 +11,7 @@
 }
 .login .skyline { position: static; display: block; width: 100%; border-bottom: 1px solid var(--line); }
 .login h1 {
-  font-size: 32px;
+  font-size: var(--text-2xl);
   font-weight: 600;
   letter-spacing: -0.055em;
   margin: 24px 0 var(--space-1);
@@ -30,7 +30,7 @@
 .alert {
   padding: var(--space-3);
   border-radius: var(--radius);
-  background: rgba(255, 123, 134, 0.14);
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg));
   color: var(--danger);
   font-size: var(--text-md);
   overflow-wrap: anywhere;
@@ -80,7 +80,7 @@ body,
 .wordmark {
   font-family: var(--display);
   font-weight: 600;
-  font-size: 18px;
+  font-size: var(--text-lg);
   letter-spacing: -0.04em;
   color: var(--ink);
   flex: none;
@@ -184,7 +184,7 @@ body,
   border-radius: 8px;
   font-weight: 500;
 }
-.side nav a .icon { font-size: 17px; }
+.side nav a .icon { font-size: var(--text-lg); }
 .side nav a:hover,
 .more-list a:hover {
   color: var(--ink);
@@ -438,7 +438,7 @@ body:has(.tabbar) .save-bar + .toast {
 }
 .conn.live i {
   background: var(--ok);
-  box-shadow: 0 0 0 3px rgba(158, 226, 184, 0.18);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent);
 }
 .conn.retrying i,
 .conn.polling i {

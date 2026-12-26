@@ -1,31 +1,36 @@
 // Pixel art for the factory views. A fixed seed keeps the skyline
 // stationary when the queue changes or a fold changes the available width.
 import { html, useLayoutEffect, useRef } from "../lib/h.js";
-import { appearance, theme } from "../lib/theme.js";
+import { theme } from "../lib/theme.js";
 
 export function Skyline({ scene = "Now" }) {
   const canvas = useRef();
-  const mode = appearance();
   const palette = theme.value;
   useLayoutEffect(() => {
     const media = matchMedia("(prefers-color-scheme: light)");
-    const paint = () => draw(canvas.current, scene, appearance() === "light");
+    const paint = () => draw(canvas.current, scene);
     paint();
     media.addEventListener("change", paint);
     return () => media.removeEventListener("change", paint);
-  }, [scene, mode, palette]);
+  }, [scene, palette]);
   return html`<canvas class="skyline" width="340" height="78" ref=${canvas} aria-hidden="true" />`;
 }
 
-function draw(canvas, scene, light) {
+function draw(canvas, scene) {
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, 340, 78);
   let seed = 384;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
-  const [dark, back, shade, mid, rim, lit, glow, sky] = light
-    ? ["#272a44", "#dadeeb", "#9ba2c2", "#687099", "#414978", "#dbe0ff", "#737ed8", "#b1b7d9"]
-    : ["#0e0f18", "#181b2a", "#292d46", "#454c72", "#787fa8", "#c9ceff", "#8b93ff", "#383e60"];
+  const style = getComputedStyle(document.documentElement);
+  const color = (name) => style.getPropertyValue(`--${name}`).trim();
+  const mix = (base, tint, amount) => `color-mix(in srgb, ${base}, ${tint} ${amount}%)`;
+  const dark = color("bg"), rim = color("muted"), accent = color("accent"), glow = color("accent-text");
+  const back = mix(color("surface"), accent, 10);
+  const shade = mix(color("surface-2"), accent, 24);
+  const mid = mix(rim, accent, 45);
+  const lit = mix(color("ink"), glow, 40);
+  const sky = mix(dark, rim, 38);
   const rect = (x, y, w, h, c) => {
     ctx.fillStyle = c;
     ctx.fillRect(Math.round(x), Math.round(y), w, h);

@@ -595,7 +595,7 @@ body:has(.save-bar) .now-grid {
   min-height: clamp(104px, 13cqi, 164px);
   border-bottom: 1px solid var(--line);
 }
-.identity h1, .page-top > .page-head h1 { font-size: clamp(30px, 4cqi, 46px); line-height: 1.12; }
+.identity h1, .page-top > .page-head h1 { font-size: clamp(calc(1.15 * var(--text-2xl)), 4cqi, calc(1.75 * var(--text-2xl))); line-height: 1.12; }
 .skyline {
   position: absolute;
   right: 0;
@@ -652,7 +652,7 @@ body:has(.save-bar) .now-grid {
 .page[data-view]:not(.queue) > .page-head .title-meta small {
   background: var(--surface-2);
   border-radius: 5px;
-  font: 500 12px var(--mono);
+  font: 500 var(--text-sm) var(--mono);
   color: var(--muted);
   padding: 2px 6px;
 }
@@ -798,7 +798,7 @@ h1 .crumb::after {
   align-items: center;
   letter-spacing: -.025em;
   font-weight: 590;
-  font-size: 17px;
+  font-size: var(--text-lg);
   color: var(--ink);
 }
 .now-section h2 small,
@@ -813,7 +813,7 @@ h1 .crumb::after {
   border-radius: 5px;
   background: var(--surface-2);
   color: var(--muted);
-  font: 500 12px var(--mono);
+  font: 500 var(--text-sm) var(--mono);
   letter-spacing: 0;
 }
 .section.list {
@@ -992,7 +992,7 @@ h1 .crumb::after {
   color: var(--ink);
 }
 :is(.page[data-view], .view-bar) > .segmented button:hover { color: var(--accent-text); }
-:is(.page[data-view], .view-bar) > .segmented small { font: 500 11px var(--mono); }
+:is(.page[data-view], .view-bar) > .segmented small { font: 500 var(--text-xs) var(--mono); }
 
 /* Scope the filter to its view switch. Chips move to a separate line before
    they can displace a tab or push the filter beyond the right edge. */
@@ -1049,7 +1049,7 @@ h1 .crumb::after {
   align-items: center;
   gap: 7px;
   color: var(--accent-text);
-  font: 500 12px var(--mono);
+  font: 500 var(--text-sm) var(--mono);
 }
 .stream-live::before {
   content: "";
@@ -1133,8 +1133,8 @@ h1 .crumb::after {
   flex-wrap: wrap;
   row-gap: var(--space-1);
 }
-.now .machine h2 > .icon { font-size: 18px; }
-.machine .icon-claude, .now-icon.ok .icon-claude { color: #de8968; }
+.now .machine h2 > .icon { font-size: var(--text-lg); }
+.machine .icon-claude, .now-icon.ok .icon-claude { color: var(--claude); }
 .machine .icon-openai, .now-icon.ok .icon-openai { color: var(--ink); }
 .machine .icon-antigravity { color: var(--accent-text); }
 .now .machine .reason {
@@ -1203,7 +1203,7 @@ h1 .crumb::after {
 .now-main .key {
   color: var(--muted);
   min-width: 74px;
-  font: 450 12px var(--mono);
+  font: 450 var(--text-sm) var(--mono);
 }
 .now-main {
   display: flex;
@@ -1248,7 +1248,7 @@ a.now-main:hover {
 }
 .now-time {
   color: var(--muted);
-  font: 400 12px var(--mono);
+  font: 400 var(--text-sm) var(--mono);
   white-space: nowrap;
 }
 .now-actions {
@@ -1285,7 +1285,7 @@ a.now-main:hover {
   margin-top: 14px;
   border-left: 1px solid var(--line);
 }
-.queue-columns aside h2 { font-size: 17px; letter-spacing: -.025em; }
+.queue-columns aside h2 { font-size: var(--text-lg); letter-spacing: -.025em; }
 .queue-columns .field { display: grid; gap: 10px; margin-block: 18px; }
 .queue-columns .field-label { color: var(--muted); font-size: var(--text-sm); }
 .queue-columns :is(.slots, .chips) { display: grid; grid-template-columns: 1fr; gap: 4px; }
@@ -1986,7 +1986,7 @@ body:has(.split-panel[open]) .shell > .content > main {
 .cleanup-note { flex: 0 0 15px; display: inline-flex; }
 .cleanup-page .selection-bar { padding-top: var(--space-2); }
 .cleanup-note .help { margin: 0; }
-.cleanup-age { font: 450 12px var(--mono); flex: 0 0 92px; text-align: right; white-space: nowrap; }
+.cleanup-age { font: 450 var(--text-sm) var(--mono); flex: 0 0 92px; text-align: right; white-space: nowrap; }
 .cleanup-row-actions { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-2); min-width: 32px; justify-content: flex-end; }
 .cleanup-row-group.is-current { background: var(--surface); border-radius: 0; box-shadow: inset 3px 0 var(--accent-text); }
 .cleanup-path { overflow-wrap: anywhere; white-space: normal; }
@@ -2052,10 +2052,10 @@ body:has(.split-panel[open]) .shell > .content > main {
   min-width: 0;
 }
 /* Settings keep compact controls aligned across every tab. */
-.settings-page .detail-head h2 { font-size: 20px; line-height: 1.3; letter-spacing: -.035em; }
+.settings-page .detail-head h2 { font-size: var(--text-xl); line-height: 1.3; letter-spacing: -.035em; }
 .settings-page .item { border-radius: 0; min-height: 52px; }
 .settings-page .item.current .row-body b, .settings-page .item.current .rank { color: var(--accent-text); }
-.settings-page .rank { font: 500 12px var(--mono); }
+.settings-page .rank { font: 500 var(--text-sm) var(--mono); }
 .settings-page .field-label, .settings-page .toggle b { letter-spacing: -.012em; }
 .settings-page .item.current {
   background: color-mix(in srgb, var(--accent) 11%, var(--bg));
