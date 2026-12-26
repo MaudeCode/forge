@@ -451,7 +451,7 @@
 
 @media (pointer: coarse) {
   .queue .fold { padding-top: 3px; }
-  .queue .fold > summary { padding-top: 11px; }
+  .queue .fold > summary { min-height: var(--control); padding-top: 11px; }
 }
 
 @container page (max-width: 1060px) {
