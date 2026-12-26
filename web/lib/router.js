@@ -1,5 +1,5 @@
 // Path-based routing on the History API. The server returns index.html for any extensionless path.
-import { signal, useState, useLayoutEffect, useRef } from "./h.js";
+import { signal, computed, useState, useLayoutEffect, useRef } from "./h.js";
 import { ticketKey } from "./format.js";
 
 // The sidebar's groups: [path, name, icon, SF Symbol for the iPhone app]. PAGES is the same list flat, for route matching.
@@ -87,6 +87,15 @@ const settle = () => { const here = current(), there = moved(here); if (there !=
 export const route = signal(match(globalThis.location ? settle() : "/"));
 // The query of the current address, for pages whose view is part of it.
 export const search = signal(globalThis.location?.search ?? "");
+
+// The list owns the toolbar while a selected run is beside it. Keep the actual
+// detail URL for command scope and Back, including the list's filters.
+export function runsBeside() {
+  const split = document.querySelector(".runs-split");
+  return !!split && getComputedStyle(split).display === "grid";
+}
+export const railRunsSplit = signal(false);
+export const railPage = computed(() => route.value.page === "/runs/:id" && railRunsSplit.value ? "/runs" : route.value.path);
 
 // Remember presentation state, never drafts, outstanding actions or selection for a bulk operation.
 // Each view's state and each tab's last address outlive a reload, so the installed app reopens its lists as they
@@ -184,6 +193,7 @@ function panel(name, parse) {
       let depth = value.value ? Number(history.state?.[mark]) || 0 : 0;
       if (value.value && !depth) { const here = address(value.value); history.replaceState(history.state, "", address("")); history.pushState({ [mark]: (depth = 1) }, "", here); }
       history.pushState({ [mark]: depth + 1 }, "", address(key));
+      search.value = location.search;
       value.value = key;
     },
     close() {
@@ -191,6 +201,7 @@ function panel(name, parse) {
       const depth = Number(history.state?.[mark]) || 0;
       if (depth) return history.go(-depth);
       history.replaceState(null, "", address(""));
+      search.value = location.search;
       value.value = "";
     },
   };
@@ -229,14 +240,14 @@ export function navigate(href, replace = false, keepScroll = false, runLink) {
   if (target !== here) {
     let entry = null;
     const parent = route.peek().path;
-    const railAction = RAIL_ACTIONS[parent]?.some(action => action.path === target);
+    const railAction = RAIL_ACTIONS[railPage.peek()]?.some(action => action.path === target);
     if (!replace && (next.page === "/runs/:id" || railAction)) {
       // A tab switch from the run or composer skips Back, so remember its parent here.
       if (TABS.some(([path]) => path === parent)) rememberView(parent, runLink);
       const runReturn = { detail: target, top: scrollTop(pageScroller()) };
       if (runLink) runReturn.rowY = runLink.getBoundingClientRect().top;
       history.replaceState({ ...history.state, runReturn }, "", here);
-      entry = railAction ? { railParent: parent } : { runParent: here };
+      entry = railAction ? { railParent: railPage.peek() } : { runParent: here };
     }
     history[replace ? "replaceState" : "pushState"](entry, "", target);
   }
@@ -284,8 +295,7 @@ export function backFromRun(event) {
 export const followRun = (event) => {
   if (isModifiedClick(event)) return;
   event.preventDefault();
-  const beside = !!document.querySelector(".runs-split") && getComputedStyle(document.querySelector(".runs-split")).display === "grid";
-  navigate(event.currentTarget.getAttribute("href"), false, beside, event.currentTarget);
+  navigate(event.currentTarget.getAttribute("href"), false, runsBeside(), event.currentTarget);
 };
 // Click handler for internal links: same-tab navigation without a reload.
 export const follow = (event) => {

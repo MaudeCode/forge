@@ -8,6 +8,7 @@ struct FilterForm: Decodable {
         }
         let key: String
         let label: String
+        let emptyLabel: String?
         let multiple: Bool
         let options: [Option]
         let selected: [String]
@@ -42,10 +43,19 @@ struct FilterSheet: View {
             Form {
                 if !form.searchLabel.isEmpty {
                     Section {
-                        TextField(form.searchLabel, text: $text, prompt: Text(form.searchLabel).foregroundStyle(Self.detailColor))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
+                        HStack {
+                            TextField(form.searchLabel, text: $text, prompt: Text(form.searchLabel).foregroundStyle(Self.detailColor))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.done)
+                            if !text.isEmpty {
+                                Button("Clear search", systemImage: "xmark.circle.fill") { text = "" }
+                                    .labelStyle(.iconOnly)
+                                    .buttonStyle(.borderless)
+                                    .tint(Self.detailColor)
+                                    .help("Clear search")
+                            }
+                        }
                     }
                 }
                 Section {
@@ -119,7 +129,8 @@ struct FilterSheet: View {
         if field.selected.count == 1, let id = field.selected.first {
             return field.options.first { $0.id == id }?.title ?? id
         }
-        return field.selected.isEmpty ? (form.title == nil ? "Any" : "None") : "\(field.selected.count) selected"
+        if field.selected.isEmpty { return field.emptyLabel ?? (form.title == nil ? "Any" : "None") }
+        return "\(field.selected.count) selected"
     }
 
     private func submit(_ values: [String: [String]], apply: Bool = false) {

@@ -25,8 +25,8 @@
     .shell > .content { flex: 1 }
   `);
   const pageActions = () => controls && authenticated.value && !unavailable?.value
-    && !router.ticketPanel.value && !router.epicPanel.value && !document.querySelector("dialog:modal")
-    ? [...(router.RAIL_ACTIONS?.[router.route.value.path] ?? []),
+    && !document.querySelector("dialog:modal")
+    ? [...(router.RAIL_ACTIONS?.[router.railPage?.value ?? router.route.value.path] ?? []),
        ...(router.railCommands?.value ?? []).filter(action => action.scope === location.pathname + location.search)]
     : [];
   let queued = false;
@@ -37,6 +37,13 @@
     requestAnimationFrame(() => {
       queued = false;
       const path = router.route.value.path;
+      const runDetail = router.route.value.page === "/runs/:id";
+      const split = runDetail && !!router.runsBeside?.();
+      if (router.railRunsSplit && router.railRunsSplit.value !== split) {
+        // Let the list register or withdraw Filter before publishing the new Back state.
+        router.railRunsSplit.value = split;
+        return refresh();
+      }
       const selected = tabs.find(tab => tab.path === path || (tab.path !== "/" && path.startsWith(tab.path + "/")));
       const ticket = router.ticketPanel.value, epic = router.epicPanel.value;
       const counts = { needsCount: dashboard?.value.needs.length, waitingCount: waitingCount?.value, issueCount: issueCount?.value };
@@ -46,7 +53,7 @@
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
         title: ticket || (epic ? "Epic" : ""),
         appearance: theme.value.appearance,
-        back: Boolean(ticket || epic || router.route.value.page === "/runs/:id" || (!selected && path !== "/")),
+        back: Boolean(ticket || epic || (runDetail && !split) || (!selected && path !== "/")),
       };
       const serialized = JSON.stringify(payload);
       if (serialized === lastPayload) return;
@@ -91,7 +98,11 @@
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
   addEventListener("resize", refresh);
   document.addEventListener("toggle", refresh, true);
+  document.addEventListener("close", refresh, true);
   const root = document.getElementById("root");
-  if (root) new MutationObserver(refresh).observe(root, { childList: true });
+  if (root) {
+    new MutationObserver(refresh).observe(root, { childList: true });
+    new MutationObserver(refresh).observe(root, { subtree: true, attributes: true, attributeFilter: ["open"] });
+  }
   for (const signal of [theme, authenticated, dashboard, waitingCount, issueCount, unavailable, router.railCommands, router.route, router.ticketPanel, router.epicPanel]) signal?.subscribe(refresh);
 })();
