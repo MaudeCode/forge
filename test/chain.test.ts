@@ -811,7 +811,30 @@ for (const gate of ['label', 'provider', 'reserve', 'idle'] as const) for (const
   } finally { restored.close(); }
 });
 
-test('queued automatic selection tries every available model and keeps a forced provider', async t => {
+test('a concurrent provider lane preserves another lane’s launch block and note', async t => {
+  const f = epicFixture(t, 'a');
+  setConfig(f, () => { f.c.concurrency.codex = 0; });
+  assert.equal((await startEpic(f)).reason, 'plan-started');
+  setConfig(f, () => { f.c.concurrency.codex = 1; });
+  f.threads.push(v2Thread({ id: 'earlier', projectId: 'FIX', title: 'FIX-1 earlier attempt' }));
+  const instances = new Map([['codex', 'codex'], ['claudeAgent', 'claudeAgent']]);
+  const lane = (driver: string) => runPlans(f.c, f.store, f.t3, f.kanvil, instances, projectRuns(f.threads), undefined, driver);
+  const refusal = () => {
+    const { launchBlock, note, noteHold } = plan(f).tickets[0];
+    return [launchBlock?.code, note, noteHold?.code];
+  };
+  let first;
+  f.hooks.epics = async () => {
+    f.hooks.epics = async () => {};
+    await lane('codex');
+    first = refusal();
+  };
+  await lane('claudeAgent');
+  assert.deepEqual(first, ['existing-thread', 'Existing T3 thread or branch references this ticket', 'existing-thread']);
+  assert.deepEqual(refusal(), first);
+});
+
+for (const kind of ['queued', 'chain']) test(`${kind} automatic selection tries every available model and keeps a forced provider`, async t => {
   const f = dispatchFixture(t);
   f.c.models.unshift({ ...structuredClone(f.c.models[0]), id: 'first', model: { instanceId: 'other-codex', model: 'fixture-sol', options: [] } });
   t.mock.method(f.t3, 'providers', async () => [f.provider(), { ...f.provider(), instanceId: 'other-codex' }]);
@@ -820,8 +843,9 @@ test('queued automatic selection tries every available model and keeps a forced 
     provider.usageLimits.windows[0].usedPercent = id === 'codex' ? 0 : 100;
     return provider;
   });
+  if (kind === 'chain') f.tasks[1].status = 'todo';
   setConfig(f, () => { f.c.concurrency.codex = 0; f.c.enabled = false; });
-  const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', provider: 'codex', model: 'auto', overrideLimits: ['idle'] }, { runtime: f.t3, tracker: f.kanvil });
+  const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', provider: 'codex', model: 'auto', overrideLimits: ['idle'], chain: kind === 'chain' ? 'all' : undefined }, { runtime: f.t3, tracker: f.kanvil });
   assert.equal(result.reason, 'plan-started');
   assert.equal(f.store.plan(result.planId as string)?.provider, 'codex');
   setConfig(f, () => { f.c.concurrency.codex = 1; });

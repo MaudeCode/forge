@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { QUOTA_HOLDS, isHoldCode } from '../web/lib/format.js';
 import { overridableLimits, providerDisplayName, type OverridableLimit, type Config, type OverrideLimits, type DispatchProvider } from './config.ts';
@@ -357,20 +358,36 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
         return now;
       };
       const reading = await sharedPlanReading(c, tracker, plan);
-      const earlierWork = new Map(planTickets(plan).filter(t => t.launchBlock?.conflict === 'artifacts').map(t => [t.id, t.launchBlock]));
+      const before = new Map(planTickets(plan).map(({ id, launchBlock, note, noteHold }) => [id, { launchBlock, note, noteHold }]));
+      const touched = new Set<string>();
+      const note = (ticket: PlanTicket, hold?: TicketLaunchBlock) => { touched.add(ticket.id); setNote(ticket, hold); };
       const refreshed = plan.epic ? applyEpicReading(store, plan, reading) : undefined;
       const all = planTickets(plan);
       if (stored()?.state !== 'active') continue;
       const dismissed = new Set(plan.dismissed);
       for (const t of all) {
         if (!refreshed?.has(t.id) && reading.tickets.has(t.id)) Object.assign(t, reading.tickets.get(t.id));
-        t.launchBlock ??= earlierWork.get(t.id);
+        const previous = before.get(t.id)?.launchBlock;
+        if (previous?.conflict === 'artifacts') t.launchBlock ??= previous;
         if (t.done || dismissed.has(t.id)) setNote(t);
       }
       // An Epic also waits for a good read of its members and for any tickets hidden from Forge.
       if (all.every(t => t.done || dismissed.has(t.id)) && !plan.epic?.error && !plan.epic?.restrictedCount) { plan.state = 'done'; plan.finishedAt = new Date().toISOString(); store.savePlan(plan); continue; }
-      results.push(...await dispatchPlan(c, store, runtime, tracker, instances, threads, plan, { stored, continuation: !only, providerDriver, currentConfig, decide }));
-      if (stored()?.state !== 'active') continue;
+      results.push(...await dispatchPlan(c, store, runtime, tracker, instances, threads, plan, { stored, note, continuation: !only, providerDriver, currentConfig, decide }));
+      const latest = stored();
+      if (latest?.state !== 'active') continue;
+      // Another lane can finish during either the tracker read or dispatch. Take its changes
+      // without restoring old holds that this pass's tracker reading cleared.
+      const byId = new Map(all.map(t => [t.id, t]));
+      for (const saved of planTickets(latest)) {
+        const ticket = byId.get(saved.id), prior = before.get(saved.id);
+        if (!ticket || touched.has(saved.id)) continue;
+        if (!isDeepStrictEqual(saved.launchBlock, prior?.launchBlock)) ticket.launchBlock = saved.launchBlock;
+        if (saved.note !== prior?.note || !isDeepStrictEqual(saved.noteHold, prior?.noteHold)) {
+          ticket.note = saved.note;
+          ticket.noteHold = saved.noteHold;
+        }
+      }
       const latestDismissed = new Set(plan.dismissed);
       if (plan.epic?.error) for (const t of plan.tickets) if (!t.done && !latestDismissed.has(t.id)) setNote(t, { code: 'epic-unreadable', reason: plan.epic.error });
       for (const t of all) if (t.done || latestDismissed.has(t.id)) setNote(t);
@@ -380,8 +397,8 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
   }
   // Preview uses the same admission gates as a real plan, with occupancy held only in memory.
   async function dispatchPlan(c: Config, store: Store, runtime: Runtime, tracker: Tracker, instances: Map<string, string>, threads: readonly RuntimeRun[], plan: Plan, {
-    dryRun = false, stored = () => plan, continuation = false, providerDriver, currentConfig, decide,
-  }: { dryRun?: boolean; stored?: () => Plan | undefined; continuation?: boolean; providerDriver?: string; currentConfig?: () => Config; decide?: ReturnType<Store['decisionRecorder']> }) {
+    dryRun = false, stored = () => plan, note = setNote, continuation = false, providerDriver, currentConfig, decide,
+  }: { dryRun?: boolean; stored?: () => Plan | undefined; note?: typeof setNote; continuation?: boolean; providerDriver?: string; currentConfig?: () => Config; decide?: ReturnType<Store['decisionRecorder']> }) {
     const results: Decision[] = [];
     const pending: Promise<void>[] = [], planned = new Map<string, number>();
     const jobs = store.jobSummaries('capacity');
@@ -392,18 +409,17 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
       if (preview) readContext()?.check();
       if (stored()?.state !== 'active') break;
       if (plan.dismissed?.includes(t.id)) continue;
-      if (queuedElsewhere.has(t.id)) { setNote(t, QUEUED_RUN_HOLD); continue; }
-      if (t.launchBlock && !t.launchBlock.conflict) { setNote(t, t.launchBlock); continue; }
-      if (!c.queue.enabled) { setNote(t, { code: 'queue-held', reason: 'Queued runs are held' }); continue; }
+      if (queuedElsewhere.has(t.id)) { note(t, QUEUED_RUN_HOLD); continue; }
+      if (t.launchBlock && !t.launchBlock.conflict) { note(t, t.launchBlock); continue; }
+      if (!c.queue.enabled) { note(t, { code: 'queue-held', reason: 'Queued runs are held' }); continue; }
       if (providerDriver && plan.provider && providerDriver !== plan.provider) continue;
-      if (!t.runnable) { setNote(t, NOT_INCLUDED_HOLD); continue; }
+      if (!t.runnable) { note(t, NOT_INCLUDED_HOLD); continue; }
       const candidates = dispatchModels(c, instances, plan);
       const compatible = plan.model === 'auto' ? candidates.filter(model => acceptsDifficulty(model, t as Candidate)) : candidates;
-      const models = providerDriver ? compatible.filter(model => instances.get(model.model.instanceId) === providerDriver) : compatible;
-      if (!models.length && compatible.length) continue;
-      const presets = plan.queued ? models : models.slice(0, 1);
+      const presets = providerDriver ? compatible.filter(model => instances.get(model.model.instanceId) === providerDriver) : compatible;
+      if (!presets.length && compatible.length) continue;
       if (!presets.length) {
-        setNote(t, !t.difficulty ? NO_DIFFICULTY_HOLD : plan.model === 'auto' ? { code: 'no-model-for-difficulty', reason: 'No automatic model accepts this difficulty' }
+        note(t, !t.difficulty ? NO_DIFFICULTY_HOLD : plan.model === 'auto' ? { code: 'no-model-for-difficulty', reason: 'No automatic model accepts this difficulty' }
           : { code: 'model-not-configured', reason: 'The chosen model is no longer configured' }); continue;
       }
       const busy = busyProviders(jobs, threads, instances, c.monitoringTimeoutMinutes, c.concurrency, planned, { manual: true, overrideLimits: plan.overrideLimits });
@@ -411,7 +427,7 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
       if (!available.length) {
         const driver = instances.get(presets[0].model.instanceId) ?? 'claudeAgent';
         const slot = providerDisplayName(driver);
-        setNote(t, { code: 'slot-busy', slot, reason: `Waiting for a free ${slot} slot` });
+        note(t, { code: 'slot-busy', slot, reason: `Waiting for a free ${slot} slot` });
         continue;
       }
       if (store.isLocked(`ticket:${t.id}`)) continue;
@@ -427,11 +443,11 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
             const skipped = result.skipped as Skipped[] | undefined;
             const refusal = skipped?.find(s => s.id === t.id && !s.blockedBy?.length);
             t.launchBlock = refusal && { code: refusal.code, reason: refusal.reason, conflict: refusal.conflict, evidence: refusal.evidence };
-            setNote(t, result.reason === 'dispatched' || result.reason === 'plan-provider-changed-before-dispatch' ? undefined : skipped?.[0] ?? decisionHold(result));
+            note(t, result.reason === 'dispatched' || result.reason === 'plan-provider-changed-before-dispatch' ? undefined : skipped?.[0] ?? decisionHold(result));
             if (plan.queued && result.reason === 'dispatched' && stored()?.state === 'active') { plan.state = 'done'; plan.finishedAt = new Date().toISOString(); store.savePlan(plan); }
             if (!limitHold(result.reason) && !['quota-exhausted', 'codex-quota-exhausted'].includes(result.reason)) break;
           }
-        } catch (error) { const message = safeError(error); setNote(t, { code: 'start-failed', reason: message }); results.push({ reason: 'error', at: new Date().toISOString(), ticket: t.key, message }); }
+        } catch (error) { const message = safeError(error); note(t, { code: 'start-failed', reason: message }); results.push({ reason: 'error', at: new Date().toISOString(), ticket: t.key, message }); }
       });
       if (preview) await attempt();
       else pending.push(independentOperation(attempt));

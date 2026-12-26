@@ -555,6 +555,31 @@ test('automatic dispatch keeps ownership and launches serial while reads overlap
   assert.equal(new Set(f.store.jobs().map(j => j.taskId)).size, 2);
 });
 
+test('a concurrent reservation invalidates streamed quota during final ticket checks', async t => {
+  const f = dispatchFixture(t);
+  f.c.concurrency.codex = 2;
+  writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(f.c));
+  f.tasks.push(f.task('other', 3, 'todo'));
+  const quote = f.provider();
+  quote.usageLimits.checkedAt = new Date(Date.now() - 5000).toISOString();
+  t.mock.method(f.t3, 'peekProvider', () => structuredClone(quote));
+  t.mock.method(f.t3, 'provider', async (_id: string, refresh: boolean) => {
+    assert.equal(refresh, true);
+    quote.usageLimits = quotaWindows({ driver: 'codex', used: 100 });
+    return quote;
+  });
+  let other: string | undefined;
+  f.hooks.read = async (name, id, final) => {
+    if (final && name === 'ticket' && id === 'root' && !other) {
+      other = (await cycle(f.c, f.store, { manual: true, model: 'sol', ticket: 'FIX-3' }, { runtime: f.t3, tracker: f.kanvil })).reason;
+    }
+  };
+  const result = await f.run();
+  assert.equal(other, 'dispatched');
+  assert.equal(result.reason, 'codex-quota-exhausted');
+  assert.deepEqual(f.store.jobs().map(job => job.ticketKey), ['FIX-3']);
+});
+
 for (const change of ['automation', 'blockers', 'quota', 'activity', 'config', 'foreground-slot', 'validation-wake', 'validation-cap', 'waiting-cap'] as const) test(`concurrent automatic final validation rejects changed ${change}`, async t => {
   const f = dispatchFixture(t);
   const { ReadContext } = await import('../src/read-context.ts');

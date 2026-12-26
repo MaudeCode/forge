@@ -74,7 +74,7 @@ Ordinary shell and provider fallback reads share an unfinished request even afte
 
 ## Provider allowance
 
-Connected provider snapshots may authorize a start within the configured quota age, provided they postdate the reservations already known when preparation began. Concurrent preparations can use the same allowance snapshot; each synchronously reevaluates the latest connected allowance immediately before reservation. An exhaustion update blocks submission. A later preparation accounts for prior reservations and refreshes when needed. Cold or stale quota refreshes target `server.refreshProviders({ instanceId, workspaceSnapshotsOnDemand: true })` and, for Codex and legacy servers, consume its compact reply.
+Connected provider snapshots may authorize a start within the configured quota age, provided they postdate the latest reservation on that instance. A reservation made during final checks restarts validation, even with a connected stream. A forced probe can supply a fresh reading while the stream still shows the same pre-reservation snapshot. A live exhaustion update blocks submission. Cold or stale quota refreshes target `server.refreshProviders({ instanceId, workspaceSnapshotsOnDemand: true })` and, for Codex and legacy servers, consume its compact reply.
 
 Claude serves usage from a capability probe cached for five minutes, so a forced refresh of an instance last seen as `claudeAgent` adds `refreshModels: true`, the request that invalidates that cache; it costs a model-manifest refresh and rediscovery for the selected instance, so ordinary warm reads, Codex, Antigravity and not-yet-seen instances never send it.
 
