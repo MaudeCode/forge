@@ -225,7 +225,8 @@ export function useTooltips() {
     listen(tip, "pointerenter", () => clearTimeout(timer));
     listen(document, "keydown", e => {
       if (e.key !== "Escape") return;
-      if (tip.isConnected) { e.preventDefault(); e.stopPropagation(); }
+      // A hint on the focused menu action must not consume the panel's Escape.
+      if (tip.isConnected && !owner?.closest(":popover-open")) { e.preventDefault(); e.stopPropagation(); }
       clear();
     });
     for (const name of ["pointerdown", "scroll", "resize", "blur"]) listen(window, name, e => {
