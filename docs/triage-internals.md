@@ -6,7 +6,13 @@ How Forge reads untrusted inbox reports and collects the tickets that T3 session
 
 | File | Responsibility |
 | --- | --- |
-| `src/triage.ts` | Admission, the triage pass, the report gate and lint, promotion and owner decisions |
+| `src/triage.ts` | Public exports, snapshots, the triage pass, admission, projections and owner decisions |
+| `src/triage-lint.ts` | Prose checks, repository reference verification and the promotion gate |
+| `src/triage-repro.ts` | Reproduction URLs, DNS and registration checks, and isolated URL review |
+| `src/triage-promote.ts` | Backfill, ticket and comment safety review, ticket creation and readback |
+| `src/triage-matches.ts` | Match comments, interrupted writes and automatic confirmation |
+| `src/triage-report.ts` | Report text and labels, saved plans and versioned tracker writes |
+| `src/triage-review.ts` | Admission and no-tools runs shared by URL, ticket, comment and match reviews |
 | `src/triage-sandbox.ts` | The only place that starts a provider CLI on report text, and its sandbox canary |
 | `src/triage-feedback.ts` | Matches, confirmations and the feedback each one publishes |
 | `src/triage-releases.ts` | Which version a finished ticket shipped in |

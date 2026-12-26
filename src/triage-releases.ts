@@ -1,7 +1,12 @@
 // Which version a finished ticket shipped in, and what a match between a report and a ticket therefore means.
 // Every fact comes from Git, GitHub releases and the intake bridge's own metadata; no model output reaches this file.
 import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { safeError } from './log.ts';
+import type { Project } from './config.ts';
+import type { Ticket } from './tracker.ts';
+import type { Inbox, TriageOptions } from './triage.ts';
 import type { Release } from './github-client.ts';
 
 const exec = promisify(execFile);
@@ -115,3 +120,37 @@ export function classifyMatch(status: string, fixedIn: FixedIn, newest: string |
   if (!fixedIn.build) return 'regression';
   return reported.build && compare(reported.build, fixedIn.build) >= 0 ? 'regression' : 'check';
 }
+
+// Concurrent reviews share only the fetched commit and its release facts, never a disposable snapshot.
+const snapshotRevisions = new Map<string, Promise<string>>(), releaseReads = new Map<string, Promise<Releases>>();
+const shared = <T>(reads: Map<string, Promise<T>>, key: string, read: () => Promise<T>) => {
+  if (!reads.has(key)) reads.set(key, read().finally(() => reads.delete(key)));
+  return reads.get(key)!;
+};
+/** The fetched tip of the project's release branch. */
+export const releaseHead = (project: Project) => shared(snapshotRevisions, JSON.stringify([realpathSync(project.repoPath), project.baseBranch]), async () => {
+  const branch = project.baseBranch;
+  await exec('git', ['-C', project.repoPath, 'fetch', '--quiet', '--no-write-fetch-head', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeout: 120_000 });
+  return (await exec('git', ['-C', project.repoPath, 'rev-parse', '--verify', `refs/remotes/origin/${branch}^{commit}`])).stdout.trim();
+});
+/** The release facts at `commit`, or why they cannot be read now. A report then waits: no match is judged from tags alone. */
+export async function projectReleases(project: Project, commit: string, options: TriageOptions): Promise<Releases | { unreadable: string }> {
+  try {
+    return await shared(releaseReads, JSON.stringify([realpathSync(project.repoPath), commit]), () => readReleases(project.repoPath, commit, async () => {
+      if (!options.releases) throw new Error('no GitHub connection');
+      return options.releases(project.githubRepo);
+    }));
+  } catch (error) { return { unreadable: `releases cannot be read: ${safeError(error)}` }; }
+}
+/** The release facts that judge a match to `matched`; an unfinished ticket needs none. */
+export const matchReleases = async (target: Inbox, matched: Ticket, options: TriageOptions) =>
+  matched.status === 'done' ? projectReleases(target.project, await releaseHead(target.project), options) : NO_RELEASES;
+
+/** A finished ticket that a report matched although its fix did not reach the reporter's build, or may not have. */
+export type Original = { id: string; key: string; kind: 'regression' | 'check'; fixedIn: FixedIn; reported: Version | null };
+export const originalOf = (ticket: Ticket, matched: Ticket, releases: Releases): Original | undefined => {
+  const fixedIn = releases.fixedIn(matched.key), reported = reportedVersion(ticket.description), kind = classifyMatch(matched.status, fixedIn, releases.newest, reported);
+  return kind === 'regression' || kind === 'check' ? { id: matched.id, key: matched.key!, kind, fixedIn, reported } : undefined;
+};
+export const releasedText = ({ fixedIn, reported }: Original) => `first released in ${fixedInText(fixedIn)}, reported from ${versionText(reported!)}`;
+export const fixedInText = (fixedIn: FixedIn) => fixedIn && typeof fixedIn === 'object' ? versionText(fixedIn) : fixedIn;
