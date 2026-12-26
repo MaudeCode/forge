@@ -2,14 +2,22 @@ import { signal, batch } from "./h.js";
 import { api, post } from "./api.js";
 import { restoreOperation } from "./operations.js";
 import {
-  applyState, authenticated, clock, connection, load, requestedSections, setSectionHandler, stateReadSignal, unavailable,
+  applyState, authenticated, clock, connection, load, requestedSections, resetHistory, setSectionHandler, stateReadSignal, unavailable,
 } from "./state.js";
 
 export const auth = signal({ mode: "pairing", loginUrl: "" });
 export const loginError = signal("");
 export const reconnecting = signal(false); // Retry connection was pressed and its read has not settled.
 
-api.onUnauthorized = () => batch(() => { unavailable.value = false; authenticated.value = false; });
+function signedOut() {
+  batch(() => {
+    resetHistory();
+    reconnecting.value = false;
+    unavailable.value = false;
+    authenticated.value = false;
+  });
+}
+api.onUnauthorized = signedOut;
 
 export async function connect(code) {
   const match = code.match(/[#&]pair=([^&]+)/);
@@ -33,7 +41,7 @@ export function signIn() {
 export async function logout() {
   await api("/api/session", { method: "DELETE" });
   holdSignIn();
-  authenticated.value = false;
+  signedOut();
 }
 
 let starting, startingSignal;
@@ -68,8 +76,7 @@ async function initializeOnce(signal) {
   } catch (error) {
     if (signal?.aborted) return;
     if (error.status && error.status < 500) {
-      unavailable.value = false;
-      authenticated.value = false;
+      signedOut();
       if (error.status !== 401) loginError.value = error.message;
       else if (first && auth.value.mode === "oidc" && !manualSignIn()) signIn();
     } else {
@@ -189,11 +196,11 @@ export function subscribe() {
     pending?.abort();
     pending = null;
     tick();
+    return pending !== null;
   };
   // An owner's retry always tries: a web view can keep reporting offline after its network is back.
   reconnect = () => {
-    reconnecting.value = true;
-    resume({ type: "online" });
+    reconnecting.value = !!resume({ type: "online" });
   };
   setSectionHandler(() => {
     if (stopped || offline || !authenticated.peek() || typeof EventSource === "undefined") return false;
@@ -213,6 +220,7 @@ export function subscribe() {
   window.addEventListener("offline", disconnect);
   return () => {
     stopped = true;
+    reconnecting.value = false;
     reconnect = undefined;
     setSectionHandler(undefined);
     clearInterval(timer);

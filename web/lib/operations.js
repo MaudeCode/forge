@@ -87,6 +87,9 @@ async function drainOperations() {
           const path = op.kind === "cleanup" ? "/api/cleanup/actions" : op.input.reconcile ? `/api/tickets/${encodeURIComponent(op.input.ticket)}/reconcile` : "/api/dispatch";
           updateOperation(op.id, await post(path, op.input, { "Idempotency-Key": op.id }));
         } catch (error) {
+          if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) {
+            updateOperation(op.id, { state: "failed", result: { data: { state: "failed", message: error.message, fields: error.fields } } });
+          }
           message(error.message, true);
         }
       }
@@ -97,7 +100,7 @@ async function drainOperations() {
         continue;
       }
       showBlockedChoice(op.id);
-      void load().catch(() => {});
+      if (authenticated.peek()) void load().catch(() => {});
     }
   } finally { draining = false; }
 }
@@ -109,7 +112,7 @@ export async function pollOperation(id) {
     if (error.status === 404) {
       updateOperation(id, {
         state: "uncertain", notReceived: true,
-        result: { data: { message: "The server has no record of this request. You can retry it with the same request ID." } },
+        result: { data: { state: "uncertain", message: "The server has no record of this request. You can retry it with the same request ID." } },
       });
     }
     message("Checking dispatch status: " + error.message, true);

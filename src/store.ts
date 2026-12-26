@@ -189,9 +189,10 @@ export class Store {
       UNION ALL SELECT data FROM jobs ${taskId === undefined ? '' : 'WHERE ' + match}`).all(...taskId === undefined ? [] : [taskId, taskId])
       .map(r => JSON.parse(r.data as string)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
-  // The history() rows whose last change is later than `after` (milliseconds), with the newest change they cover.
+  // Repeat the boundary millisecond: another job can commit at the same time as the last read's newest row.
   historySince(after: number): { jobs: Omit<Job, 'command'>[]; changed: number } {
-    const rows = this.statement(`SELECT data, ${jobChanged} AS changed FROM job_history WHERE ${jobChanged} > ? AND id NOT IN (SELECT id FROM jobs) UNION ALL SELECT data, ${jobChanged} FROM jobs WHERE ${jobChanged} > ?`).all(after, after);
+    const changed = `${jobChanged} >= ?`;
+    const rows = this.statement(`SELECT data, ${jobChanged} AS changed FROM job_history WHERE ${changed} AND id NOT IN (SELECT id FROM jobs) UNION ALL SELECT data, ${jobChanged} FROM jobs WHERE ${changed}`).all(after, after);
     return { jobs: rows.map(r => JSON.parse(r.data as string)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), changed: Math.max(after, ...rows.map(r => r.changed as number)) };
   }
   archiveJob(job: Job) {

@@ -179,7 +179,7 @@ test("the web CLI exposes filterable snapshot metadata through state, history an
     assert.deepEqual(delta.jobs?.map((row: any) => row.id).sort(), ['archived-late', 'metadata', 'settled'], 'only jobs whose latest change is after the cursor, from both tables');
     assert.equal(delta.cursor, job.createdAt, 'the newest change the delta covers');
     assert.deepEqual(delta.jobs.find((row: any) => row.id === 'settled'), history.find((row: any) => row.id === 'settled'), 'delta rows have the full read\'s fields');
-    assert.deepEqual(await (await since(job.createdAt)).json(), { jobs: [], cursor: job.createdAt }, 'nothing changed after the newest change');
+    assert.deepEqual(await (await since(job.createdAt)).json(), { jobs: [reordered.find((row: any) => row.id === job.id)], cursor: job.createdAt }, 'the API repeats the boundary row with its full projection');
     assert.equal((await since('yesterday')).status, 400);
     assert.equal(history.find((row: any) => row.id === archived.id)?.historyOnly, true);
     const archivedReport = await (await fetch(`${url}/api/jobs/${archived.id}/report`, { headers })).json();

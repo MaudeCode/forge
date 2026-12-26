@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as store from '../web/lib/store.js';
+import { freshStore } from './web-store.ts';
 
 const state = () => ({ config: { enabled: false, concurrency: {}, projects: [], models: [] }, status: { jobs: [] } });
 function setup(t: any) {
@@ -244,6 +245,27 @@ test('unreachable startup retries auth discovery before showing sign-in', async 
   assert.equal(store.unavailable.value, false);
   assert.equal(store.authenticated.value, false);
   assert.equal(store.auth.value.mode, 'oidc');
+});
+
+for (const reason of ['hidden', 'signed out', 'initializing']) test(`Retry connection stays idle when ${reason}`, t => {
+  const h = setup(t);
+  if (reason === 'hidden') h.document.hidden = true;
+  else store.authenticated.value = reason === 'signed out' ? false : null;
+  store.retryConnection();
+  assert.equal(store.reconnecting.value, false);
+});
+
+test('cold sections wait for authentication and join the first state read', async t => {
+  const page = await freshStore(), reads: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    reads.push(url);
+    return Response.json({ status: { epics: ['e'] } });
+  });
+  const epics = page.needSection('epics');
+  await Promise.resolve(); // flush the batched section request before authentication
+  await page.load(true);
+  assert.deepEqual(reads, ['/api/state?with=epics']);
+  assert.deepEqual(epics.value, ['e']);
 });
 
 test('a healthy stream delivers requested sections once and silent or failed streams fall back', async t => {

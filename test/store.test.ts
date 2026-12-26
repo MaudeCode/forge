@@ -23,6 +23,19 @@ const fixture = (t: test.TestContext) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
+test('history includes later commits tied at the cursor without advancing for cleanup', t => {
+  const store = new Store(fixture(t));
+  t.after(() => store.close());
+  store.save(job('first'));
+  const cursor = store.historySince(0).changed;
+  store.save(job('second'));
+  store.archiveJob(job('archive'));
+  store.save({ ...job('older'), completedAt: null, workspaceCleanedAt: '2026-01-03T00:00:00Z' });
+  const delta = store.historySince(cursor);
+  assert.deepEqual(delta.jobs.map(row => row.id).sort(), ['archive', 'first', 'second']);
+  assert.equal(delta.changed, cursor);
+});
+
 test('an offline web dispatch keeps its claim across other requests in the same process', t => {
   const dir = fixture(t), writer = new Store(dir), reader = new Store(dir), next = new Store(dir);
   t.after(() => { writer.close(); reader.close(); next.close(); });

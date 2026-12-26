@@ -79,27 +79,29 @@ export function createWebStream(options: WebStreamOptions) {
       if (state) publish(state);
     }, 150);
   };
-  const unsubscribe = (push: (data?: string) => void) => {
-    streams.delete(push);
-    if (!streams.size) {
+  const subscribe = (req: IncomingMessage, res: ServerResponse, held: Set<string>, sessionMeta: boolean) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" });
+    const closeStream = () => {
+      clearInterval(heartbeat);
+      if (!streams.delete(push) || streams.size) return;
       stopWatching?.();
       stopWatching = undefined;
       clearTimeout(pushTimer);
       pushTimer = undefined;
       previous = undefined;
-    }
-  };
-
-  const subscribe = (req: IncomingMessage, res: ServerResponse, held: Set<string>, sessionMeta: boolean) => {
-    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" });
-    const push = (data?: string) => { try { if (data) res.write(`event: state\ndata: ${data}\n\n`); } catch { unsubscribe(push); } };
-    const heartbeat = setInterval(() => res.write("event: heartbeat\ndata: {}\n\n"), 25_000);
-    const state = previous ?? readState();
-    if (state) { previous = state; push(JSON.stringify(shown(state, held))); }
+    };
+    const write = (frame: string) => {
+      try { res.write(frame); } catch { closeStream(); }
+    };
+    const push = (data?: string) => { if (data) write(`event: state\ndata: ${data}\n\n`); };
+    const heartbeat = setInterval(() => write("event: heartbeat\ndata: {}\n\n"), 25_000);
+    req.once("close", closeStream);
+    res.on("error", closeStream);
     if (held.has("sessionTickets") && sessionMeta) metaStreams.add(held);
     streams.set(push, held);
     stopWatching ??= options.watch?.(notify);
-    req.on("close", () => { unsubscribe(push); clearInterval(heartbeat); });
+    const state = previous ?? readState();
+    if (state) { previous = state; push(JSON.stringify(shown(state, held))); }
   };
   return { subscribe, close: () => stopWatching?.() };
 }

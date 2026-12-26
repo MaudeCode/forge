@@ -560,6 +560,30 @@ test('recovery migrates one saved operation and restores queued order without re
   store.operations.value = []; saved.clear();
 });
 
+for (const [kind, status] of [['dispatch', 409], ['cleanup', 403], ['dispatch', 408], ['cleanup', 429], ['dispatch', 503]] as const)
+  test(`saved ${kind} POST with HTTP ${status} preserves the rejection or reconciles uncertain delivery`, async t => {
+    const page = await freshStore(), reads: string[] = [];
+    page.applyState(fixture(), true);
+    saved.set('factoryOperations', JSON.stringify([{ id: 'request', kind, input: {}, state: 'queued' }]));
+    t.after(() => saved.clear());
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.startsWith('/api/state')) return Response.json(fixture());
+      reads.push(url);
+      if (url.startsWith('/api/operations/')) return Response.json({ message: 'Not found' }, { status: 404 });
+      return Response.json({ message: 'Request refused' }, { status });
+    });
+    await page.restoreOperation();
+    const [op] = JSON.parse(saved.get('factoryOperations')!);
+    const path = kind === 'cleanup' ? '/api/cleanup/actions' : '/api/dispatch';
+    if (status === 409 || status === 403) {
+      assert.deepEqual([op.state, op.result.data.message, op.notReceived], ['failed', 'Request refused', false]);
+      assert.deepEqual(reads, [path]);
+    } else {
+      assert.deepEqual(reads, [path, '/api/operations/request']);
+      assert.deepEqual([op.state, op.notReceived], ['uncertain', true]);
+    }
+  });
+
 test('lost POST responses are reconciled by ID and a missing request retries only explicitly with that ID', async () => {
   store.operations.value = []; store.blocked.value = null;
   store.applyState(fixture(), true);
@@ -820,6 +844,32 @@ test('tracker Markdown becomes elements, with HTML left as text and unsafe link 
   // Nesting has a floor: tracker text thousands of levels deep still renders, the rest of it as one paragraph.
   assert.match(render('<details>\n'.repeat(5000) + 'the end'), /<details>\nthe end<\/p>/);
   assert.match(render('> '.repeat(5000) + 'quoted'), /quoted/);
+});
+
+for (const end of ['logout', '401']) test(`run history discards the old session and outstanding reads on ${end}`, async t => {
+  const page = await freshStore(), reads: string[] = [];
+  const pending = Promise.withResolvers<Response>(), started = Promise.withResolvers<void>();
+  const old = { id: 'old', createdAt: '2026-01-01T00:00:00.000Z' };
+  page.applyState(fixture(), true);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === '/api/session') return new Response(null, { status: 204 });
+    if (url.startsWith('/api/jobs/')) return Response.json({}, { status: 401 });
+    reads.push(url);
+    if (reads.length === 2) { started.resolve(); return pending.promise; }
+    return Response.json(reads.length === 1 ? [old] : []);
+  });
+  await page.loadHistory();
+  const late = page.loadHistory();
+  await started.promise;
+  if (end === 'logout') await page.actions.logout();
+  else await assert.rejects(page.loadRun('old'), { status: 401 });
+  assert.equal(page.history.value, null);
+  page.applyState(fixture(), true);
+  pending.resolve(Response.json({ jobs: [old], cursor: old.createdAt }));
+  await late;
+  await page.loadHistory();
+  assert.equal(reads.at(-1), '/api/history');
+  assert.deepEqual(page.history.value, []);
 });
 
 test('run history loads once, then merges the changes since its cursor on each recent change', async () => {
