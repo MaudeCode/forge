@@ -133,7 +133,9 @@ test('outside-client subscriptions resume each event type from its own stored cu
   } finally { stop.abort(); await following; mcp.closeAllConnections(); mcp.close(); }
 });
 
-test('a fresh deployment provisions one read-only grant and consumes milestones when T3 refuses a private callback', { timeout: 10_000 }, async t => {
+for (const revoked of [false, true]) test(revoked
+  ? 'milestone streams replace a rejected unexpired grant before polling'
+  : 'a fresh deployment provisions one read-only grant and consumes milestones when T3 refuses a private callback', { timeout: 10_000 }, async t => {
   using f = fixture();
   let origin = '', redirect = '', approvals = 0, registrations = 0, proof = '';
   const completed = Promise.withResolvers<void>(), stamp = new Date().toISOString();
@@ -165,9 +167,14 @@ test('a fresh deployment provisions one read-only grant and consumes milestones 
         return res.end(JSON.stringify({ access_token: 'outside', token_type: 'Bearer', scope: 'orchestration:read', expires_in: 3600 }));
       }
       case '/mcp': {
-        if (req.headers.authorization !== 'Bearer outside') return res.writeHead(401).end('{}');
         const { method, params } = JSON.parse(body);
+        const stale = revoked && req.headers.authorization === 'Bearer revoked';
+        if (!stale && req.headers.authorization !== 'Bearer outside') return res.writeHead(401).end('{}');
         if (method === 'events/subscribe') return res.writeHead(400).end(JSON.stringify({ error: { code: -32602, message: 'delivery.url is not allowed' } }));
+        if (stale) {
+          if (method === 'events/poll') completed.resolve(); // Expose reuse without waiting for another retry.
+          return res.writeHead(401).end('{}');
+        }
         if (method !== 'events/poll') return res.writeHead(400).end('{}');
         return res.end(JSON.stringify({ result: { cursor: 'tail', hasMore: false, events: params.name === 'thread.run_settled' ? [{ data: {
           type: params.name, id: 'settlement', threadId: f.job.threadId, projectId: f.config.projects[0].runtimeProjectId, runId: 'ended', occurredAt: stamp, outcome: 'completed',
@@ -177,6 +184,7 @@ test('a fresh deployment provisions one read-only grant and consumes milestones 
     }
   });
   origin = f.config.runtime.url = await listen(issuer);
+  if (revoked) writeFileSync(join(f.config.stateDir, 'milestone-grant.json'), JSON.stringify({ origin, token: 'revoked', secret, expiresAt: Date.now() + 3600_000 }));
   f.config.runtime.credentialFile = join(f.config.stateDir, 'session.json');
   writeFileSync(f.config.runtime.credentialFile, JSON.stringify({ token: 'factory-session' }));
   const stop = new AbortController();
@@ -186,13 +194,14 @@ test('a fresh deployment provisions one read-only grant and consumes milestones 
   const following = hooks.follow(stop.signal);
   try {
     await Promise.race([completed.promise, once(t.signal, 'abort').then(() => { throw new Error('Missing milestone'); })]);
+    assert.equal(milestoneGrant(f.config)?.token, 'outside');
+    if (revoked) assert.equal(milestoneGrant(f.config)?.secret, secret, 'existing webhook leases keep their signing secret');
     assert.equal(f.store.turnOutcome('job', 'ended'), 'completed');
     assert.equal(f.store.get('milestoneCursor:thread.run_settled'), 'tail');
     assert.equal(hooks.status.feeds['thread.run_settled'].mode, 'polling');
     const receipt = milestoneHooks(f.store, () => f.config, 'https://factory.example').status.lastEvent;
     assert.deepEqual([receipt?.jobId, receipt?.name, receipt?.transport], ['job', 'thread.run_settled', 'polling']);
     assert.equal(registrations, 1); assert.equal(approvals, 1);
-    assert.equal(milestoneGrant(f.config)?.token, 'outside');
     assert.equal(statSync(join(f.config.stateDir, 'milestone-grant.json')).mode & 0o777, 0o600);
   } finally { stop.abort(); await following; issuer.closeAllConnections(); issuer.close(); }
 });

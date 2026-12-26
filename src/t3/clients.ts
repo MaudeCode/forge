@@ -463,7 +463,7 @@ export class T3 implements Runtime {
       providers = await this.waitForAsyncUsage(refreshInstance, requestedAt, previousCheckedAt, providers);
     }
     this.observeProviders(providers);
-    if (refreshInstance && view && this.providerView === view && this.rpc.isLive(view.epoch)) {
+    if (refreshInstance && providers.length > 0 && view && this.providerView === view && this.rpc.isLive(view.epoch)) {
       if (JSON.stringify(view.value) !== JSON.stringify(providers)) this.projection.providersChanged();
       this.providerView = { epoch: view.epoch, value: providers };
     }

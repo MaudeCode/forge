@@ -160,7 +160,7 @@ export async function readModelQuotas(t3: ModelRuntime, c: ModelConfig, reservat
     }
     if (attempt < (refresh ? 1 : 2) && results.some(result => 'error' in result && (!force || result.error instanceof QuotaRefreshError))) continue;
     const latest = results.find(result => result.snapshot)?.snapshot;
-    if (latest && force) t3.onQuota?.(latest.instanceId, !results.some(result => result.error instanceof QuotaRefreshError));
+    if (force) t3.onQuota?.(latest?.instanceId ?? preset.model.instanceId, !!latest && !results.some(result => result.error instanceof QuotaRefreshError));
     if (latest) results = fallback(results, latest);
     return results.map(result => result.error instanceof QuotaRefreshError
       ? { ...result, error: new Error(`Quota automatic refresh failed: ${result.error.message}. No run was started.`, { cause: result.error }) }

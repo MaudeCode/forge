@@ -96,6 +96,19 @@ test('collectTimeline reads every interval of the job thread and its subagents, 
   assert.ok(!f.routes.some(route => route.includes('/other/')), 'threads outside the job are not read');
 });
 
+test('timeline pagination stops before revisiting a history cursor', async t => {
+  const { t3, store, job } = fixture(t);
+  const reads: (string | undefined)[] = [];
+  t.mock.method(t3, 'readConversation', async (thread: string, cursor?: string) => {
+    if (thread === job.threadId) reads.push(cursor);
+    // End even on a broken reader so the failure reports the extra request.
+    const next = thread === job.threadId && ['a', 'b', 'a'][reads.length - 1];
+    return { items: [], cursor: next || undefined, more: !!next };
+  });
+  await collectTimeline(t3, store, job);
+  assert.deepEqual(reads, [undefined, 'a', 'b']);
+});
+
 test('project timing patterns must be valid regular expressions', () => {
   const config = (timing: unknown) => createTestConfig('/unused', '/unused', { projects: [{ timing }] });
   assert.deepEqual(config({ test: ['^make check$'] }).projects[0].timing, { test: ['^make check$'] });

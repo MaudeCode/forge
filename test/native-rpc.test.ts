@@ -9,7 +9,7 @@ import type { Socket } from 'node:net';
 import { T3 } from '../src/t3/clients.ts';
 
 // The EventTarget fixture cannot exercise HTTP upgrades or native WebSocket state.
-async function nativeRpc(t: TestContext, first: 'reject' | 'timeout') {
+async function nativeRpc(t: TestContext, first: 'reject' | 'timeout' | 'close-after-probe') {
   const dir = mkdtempSync(join(tmpdir(), 'factory-native-rpc-'));
   const credentialFile = join(dir, 'credential.json'); writeFileSync(credentialFile, JSON.stringify({ token: 'fixture' }));
   let tickets = 0, commands = 0;
@@ -28,7 +28,8 @@ async function nativeRpc(t: TestContext, first: 'reject' | 'timeout') {
   server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
   server.on('upgrade', (req, socket) => {
     const url = new URL(req.url!, 'http://localhost'); upgrades.push(url.searchParams.get('wsTicket')!);
-    if (upgrades.length === 1) { if (first === 'reject') socket.destroy(); held.resolve(); return; }
+    const initial = upgrades.length === 1;
+    if (initial && first !== 'close-after-probe') { if (first === 'reject') socket.destroy(); held.resolve(); return; }
     const accept = createHash('sha1').update(req.headers['sec-websocket-key']! + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
     let pending = Buffer.alloc(0);
@@ -49,7 +50,9 @@ async function nativeRpc(t: TestContext, first: 'reject' | 'timeout') {
         if (message._tag === 'Ping') { socket.write(frame({ _tag: 'Pong' })); continue; }
         if (message._tag !== 'Request') continue;
         if (message.tag === 'orchestration.dispatchCommand') { commands++; socket.destroy(); return; }
-        socket.write(frame({ _tag: 'Exit', requestId: message.id, exit: { _tag: 'Success', value: message.tag === 'server.probe' ? {} : { providers: [provider] } } }));
+        const reply = frame({ _tag: 'Exit', requestId: message.id, exit: { _tag: 'Success', value: message.tag === 'server.probe' ? {} : { providers: [provider] } } });
+        // Deliver the close in the same read as the successful handshake.
+        socket.write(initial ? Buffer.concat([reply, Buffer.from([0x88, 0])]) : reply);
       }
     });
   });
@@ -59,6 +62,13 @@ async function nativeRpc(t: TestContext, first: 'reject' | 'timeout') {
   t.after(async () => { await client.close(); for (const socket of sockets) socket.destroy(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(dir, { recursive: true, force: true }); });
   return { client, tickets: () => tickets, upgrades, held: held.promise, commands: () => commands };
 }
+
+test('RPC preflight replaces a socket closed with the probe reply', async t => {
+  const f = await nativeRpc(t, 'close-after-probe');
+  const prepared = await f.client.prepareLaunch();
+  prepared.check();
+  assert.deepEqual(f.upgrades, ['ticket-1', 'ticket-2']);
+});
 
 for (const failure of ['reject', 'timeout'] as const) test(`native RPC recovers a ${failure} before open with a fresh ticket and never replays a mutation`, { timeout: 20000 }, async t => {
   const f = await nativeRpc(t, failure);

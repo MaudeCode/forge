@@ -317,6 +317,16 @@ const claudeConfig: Pick<Config, 'models' | 'quota'> = {
 // The newest dispatch on the instance, as Store.instanceReservations reports it.
 const reservation = (lastCreatedAt: number) => ({ count: 1, lastCreatedAt });
 
+test('forced quota transport failures arm recovery without a snapshot', async () => {
+  const health: [string, boolean][] = [];
+  await assert.rejects(readModelQuota({
+    providers: async () => [],
+    provider: async () => { throw new Error('RPC disconnected'); },
+    onQuota: (id, healthy) => health.push([id, healthy]),
+  }, claudeConfig, reservation(0), 'opus', false, true), /RPC disconnected/);
+  assert.deepEqual(health, [['claudeAgent', false]]);
+});
+
 // Models the installed T3 server: Claude usage comes from a capability probe cached for five
 // minutes. An ordinary targeted refresh replies from that cache; only a selected-instance
 // refreshModels request invalidates it. A failed probe leaves the published reading in place.

@@ -41,11 +41,14 @@ function clip(start: number, end: number, window: { start: number; end: number }
 
 async function readAll(runtime: Runtime, threadId: string) {
   const items = new Map<string, ConversationItem>();
+  const seen = new Set<string>();
   let cursor: string | undefined;
   do {
     const page = await runtime.readConversation(threadId, cursor);
     for (const item of page.items) items.set(item.id, item);
     cursor = page.more && page.cursor ? page.cursor : undefined;
+    if (cursor && seen.has(cursor)) break;
+    if (cursor) seen.add(cursor);
   } while (cursor);
   return [...items.values()];
 }
