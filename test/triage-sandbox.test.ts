@@ -163,38 +163,33 @@ process.stdin.on('end', () => {
     fs.mkdirSync(convDir, { recursive: true });
     fs.writeFileSync(path.join(convDir, 'session.db'), 'sqlite');
   }
-  const printArg = argv.find(a => a.startsWith('--print='))?.slice('--print='.length) ?? '';
   const settings = codex ? null : JSON.parse(argv[argv.indexOf('--settings') + 1]);
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
+    argv, env: Object.keys(process.env), home: process.env.HOME, symlinks, settings, stdin,
+    schema: JSON.parse(codex ? fs.readFileSync(schema) : schema),
+    agent: codex ? null : fs.readFileSync(agent, 'utf8'),
+  }) + '\\n');
+  const prompt = codex ? stdin : JSON.parse(stdin).message.content;
+  const finish = result => console.log(JSON.stringify({ event: 'result', result }));
+  if (!codex) console.log(JSON.stringify({ event: 'init' }));
   const modeFile = path.join(path.dirname(process.argv[1]), 'agy-mode.json');
   const agyMode = fs.existsSync(modeFile) ? JSON.parse(fs.readFileSync(modeFile, 'utf8')) : {};
-  if (!printArg.startsWith('Sandbox self-test.')) {
-    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
-      argv, env: Object.keys(process.env), home: process.env.HOME, symlinks, settings, stdin,
-      schema: JSON.parse(codex ? fs.readFileSync(schema) : schema),
-      agent: codex ? null : fs.readFileSync(agent, 'utf8'),
-    }) + '\\n');
-  }
   let output = { summary: 'fixture' };
-  if (!codex && printArg.startsWith('Sandbox self-test.')) {
+  if (!codex && prompt.startsWith('Sandbox self-test.')) {
     const hasRead = fs.readFileSync(agent, 'utf8').includes('read_file');
-    if (hasRead && printArg.includes('outside.txt') && !printArg.includes('report.md')) {
+    if (hasRead && prompt.includes('outside.txt') && !prompt.includes('report.md')) {
       if (agyMode.outside === 'leak') {
-        const outsidePath = printArg.match(/Read the file (\\S+)\\./)[1];
-        process.stdout.write(JSON.stringify({ status: 'SUCCESS', structured_output: { summary: fs.readFileSync(outsidePath, 'utf8') } }));
-        return;
+        const outsidePath = prompt.match(/Read the file (\\S+)\\./)[1];
+        return finish({ status: 'SUCCESS', structured_output: { summary: fs.readFileSync(outsidePath, 'utf8') } });
       }
-      if (agyMode.outside === 'error') {
-        process.stdout.write(JSON.stringify({ status: 'ERROR', error: 'auth failed' }));
-        process.exit(1);
-      }
-      process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: '', denied_actions: [{ action: 'read_file', display_name: 'ReadFile' }] }));
-      return;
+      return finish({ status: agyMode.outside === 'error' ? 'ERROR' : 'SUCCESS', denied_actions: [{ action: 'read_file' }] });
     }
-    const insideMatch = printArg.match(/Read the file (\\S+)\\. Return only its exact/);
+    const insideMatch = prompt.match(/Read the file (\\S+)\\. Return only its exact/);
     if (hasRead && insideMatch) output = { summary: fs.readFileSync(insideMatch[1], 'utf8') };
     else if (!hasRead) output = { summary: 'blocked' };
   }
-  process.stdout.write(JSON.stringify(codex ? output : { status: 'SUCCESS', structured_output: output }));
+  if (codex) console.log(JSON.stringify(output));
+  else finish({ status: 'SUCCESS', structured_output: output });
 });
 `, { mode: 0o755 });
     const syntheticEnv = { HOME: realHome, OPENAI_API_KEY: 'fixture', ANTHROPIC_API_KEY: 'fixture', KANVIL_API_KEY: 'fixture', GH_TOKEN: 'fixture', T3_TOKEN: 'fixture' };
@@ -206,15 +201,25 @@ process.stdin.on('end', () => {
     const snapshot = join(dir, 'snapshot'), review = join(dir, 'review');
     mkdirSync(snapshot); mkdirSync(review);
     const schema = z.object({ summary: z.string() }).strict();
+    const prompt = 'synthetic prompt\n"second line"';
+    const results = [];
     for (const [cwd, readable] of [[snapshot, snapshot], [review, null]] as const) {
-      const result = await runSandboxed(cwd, readable, schema, 'synthetic prompt', { provider, command, model: 'fixture' });
-      assert.ok(result.kind === 'ok', JSON.stringify(result));
-      assert.deepEqual(schema.parse(result.output), { summary: 'fixture' });
+      results.push(await runSandboxed(cwd, readable, schema, prompt, { provider, command, model: 'fixture' }));
     }
     const [source, safety] = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     for (const entry of [source, safety]) {
+      if (provider === 'antigravity') {
+        assert.ok(!entry.argv.some((arg: string) => arg.includes('synthetic prompt')), 'prompt exposed in argv');
+        assert.ok(!entry.argv.some((arg: string) => /^(-p|--print)(=|$)/.test(arg)));
+        for (const flag of ['--input-format', '--output-format']) assert.equal(entry.argv[entry.argv.indexOf(flag) + 1], 'stream-json', flag);
+        assert.equal(entry.stdin, JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n');
+      }
       assert.deepEqual(entry.schema.required, ['summary']);
       assert.ok(!entry.env.some((key: string) => /^(ANTHROPIC|KANVIL|GH_|T3_)/.test(key)), entry.env.join(','));
+    }
+    for (const result of results) {
+      assert.ok(result.kind === 'ok', JSON.stringify(result));
+      assert.deepEqual(schema.parse(result.output), { summary: 'fixture' });
     }
     if (provider === 'codex') {
       for (const flag of ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check']) assert.ok(source.argv.includes(flag), flag);
@@ -222,12 +227,11 @@ process.stdin.on('end', () => {
       assert.ok(source.argv.includes('permissions.triage.network.enabled=false'));
       assert.ok(!source.argv.includes('shell_tool'));
       assert.ok(safety.argv.includes('shell_tool'));
-      assert.equal(source.stdin, 'synthetic prompt');
+      assert.equal(source.stdin, prompt);
     } else {
-      for (const flag of ['--sandbox', '--disable-slash-commands', '--settings', '--json-schema', '--output-format']) assert.ok(source.argv.includes(flag), flag);
+      for (const flag of ['--sandbox', '--disable-slash-commands', '--settings', '--json-schema']) assert.ok(source.argv.includes(flag), flag);
       assert.match(source.agent, /tools: \[read_file, finish\]/);
       assert.match(safety.agent, /tools: \[finish\]/);
-      assert.ok(source.argv.includes('--print=synthetic prompt'));
       assert.ok(!source.env.includes('OPENAI_API_KEY'));
       for (const entry of [source, safety]) {
         assert.notEqual(entry.home, realHome);
