@@ -1,5 +1,6 @@
 import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { readBoundedBody } from "./http-body.ts";
 import { z } from "zod";
 import type { Config } from "./config.ts";
 import { runtimeMilestones } from "./runtimes.ts";
@@ -95,14 +96,9 @@ export const json = (res: ServerResponse, status: number, body: unknown) => {
 const rawBody = async (req: IncomingMessage) => {
   if (!hasJsonBody(req))
     throw new Error("Expected application/json");
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of req) {
-    length += chunk.length;
-    if (length > 512_000) throw new Error("Request is too large");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
+  const bytes = await readBoundedBody(req, 512_000);
+  if (!bytes) throw new Error("Request is too large");
+  return bytes;
 };
 export const body = async (req: IncomingMessage) => JSON.parse((await rawBody(req)).toString() || "{}");
 

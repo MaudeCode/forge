@@ -5,7 +5,8 @@ import { overridableLimits, overrideLimitsSchema, dispatchProviderSchema, type D
 // the web server hand work to the process that already holds the clients and the store instead of
 // racing it for the SQLite claim. Without a running scheduler, callers fall back to doing the work.
 import { createServer, request, type Server } from 'node:http';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { readBoundedBody } from './http-body.ts';
 import { join, sep } from 'node:path';
 import { z } from 'zod';
 import type { Confirmation } from './triage-feedback.ts';
@@ -39,25 +40,30 @@ export type ControlResult = { code: number; data: unknown };
 export const jobPhases = ['implement', 'local-review', 'address-review', 'fix-ci', 'merge'] as const;
 export type JobPhase = typeof jobPhases[number];
 export const controlPath = (stateDir: string) => join(stateDir, 'control.sock');
+const controlBodyLimit = 512 * 1024;
+const tooLarge = () => ({ code: 1, data: { message: 'Request is too large' } });
 
 export function serveControl(stateDir: string, handle: (command: ControlCommand, receivedAt: string) => Promise<ControlResult>): Server {
   const path = controlPath(stateDir);
   if (existsSync(path)) unlinkSync(path); // A stale socket from a crashed run; the claim already proves we own the directory.
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const receivedAt = new Date().toISOString();
-    const chunks: Buffer[] = [];
-    req.on('data', c => chunks.push(c));
-    req.on('end', async () => {
-      let result: ControlResult;
-      try {
-        const command = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{"type":"health"}') as ControlCommand;
-        result = await handle(command, receivedAt);
-      } catch (error) { result = { code: 1, data: { message: String(error instanceof Error ? error.message : error).slice(0, 800) } }; }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(result));
-    });
+    let result: ControlResult;
+    try {
+      // Keep the socket open until the rejection has been written.
+      const body = await readBoundedBody(req.iterator({ destroyOnReturn: false }), controlBodyLimit);
+      if (!body) {
+        res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+        res.end(JSON.stringify(tooLarge()), () => req.destroy());
+        return;
+      }
+      const command = JSON.parse(body.toString('utf8') || '{"type":"health"}') as ControlCommand;
+      result = await handle(command, receivedAt);
+    } catch (error) { result = { code: 1, data: { message: String(error instanceof Error ? error.message : error).slice(0, 800) } }; }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(result));
   });
-  server.listen(path);
+  server.listen(path, () => chmodSync(path, 0o600));
   return server;
 }
 
@@ -70,6 +76,9 @@ export function callControl(stateDir: string, command: ControlCommand, timeoutMs
   // must not be retried locally, because the scheduler may already have started the work.
   const uncertain = { code: 1, data: { message: 'The scheduler stopped answering after taking the request. Check Forge status before starting another run.', uncertain: true } };
   return new Promise(resolve => {
+    // An early 413 can break an unfinished upload before 'finish', which would allow local fallback.
+    const body = JSON.stringify(command);
+    if (Buffer.byteLength(body) > controlBodyLimit) return resolve(tooLarge());
     let sent = false;
     const req = request({ socketPath, path: '/', method: 'POST', headers: { 'Content-Type': 'application/json' }, timeout: timeoutMs }, res => {
       const chunks: Buffer[] = [];
@@ -79,7 +88,7 @@ export function callControl(stateDir: string, command: ControlCommand, timeoutMs
     req.on('finish', () => { sent = true; }); // the request body reached the socket, so the scheduler may act on it
     req.on('error', () => resolve(sent ? uncertain : null));
     if (timeoutMs) req.on('timeout', () => { req.destroy(); resolve(uncertain); });
-    req.end(JSON.stringify(command));
+    req.end(body);
   });
 }
 

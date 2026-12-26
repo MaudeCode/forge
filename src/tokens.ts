@@ -1,6 +1,6 @@
 // Forge API tokens: one per MCP client, each granted only the permissions the owner picks.
 // Only a token's SHA-256 hash is stored; the secret is shown once, when it is created or regenerated.
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { retiredTokenPrefix, tokenPrefix } from './names.ts';
@@ -13,7 +13,8 @@ const random = '[A-Za-z0-9_-]{43}', wholeSecret = new RegExp(`^${tokenPrefix}${r
 export const redactTokens = (text: string) => text.replace(anySecret, '[redacted token]');
 // Whether a bearer is presented as an API token, valid or not.
 export const isTokenBearer = (bearer: string) => bearer.startsWith(tokenPrefix);
-const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
+const digest = (secret: string) => createHash('sha256').update(secret).digest();
+const hash = (secret: string) => digest(secret).toString('hex');
 const newSecret = () => `${tokenPrefix}${randomBytes(32).toString('base64url')}`;
 
 // Field errors for the token form, keyed by field.
@@ -77,8 +78,11 @@ export class Tokens {
   // The active token a secret belongs to. Use is recorded at most once a minute per token.
   authenticate(secret: string) {
     if (!wholeSecret.test(secret)) return undefined;
-    const row = this.db.prepare(`SELECT ${columns} FROM api_tokens WHERE hash = ? AND revoked_at IS NULL`).get(hash(secret)) as Row | undefined;
+    const presented = digest(secret);
+    const row = this.db.prepare(`SELECT ${columns}, hash FROM api_tokens WHERE hash = ? AND revoked_at IS NULL`).get(presented.toString('hex')) as (Row & { hash: string }) | undefined;
     if (!row) return undefined;
+    const stored = Buffer.from(row.hash, 'hex');
+    if (stored.length !== presented.length || !timingSafeEqual(stored, presented)) return undefined;
     if (!row.last_used_at || this.now() - Date.parse(row.last_used_at) >= 60_000) {
       row.last_used_at = this.time();
       this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(row.last_used_at, row.id);

@@ -4,7 +4,7 @@ import fs, { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readDnsApiKey, selectLanAddress, updateDns } from "../scripts/update-dns.ts";
+import { readDnsApiKey, readDnsConfig, selectLanAddress, updateDns } from "../scripts/update-dns.ts";
 
 const config = {
   recordUrl: "https://gateway.example.com/proxy/network/integration/v1/sites/site/dns/policies/record",
@@ -16,25 +16,32 @@ const original = {
   ipv4Address: "10.20.0.8", ttlSeconds: 30, metadata: { origin: "USER_DEFINED" },
 };
 
-test("requires a private, current-user-owned API key file in both entry points", t => {
+test("requires private, current-user-owned DNS config and API key files", t => {
   const directory = mkdtempSync(join(tmpdir(), "factory-dns-key-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const key = join(directory, "key");
+  const path = join(directory, "dns.json");
+  writeFileSync(path, JSON.stringify(config), { mode: 0o600 });
+  assert.deepEqual(readDnsConfig(path), config);
   writeFileSync(key, "test-key\n", { mode: 0o600 });
   assert.equal(readDnsApiKey(key), "test-key");
   chmodSync(key, 0o400);
   assert.equal(readDnsApiKey(key), "test-key");
-  for (const mode of [0o644, 0o640, 0o620]) {
+  for (const mode of [0o644, 0o640, 0o620, 0o604]) {
     chmodSync(key, mode);
+    chmodSync(path, mode);
     assert.throws(() => readDnsApiKey(key), /owned by the current user and accessible only to that user/);
+    assert.throws(() => readDnsConfig(path), /owned by the current user and accessible only to that user/);
   }
   chmodSync(key, 0o600);
+  chmodSync(path, 0o600);
   const fstat = fs.fstatSync;
   const mock = t.mock.method(fs, "fstatSync", (fd: number) =>
     Object.assign(fstat(fd), { uid: process.getuid!() + 1 }));
   syncBuiltinESMExports();
   try {
     assert.throws(() => readDnsApiKey(key), /owned by the current user and accessible only to that user/);
+    assert.throws(() => readDnsConfig(path), /owned by the current user and accessible only to that user/);
   } finally {
     mock.mock.restore();
     syncBuiltinESMExports();
