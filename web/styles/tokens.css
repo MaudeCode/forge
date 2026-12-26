@@ -26,7 +26,8 @@
   --accent-text: #8b93ff;
   --attention: #f2994a;
   --ok: #4cb782;
-  --danger: #eb5757;
+  --danger: #fc7178;
+  --claude: #ffab8c;
   --font: "Geist", system-ui, sans-serif;
   /* Titles are the text face, set tighter and heavier; a theme has one family. */
   --display: var(--font);
