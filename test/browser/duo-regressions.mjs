@@ -175,6 +175,14 @@ for (const [name, engine] of engines) {
         await page.evaluate(() => runsTests.show("/runs?q=APP-"));
         await countedButton(page.locator(".list-filter"));
       }],
+      ["touch selects the Epic to wait for", "queue", "queueTests", 382, async page => {
+        await page.route("**/api/epics/launch", route => route.fulfill({ json: { id: "launch", title: "Launch", comments: [], status: "todo" } }));
+        await page.evaluate(() => queueTests.showEpics());
+        await page.locator('a[href="?epic=launch"]').tap();
+        await page.getByRole("combobox", { name: "Start after: No wait" }).tap();
+        await page.getByRole("option", { name: "Moving" }).tap();
+        await page.getByRole("button", { name: "Queue Epic", exact: true }).waitFor();
+      }],
       ["control targets: Epic override count", "queue", "queueTests", 382, async page => {
         await page.route("**/api/epics/launch", route => route.fulfill({ json: { id: "launch", title: "Launch", comments: [], status: "todo" } }));
         await page.evaluate(() => queueTests.showEpics());
@@ -416,6 +424,15 @@ for (const [name, engine] of engines) {
         await page.evaluate(() => factoryRail.navigate("/controls"));
         await page.getByRole("button", { name: /^Updates: .* 2 issues$/ }).waitFor();
         assert.equal(await badges(), "6,0,2,0,2");
+      }],
+      ["a second tap closes Start options over Queue", "ticket", "ticketTests", 382, async page => {
+        await page.evaluate(() => ticketTests.show("/queue"));
+        await installRail(page);
+        const options = page.getByRole("button", { name: /^Start options: / });
+        await options.tap();
+        await page.getByRole("radio", { name: "Codex", exact: true }).tap();
+        await page.getByRole("button", { name: /^Start options: Codex/ }).tap();
+        assert.equal(await options.getAttribute("aria-expanded"), "false", "the closing tap must not reopen the panel");
       }],
       ["the app leaves start options to the page", "session-tickets", "sessionTests", 382, async page => {
         await page.evaluate(() => sessionTests.show());

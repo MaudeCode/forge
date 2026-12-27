@@ -1,8 +1,8 @@
-import { computed, signal, html } from "../lib/h.js";
+import { computed, signal, html, useState } from "../lib/h.js";
 import { openEpicRows, hasRunFilters, orderBy, overrideText, isOpen, safeLink, ticketStatusLabel } from "../lib/format.js";
 import { epicClick, epicPanel } from "../lib/router.js";
 import { statusSection, needSection, pendingEpic, jobs, busy, actions, config } from "../lib/store.js";
-import { Button, Icon, Mark, Tag, Meta, Facts, Empty, Text, RelativeTime, Section } from "../ui/index.js";
+import { Button, Select, Icon, Mark, Tag, Meta, Facts, Empty, Text, RelativeTime, Section } from "../ui/index.js";
 import { matchesRunFilters } from "./ListFilters.js";
 import { planProgress, CancelPlan, PanelBar, foldTo, Fold } from "./QueueShell.js";
 import { TicketRow, PlanRows, Operations } from "./Rows.js";
@@ -56,12 +56,12 @@ function mainProject(epic, projects) {
 }
 // The page's start options (provider, model and overrides) decide how an Epic starts.
 // `panel` is the side panel's labelled button; a list row has the icon.
-function EpicStart({ epic, panel }) {
+function EpicStart({ epic, panel, afterPlanId, stale }) {
   const start = startOptions(), { overrideLimits } = start;
-  const hold = epic.startBlock?.message ?? (pendingEpic(epic.id) ? "A request for this Epic is already pending." : null);
-  const run = () => requestStart({ epic: epic.id, ...start });
+  const hold = epic.startBlock?.message ?? (stale ? "Choose another start option." : pendingEpic(epic.id) ? "A request for this Epic is already pending." : null);
+  const run = () => requestStart({ epic: epic.id, ...start, ...(afterPlanId && { afterPlanId }) });
   return panel
-    ? html`<${Button} variant="primary" icon="play" label=${hold ?? `Run Epic: ${overrideText(overrideLimits).toLowerCase()} and start it`} disabled=${!!hold} onClick=${run} />`
+    ? html`<${Button} variant="primary" icon="play" label=${hold ?? (afterPlanId ? "Queue Epic" : `Run Epic: ${overrideText(overrideLimits).toLowerCase()} and start it`)} disabled=${!!hold} onClick=${run} />`
     : html`<${Button} size="sm" icon="play" class="next-run epic-run" data-menu-label="Run Epic" label=${hold ?? `Run Epic ${epic.title}`} disabled=${!!hold} onClick=${run} />`;
 }
 // What an Epic's row says about it: one state tag, then how far along it is and, while it runs, what its runs are doing.
@@ -69,6 +69,7 @@ function epicSummary(epic) {
   const running = epic.state === "active", states = jobs.value.filter((j) => isOpen(j) && epic.tickets.some((t) => t.id === j.taskId)).map((j) => j.state);
   const active = states.filter((s) => s !== "waiting").length, waiting = states.length - active;
   const [label, tone] = !epic.state ? (epic.startBlock ? ["Can't start", "attention"] : ["Ready", ""])
+    : running && epic.epic.after ? [epic.epic.after.cancelled ? "Blocked" : "Queued", epic.epic.after.cancelled ? "attention" : ""]
     : running ? (waiting ? ["Needs you", "attention"] : ["Running", "on"])
     : epic.state === "done" ? ["Done", "ok"] : ["Cancelled", ""];
   const progress = [epic.tickets.length && planProgress(epic), running && active && `${active} running`, running && waiting && `${waiting} waiting for you`].filter(Boolean).join(" · ");
@@ -88,6 +89,10 @@ export function EpicPin({ epic }) {
 }
 // What keeps an Epic from starting or finishing.
 const epicNote = (epic) => {
+  const after = epic.epic?.after;
+  if (epic.state === "active" && after) return after.cancelled
+    ? `${after.title} was cancelled. Cancel this Epic and queue it again to change the order.`
+    : `Waiting for ${after.title} to finish.`;
   const hidden = epic.restrictedCount ?? 0;
   return epic.state ? epic.state === "active" && hidden > 0 && `${hidden} ticket${hidden === 1 ? "" : "s"} in projects Forge cannot read keep this Epic open.` : epic.startBlock?.message;
 };
@@ -114,7 +119,7 @@ export function EpicRow({ epic, show, narrowed, extra, menu = false }) {
       menu=${menu}
       secondaryActions=${running && html`${extra}<${CancelPlan} plan=${epic} title=${`Cancel Epic ${epic.title}?`} label="Cancel Epic" icon="x" class="next-run" danger=${menu} />`}>
       ${progress && html`<span class="epic-progress">${progress}</span>`}
-      ${running && html`<span class="epic-choice">${planModel(epic)} · ${overrideText(epic.overrideLimits)}</span>`}
+      ${running && html`<span class="epic-choice">${epic.epic.after ? `After ${epic.epic.after.title}` : `${planModel(epic)} · ${overrideText(epic.overrideLimits)}`}</span>`}
     <//>
     ${open && html`<div class="epic-tickets">${note && html`<p class="hint tone-attention epic-note">${note}</p>`}<${PlanRows} plan=${epic} show=${show} /></div>`}
   </div>`;
@@ -123,13 +128,18 @@ export function EpicRow({ epic, show, narrowed, extra, menu = false }) {
 // A running Epic's overrides are its plan's own and can be changed; one not started uses the page's start choices.
 export const epicById = (id) => { const { open, finished } = epicLists(); return [...open, ...finished].find((epic) => epicId(epic) === id); };
 export function EpicDetail({ epic, detail }) {
+  const [afterPlanId, setAfterPlanId] = useState("");
+  const choices = (statusSection("plans").value ?? []).filter(p => p.state === "active" && p.epic && p.epic.id !== epic?.id);
+  const stale = afterPlanId && !choices.some(p => p.id === afterPlanId);
+  const options = [["", "No wait"], ...choices.map(p => [p.id, p.epic.title])];
+  if (stale) options.push([afterPlanId, "Plan no longer active"]);
   const running = epic?.state === "active", note = epic && epicNote(epic);
   const { label, tone, progress } = epic ? epicSummary(epic) : {};
   const tracker = safeLink(detail?.url), done = percentDone(epic);
   return html`<${PanelBar} tone=${tone} progress=${epic ? done : undefined} label=${label} detail=${progress} options=${epic && !epic.state && html`<${StartOptions} />`}>
       ${epic && html`<${EpicPin} epic=${epic} />`}
       ${tracker && html`<a class="btn btn-icon btn-ghost" href=${tracker} target="_blank" rel="noopener noreferrer" aria-label="Open in tracker" title="Open in tracker"><${Icon} name="issueOpened" /></a>`}
-      ${epic && !epic.state && html`<${EpicStart} epic=${epic} panel />`}
+      ${epic && !epic.state && html`<${EpicStart} epic=${epic} panel afterPlanId=${afterPlanId} stale=${stale} />`}
       ${running && html`<${CancelPlan} plan=${epic} title=${`Cancel Epic ${epic.title}?`} label="Cancel Epic" danger />`}
     <//>
     <h3 class="ticket-title">${detail?.title ?? epic?.title ?? "Epic"}</h3>
@@ -137,6 +147,7 @@ export function EpicDetail({ epic, detail }) {
     ${epic && html`<${Facts} items=${[
       ["Forge", html`<p class="ticket-meta epic-state"><${Tag} tone=${tone}>${label}<//>${progress && html`<span class="muted">${progress}</span>`}</p>
         ${note && html`<p class="ticket-line tone-attention">${note}</p>`}`],
+      ["Start after", !epic.state && options.length > 1 ? html`<${Select} label="Start after" value=${afterPlanId} options=${options} onChange=${setAfterPlanId} />` : null],
       ["Runs on", running ? planModel(epic) : null],
       ["Overrides", running ? html`<${OverrideChips} value=${epic.overrideLimits} disabled=${busy.value} onChange=${(limits) => actions.planOverrides(epic.id, limits)} />
         <p class="hint">A change applies to the tickets this Epic starts next.</p>` : null],
@@ -150,8 +161,8 @@ export function EpicDetail({ epic, detail }) {
 }
 
 // Pins affect only the filtered Epics list.
-const stateOrder = ["Pinned", "Running", "Ready", "Can't start"];
-const stateOf = epic => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready";
+const stateOrder = ["Pinned", "Running", "Queued", "Ready", "Can't start"];
+const stateOf = epic => epic.epic?.after ? "Queued" : epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready";
 const groupOf = ({ epic }) => pins.value.has(epicId(epic)) ? "Pinned" : stateOf(epic);
 // Within a state, put numbered titles first. Equal numbers and unnumbered titles keep queue order.
 const epicNumber = ({ epic }) => Number(epic.title.match(/^\s*\d+/)?.[0] ?? Number.MAX_VALUE);

@@ -41,6 +41,7 @@ const dispatchSchema = z
     ticketKeyRevision: z.string().min(1).optional(),
     upstream: z.string().trim().regex(githubRepoPattern).transform(repo => repo.toLowerCase()).optional(),
     epic: epicId.optional(),
+    afterPlanId: epicId.optional(),
     // Set by POST /api/tickets/:key/reconcile, which names the ticket in its address.
     reconcile: z.literal(true).optional(),
   })

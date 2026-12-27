@@ -127,9 +127,22 @@ final class RailNavigationTests: XCTestCase {
         // The retry tests own offline recovery. Automatic reconnection can dismiss Retry during a tap.
         try await fixture("serve")
         app.launch()
+        // The system prompt cannot appear until the cold web view has requested native handoff.
+        try await fixture("auth-requested")
         let queue = app.buttons["Queue"]
         func tap(_ element: XCUIElement) {
-            XCTAssertTrue(element.waitForExistence(timeout: Self.waitTimeout), "Missing \(element)")
+            var frame = CGRect.null
+            var changed = Date.distantPast
+            waitUntil("a stable tap target for \(element)") {
+                guard element.exists, element.isEnabled else { frame = .null; return false }
+                let current = element.frame
+                if current != frame {
+                    frame = current
+                    changed = Date()
+                    return false
+                }
+                return !current.isEmpty && Date().timeIntervalSince(changed) >= 0.25 && element.isHittable
+            }
             element.tap()
         }
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -148,9 +161,11 @@ final class RailNavigationTests: XCTestCase {
         let options = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options")).firstMatch
         // The page owns its start options; the app's toolbar draws no button for them.
         tap(options)
-        tap(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Codex")).firstMatch)
-        XCTAssertTrue(app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options: Codex")).firstMatch.waitForExistence(timeout: Self.waitTimeout))
-        tap(options)
+        let codex = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Codex")).firstMatch
+        tap(codex)
+        let selected = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options: Codex")).firstMatch
+        tap(selected)
+        waitUntil("Start options to close") { !codex.exists }
         // The page runs under the floating toolbar and tab bar instead of stopping above them.
         XCTAssertEqual(app.webViews.firstMatch.frame.maxY, app.windows.firstMatch.frame.maxY, accuracy: 0.5)
         tap(app.buttons["Filter"].firstMatch)
@@ -179,6 +194,8 @@ final class RailNavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Project", "Example")).firstMatch.waitForExistence(timeout: Self.waitTimeout))
         tap(app.buttons["Cancel"].firstMatch)
         let ticket = app.links.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic ticket APP-1")).firstMatch
+        waitUntil("the filter sheet to close") { !search.exists }
+        XCTAssertTrue(selected.exists)
         tap(ticket)
         tap(app.staticTexts["A finished blocker"].firstMatch)
 

@@ -278,7 +278,7 @@ export function dismissPlanTicket(store: Store, id: string, taskId: string) {
   setNote(ticket);
   if (plan.queued && plan.target?.id === taskId) {
     plan.state = 'cancelled'; plan.finishedAt = new Date().toISOString();
-  } else if (all.every(t => t.done || dismissed.includes(t.id)) && !plan.epic?.error && !plan.epic?.restrictedCount) {
+  } else if (!plan.epic?.after && all.every(t => t.done || dismissed.includes(t.id)) && !plan.epic?.error && !plan.epic?.restrictedCount) {
     plan.state = 'done'; plan.finishedAt = new Date().toISOString();
   }
   store.savePlan(plan);
@@ -318,7 +318,7 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
   async function beginPlan(c: Config, store: Store, runtime: Runtime, tracker: Tracker, instances: Map<string, string>, threads: readonly RuntimeRun[], options: CycleOptions, skip: Set<OverridableLimit>, contents: Pick<Plan, 'target' | 'epic' | 'tickets' | 'queued'>, currentConfig?: () => Config, decide?: ReturnType<Store['decisionRecorder']>) {
     const plan: Plan = { requestId: options.requestId, id: randomUUID(), createdAt: new Date().toISOString(), ...contents, model: options.model ?? 'auto', ...(options.provider ? { provider: options.provider } : {}), ...(options.agent ? { agent: true as const } : {}), overrideLimits: [...skip], state: 'active' };
     if (options.dryRun) {
-      const dispatches = await dispatchPlan(c, store, runtime, tracker, instances, threads, plan, { dryRun: true, currentConfig, decide });
+      const dispatches = plan.epic?.after ? [] : await dispatchPlan(c, store, runtime, tracker, instances, threads, plan, { dryRun: true, currentConfig, decide });
       const wouldStart = dispatches.flatMap(result => result.reason === 'would-dispatch' && typeof result.ticket === 'string' ? [result.ticket] : []);
       return { plan, dispatches, started: wouldStart.length, preview: planPreview(plan, wouldStart) };
     }
@@ -338,7 +338,16 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
     const { tickets, restrictedCount } = await epicTree(c, tracker, epic.id, false, true);
     const block = epicStartBlock(c, epic, tickets, restrictedCount, activeEpicPlans(store).some(plan => plan.epic!.id === epic.id));
     if (block) return decision(block.reason, { epic: epic.id, ...block, ...(options.dryRun && planPreview({ tickets }, [])) });
-    const { plan, dispatches, started, preview } = await beginPlan(c, store, runtime, tracker, instances, threads, options, skip, { epic: { id: epic.id, title: epic.title, restrictedCount }, tickets }, currentConfig, decide);
+    // Only point at an existing active plan. New plans can never form a cycle or follow a later restart.
+    const prior = options.afterPlanId && store.plan(options.afterPlanId);
+    if (options.afterPlanId && (!prior || !prior.epic || prior.state !== 'active'))
+      return decision('epic-predecessor-unavailable', { epic: epic.id, message: 'Select an active Epic plan to wait for.' });
+    const after = prior && prior.epic ? { planId: prior.id, title: prior.epic.title } : undefined;
+    const { plan, dispatches, started, preview } = await beginPlan(c, store, runtime, tracker, instances, threads, options, skip, { epic: { id: epic.id, title: epic.title, restrictedCount, after }, tickets }, currentConfig, decide);
+    if (after) return decision(preview ? 'would-dispatch' : 'plan-started', {
+      epic: epic.id, dispatches, ...(preview ? { kind: 'epic', tickets, ...preview } : { planId: plan.id, plan }),
+      message: `Epic ${epic.title} ${preview ? 'would wait for' : 'queued after'} ${after.title}.`,
+    });
     if (preview) return decision('would-dispatch', { kind: 'epic', epic: epic.id, tickets, ...preview, dispatches, message: `Epic ${epic.title} would start with ${plural(tickets.length, 'ticket')}.` });
     return decision('plan-started', { epic: epic.id, planId: plan.id, plan: store.plan(plan.id), dispatches, message: `Epic ${epic.title} started: ${started} of ${plural(tickets.length, 'ticket')} running now, the rest as they unblock.` });
   }
@@ -351,6 +360,18 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
       await backgroundCheckpoint();
       const plan = store.plan(original.id)!;
       if (plan.state !== 'active') continue;
+      if (plan.epic?.after) {
+        const prior = store.plan(plan.epic.after.planId);
+        if (prior?.state !== 'done') {
+          if (prior?.state === 'cancelled' && !plan.epic.after.cancelled) {
+            plan.epic.after.cancelled = true;
+            store.savePlan(plan);
+          }
+          continue;
+        }
+        delete plan.epic.after;
+        store.savePlan(plan);
+      }
       // The owner can change the plan's overrides, provider or dismissed tickets while this pass waits on reads and launches. Each
       // launch and each save takes them from the stored plan first, so the pass never uses or writes back stale ones.
       const stored = () => {

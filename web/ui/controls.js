@@ -277,7 +277,7 @@ export function Select({ path, value, options, onChange, label, size, multiple, 
       <span>${multiple ? (text ? html`<b>${text}</b>` : placeholder ?? label) : text}</span>
     </button>
     ${open &&
-    html`<ul ref=${menu} id=${id} popover="manual" role="listbox" aria-label=${label} aria-multiselectable=${multiple || undefined} onPointerDown=${(e) => e.preventDefault()} onClick=${(e) => e.preventDefault()}>
+    html`<ul ref=${menu} id=${id} popover="manual" role="listbox" aria-label=${label} aria-multiselectable=${multiple || undefined} onMouseDown=${(e) => e.preventDefault()} onClick=${(e) => e.preventDefault()}>
       ${options.map(
         ([v, name], i) =>
           html`<li key=${v} id=${`${id}-${i}`} role="option" aria-selected=${selected(v)} data-active=${i === active} onClick=${() => choose(v)}>${name}</li>`,

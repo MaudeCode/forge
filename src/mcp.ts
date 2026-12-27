@@ -23,6 +23,7 @@ const dispatchDescription = 'Queue Forge work now: one ticket (optionally with i
 const agentDispatchInput = z.object({
   ticket: z.string().regex(boundedTicketKeyPattern).optional(),
   epic: id.optional(),
+  afterPlanId: id.optional().describe('With epic: wait for this active Epic plan ID from forge_status to finish. Cancellation does not release the wait.'),
   upstream: z.string().regex(githubRepoPattern).optional().describe('owner/repo'),
   chain: z.enum(['first', 'all']).optional().describe('With ticket: start its first blocker, or run the whole chain'),
   dryRun: z.boolean().optional(),

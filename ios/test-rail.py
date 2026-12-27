@@ -28,6 +28,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
     lock = Lock()
     held = Event()
     retried = Event()
+    auth_requested = Event()
     release = Event()
 
     def reply(self, status, body=b"", **headers):
@@ -41,7 +42,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
         url = urlsplit(self.path)
         with SignInFixture.lock:
             mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
-            retried = SignInFixture.retried
+            retried, auth_requested = SignInFixture.retried, SignInFixture.auth_requested
         if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
             if mode == "fail":
                 return self.reply(404)  # The public gateway serves only Apple's association file.
@@ -60,6 +61,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if url.path == "/" and mode == "fail":
             return self.reply(503)
         if url.path == "/api/auth":
+            auth_requested.set()
             return self.reply(200, b'{"nativeHandoff":true}', **{"Content-Type": "application/json"})
         if url.path == "/auth/login":
             query = parse_qs(url.query, keep_blank_values=True)
@@ -88,6 +90,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.release = Event()
             cls.held = Event()
             cls.retried = Event()
+            cls.auth_requested = Event()
             cls.mode = "fail"
             cls.grants.clear()
             cls.cookie = "fixture=" + secrets.token_urlsafe()
@@ -105,6 +108,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 return self.reply(409)
             SignInFixture.mode = "serve"
             return self.reply(204)
+        if self.path == "/__auth-requested":
+            return self.reply(204 if SignInFixture.auth_requested.wait(30) else 409)
         if self.path == "/__retried":
             return self.reply(204 if SignInFixture.retried.wait(30) else 409)
         if self.path != "/api/auth/native/exchange":

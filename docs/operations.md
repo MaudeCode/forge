@@ -123,12 +123,17 @@ It deletes a local branch or worktree only when it is clean and its head is merg
 
 ```sh
 forge dispatch --epic EPIC_ID --model auto --override labels
+forge dispatch --epic NEXT_EPIC_ID --after-plan PLAN_ID
 forge plan-cancel PLAN_ID
 forge plan-override PLAN_ID --override reserve,labels
 forge plan-order PLAN_ID PLAN_ID
 forge plan-provider PLAN_ID --provider antigravity
 forge plan-dismiss PLAN_ID TASK_ID
 ```
+
+On the web or iOS, open the next Epic in Queue, choose a running or queued Epic under **Start after**, then tap the play button. The row shows which Epic it waits for. Leave **No wait** selected for the usual start. The row’s own play button always uses the usual start.
+
+Use the earlier Epic’s active plan ID from `forge status` with `--after-plan`, or pass `afterPlanId` alongside `epic` to the dispatch API or MCP tool. Forge saves the wait locally without changing Kanvil. You can chain several Epics this way. Reordering the queue and overriding limits preserve the wait. Once the earlier plan finishes, normal scheduling resumes. Cancelling it keeps the next Epic blocked even if you restart the earlier Epic. Cancel and requeue the waiting Epic to change its predecessor.
 
 `plan-override`, or `/api/plans/<id>/overrides` with `{ "overrideLimits": [...] }`, replaces the limits a running Epic or chain overrides. Its next launches use them; `--override-limits` is every limit and no flag respects them all. Tickets already running are not touched.
 

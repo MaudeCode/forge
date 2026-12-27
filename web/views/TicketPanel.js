@@ -256,7 +256,7 @@ export function TicketPanel() {
   const shape = `ticket-panel${side ? " docked" : ""}${mode === "split" ? " split-panel" : ""}`;
   if (epicKey) return html`<${Dialog} key="epic" class=${shape} modal=${!side} open onClose=${closeEpic} title="Epic" head=${side && html`<${PanelGrip} />`}>
     ${state}
-    ${mine.error?.status !== 404 && (mine.data || epic) && html`<${Contain} at=${path} fallback=${failed}><${EpicDetail} epic=${epic} detail=${mine.data} /><//>`}
+    ${mine.error?.status !== 404 && (mine.data || epic) && html`<${Contain} at=${path} fallback=${failed}><${EpicDetail} key=${epicPanel.value} epic=${epic} detail=${mine.data} /><//>`}
   <//>`;
   return html`<${Dialog} key="ticket" class=${shape} modal=${!side} open=${!!key} onClose=${closeTicket} title=${key}
     head=${html`${side && html`<${PanelGrip} />`}${mine.data && html`<${Segmented} label="Ticket view" value=${tab} onChange=${setTab} options=${[["ticket", "Ticket"], ["factory", "Runs"]]} />`}`}>
