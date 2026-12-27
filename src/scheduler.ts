@@ -36,7 +36,7 @@ export { skips, blockerTree, chainReady, setPlanOverrides, setPlanProvider, orde
 export { triageRows, TRIAGE_RESULTS, triageResults, readStatus, readCachedStatus } from './status.ts';
 
 // `auto`: the scheduler resolved Auto to this model; the owner did not name it.
-export interface CycleOptions { auto?: boolean; requestId?: string; dryRun?: boolean; doctor?: boolean; manual?: boolean; overrideLimits?: OverrideLimits; ticket?: string; upstream?: string; epic?: string; reconcile?: string; model?: string; provider?: DispatchProvider; chain?: 'first' | 'all'; continuation?: boolean; agent?: boolean; answer?: HoldAnswer }
+export interface CycleOptions { auto?: boolean; requestId?: string; dryRun?: boolean; doctor?: boolean; manual?: boolean; overrideLimits?: OverrideLimits; ticket?: string; upstream?: string; epic?: string; afterPlanId?: string; reconcile?: string; model?: string; provider?: DispatchProvider; chain?: 'first' | 'all'; continuation?: boolean; agent?: boolean; answer?: HoldAnswer }
 
 // A long-lived caller (the service) keeps one T3 client and one connected tracker client across passes;
 // a one-shot caller leaves these out and the pass opens and closes its own.

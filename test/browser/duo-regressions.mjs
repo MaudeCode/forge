@@ -175,6 +175,14 @@ for (const [name, engine] of engines) {
         await page.evaluate(() => runsTests.show("/runs?q=APP-"));
         await countedButton(page.locator(".list-filter"));
       }],
+      ["touch selects the Epic to wait for", "queue", "queueTests", 382, async page => {
+        await page.route("**/api/epics/launch", route => route.fulfill({ json: { id: "launch", title: "Launch", comments: [], status: "todo" } }));
+        await page.evaluate(() => queueTests.showEpics());
+        await page.locator('a[href="?epic=launch"]').tap();
+        await page.getByRole("combobox", { name: "Start after: No wait" }).tap();
+        await page.getByRole("option", { name: "Moving" }).tap();
+        await page.getByRole("button", { name: "Queue Epic", exact: true }).waitFor();
+      }],
       ["control targets: Epic override count", "queue", "queueTests", 382, async page => {
         await page.route("**/api/epics/launch", route => route.fulfill({ json: { id: "launch", title: "Launch", comments: [], status: "todo" } }));
         await page.evaluate(() => queueTests.showEpics());

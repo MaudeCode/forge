@@ -365,7 +365,7 @@ export class Store {
     if (this.statement('INSERT INTO plans VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE plans.data != excluded.data').run(plan.id, JSON.stringify(plan)).changes && (!before || planInputs(before) !== planInputs(plan))) this.revision++;
     const detail = { planId: plan.id, ticketKey: plan.target?.key, epicId: plan.epic?.id, tickets: plan.tickets.map(t => t.key) };
     const name = plan.queued ? `Run ${plan.target!.key}` : plan.epic ? `Epic ${plan.epic.title}` : `Chain to ${plan.target!.key}`, count = `${plan.tickets.length} ticket${plan.tickets.length === 1 ? '' : 's'}`;
-    if (!before) this.record('plan.created', plan.queued ? `${name} queued` : `${name} started with ${count}${plan.epic ? '' : ' ahead of it'}`, detail);
+    if (!before) this.record('plan.created', plan.epic?.after ? `${name} queued after ${plan.epic.after.title}` : plan.queued ? `${name} queued` : `${name} started with ${count}${plan.epic ? '' : ' ahead of it'}`, detail);
     else {
       const newlyDismissed = (plan.dismissed ?? []).filter(id => !(before.dismissed ?? []).includes(id));
       if (newlyDismissed.length) {

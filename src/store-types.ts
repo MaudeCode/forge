@@ -69,7 +69,7 @@ export interface PlanTicket {
   difficulty?: Difficulty; automationReady?: boolean; labels?: string[]; labelRank?: number; runnable: boolean; blockedBy: string[]; done: boolean; note?: string; noteHold?: { code: HoldCode; slot?: string };
   outside?: boolean; hold?: string; launchBlock?: TicketLaunchBlock; umbrella?: boolean; readiness?: { ready: boolean; reasons: { code: string; message: string }[] };
 }
-export interface Plan { queued?: boolean; agent?: true; requestId?: string; id: string; createdAt: string; target?: PlanTicket; epic?: { id: string; title: string; restrictedCount?: number; error?: string }; tickets: PlanTicket[]; dismissed?: string[]; model: string; provider?: DispatchProvider; overrideLimits: OverrideLimits; state: 'active' | 'done' | 'cancelled'; finishedAt?: string }
+export interface Plan { queued?: boolean; agent?: true; requestId?: string; id: string; createdAt: string; target?: PlanTicket; epic?: { id: string; title: string; after?: { planId: string; title: string; cancelled?: true }; restrictedCount?: number; error?: string }; tickets: PlanTicket[]; dismissed?: string[]; model: string; provider?: DispatchProvider; overrideLimits: OverrideLimits; state: 'active' | 'done' | 'cancelled'; finishedAt?: string }
 
 export interface FactoryEvent { id: number; time: string; kind: string; jobId: string | null; text: string; data: Record<string, unknown> }
 // A ticket that a T3 session reported creating, with every session and message that reported it.

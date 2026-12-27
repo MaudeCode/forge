@@ -359,6 +359,41 @@ const blocks = (f: ReturnType<typeof dispatchFixture>, source: string, target: s
 const plan = (f: ReturnType<typeof dispatchFixture>) => f.store.plans().at(-1)!;
 const foreign = (f: ReturnType<typeof dispatchFixture>, id: string, status = 'todo') => { const task = { ...f.task(id, 7, status), projectId: 'OTHER', key: 'OTHER-7' }; f.tasks.push(task); return task; };
 
+test('unrelated Epics wait for plan completion even with free slots and reversed priority', async t => {
+  const f = epicFixture(t, 'a');
+  f.tasks.push(f.task('b', 2, 'todo'));
+  f.epics.push({ ...f.epics[0], id: 'next', title: 'Next', members: ['b'] });
+  const first = await startEpic(f);
+  const options = { epic: 'next', afterPlanId: first.planId };
+  const preview = await startEpic(f, { ...options, dryRun: true });
+  assert.deepEqual([preview.wouldStart, preview.wouldWait], [[], ['FIX-2']]);
+  const second = await startEpic(f, options);
+  assert.equal(second.plan.epic.after.planId, first.planId);
+  orderPlans(f.store, [second.planId, first.planId]);
+  await advance(f);
+  assert.deepEqual(titles(f), ['FIX-1']);
+  finishTicket(f, 'a');
+  await advance(f);
+  await advance(f);
+  assert.deepEqual(titles(f), ['FIX-1', 'FIX-2']);
+  assert.equal(f.store.plan(second.planId)?.epic?.after, undefined);
+});
+
+test('cancelling an Epic does not release its successor or let another plan queue behind the cancelled run', async t => {
+  const f = epicFixture(t, 'a');
+  f.tasks.push(f.task('b', 2, 'todo'));
+  f.epics.push({ ...f.epics[0], id: 'next', title: 'Next', members: ['b'] });
+  const first = await startEpic(f);
+  const options = { epic: 'next', afterPlanId: first.planId };
+  const second = await startEpic(f, options);
+  cancelPlan(f.store, first.planId);
+  await advance(f);
+  assert.deepEqual(titles(f), ['FIX-1']);
+  assert.equal(f.store.plan(second.planId)?.epic?.after?.cancelled, true);
+  cancelPlan(f.store, second.planId);
+  assert.equal((await startEpic(f, options)).reason, 'epic-predecessor-unavailable');
+});
+
 test('an Epic exposes a member status refusal before checking provider capacity and clears it on refresh', async t => {
   const f = epicFixture(t, 'a', 'b');
   f.tasks[0].status = 'in_progress';

@@ -152,6 +152,7 @@ const dispatchInput = () => z.object({
   ticket: z.string().min(1, '--ticket requires a ticket key').optional(),
   reconcile: z.string().toUpperCase().regex(ticketKeyPattern, '--reconcile requires a ticket key').optional(),
   upstream: z.string().toLowerCase().regex(githubRepoPattern, '--upstream requires owner/repo').optional(),
+  afterPlanId: z.string().regex(/^[\w-]{1,64}$/).optional(),
   epic: z.string().regex(/^[\w-]{1,64}$/, '--epic requires an Epic ID').optional(),
   model: z.string().regex(/^[a-z][a-z0-9-]*$/, '--model requires auto or a configured model ID').optional(),
   provider: dispatchProviderSchema.optional(),
@@ -165,6 +166,7 @@ const dispatchInput = () => z.object({
 }).strict()
   .refine(o => !(o.answerFile || o.answer) || o.ticket && !o.chain && !o.agent && !o.dryRun, '--answer-file answers the hold of one ticket: it needs --ticket and starts it')
   .refine(o => !o.upstream || !o.ticket && !o.chain, '--upstream cannot be combined with ticket options')
+  .refine(o => !o.afterPlanId || o.epic, '--after-plan requires --epic')
   .refine(o => !o.epic || !o.ticket && !o.chain && !o.upstream, '--epic cannot be combined with ticket, chain or upstream options')
   .refine(o => !o.reconcile || !o.ticket && !o.chain && !o.upstream && !o.epic, '--reconcile names its own ticket and cannot be combined with ticket, chain, upstream or Epic options')
   .refine(o => !o.provider || !o.model || o.model === 'auto', '--provider requires automatic model selection');
@@ -179,7 +181,7 @@ export function buildDispatchCommand(input: DispatchInput) {
 // A CLI invocation with `-` reads JSON on stdin and still gets the local caller check.
 export function dispatchOptions(args: string[], input?: unknown): DispatchOptions {
   if (args.length === 1 && args[0] === '-') return buildDispatchCommand((input ?? JSON.parse(readFileSync(0, 'utf8'))) as DispatchInput).options;
-  const flags: Record<string, keyof DispatchInput> = { '--ticket': 'ticket', '--answer-file': 'answerFile', '--request-id': 'requestId', '--reconcile': 'reconcile', '--upstream': 'upstream', '--epic': 'epic', '--model': 'model', '--provider': 'provider', '--chain': 'chain' };
+  const flags: Record<string, keyof DispatchInput> = { '--ticket': 'ticket', '--answer-file': 'answerFile', '--request-id': 'requestId', '--reconcile': 'reconcile', '--upstream': 'upstream', '--epic': 'epic', '--after-plan': 'afterPlanId', '--model': 'model', '--provider': 'provider', '--chain': 'chain' };
   const options: Record<string, unknown> = {};
   for (let i = 0; i < args.length; i++) {
     if (Object.hasOwn(flags, args[i])) options[flags[args[i]]] = args[++i] ?? '';

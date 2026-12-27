@@ -481,8 +481,8 @@ test("the owner's answer to a hold travels beside the dispatch arguments", async
 test("an Epic start uses the dispatch flow and stands alone", async (t) => {
   const f = await signedIn(t), { calls, request, cookie } = f;
   const epicId = randomUUID();
-  assert.equal((await request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": epicId }, body: JSON.stringify({ epic: "epic-1", model: "opus", overrideLimits: ["idle"] }) })).status, 202);
-  assert.deepEqual(calls.at(-1)!.input, { manual: true, requestId: epicId, model: "opus", epic: "epic-1", overrideLimits: ["idle"] }, "an Epic start uses the existing request flow and options");
+  assert.equal((await request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": epicId }, body: JSON.stringify({ epic: "epic-1", afterPlanId: "prior", model: "opus", overrideLimits: ["idle"] }) })).status, 202);
+  assert.deepEqual(calls.at(-1)!.input, { manual: true, requestId: epicId, model: "opus", epic: "epic-1", afterPlanId: "prior", overrideLimits: ["idle"] }, "an Epic start uses the existing request flow and options");
   f.finish({ code: 0, data: { reason: "plan-started" } });
   for (const other of [{ ticket: "APP-1" }, { chain: "all" }, { upstream: "up/stable" }]) assert.equal((await request("/api/dispatch", { method: "POST", headers: { Cookie: cookie, "Idempotency-Key": randomUUID() }, body: JSON.stringify({ epic: "epic-1", model: "auto", ...other }) })).status, 400, "an Epic start stands alone");
 });

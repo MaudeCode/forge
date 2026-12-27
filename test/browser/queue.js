@@ -841,8 +841,14 @@ async function epicPanelTest() {
     title("Launch").click(); await settle();
     assert(panel().querySelector('[aria-label="Start provider"]') && chip("label limits").getAttribute("aria-pressed") === "true", "an Epic not yet started offers the page's start choices");
     assert(fits(), "the start controls stay inside the viewport");
-    panel().querySelector('button.btn-primary[aria-label^="Run Epic"]').click(); await settle();
-    assert(JSON.stringify(dispatches) === JSON.stringify([{ epic: "launch", model: "auto", overrideLimits: ["labels"] }]), `Run Epic dispatches the Epic: ${JSON.stringify(dispatches)}`);
+    panel().querySelector('[aria-label="Start after: No wait"]').click(); await settle();
+    byText('[role="option"]', "Moving", panel()).click(); await settle();
+    panel().querySelector('button[aria-label="Queue Epic"]').click(); await settle();
+    assert(JSON.stringify(dispatches) === JSON.stringify([{ epic: "launch", model: "auto", overrideLimits: ["labels"], afterPlanId: "moving-plan" }]), `Queue Epic sends the selected plan: ${JSON.stringify(dispatches)}`);
+    const queued = { id: "launch-plan", state: "active", model: "auto", overrideLimits: ["labels"], tickets: epicRows()[0].tickets,
+      epic: { id: "launch", title: "Launch", after: { planId: "moving-plan", title: "Moving" } } };
+    status.value = { ...status.value, plans: [...status.value.plans, queued] }; await settle();
+    assert(epicTag("Launch") === "Queued" && panel().textContent.includes("Waiting for Moving to finish."), "the queued Epic names its predecessor");
     assert(posts.length === 2, "starting an Epic changes no plan");
     closeEpic(); await settle();
     root.querySelector("details.epic-finished summary").click(); await settle();
