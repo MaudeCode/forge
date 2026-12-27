@@ -79,6 +79,13 @@ export function useAnchoredPopover({ open, onClose, anchorRef, panelRef, positio
     const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(position); });
     observer.observe(trigger);
     observer.observe(panel);
+    // WebKit can focus the surrounding main on mousedown, closing the panel before
+    // the trigger's click toggles it open again. Keep focus on the closing button.
+    if (!point && button.matches("button")) listen(button, ["mousedown"], e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      button.focus({ preventScroll: true });
+    });
     listen(document, ["pointerdown", "focusin"], (e) => { if (!panel.contains(e.target) && (point || !trigger.contains(e.target))) onClose(); });
     listen(document, ["keydown"], (e) => {
       if (e.key !== "Escape" || panel.querySelector(":popover-open")) return;

@@ -425,6 +425,15 @@ for (const [name, engine] of engines) {
         await page.getByRole("button", { name: /^Updates: .* 2 issues$/ }).waitFor();
         assert.equal(await badges(), "6,0,2,0,2");
       }],
+      ["a second tap closes Start options over Queue", "ticket", "ticketTests", 382, async page => {
+        await page.evaluate(() => ticketTests.show("/queue"));
+        await installRail(page);
+        const options = page.getByRole("button", { name: /^Start options: / });
+        await options.tap();
+        await page.getByRole("radio", { name: "Codex", exact: true }).tap();
+        await page.getByRole("button", { name: /^Start options: Codex/ }).tap();
+        assert.equal(await options.getAttribute("aria-expanded"), "false", "the closing tap must not reopen the panel");
+      }],
       ["the app leaves start options to the page", "session-tickets", "sessionTests", 382, async page => {
         await page.evaluate(() => sessionTests.show());
         await installRail(page);
