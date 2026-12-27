@@ -4,7 +4,7 @@ import { CLOSE_REASONS, ticketKey, trackerLink, providerName, operationText, str
 import { ticketClick } from "../lib/router.js";
 import { actions, busy, config, TRIAGE_ORIGIN as ORIGIN, needSection, statusSection, startingRun } from "../lib/store.js";
 import { Button, Icon, Tag, RelativeTime, Section, Empty } from "../ui/index.js";
-import { useListFilters, useListOrder, TICKET_ORDERS, matchesRunFilters, RunFilters, useSelection, TicketSelection, SelectionBar, SelectionCheck } from "./ListFilters.js";
+import { useListFilters, useListOrder, TICKET_ORDERS, matchesRunFilters, RunFilters, useSelection, TicketSelection, SelectionBar } from "./ListFilters.js";
 import { QueuePage } from "./QueueShell.js";
 import { TicketRow, useRowPage, PagedRows } from "./Rows.js";
 import { startHold, RunNow, openRun, startOptions, runSelected } from "./StartControls.js";
@@ -152,7 +152,7 @@ export function ReadyReports({ lead }) {
       <//>`}
       ${rows.length
         ? visible.map((row) => html`<${Result} key=${row.id} row=${row} start=${start} progress=${startingRun(row.key)}
-            selection=${html`<${SelectionCheck} selection=${selection} id=${row.id} name=${row.key} disabled=${busy.value} />`} />`)
+            selection=${selection} />`)
         : html`<${Empty}>${tickets.length ? "No tickets match." : "No report tickets waiting to start."}<//>`}
       ${more}
     <//>

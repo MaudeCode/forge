@@ -103,5 +103,5 @@ export function createWebStream(options: WebStreamOptions) {
     const state = previous ?? readState();
     if (state) { previous = state; push(JSON.stringify(shown(state, held))); }
   };
-  return { subscribe, close: () => stopWatching?.() };
+  return { subscribe, notify, close: () => stopWatching?.() };
 }

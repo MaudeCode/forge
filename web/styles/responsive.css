@@ -219,7 +219,7 @@
     --text-md: 15px;
   }
   .btn-sm,
-  .side nav a,
+  .side nav > a,
   .now-main,
   .wordmark,
   .segmented button,
@@ -255,7 +255,7 @@
   .filter-chips button,
   .check,
   .cleanup-spacer,
-  .ticket-related a,
+  .ticket-related li > a,
   .range input,
   .issue summary,
   .ticket-text details > summary,

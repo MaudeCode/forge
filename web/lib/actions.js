@@ -1,7 +1,7 @@
 import { post } from "./api.js";
 import { providerName } from "./format.js";
 import { base, config, providers, sources, addModel, draftActions, syncToggle } from "./config-draft.js";
-import { applyConfig, busy, catalog, live, load, refreshAfterMutation, loadSources, message, statusSection } from "./state.js";
+import { applyConfig, busy, connection, catalog, live, load, refreshAfterMutation, loadSources, message, statusSection } from "./state.js";
 import { dismissOperation, sessionOverrides } from "./operations.js";
 import { logout } from "./connection.js";
 
@@ -18,7 +18,25 @@ export async function run(fn) {
   }
 }
 
+// Live pages consume the ordered stream. A polling page can use the write response directly.
+async function savePins(change) {
+  const { pinnedEpics } = await post("/api/epic-pins", change);
+  if (connection.peek() !== "live") statusSection("pinnedEpics").value = pinnedEpics;
+  return true;
+}
+
 export const actions = {
+  pinEpic: (id, pinned) => run(() => savePins({ id, pinned })),
+  importEpicPins: () => {
+    const key = "factoryPinnedEpics";
+    let old;
+    try { old = JSON.parse(localStorage.getItem(key)); } catch { return; }
+    if (!Array.isArray(old) || !old.length) return;
+    return run(async () => {
+      await savePins({ import: old });
+      try { localStorage.removeItem(key); } catch { /* repeating the import is safe */ }
+    });
+  },
   refresh: () =>
     run(async () => {
       await load();

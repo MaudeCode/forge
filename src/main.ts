@@ -140,7 +140,7 @@ if (command === 'web') {
   const leases = new AbortController();
   store.onEvent = new CowtailNotifier(store, () => cowtailSettings(currentConfig())).notify;
   const server = createFactoryWeb({ config, secret, milestone: hooks.receive, oidc: oidc ? await createOidc(oidc, config.publicOrigin, undefined, Date.now, join(c.stateDir, "web-sessions.json")) : undefined, dataDir: c.stateDir,
-    mcp: mcp ? { config: currentConfig, store } : undefined, tokens: new Tokens(store.db),
+    mcp: mcp ? { config: currentConfig, store } : undefined, tokens: new Tokens(store.db), epicPins: store,
     offlineOwner: async command => {
       if (command.type === 'dispatch') return offlineCycle(command, () => leases.signal.aborted);
       try { return { code: 0, data: await offlinePlan(currentConfig(), command) }; }

@@ -7,8 +7,9 @@ import { useBodyClass } from "../lib/display.js";
 import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, isModifiedClick, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
 import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, waitingReason, ticketRefusal, evidenceLines, planHold, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
-import { Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
-import { epicById, EpicDetail } from "../components/Epics.js";
+import { ActionRow, Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
+import { runActions } from "../components/Rows.js";
+import { epicById, EpicDetail, EpicPin } from "../components/Epics.js";
 import { DismissPlanTicket, PanelBar } from "../components/QueueShell.js";
 import { decisions, outcomeText, DuplicateLink, reportOf } from "../components/Reports.js";
 import { RunDetail } from "../components/RunDetail.js";
@@ -17,8 +18,8 @@ import { startHold, runNow, answerable, answerTitle, forceStart, startOptions, I
 
 const CLOSED = ["done", "cancelled"];
 // The tickets this one waits on or blocks: one line each, its state as the row's mark, opening in this panel.
-const Related = ({ list }) => html`<ul class="ticket-related">${list.map((t) => html`<li key=${t.key}><a class=${t.done ? "done" : ""} href=${`?ticket=${encodeURIComponent(t.key)}`} onClick=${ticketClick(ticketKey(t.key))} title=${t.title}>
-  <${Mark} tone=${t.done ? "ok" : ""} label=${t.done ? "Done" : "Not done"} /><b class="key">${t.key}</b><span>${t.title}</span></a></li>`)}</ul>`;
+const Related = ({ list }) => html`<ul class="ticket-related">${list.map((t) => html`<li key=${t.key}><${ActionRow} as="a" label=${t.key} openLabel="Open ticket" class=${t.done ? "done" : ""} href=${`?ticket=${encodeURIComponent(t.key)}`} onClick=${ticketClick(ticketKey(t.key))} title=${t.title}>
+  <${Mark} tone=${t.done ? "ok" : ""} label=${t.done ? "Done" : "Not done"} /><b class="key">${t.key}</b><span>${t.title}</span><//></li>`)}</ul>`;
 
 function Detail({ ticket: t, tab }) {
   const [past, setPast] = useState(null);
@@ -93,7 +94,7 @@ function Detail({ ticket: t, tab }) {
     ${runs.length
       ? html`<${RunDetail} id=${runs[0].id} embedded />
         ${runs.length > 1 && html`<h4>Earlier runs</h4>
-          <ul class="ticket-runs">${runs.slice(1).map((j) => html`<li key=${j.id}><a href=${`/runs/${j.id}`} onClick=${follow}><${Mark} tone=${toneOf(j.state)} label=${stateLabel(j.state)} /><b>${stateLabel(j.state)}</b><span class="muted">${modelName(c, j)} · <${RelativeTime} at=${j.createdAt} /></span></a></li>`)}</ul>`}`
+          <ul class="ticket-runs">${runs.slice(1).map((j) => html`<li key=${j.id}><${ActionRow} as="a" label=${j.label} openLabel="Open run" menu=${() => runActions(j)} href=${`/runs/${j.id}`} onClick=${follow}><${Mark} tone=${toneOf(j.state)} label=${stateLabel(j.state)} /><b>${stateLabel(j.state)}</b><span class="muted">${modelName(c, j)} · <${RelativeTime} at=${j.createdAt} /></span><//></li>`)}</ul>`}`
       : html`<${Empty}>${t.inbox ? "Inbox reports are triaged, not run." : "No runs yet."}<//>`}`;
   // Forge's side of the ticket in full: the run under way, or why it is not starting and what was found in the way.
   const factory = t.inbox ? report && html`<p class="ticket-line">${outcomeText(report)}. ${advice} <${DuplicateLink} of=${verdict === "duplicate" && report.data.duplicateOf} /></p>`
@@ -116,10 +117,10 @@ function Detail({ ticket: t, tab }) {
       ["Waits on", t.blockedBy.length ? html`<${Related} list=${t.blockedBy} />` : null],
       ["Blocks", t.blocks.length ? html`<${Related} list=${t.blocks} />` : null],
       ["Epic", t.epic ? html`<ul class="ticket-related"><li>${memberOf
-        ? html`<a href=${epicHref(memberOf.epic?.id ?? memberOf.id)} onClick=${(e) => { if (isModifiedClick(e)) return; e.preventDefault(); navigate(epicHref(memberOf.epic?.id ?? memberOf.id), false, true); }} title=${t.epic}><span>${t.epic}</span></a>`
+        ? html`<${ActionRow} as="a" label=${t.epic} openLabel="Open Epic" menu=${html`<${EpicPin} epic=${memberOf} />`} href=${epicHref(memberOf.epic?.id ?? memberOf.id)} onClick=${(e) => { if (isModifiedClick(e)) return; e.preventDefault(); navigate(epicHref(memberOf.epic?.id ?? memberOf.id), false, true); }} title=${t.epic}><span>${t.epic}</span><//>`
         : html`<span class="ticket-related-plain">${t.epic}</span>`}</li></ul>` : null],
       ["Session", session ? sessionNames(session) : null],
-      ["Report", source ? html`<ul class="ticket-related"><li><a href=${`?ticket=${encodeURIComponent(source)}`} onClick=${ticketClick(ticketKey(source))} title=${`Open the report ${source}`}><b class="key">${source}</b></a></li></ul>` : null],
+      ["Report", source ? html`<ul class="ticket-related"><li><${ActionRow} as="a" label=${source} openLabel="Open report" href=${`?ticket=${encodeURIComponent(source)}`} onClick=${ticketClick(ticketKey(source))} title=${`Open the report ${source}`}><b class="key">${source}</b><//></li></ul>` : null],
       ["Created", html`<${RelativeTime} at=${t.createdAt} />`],
     ]} />
     <h4>Description</h4><${Text}>${t.description}<//>

@@ -2,7 +2,7 @@ import { html, useRef, useState, useLayoutEffect, signal, useEffect } from "../l
 import { confirmAction } from "../lib/confirmation.js";
 import { queueTickets, queueHeld, PROVIDERS } from "../lib/format.js";
 import { busy, actions, statusSection, live } from "../lib/store.js";
-import { Button, Mark, RelativeTime, Page, Section, Dialog } from "../ui/index.js";
+import { ActionRow, Button, Mark, RelativeTime, Page, Section, Dialog } from "../ui/index.js";
 import { startHold, SectionSwitch, StartOptions, planChoice, startModel, ProviderModelFields } from "./StartControls.js";
 
 export const planProgress = (plan) => {
@@ -27,10 +27,10 @@ export const DismissPlanTicket = ({ planIds, ticket, class: extra }) => {
 
 // The bar that opens a ticket's or an Epic's panel, under its head: where it stands in Forge, in a mark and a few
 // words, and what can be done about it. It stays at the panel's top while the text under it scrolls.
-export const PanelBar = ({ tone, progress, label, detail, children }) => html`<div class="panel-bar">
+export const PanelBar = ({ tone, progress, label, detail, options, children }) => html`<${ActionRow} class="panel-bar" label="Panel actions" menu=${children} copy=${{ label: "Link", text: location.href }}>
   <span class="panel-standing">${label && html`<${Mark} tone=${tone} progress=${progress} label=${label} /><b>${label}</b>${detail && html`<span>${detail}</span>`}`}</span>
-  <span class="panel-actions">${children}</span>
-</div>`;
+  <span class="panel-actions">${options}${children}</span>
+<//>`;
 
 // All Queue views have the same heading, view switch and start controls. Use the
 // width of the list beside an open ticket, not the width of the whole display. The queue's switch leads every

@@ -89,8 +89,25 @@ test('web restart preserves scheduler-owned queued, checking, expired and uncert
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(dir, { recursive: true, force: true }); }
 });
 
+async function readFrames(url: string, headers: HeadersInit, signal?: AbortSignal) {
+  const response = await fetch(url, { headers, signal });
+  assert.equal(response.status, 200);
+  const reader = response.body!.getReader(), decoder = new TextDecoder();
+  let buffered = "";
+  return async () => {
+    while (!buffered.includes("\n\n")) {
+      const chunk = await reader.read();
+      assert(!chunk.done, "stream closed before the next frame");
+      buffered += decoder.decode(chunk.value, { stream: true });
+    }
+    const end = buffered.indexOf("\n\n"), { now, ...data } = JSON.parse(buffered.slice(0, end).split("data: ")[1]);
+    buffered = buffered.slice(end + 2);
+    return data;
+  };
+}
+
 // A real CLI process covers main.ts composition, which injected createFactoryWeb callbacks bypass.
-async function webCli(f: ReturnType<typeof dispatchFixture>, check: (url: string, headers: Awaited<ReturnType<typeof pairSession>>) => Promise<void>) {
+async function webCli(f: ReturnType<typeof dispatchFixture>, check: (url: string, headers: Awaited<ReturnType<typeof pairSession>>, pair: () => ReturnType<typeof pairSession>) => Promise<void>) {
   const port = await freePort(), secret = "c".repeat(64), url = `http://127.0.0.1:${port}`;
   const envFile = join(f.dir, ".env"); writeFileSync(envFile, "");
   const child = spawn(process.execPath, [new URL("../src/main.ts", import.meta.url).pathname, "web"], { env: { ...process.env, FORGE_ENV: envFile, FORGE_AUTH_MODE: "pairing", FORGE_WEB_HOST: "127.0.0.1", FORGE_WEB_PORT: String(port), FORGE_PUBLIC_ORIGIN: url, FORGE_WEB_SESSION_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
@@ -104,8 +121,30 @@ async function webCli(f: ReturnType<typeof dispatchFixture>, check: (url: string
     child.once("error", reject);
     child.once("exit", code => reject(new Error(`Web CLI exited ${code}: ${errors}`)));
   });
-  await check(url, await pairSession(url, secret));
+  const pair = () => pairSession(url, secret);
+  await check(url, await pair(), pair);
 }
+
+test("Epic pins reach another paired device and survive stale browser imports", { timeout: 10000 }, async t => {
+  const f = dispatchFixture(t);
+  await webCli(f, async (url, desktop, pair) => {
+    const phone = await pair(), stop = new AbortController();
+    const change = (headers: HeadersInit, input: object) => fetch(url + "/api/epic-pins", { method: "POST", headers, body: JSON.stringify(input) });
+    try {
+      const next = await readFrames(url + "/api/events?with=", phone, stop.signal);
+      assert.deepEqual((await next()).status.pinnedEpics, []);
+      assert.equal((await change(desktop, { id: "e1", pinned: "false" })).status, 400);
+      assert.equal((await change(desktop, { id: "e1", pinned: true })).status, 200);
+      assert.deepEqual(await next(), { delta: true, status: { pinnedEpics: ["e1"] } });
+      assert.equal((await change(phone, { id: "e2", pinned: true })).status, 200);
+      assert.deepEqual(f.store.pinnedEpics().sort(), ["e1", "e2"], "both changes reached the shared database");
+      assert.equal((await change(desktop, { id: "e1", pinned: false })).status, 200);
+      assert.equal((await change(phone, { import: ["e1", "e3"] })).status, 200);
+      const state = await (await fetch(url + "/api/state?with=", { headers: await pair() })).json();
+      assert.deepEqual(state.status.pinnedEpics.sort(), ["e2", "e3"]);
+    } finally { stop.abort(); }
+  });
+});
 
 test('core Queue counts follow visible rows and cached updates without sending heavy sections', async t => {
   const f = dispatchFixture(t), { store } = f;
@@ -372,16 +411,7 @@ test("each stream carries only the heavy sections it asked for, from one shared 
   await new Promise<void>(resolve => server.listen(port, "127.0.0.1", resolve));
   try {
     const auth = await pairSession(url, secret);
-    const open = async (query: string) => {
-      const reader = (await fetch(`${url}/api/events${query}`, { headers: auth })).body!.getReader(), decoder = new TextDecoder();
-      let buffered = "";
-      return async () => {
-        while (!buffered.includes("\n\n")) buffered += decoder.decode((await reader.read()).value, { stream: true });
-        const end = buffered.indexOf("\n\n"), { now, ...data } = JSON.parse(buffered.slice(0, end).split("data: ")[1]);
-        buffered = buffered.slice(end + 2);
-        return data;
-      };
-    };
+    const open = (query: string) => readFrames(url + "/api/events" + query, auth);
     const publish = (next: Record<string, unknown>) => { status = { ...status, ...next }; wake(); t.mock.timers.tick(150); };
     const base = await open(""), all = await open("?with=epics,upNext,sessionTickets"), queue = await open("?with=upNext");
     const light = (total: number) => ({ at: "a1", error: null, total });

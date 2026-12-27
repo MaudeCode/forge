@@ -79,6 +79,7 @@ function selectDecision(checks: CheckDecision[]): CheckDecision | undefined {
     ?? checks.filter(check => check.origin?.manual || !check.origin).sort(newestDecision)[0]
     ?? checks.sort(newestDecision)[0];
 }
+const epicPinPrefix = "web:epicPin:";
 // With SQLite's BINARY collation, FF sorts after every byte of a valid UTF-8 suffix.
 const metadataRange = "key >= ?1 AND key < ?1 || x'ff'";
 
@@ -540,6 +541,12 @@ export class Store {
   set(key: string, value: string) { if (this.statement('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE metadata.value != excluded.value').run(key, value).changes && ADMISSION_KEYS.test(key)) this.revision++; }
   delete(key: string) { if (this.statement('DELETE FROM metadata WHERE key=?').run(key).changes && ADMISSION_KEYS.test(key)) this.revision++; }
   values(prefix: string): string[] { return this.statement(`SELECT value FROM metadata WHERE ${metadataRange}`).all(prefix).map(row => row.value as string); }
+  // Web display preferences. An explicit unpin shadows old local pins imported by another device.
+  pinnedEpics() { return this.values(epicPinPrefix).filter(Boolean); }
+  setEpicPin(id: string, pinned: boolean) { this.set(epicPinPrefix + id, pinned ? id : ''); }
+  importEpicPins(ids: string[]) {
+    this.statement("INSERT OR IGNORE INTO metadata(key, value) SELECT ? || value, value FROM json_each(?)").run(epicPinPrefix, JSON.stringify(ids));
+  }
   // Compare whole keys, so the suffix may contain any characters, including SQL wildcards.
   deleteUnlisted(prefix: string, keep: string[]) {
     this.statement(`DELETE FROM metadata WHERE ${metadataRange} AND key NOT IN (SELECT ?1 || value FROM json_each(?2))`).run(prefix, JSON.stringify(keep));

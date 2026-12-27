@@ -2,6 +2,12 @@
 
 The CLI works from source as `node src/main.ts COMMAND`, or as `forge COMMAND` after installation. The web page calls the same backend.
 
+## Context menus
+
+Right-click a row, navigation link, group heading or toolbar to see its actions. From the keyboard, focus a control and press Shift+F10 or the Menu key. Use the arrow keys to move, Enter to choose and Escape to return. Shift-right-click keeps the browser menu. Selected text and text fields keep the browser’s editing commands.
+
+Right-click a session ticket, report ticket or selectable worktree to start a selection. Right-click the selection bar to act on the selected rows. Settings changes made from a menu follow the same save and discard rules as changes made in the editor.
+
 ## Common commands
 
 | Command | Effect |
@@ -149,6 +155,8 @@ Set the page's provider and override controls, then press Run; the model is chos
 A running Epic shows its recorded model and overrides, any hidden tickets keeping it open, and Cancel Epic. Each Epic appears once: an Epic run again after a cancelled run shows only the later run.
 
 Epics are grouped by project: each Epic sits under the project that has most of its tickets. Select anywhere on a group's title bar to close or open it; the browser remembers which groups you closed, and a running Epic's link from Now opens the group that holds it. Groups follow the project order in Settings → Projects. Pick another order in the filter panel, such as Queue order, to group them by state instead.
+
+Right-click an open Epic and choose **Pin Epic**, or use the pin in its detail panel. In **By project** order, pinned Epics lead their own projects. Other orders collect them in **Pinned** above Running. Filters still apply, and finished Epics stay in Finished. All signed-in devices on the same Forge installation share pins. Changes appear on other connected devices automatically. Each browser imports its earlier local pins when it connects, respecting previous unpins. Collapsed groups stay local to each browser. Pinning leaves the scheduler’s queue unchanged. Choose **Unpin Epic** to restore the usual order.
 
 Epics that finished in the last day are listed with their final state in a Finished group, collapsed until you open it or search or filter. Running Epics appear only on this tab, not among the chains on the deck or Up next; their tickets' runs still appear with every other run.
 

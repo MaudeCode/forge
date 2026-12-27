@@ -2,21 +2,12 @@
 import { html, useEffect, useLayoutEffect, useRef, useState, useId } from "../lib/h.js";
 import { at, set } from "../lib/store.js";
 import { coerce, localInput, selectPosition } from "../lib/format.js";
-import { Help, Icon, Progress, useAnchoredPopover } from "./primitives.js";
+import { ActionRow } from "./popover.js";
+import { Button, Help, Icon, Progress, useAnchoredPopover } from "./primitives.js";
 
-export { Help };
+export { Button, Help };
 
 const cls = (...parts) => parts.filter(Boolean).join(" ");
-
-// A numeric count keeps the compact icon treatment. The label supplies the name and tooltip.
-export const Button = ({ variant, size, icon, label, class: extra, type = "button", children, ...props }) =>
-  html`<button
-    type=${type}
-    class=${cls("btn", variant && `btn-${variant}`, size && `btn-${size}`, icon && (icon === true || !children || typeof children === "number") && "btn-icon", extra)}
-    aria-label=${props["aria-label"] ?? label}
-    title=${props.title ?? label}
-    ...${props}
-  >${typeof icon === "string" && html`<${Icon} name=${icon} />`}${children}</button>`;
 
 // Icon-only link to a fuller page, for section headers.
 export const More = ({ href, label, onClick }) => html`<a class="more" href=${href} onClick=${onClick} aria-label=${label} title=${label}><${Icon} name="arrowRight" /></a>`;
@@ -186,11 +177,14 @@ export function Chips({ path, value, onChange, options = [], custom, label, disa
 }
 
 // Switch with its name and a sentence of consequence.
-export const Toggle = ({ path, checked, onChange, label, hint, disabled }) =>
-  html`<label class="toggle">
+export const Toggle = ({ path, checked, onChange, label, hint, disabled, menu }) => {
+  const value = path ? !!at(path) : checked;
+  if (menu) return html`<${Button} icon=${value ? "circleSlash" : "zap"} label=${`${value ? "Disable" : "Enable"} ${label}`} disabled=${disabled} onClick=${() => set(path, !value)} />`;
+  return html`<label class="toggle">
     <span><b>${label}<${Help} text=${hint} /></b></span>
-    <${Switch} label=${label} checked=${path ? !!at(path) : checked} disabled=${disabled} onChange=${onChange ?? ((e) => set(path, e.target.checked))} />
+    <${Switch} label=${label} checked=${value} disabled=${disabled} onChange=${onChange ?? ((e) => set(path, e.target.checked))} />
   </label>`;
+};
 
 // A live allowance bar with the two budget rules as handles on the same track.
 // `reserved` is what the scheduler holds back right now; the handles set the rule at window start and the floor.
@@ -324,7 +318,7 @@ export const Segmented = ({ path, options, value, onChange, label, icons, named,
 // Drag-to-reorder list. Rows render through `render(item, index, grip)`; put `grip` on the handle.
 // With onSelect, the list puts a selection button beside the grip; render supplies its contents.
 // Pointer drags move neighbours out of the way; the arrow keys on a handle move one step.
-export function SortableList({ items, keyOf, render, onMove, label, selected, onSelect }) {
+export function SortableList({ items, keyOf, render, onMove, label, selected, onSelect, itemActions }) {
   const [announcement, announce] = useState("");
   const ref = useRef();
   const [drag, setDrag] = useState(null); // { from, over, height, dy }
@@ -366,6 +360,11 @@ export function SortableList({ items, keyOf, render, onMove, label, selected, on
   };
   return html`<div class=${cls("sortable", drag && "dragging")} ref=${ref} role="list" aria-label=${label}>
     ${items.map((item, i) => {
+      const move = (step, focus) => {
+        onMove(i, i + step);
+        announce(`${keyOf(item)} moved to position ${i + step + 1} of ${items.length}`);
+        requestAnimationFrame(() => rows()[i + step]?.querySelector(focus)?.focus());
+      };
       const grip = html`<button
         type="button"
         class="grip"
@@ -375,13 +374,17 @@ export function SortableList({ items, keyOf, render, onMove, label, selected, on
           const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
           if (step && i + step >= 0 && i + step < items.length) {
             e.preventDefault();
-            onMove(i, i + step);
-            announce(`${keyOf(item)} moved to position ${i + step + 1} of ${items.length}`);
-            requestAnimationFrame(() => rows()[i + step]?.querySelector(".grip")?.focus());
+            move(step, ".grip");
           }
         }}
       ></button>`;
-      return html`<div
+      const focus = onSelect ? ".item" : ".grip";
+      const menu = (onSelect || itemActions) && (() => html`
+        ${onSelect && html`<${Button} icon="pencil" label="Edit" onClick=${() => onSelect(i)} />`}
+        ${i > 0 && html`<${Button} icon="arrowUp" label="Move up" onClick=${() => move(-1, focus)} />`}
+        ${i < items.length - 1 && html`<${Button} icon="arrowDown" label="Move down" onClick=${() => move(1, focus)} />`}
+        ${itemActions?.(item, i)}`);
+      return html`<${ActionRow} label=${keyOf(item)} menu=${menu}
         key=${keyOf(item)}
         data-index=${i}
         role="listitem"
@@ -390,7 +393,7 @@ export function SortableList({ items, keyOf, render, onMove, label, selected, on
       >
         ${onSelect ? html`${grip}<button type="button" class=${cls("item", selected === i && "current")}
           aria-current=${selected === i ? "true" : undefined} onClick=${() => onSelect(i)}>${render(item, i)}</button>` : render(item, i, grip)}
-      </div>`;
+      <//>`;
     })}
   </div><span class="visually-hidden" aria-live="polite">${announcement}</span>`;
 }

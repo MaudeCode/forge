@@ -3,8 +3,8 @@ import { confirmAction } from "../lib/confirmation.js";
 import { providerName, overrideText, operationText, ticketRefusal, isOpen, stateLabel, toneOf, holdNote, planHold, planLaunchBlock, modelName, ticketLink, ticketKey, orderBy, heldRows, hasRunFilters, projectOf, safeLink, isActive, duration, ago, waitingReason, runTitle, RUN_KINDS, providerOf, providerIcon, prLabel, threadLink } from "../lib/format.js";
 import { ticketPanel, ticketClick, useViewState, follow, followRun } from "../lib/router.js";
 import { needSection, statusSection, actions, showBlockedChoice, retryRequest, launchOperations, jobs, config, busy, pendingRun, runtimeShortName, runtimeName } from "../lib/store.js";
-import { Button, Mark, RowBody, Meta, Tag, Popover, Icon, Empty, RelativeTime, Section } from "../ui/index.js";
-import { matchesRunFilters } from "./ListFilters.js";
+import { ActionRow, Button, Mark, RowBody, Meta, Tag, Popover, Icon, Empty, RelativeTime, Section } from "../ui/index.js";
+import { matchesRunFilters, SelectionCheck } from "./ListFilters.js";
 import { DismissPlanTicket, Fold } from "./QueueShell.js";
 import { Investigate, forceStart, planProviderBadge, startHold, RunNow, answerable } from "./StartControls.js";
 
@@ -17,11 +17,12 @@ export const requestName = ({ upstream, ticket, epic, reconcile }) => {
 };
 
 function Operation({ op }) {
-  return html`<div class=${`operation ${op.state}`} role="status">
+  const commands = html`<${OperationActions} op=${op} />`;
+  return html`<${ActionRow} label="Request actions" menu=${!["queued", "running"].includes(op.state) && commands} class=${`operation ${op.state}`} role="status">
     ${op.state === "running" && html`<i class="spinner"></i>`}
     <span><b class="key">${requestName(op.input) || "Next eligible ticket"}</b> · ${op.input.provider ? providerName(op.input.provider) : op.input.model} · ${overrideText(op.input.overrideLimits)}<br />${operationText(op)}${op.state === "uncertain" && html` <span class="muted">This request will not be resent automatically.</span>`}</span>
-    <${OperationActions} op=${op} />
-  </div>`;
+    ${commands}
+  <//>`;
 }
 
 // What can be done with a request that ended without starting. The request row and the notification area share these.
@@ -72,11 +73,14 @@ export function PlanRows({ plan, show = () => true }) {
     const waiting = label === "Next" && !t.done && !dismissed && !job && plan.state === "active" && !blocked;
     // The short reason is the row's; hovering or opening the ticket gives the scheduler's own words.
     const full = [blocked?.reason ?? t.note, ...(t.done || dismissed || job ? [] : reasons(t).map((r) => r.reason))].filter(Boolean).join(" · ");
-    return html`<a class="chain-row" data-anchor=${t.key} aria-current=${ticketPanel.value === t.key ? "true" : undefined} key=${t.id} href=${ticketLink(config.value, { taskId: t.id, projectId: t.projectId })} target="_blank" rel="noopener noreferrer" onClick=${ticketClick(ticketKey(t.key))}>
-      <${Mark} tone=${label ? tone : ""} label=${label || "Queued"} /><${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>${html`<${Meta} automationReady=${t.automationReady} model=${plan.queued ? planProviderBadge(plan) : undefined}><span class="row-key">${t.key}</span>${label && html`<${Tag} tone=${tone}>${label}<//>`}${detail && html`<span class="meta-detail" title=${full || undefined}>${detail}</span>`}<//>`}<//>
-    <//>${(blocked || waiting) && html`<span class=${`chain-fix${blocked && t.runnable !== false ? " multi" : ""}`} key=${`${t.id}-fix`}>${blocked
+    const link = ticketTarget(t);
+    const fix = (blocked || waiting) && (blocked
       ? html`${t.runnable !== false && html`<${Investigate} held=${{ ...blocked, key: t.key, id: t.id }} />`}<${DismissPlanTicket} planIds=${[plan.id]} ticket=${t} class="next-run" />`
-      : html`<${Button} size="sm" icon="play" class="next-run" label=${`Start ${t.key} now: every limit overridden`} disabled=${busy.value || pendingRun(t.key)} onClick=${() => startNow(t)} />`}</span>`}`;
+      : html`<${Button} size="sm" icon="play" class="next-run" label=${`Start ${t.key} now: every limit overridden`} disabled=${busy.value || pendingRun(t.key)} onClick=${() => startNow(t)} />`);
+    return html`<${ActionRow} as="a" class="chain-row" key=${t.id} data-anchor=${t.key} ...${link}
+      link=${!plan.queued && link} copy=${!plan.queued && keyForCopy(t.key)} label=${t.key} openLabel="Open ticket" menu=${fix}>
+      <${Mark} tone=${label ? tone : ""} label=${label || "Queued"} /><${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>${html`<${Meta} automationReady=${t.automationReady} model=${plan.queued ? planProviderBadge(plan) : undefined}><span class="row-key">${t.key}</span>${label && html`<${Tag} tone=${tone}>${label}<//>`}${detail && html`<span class="meta-detail" title=${full || undefined}>${detail}</span>`}<//>`}<//>
+    <//>${(blocked || waiting) && html`<span class=${`chain-fix${blocked && t.runnable !== false ? " multi" : ""}`} key=${`${t.id}-fix`}>${fix}</span>`}`;
   });
 }
 
@@ -132,6 +136,14 @@ export function RowActions({ label, menu = false, children }) {
     <//>`;
 }
 
+const keyForCopy = key => ticketKey(key ?? "") && { label: "Ticket key", text: key };
+// A plain click opens the panel. The link itself keeps the tracker's address for a new tab.
+export const ticketTarget = t => {
+  const key = ticketKey(t.key ?? "");
+  return { href: ticketLink(config.value, { taskId: t.id, projectId: t.projectId }), target: "_blank", rel: "noopener noreferrer",
+    "aria-current": key && ticketPanel.value === key ? "true" : undefined, onClick: ticketClick(key) };
+};
+
 // One ticket in a list: key and title linking to the tracker, its facets, and the actions beside it.
 // The queue, session and triage lists share this row; Start stays visible and secondary actions use a mobile popover.
 // `badge`, such as a triage outcome, leads the facet line, so the row stays as tall as any other.
@@ -139,25 +151,28 @@ export function RowActions({ label, menu = false, children }) {
 // disclosure button instead of a link; `expanded` is left unset when there is nothing to open.
 // With a `link` as well, the chevron alone is the disclosure and the body stays the link.
 // `mark` leads the row with its state at a glance.
-export function TicketRow({ ticket: t, project, children, actions, secondaryActions, menu = false, selection, badge, plain, link, meta, toggle, mark }) {
-  const c = config.value;
+export function TicketRow({ ticket: t, project, children, actions, secondaryActions, menu = false, selection, badge, plain, link, meta, toggle, mark, context, openLabel = "Open ticket" }) {
   const label = `More actions for ${t.key ?? (typeof t.title === "string" ? t.title : t.name ?? "")}`.trim();
-  // A ticket or an inbox report opens in Forge's own panel; a modified or middle click keeps the link's tracker tab.
-  const key = ticketKey(t.key ?? ""), panel = ticketClick(key);
   const body = html`<${RowBody} tip=${typeof t.title === "string" ? t.title : undefined} title=${t.key ? html`<b class="key">${t.key}</b> ${t.title}` : t.title}>
     <${Meta} project=${project?.name ?? t.project ?? t.projectId} automationReady=${t.automationReady} priority=${t.priority} difficulty=${plain ? undefined : t.difficulty || false} labels=${t.labels ?? []} highlight=${(project?.priorityLabels ?? []).flat()} ...${meta}>${t.key && html`<span class="row-key">${t.key}</span>`}${badge}${children}<//>
   <//>`;
-  return html`<div class="next" onTouchStart=${actions || secondaryActions ? swipeActions : undefined} key=${t.id} data-anchor=${link?.href ?? t.key ?? t.id}>
-    ${selection}
+  const target = link ?? ticketTarget(t);
+  const select = menu => selection && html`<${SelectionCheck} menu=${menu} selection=${selection} id=${t.id} name=${t.key} />`;
+  const commands = html`${context}
+    ${toggle && !toggle.disabled && html`<${Button} icon=${toggle.expanded ? "arrowUp" : "arrowDown"} label=${toggle.expanded ? "Hide tickets" : "Show tickets"} onClick=${toggle.onClick} />`}
+    ${actions}${secondaryActions}${select(true)}`;
+  return html`<${ActionRow} label=${label} link=${target} openLabel=${openLabel} menu=${commands}
+    copy=${keyForCopy(t.key)} class="next" onTouchStart=${actions || secondaryActions ? swipeActions : undefined} key=${t.id} data-anchor=${link?.href ?? t.key ?? t.id}>
+    ${select(false)}
     ${toggle && link
       ? html`<button type="button" class="next-toggle next-chevron" aria-label=${toggle.label} title=${toggle.label} aria-expanded=${toggle.expanded} disabled=${toggle.disabled} onClick=${toggle.onClick}><${Icon} name="chevronRight" /></button>${mark}<a class="next-ticket next-wrap" ...${link}>${body}</a>`
       : toggle
       ? html`<button type="button" class="next-ticket next-toggle next-wrap" aria-expanded=${toggle.expanded} disabled=${toggle.disabled} onClick=${toggle.onClick}><${Icon} name="chevronRight" />${body}</button>`
-      : html`${mark}<a class="next-ticket" ...${link ?? { href: ticketLink(c, { taskId: t.id, projectId: t.projectId }), target: "_blank", rel: "noopener noreferrer", "aria-current": key && ticketPanel.value === key ? "true" : undefined, onClick: panel }}>${body}</a>`}
+      : html`${mark}<a class="next-ticket" ...${target}>${body}</a>`}
     ${(actions || secondaryActions) && html`<div class="next-actions">${actions}
       ${secondaryActions && html`<${RowActions} label=${label} menu=${menu}>${secondaryActions}<//>`}
     </div>`}
-  </div>`;
+  <//>`;
 }
 
 // The whole list renders a page of rows at a time: a phone should not lay out hundreds it has not scrolled to.
@@ -209,7 +224,14 @@ function QueueRows({ id, title, hint, list, optional, limit, filters, query, sta
     ${all && held.length > 0 && html`<h3 class="held-title">Held back<small>${held.length}</small></h3>
       ${Object.entries(Object.groupBy(heldPage.visible, byReason)).map(([reason, list]) => html`<div class="held-group" key=${reason}>
         <p class="held-reason">${reason}<small>${groups[reason].length}</small></p>
-        ${list.map((h) => html`<div class="held" key=${h.key}><a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} href=${`?ticket=${encodeURIComponent(ticketKey(h.key))}`} onClick=${ticketClick(ticketKey(h.key))}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>${h.conflict === "artifacts" ? html`<${Investigate} held=${h} quiet />` : answerable(h) && html`<span class="next-actions"><${RunNow} ticket=${h} held=${answerable(h)} ...${start} /></span>`}</div>`)}
+        ${list.map(h => {
+          const link = { href: `?ticket=${encodeURIComponent(ticketKey(h.key))}`, onClick: ticketClick(ticketKey(h.key)) };
+          const fix = h.conflict === "artifacts" ? html`<${Investigate} held=${h} quiet />` : answerable(h) && html`<${RunNow} ticket=${h} held=${answerable(h)} ...${start} />`;
+          return html`<${ActionRow} class="held" key=${h.key} label=${h.key} copy=${keyForCopy(h.key)} link=${link} openLabel="Open ticket" menu=${fix}>
+            <a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} ...${link}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>
+            ${fix && html`<span class="next-actions">${fix}</span>`}
+          <//>`;
+        })}
       </div>`)}
       ${heldPage.more}`}
     ${children?.(held.length)}
@@ -229,13 +251,19 @@ export function UpNext({ limit = 5, filters, query = "", start, order = "queue" 
 export const StopRunButton = ({ job, row }) => html`<${Button} variant="danger" size="sm" icon="circleSlash" class=${row && "btn-icon next-run"} label=${row ? `Stop run ${job.label}` : "Stop run"} disabled=${busy.value}
   onClick=${() => confirmAction({ title: `Stop ${job.label}?`, message: `${runtimeShortName()} ends the run; the worktree and any open PR stay as they are.`, label: "Stop run" }, () => actions.stopJob(job.id))}>${row && html`<span class="next-action-label">Stop run</span>`}<//>`;
 
+export function runActions(job) {
+  const ticket = ticketLink(config.value, job), prs = (job.prUrls || []).map(safeLink).filter(Boolean);
+  return (ticket || prs.length > 0 || job.threadId || isOpen(job)) && html`${ticket && html`<a class="btn btn-sm btn-icon next-run" href=${ticket} target="_blank" rel="noopener noreferrer" aria-label=${`Open ticket ${job.label}`} title=${`Open ticket ${job.label}`}><${Icon} name="tag" /><span class="next-action-label">Open ticket</span></a>`}
+      ${prs.map(href => html`<a key=${href} class="btn btn-sm btn-icon next-run" href=${href} target="_blank" rel="noopener noreferrer" aria-label=${prLabel(href)} title=${prLabel(href)}><${Icon} name="pullRequest" /><span class="next-action-label">${prLabel(href)}</span></a>`)}
+      ${job.threadId && html`<a class="btn btn-sm btn-icon next-run" href=${threadLink(job)} aria-label=${`Open ${job.label} in ${runtimeName()}`} title=${`Open ${job.label} in ${runtimeName()}`}><${Icon} name="commentDiscussion" /><span class="next-action-label">Open session</span></a>`}
+      ${isOpen(job) && html`<${StopRunButton} job=${job} row />`}`;
+}
+
 // One run. Shared by Runs, upstream reviews and CI repairs.
 // `selected` is set by the Runs list: true marks the row as the run shown beside it, and either value keeps the click in place.
 export function RunRow({ job, showProject = true, selected }) {
   const c = config.value,
     project = projectOf(c, job),
-    ticket = ticketLink(c, job),
-    prs = (job.prUrls || []).map(safeLink).filter(Boolean),
     waiting = job.state === "waiting",
     active = isActive(job),
     // Every way of opening the run from the row behaves alike: in place from the Runs list, a page change elsewhere.
@@ -253,14 +281,11 @@ export function RunRow({ job, showProject = true, selected }) {
   // Settling in T3 is the ordinary way a run ends, so only an unusual reason is worth a line.
   const note = waiting ? waitingReason(job) : job.state === "dismissed" && !/^Dismissed by settling/.test(job.reason ?? "") ? job.reason : "";
   return html`<${TicketRow} ticket=${{ ...job, id: job.taskId, key: job.label, title: runTitle(job) }} project=${project} plain
-    link=${{ href: `/runs/${job.id}`, onClick: open, "aria-current": selected ? "true" : undefined }}
+    openLabel="Open run" link=${{ href: `/runs/${job.id}`, onClick: open, "aria-current": selected ? "true" : undefined }}
     mark=${html`<${Mark} tone=${toneOf(job.state) || (active ? "on" : "")} label=${stateLabel(job.state)} />`}
     meta=${{ project: showProject ? project?.name : undefined, difficulty: job.difficulty, kind: RUN_KINDS[job.kind]?.[0], model: html`<span title=${`Model: ${providerName(providerOf(job))} ${modelName(c, job)}`}><${Icon} name=${providerIcon(providerOf(job))} label=${providerName(providerOf(job))} /> ${modelName(c, job)}</span>` }}
     badge=${html`<${Tag} state=${job.state} title=${note || stateLabel(job.state)} />`}
-    secondaryActions=${(ticket || prs.length > 0 || job.threadId || isOpen(job)) && html`${ticket && html`<a class="btn btn-sm btn-icon next-run" href=${ticket} target="_blank" rel="noopener noreferrer" aria-label=${`Open ticket ${job.label}`} title=${`Open ticket ${job.label}`}><${Icon} name="tag" /><span class="next-action-label">Open ticket</span></a>`}
-      ${prs.map(href => html`<a key=${href} class="btn btn-sm btn-icon next-run" href=${href} target="_blank" rel="noopener noreferrer" aria-label=${prLabel(href)} title=${prLabel(href)}><${Icon} name="pullRequest" /><span class="next-action-label">${prLabel(href)}</span></a>`)}
-      ${job.threadId && html`<a class="btn btn-sm btn-icon next-run" href=${threadLink(job)} aria-label=${`Open ${job.label} in ${runtimeName()}`} title=${`Open ${job.label} in ${runtimeName()}`}><${Icon} name="commentDiscussion" /><span class="next-action-label">Open session</span></a>`}
-      ${isOpen(job) && html`<${StopRunButton} job=${job} row />`}`}>
+    secondaryActions=${runActions(job)}>
     <${RelativeTime} class="muted" text=${(now) => timing(now)[0]} title=${(now) => timing(now)[1]} />
     ${note && html`<span class="tone-attention meta-note">${note}</span>`}
   <//>`;
