@@ -35,6 +35,14 @@ test('the shared fixture waits may poll on a timer but not race one', () => {
   assert.equal(fixtureProblems('test/browser/search.js', races['on one line']).length, 1);
 });
 
+test('rail action assertions need more than the Back flag', () => {
+  const check = 'assert.deepEqual(await page.evaluate(() => railItems.map(a => a.name)), ["Open"]);';
+  const back = 'await page.waitForFunction(() => window.railBack);';
+  assert.match(fixtureProblems('test/browser/a.mjs', back + check).join('\n'), /rail actions/);
+  assert.deepEqual(fixtureProblems('test/browser/a.mjs', back + 'assert.ok(await page.evaluate(() => window.railBack));'), []);
+  assert.deepEqual(fixtureProblems('test/browser/a.mjs', 'await page.waitForFunction(() => window.railBack && railItems.length);' + check), []);
+});
+
 test('browser JavaScript may import only files that are there', () => {
   const files = ['web/lib/store.js', 'web/vendor/icons.js', 'test/browser/search.js'];
   const missing = (path: string, source: string) => importProblems(path, source, target => files.includes(target)).map(problem => /imports (\S+),/.exec(problem)![1]);

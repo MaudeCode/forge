@@ -861,9 +861,10 @@ async function showProjectEpics() {
   const epic = (id, tickets, extra) => ({ id, title: id, restrictedCount: 0, planId: null, tickets, ...extra });
   await showEpics({ plans: [], epics: [
     epic("Mostly beta", [member(1, "q"), member(2, "q"), member(3, "p"), member(4, "p", { outside: true }), member(5, "p", { outside: true })]),
-    epic("Tied", [member(6, "q"), member(7, "p")]),
-    epic("Blocked alpha", [member(8, "p")], { startBlock: { reason: "epic-restricted-tickets", message: "Blocked", tickets: [], restrictedCount: 0 } }),
-    epic("Ready alpha", [member(9, "p")]),
+    epic("1. Start", [member(13, "p")]),
+    epic("10. Tied", [member(6, "q"), member(7, "p")]),
+    epic("1. Blocked alpha", [member(8, "p")], { startBlock: { reason: "epic-restricted-tickets", message: "Blocked", tickets: [], restrictedCount: 0 } }),
+    epic("2. Ready alpha", [member(9, "p")]),
     epic("Unreadable", []),
     epic("Elsewhere", [member(10, "other"), member(11, "other"), member(12, "q", { outside: true })]),
   ] });
@@ -875,7 +876,7 @@ async function epicProjects() {
   const oldUrl = location.href;
   try {
     await showProjectEpics();
-    assert(epicGroupList() === "Alpha:Tied+Ready alpha+Blocked alpha,Beta:Mostly beta,No project:Unreadable+Elsewhere", `Epics group by their main project by default: ${epicGroupList()}`);
+    assert(epicGroupList() === "Alpha:1. Start+2. Ready alpha+10. Tied+1. Blocked alpha,Beta:Mostly beta,No project:Unreadable+Elsewhere", `Epics group by their main project by default: ${epicGroupList()}`);
     const projects = config.value.projects;
     config.value = { ...config.value, projects: projects.toReversed() }; await settle();
     assert(epicGroupList().split(",").map((g) => g.split(":")[0]).join() === "Beta,Alpha,No project", `groups follow config order, which Settings sets: ${epicGroupList()}`);
@@ -883,7 +884,7 @@ async function epicProjects() {
     await openFilters();
     byText('[role="radio"]', "Queue order", dialog()).click(); await settle();
     await closeFilters();
-    assert(epicGroupList() === "Ready:Mostly beta+Tied+Ready alpha+Unreadable+Elsewhere,Can't start:Blocked alpha", `Queue order groups Epics by state: ${epicGroupList()}`);
+    assert(epicGroupList() === "Ready:Mostly beta+1. Start+10. Tied+2. Ready alpha+Unreadable+Elsewhere,Can't start:1. Blocked alpha", `Queue order groups Epics by state: ${epicGroupList()}`);
     stateTab("Up next").click(); await settle();
     await openFilters();
     assert(!byText('[role="radio"]', "By project", dialog()), "Up next does not offer By project");
