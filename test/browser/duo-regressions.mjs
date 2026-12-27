@@ -637,9 +637,13 @@ for (const [name, engine] of engines) {
         assert.equal(await page.locator("main").count(), 1);
       }],
       ["Duo rail beside a selected run follows the visible list", "runs", "runsTests", 669, async page => {
+        // The list can register Filter before the returning run has loaded its thread.
+        const waitForThread = back => page.waitForFunction(back => window.railBack === back
+          && railItems.some(a => a.name === "Open in T3 Code")
+          && (back || railItems.some(a => a.name === "Filter")), back);
         await page.evaluate(() => runsTests.show("/runs/run-1"));
         await installRail(page);
-        await page.evaluate(async () => (await import("/test/browser/search.js")).settle());
+        await waitForThread(false);
         assert.deepEqual(await page.evaluate(() => [window.railBack, ...railItems.map(a => a.name)]),
           [false, "Start a run", "Filter", "Open in T3 Code"]);
         assert.equal(await page.locator(".runs-list .list-filter").count(), 0);
@@ -648,9 +652,9 @@ for (const [name, engine] of engines) {
         await page.evaluate(() => factoryRail.back());
         await page.locator(".runs-list").waitFor();
         assert.equal(new URL(page.url()).pathname, "/runs/run-1");
-        await page.waitForFunction(() => !window.railBack && railItems.some(a => a.name === "Filter"));
+        await waitForThread(false);
         await page.setViewportSize({ width: 385, height: 571 });
-        await page.waitForFunction(() => window.railBack);
+        await waitForThread(true);
         assert.deepEqual(await page.evaluate(() => railItems.map(a => a.name)), ["Open in T3 Code"]);
       }, 867],
       ["Duo rail tracks persistent modal dialogs without toggle events", "runs", "runsTests", 382, async page => {

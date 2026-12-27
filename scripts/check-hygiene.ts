@@ -40,6 +40,14 @@ export function fixtureProblems(path: string, source: string) {
     if (ts.isImportDeclaration(node) && /^["'](node:)?timers\/promises["']$/.test(node.moduleSpecifier.getText())) report(node, SLEEP);
     if (!ts.isCallExpression(node)) continue;
     const name = called(node);
+    // Back can arrive before the detail finishes loading and registers its actions.
+    if (name === "waitForFunction" && /^\(\)\s*=>\s*window\.railBack$/.test(node.arguments[0]?.getText() ?? "")) {
+      const statement = node.parent.parent;
+      if (ts.isExpressionStatement(statement) && (ts.isBlock(statement.parent) || ts.isSourceFile(statement.parent))) {
+        const list = statement.parent.statements, next = list[list.indexOf(statement) + 1];
+        if (next && /^assert\b.*\brailItems\b/s.test(next.getText())) report(node, "checks rail actions after waiting only for Back. Wait for the expected action too.");
+      }
+    }
     if (name === "listen" && releasesPort(node)) report(node, "releases a probed port. Keep the listener bound through handoff or listen on port zero directly.");
     if (/^Promise\s*\.\s*race$/.test(node.expression.getText()) && node.arguments.flatMap(nodes).some(inner => ts.isCallExpression(inner) && ["setTimeout", "delay"].includes(called(inner)))) report(node, RACE);
     if (path in SLEEPS) continue;
