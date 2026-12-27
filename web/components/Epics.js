@@ -149,10 +149,13 @@ export function EpicDetail({ epic, detail }) {
     </article>`) : html`<${Empty}>No comments yet.<//>`}`}`;
 }
 
-// Pins affect only the filtered Epics list. Stable sorting preserves the chosen order among pins.
+// Pins affect only the filtered Epics list.
 const stateOrder = ["Pinned", "Running", "Ready", "Can't start"];
 const stateOf = epic => epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready";
 const groupOf = ({ epic }) => pins.value.has(epicId(epic)) ? "Pinned" : stateOf(epic);
+// Within a state, put numbered titles first. Equal numbers and unnumbered titles keep queue order.
+const epicNumber = ({ epic }) => Number(epic.title.match(/^\s*\d+/)?.[0] ?? Number.MAX_VALUE);
+const byProjectState = (a, b) => stateOrder.indexOf(groupOf(a)) - stateOrder.indexOf(groupOf(b)) || epicNumber(a) - epicNumber(b);
 // A link that names an Epic opens the group that holds it, by state and by project, so the Epic is on screen whichever
 // order the page shows.
 export const showGroupOf = (id, epic = epicById(id), pinned = pins.value.has(id)) => {
@@ -167,12 +170,11 @@ export function Epics({ filters, query, order }) {
   const section = (match) => html`<${EpicRow} key=${epicId(match.epic)} ...${match} />`;
   // Finished Epics stay out of the way until a search or filter could be looking for one.
   const done = matchEpics(finished, filters, query).toSorted(epicOrder(order));
-  const byState = (a, b) => stateOrder.indexOf(groupOf(a)) - stateOrder.indexOf(groupOf(b));
   // By project: one group per project, in config order (Settings → Projects sets it), each Epic once under the project
   // with most of its tickets.
   const projects = config.value.projects.map((p) => p.trackerProjectId);
   const groups = order === "project"
-    ? Object.entries(Object.groupBy(shown.toSorted(byState), ({ epic }) => mainProject(epic, projects)))
+    ? Object.entries(Object.groupBy(shown.toSorted(byProjectState), ({ epic }) => mainProject(epic, projects)))
       .sort(([a], [b]) => rank(projects, a) - rank(projects, b))
       .map(([id, list]) => [id, config.value.projects.find((p) => p.trackerProjectId === id)?.name ?? "No project", list])
     : Object.entries(Object.groupBy(shown, groupOf)).sort(([a], [b]) => stateOrder.indexOf(a) - stateOrder.indexOf(b)).map(([name, list]) => [name, name, list]);
