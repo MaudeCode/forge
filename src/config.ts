@@ -31,7 +31,7 @@ export function providerMeta(driver: string) { return PROVIDERS.find(p => p.driv
 export function providerKey(driver: string): ProviderConfigKey { return providerMeta(driver)?.concurrency ?? 'claude'; }
 export function providerDisplayName(driver: string): string { return providerMeta(driver)?.name ?? driver; }
 
-const delivery = (urgency: 'whenever' | 'today' | 'now') => z.enum(optionValues(COWTAIL_DELIVERY)).default(urgency);
+const delivery = z.enum(optionValues(COWTAIL_DELIVERY));
 const budget = z.object({ reservePercent: z.number().min(0).max(100), minRemainingPercent: z.number().min(0).max(100).default(0) }).strict();
 const antigravityBudget = z.object({ reservePercent: z.number().min(0).max(100).default(50), minRemainingPercent: z.number().min(0).max(100).default(10) }).strict().prefault({});
 export const configSchema = z.preprocess(migrateConfigKeys, z.object({
@@ -65,7 +65,11 @@ export const configSchema = z.preprocess(migrateConfigKeys, z.object({
   // Each Forge event type's Cowtail urgency, or off.
   cowtail: z.object({
     url: origin('Cowtail'),
-    events: z.object({ needsYou: delivery('today'), failed: delivery('today'), providerAuth: delivery('now'), quotaHold: delivery('today'), noPr: delivery('today'), finished: delivery('whenever'), intake: delivery('whenever'), intakeProblems: delivery('today'), intakePromoted: delivery('whenever'), intakeHeld: delivery('today'), intakeNeedsYou: delivery('today') }).strict().prefault({}),
+    events: z.object({
+      needsYou: delivery.default('today'), failed: delivery.default('today'), providerAuth: delivery.default('now'), quotaHold: delivery.default('today'),
+      noPr: delivery.default('today'), finished: delivery.default('whenever'), intake: delivery.default('whenever'), intakeProblems: delivery.default('today'),
+      intakePromoted: delivery.default('whenever'), intakeHeld: delivery.default('today'), intakeNeedsYou: delivery.default('today'), epicCompleted: delivery.optional(),
+    }).strict().prefault({}).transform(events => ({ ...events, epicCompleted: events.epicCompleted ?? events.finished })),
   }).strict().optional(),
   quota: z.object({
     maxAgeSeconds: positive,
