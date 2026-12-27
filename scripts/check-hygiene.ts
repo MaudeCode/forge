@@ -22,14 +22,25 @@ const at = (file: ts.SourceFile, node: ts.Node) => `${file.fileName}:${file.getL
 const called = (node: ts.CallExpression) => (ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression).getText();
 const inPromise = (node: ts.Node): boolean => !!node.parent && (ts.isNewExpression(node.parent) && node.parent.expression.getText() === "Promise" || inPromise(node.parent));
 
-/** Each place in a test where real time can decide the result. */
-export function timerProblems(path: string, source: string) {
+// A probe that reports its address from close() gives another worker a chance to take it.
+function releasesPort(call: ts.CallExpression) {
+  if (!ts.isPropertyAccessExpression(call.expression) || call.arguments[0]?.getText() !== "0") return false;
+  const callback = call.arguments.at(-1), listener = call.expression.expression.getText();
+  if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return false;
+  const calls = nodes(callback.body).filter(ts.isCallExpression).filter(inner =>
+    ts.isPropertyAccessExpression(inner.expression) && inner.expression.expression.getText() === listener);
+  return calls.some(inner => called(inner) === "address") && calls.some(inner => called(inner) === "close" && inner.arguments.length);
+}
+
+/** Each place in a fixture where scheduling can decide the result. */
+export function fixtureProblems(path: string, source: string) {
   const file = parse(path, source), problems: string[] = [];
   const report = (node: ts.Node, problem: string) => problems.push(`${at(file, node)} ${problem}`);
   for (const node of nodes(file)) {
     if (ts.isImportDeclaration(node) && /^["'](node:)?timers\/promises["']$/.test(node.moduleSpecifier.getText())) report(node, SLEEP);
     if (!ts.isCallExpression(node)) continue;
     const name = called(node);
+    if (name === "listen" && releasesPort(node)) report(node, "releases a probed port. Keep the listener bound through handoff or listen on port zero directly.");
     if (/^Promise\s*\.\s*race$/.test(node.expression.getText()) && node.arguments.flatMap(nodes).some(inner => ts.isCallExpression(inner) && ["setTimeout", "delay"].includes(called(inner)))) report(node, RACE);
     if (path in SLEEPS) continue;
     // A timer that settles a promise, from inside its executor or through the resolve function it is handed.
@@ -66,7 +77,7 @@ if (import.meta.main) {
   const read = (path: string) => readFileSync(join(root, path), "utf8");
   const tests = globSync("test/**/*.{ts,js,mjs}", { cwd: root }), browser = globSync(["web/**/*.js", "test/browser/*.{js,mjs}", "ios/Factory/FactoryRail.js"], { cwd: root });
   const problems = [
-    ...tests.flatMap(path => timerProblems(path, read(path))),
+    ...tests.flatMap(path => fixtureProblems(path, read(path))),
     ...browser.flatMap(path => importProblems(path, read(path))),
     ...(await Promise.all(browser.map(syntaxProblems))).flat(),
   ];

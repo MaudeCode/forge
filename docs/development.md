@@ -30,7 +30,7 @@ GitHub Actions runs `npm run check`, the suite and the browser fixtures on Linux
 
 `npm run check` also runs:
 
-- `scripts/check-hygiene.ts`, which refuses a test that races its result against a timer (await the operation while the work it must not wait for stays held) or sleeps for a fixed time, anywhere under `test/`. A file that must poll on a real timer is listed there with its reason. It also refuses browser JavaScript that does not parse or that imports a file that is not there.
+- `scripts/check-hygiene.ts`, which refuses a test that races its result against a timer (await the operation while the work it must not wait for stays held) or sleeps for a fixed time, anywhere under `test/`. A file that must poll on a real timer is listed there with its reason. It also rejects loopback probes that release a port before handing it to the server. Listen on port zero or hand over the bound listener as in `test/web-listener.ts`. It also refuses browser JavaScript that does not parse or that imports a file that is not there.
 - `scripts/vendor-web.ts --check`, which refuses `web/vendor/` files, or an `icons.js` version in `web/ui/primitives.js`, that differ from what the installed packages give.
 
 Tests use fixtures and temporary state. They cover quota policy, provider routing, ownership, manual dispatch, monitoring, reopened tickets, merge approval, the journal, web authentication, the web app's live stream, and the Inbox triage sandbox. They do not require production credentials or prove compatibility with a live T3 build.
