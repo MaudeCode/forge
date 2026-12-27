@@ -20,7 +20,7 @@ export function cowtailSettings(c: Pick<Config, 'cowtail'>, token = process.env.
 const prLinks = (urls: string[]) => urls.map(url => ({ label: url.replace(/^https:\/\/github\.com\//, ''), url }));
 
 // Each setting in cowtail.events, with the fixed kind of the items it covers. The setting picks their urgency or turns them off.
-const KINDS = { needsYou: 'question', failed: 'failure', providerAuth: 'alert', quotaHold: 'fyi', noPr: 'done', finished: 'done', intake: 'fyi', intakeProblems: 'failure', intakePromoted: 'done', intakeHeld: 'fyi', intakeNeedsYou: 'question' } as const satisfies Record<keyof CowtailEvents, CowtailItem['kind']>;
+const KINDS = { needsYou: 'question', failed: 'failure', providerAuth: 'alert', quotaHold: 'fyi', noPr: 'done', finished: 'done', epicCompleted: 'done', intake: 'fyi', intakeProblems: 'failure', intakePromoted: 'done', intakeHeld: 'fyi', intakeNeedsYou: 'question' } as const satisfies Record<keyof CowtailEvents, CowtailItem['kind']>;
 
 // The journal events that reach the owner's phone and the setting each one belongs to. Every other event posts nothing.
 function eventSetting(event: FactoryEvent, events: CowtailEvents, urls: () => string[]): { key: keyof CowtailEvents; title?: string; body?: string } | undefined {
@@ -38,7 +38,10 @@ function eventSetting(event: FactoryEvent, events: CowtailEvents, urls: () => st
   }
   if (event.kind === 'dispatch.failed') return { key: 'failed', body: `${stage}: ${message}` };
   if (event.kind === 'quota.hold') return { key: 'quotaHold' };
-  if (event.kind === 'plan.state' && state === 'done' && event.text.endsWith('finished')) return { key: 'finished' };
+  if (event.kind === 'plan.state' && state === 'done') {
+    if (event.data.epicId) return { key: 'epicCompleted' };
+    if (event.text.endsWith('finished')) return { key: 'finished' };
+  }
   // Intake: a closed report settles without the owner. With confirmed feedback a spam verdict waits for the owner to confirm
   // it or send it back; anywhere else triage cancels spam and nothing is posted.
   // A hold because the tracker refuses Forge's writes needs the owner to fix the key; a quota pause ends by itself.

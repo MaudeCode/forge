@@ -57,7 +57,12 @@ export function saveSettings(input: unknown, file = configPath()) {
       after.forEach((value, i) => update(before[i], value, [...path, i], (stored as unknown[] | undefined)?.[i]));
     } else text = applyEdits(text, modify(text, path, after, { formattingOptions }));
   };
-  update(previous, next, [], parse(text));
+  const stored = parse(text);
+  update(previous, next, [], stored);
+  // Older files inherit Epic delivery from finished. Keep the displayed Epic choice when only finished changes.
+  const before = previous.cowtail?.events, after = next.cowtail?.events;
+  if (before && after && before.finished !== after.finished && before.epicCompleted === after.epicCompleted && stored.cowtail?.events?.epicCompleted === undefined)
+    update(undefined, after.epicCompleted, ['cowtail', 'events', 'epicCompleted'], undefined);
   // Reject stale UI snapshots and replace the file atomically.
   if (JSON.stringify(loadConfig(file)) !== JSON.stringify(previous)) throw new Error('Settings changed while saving. Reload before saving.');
   writeAtomic(file, text);

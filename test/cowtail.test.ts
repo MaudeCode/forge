@@ -11,13 +11,14 @@ import { saveSettings } from '../src/settings.ts';
 import { createTempDir, createTestConfig, onCleanup, setEnv } from './test-env.ts';
 
 const PR = 'https://github.com/org/repo/pull/7', TOKEN = 'cts_fixture-token', URL_ = 'https://cowtail.example.com';
-const DEFAULTS = { needsYou: 'today', failed: 'today', providerAuth: 'now', quotaHold: 'today', noPr: 'today', finished: 'whenever', intake: 'whenever', intakeProblems: 'today', intakePromoted: 'whenever', intakeHeld: 'today', intakeNeedsYou: 'today' } as const;
+const DEFAULTS = { needsYou: 'today', failed: 'today', providerAuth: 'now', quotaHold: 'today', noPr: 'today', finished: 'whenever', epicCompleted: 'whenever', intake: 'whenever', intakeProblems: 'today', intakePromoted: 'whenever', intakeHeld: 'today', intakeNeedsYou: 'today' } as const;
 const UNCONFIRMED = 'Dismissed because T3 could not confirm the launch';
 const job = (over: Partial<Job> = {}): Job => ({
   id: '11111111-1111-4111-8111-111111111111', kind: 'ticket', projectId: 'p', taskId: 't', ticketKey: 'APP-1', threadId: 'th', messageId: 'm',
   createdAt: '2026-01-01T00:00:00.000Z', state: 'running', reason: 'Claude is executing', lastPersonalActivity: null, reportPath: '/tmp/none.json', command: null,
   prUrls: [], completedAt: null, modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5', options: [] }, providerDriver: 'claudeAgent', ...over,
 });
+const target = { id: 't3', key: 'APP-3', title: 'Run', projectId: 'p', status: 'todo', priority: 'high', createdAt: '2026-01-01T00:00:00.000Z', runnable: true, blockedBy: [], done: false };
 const plan = (over: Partial<Plan> = {}): Plan => ({
   id: 'plan-1', createdAt: '2026-01-01T00:00:00.000Z', epic: { id: 'epic-1', title: 'Phone alerts' }, tickets: [], model: 'opus', overrideLimits: false, state: 'active', ...over,
 });
@@ -85,7 +86,6 @@ test('a run that ends without a PR or an unconfirmed launch posts for today; an 
   f.store.save(job({ id: owner, taskId: 't3', state: 'dismissed', reason: 'Dismissed by the owner', prUrls: [PR] }));
   f.store.savePlan(plan());
   f.store.savePlan(plan({ state: 'cancelled' }));
-  const target = { id: 't3', key: 'APP-3', title: 'Run', projectId: 'p', status: 'todo', priority: 'high', createdAt: '2026-01-01T00:00:00.000Z', runnable: true, blockedBy: [], done: false };
   f.store.savePlan(plan({ id: 'plan-2', epic: undefined, queued: true, target }));
   f.store.savePlan(plan({ id: 'plan-2', epic: undefined, queued: true, target, state: 'done' }));
   assert.deepEqual(f.sent.map(s => s.body), [
@@ -94,11 +94,22 @@ test('a run that ends without a PR or an unconfirmed launch posts for today; an 
   ]);
 });
 
-test('a finished Epic posts one done item for the inbox', t => {
-  const f = fixture(t);
+test('Epic completion and chain completion use independent delivery settings', t => {
+  const events: CowtailSettings['events'] = { ...DEFAULTS, finished: 'off', epicCompleted: 'now' };
+  const f = fixture(t, undefined, () => ({ url: URL_, token: TOKEN, events }));
   f.store.savePlan(plan());
   f.store.savePlan(plan({ state: 'done', finishedAt: '2026-01-02T00:00:00.000Z' }));
-  assert.deepEqual(f.sent.map(s => s.body), [{ kind: 'done', urgency: 'whenever', title: 'Epic Phone alerts finished', dedupeKey: 't3-factory:plan.state:plan-1:done' }]);
+  events.finished = 'today';
+  events.epicCompleted = 'off';
+  f.store.savePlan(plan({ id: 'muted' }));
+  f.store.savePlan(plan({ id: 'muted', state: 'done' }));
+  const chain = plan({ id: 'chain', epic: undefined, target: { ...target, done: true } });
+  f.store.savePlan(chain);
+  f.store.savePlan({ ...chain, state: 'done' });
+  assert.deepEqual(f.sent.map(s => s.body), [
+    { kind: 'done', urgency: 'now', title: 'Epic Phone alerts finished', dedupeKey: 't3-factory:plan.state:plan-1:done' },
+    { kind: 'done', urgency: 'today', title: 'Chain to APP-3 finished', dedupeKey: 't3-factory:plan.state:chain:done', context: { ticketKey: 'APP-3' } },
+  ]);
 });
 
 test('a failed dispatch and a new quota hold each post one item for today', t => {
@@ -148,7 +159,7 @@ test('a triage quota pause posts one fyi item for today', t => {
 });
 
 for (const urgency of ['off', 'whenever', 'today', 'now'] as const) test(`every event set to ${urgency} ${urgency === 'off' ? 'posts nothing while the test button still posts' : 'posts its fixed kind at that urgency'}`, async t => {
-  const events = { needsYou: urgency, failed: urgency, providerAuth: urgency, quotaHold: urgency, noPr: urgency, finished: urgency, intake: urgency, intakeProblems: urgency, intakePromoted: urgency, intakeHeld: urgency, intakeNeedsYou: urgency };
+  const events = { needsYou: urgency, failed: urgency, providerAuth: urgency, quotaHold: urgency, noPr: urgency, finished: urgency, epicCompleted: urgency, intake: urgency, intakeProblems: urgency, intakePromoted: urgency, intakeHeld: urgency, intakeNeedsYou: urgency };
   const f = fixture(t, undefined, () => ({ url: URL_, token: TOKEN, events }));
   f.store.save(job());
   f.store.save(job({ state: 'waiting', reason: 'Question' }));
@@ -222,10 +233,20 @@ test('Cowtail turns on with both its URL and token, stays off with neither, and 
   assert.deepEqual(parse('https://cowtail.example.com', TOKEN).data?.cowtail, { url: 'https://cowtail.example.com', events: DEFAULTS });
   process.env.COWTAIL_TOKEN = TOKEN;
   assert.equal(configSchema.safeParse({ ...base, cowtail: { url: URL_, events: { finished: 'loud' } } }).success, false);
-  assert.deepEqual(configSchema.parse({ ...base, cowtail: { url: URL_, events: { finished: 'off' } } }).cowtail?.events, { ...DEFAULTS, finished: 'off' });
+  assert.deepEqual(configSchema.parse({ ...base, cowtail: { url: URL_, events: { finished: 'off' } } }).cowtail?.events, { ...DEFAULTS, finished: 'off', epicCompleted: 'off' });
   assert.equal(parse(undefined, undefined).data?.cowtail, undefined);
   assert.match(parse('https://cowtail.example.com', undefined).error!.message, /needs COWTAIL_TOKEN/);
   assert.match(parse(undefined, TOKEN).error!.message, /needs cowtail\.url/);
+});
+
+test('legacy delivery stays independent when only Finished runs changes', t => {
+  const example = createTestConfig('/unused', '/unused'), file = join(createTempDir(t), 'config.jsonc');
+  setEnv(t, 'COWTAIL_TOKEN', TOKEN);
+  writeFileSync(file, JSON.stringify({ ...example, cowtail: { url: URL_, events: { finished: 'off' } } }));
+  const base = loadConfig(file), config = structuredClone(base);
+  config.cowtail!.events.finished = 'now';
+  saveSettings({ base, config }, file);
+  assert.deepEqual(loadConfig(file).cowtail?.events, { ...DEFAULTS, finished: 'now', epicCompleted: 'off' });
 });
 
 test('a delivery choice saved from Settings lands in config.jsonc', t => {
