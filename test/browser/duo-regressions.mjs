@@ -43,6 +43,112 @@ for (const [name, engine] of engines) {
   const browser = await engine.launch();
   try {
     const cases = [
+      ["row context menu keeps the ticket's guards and focus", "session-tickets", "sessionTests", 594, async page => {
+        const row = page.locator('[data-anchor="WEB-9"] .next-ticket'), menu = page.getByRole("menu");
+        await row.press("Shift+F10");
+        const run = menu.getByRole("menuitem", { name: "Run WEB-9 now" });
+        assert(await run.isDisabled());
+        await page.keyboard.press("ArrowDown");
+        assert(await menu.getByRole("menuitem", { name: /Open the session/ }).evaluate(el => el === document.activeElement));
+        await page.keyboard.press("Escape");
+        assert(await row.evaluate(el => el === document.activeElement));
+        await page.locator('[data-anchor="APP-2"] .next-ticket').click({ button: "right" });
+        const box = await menu.boundingBox();
+        assert(box.x >= 0 && box.y >= 0 && box.x + box.width <= 594 && box.y + box.height <= 368);
+        await menu.getByRole("menuitem", { name: "Remove APP-2 from Session tickets" }).click();
+        await page.getByRole("dialog", { name: /Remove APP-2/ }).waitFor();
+        assert.equal(await menu.count(), 0);
+      }, 368, false],
+      ["right-clicking run text opens the row menu unless already selected", "runs", "runsTests", 1220, async page => {
+        await page.evaluate(() => runsTests.show());
+        const title = page.locator(".next-ticket .row-body > span").first();
+        const select = () => title.evaluate(el => getSelection().selectAllChildren(el));
+        await select();
+        await title.click({ button: "right", position: { x: 8, y: 8 } });
+        assert.equal(await page.getByRole("menu").count(), 0);
+        await page.evaluate(() => getSelection().removeAllRanges());
+        await title.click({ button: "right", position: { x: 8, y: 8 } });
+        assert(await page.getByRole("menuitem", { name: "Open run" }).isVisible());
+      }, 800, false],
+      ["Epic pins follow the sort and shared status", "queue", "queueTests", 1280, async page => {
+        const groups = page.locator(".epic-group"), writes = [];
+        await page.route("**/api/epic-pins", route => {
+          writes.push(route.request().postDataJSON());
+          return route.fulfill({ json: { pinnedEpics: writes.length === 1 ? ["paused"] : [] } });
+        });
+        const first = () => groups.first().locator(".next-ticket").first().getAttribute("href");
+        const paused = page.locator('a[href="?epic=paused"]');
+        await page.evaluate(() => queueTests.showEpics());
+        assert.equal(await first(), "?epic=moving");
+        await paused.click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Pin Epic" }).click();
+        await paused.locator(".epic-pin").waitFor();
+        assert.equal(await first(), "?epic=paused");
+        assert.match(await groups.first().locator("summary").textContent(), /Alpha/);
+        await page.evaluate(() => queueTests.openFilters());
+        await page.getByRole("radio", { name: "Queue order" }).click();
+        await page.evaluate(() => queueTests.closeFilters());
+        assert.match(await groups.first().locator("summary").textContent(), /Pinned/);
+        assert.equal(await first(), "?epic=paused");
+        assert.equal(await paused.count(), 1);
+        await paused.press("Shift+F10");
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+        await paused.locator(".epic-pin").waitFor({ state: "detached" });
+        assert.deepEqual(writes, [{ id: "paused", pinned: true }, { id: "paused", pinned: false }]);
+        assert.equal(await first(), "?epic=moving");
+        assert.match(await groups.last().locator('a[href="?epic=paused"]').textContent(), /Paused/);
+        await page.evaluate(async () => (await import("/web/lib/store.js")).applyState({ delta: true, status: { pinnedEpics: ["launch"] } }));
+        assert.equal(await first(), "?epic=launch", "a remote pin changes the open view");
+      }, 800, false],
+      ["context menu opens the mounted filter and leaves search editing native", "session-tickets", "sessionTests", 1280, async page => {
+        await page.locator(".view-bar").click({ button: "right" });
+        await page.getByRole("menuitem", { name: /Filter/ }).click();
+        const search = page.locator(".popover:popover-open input.search");
+        await search.fill("APP-2");
+        assert.equal(await page.locator(".next").count(), 1);
+        assert(await search.evaluate(el => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))));
+        await page.keyboard.press("Escape");
+        await search.waitFor({ state: "hidden" });
+      }, 800, false],
+      ["context menu selects a row and reuses bulk confirmation", "session-tickets", "sessionTests", 1280, async page => {
+        const row = page.locator('[data-anchor="APP-2"]');
+        await row.click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Select APP-2" }).click();
+        assert(await row.getByRole("checkbox").isChecked());
+        await page.locator(".selection-bar").click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Remove selected tickets" }).click();
+        await page.getByRole("dialog", { name: /Remove APP-2/ }).waitFor();
+      }, 800, false],
+      ["context menu follows a release link inside its repository row", "upstream", "upstreamTests", 1280, async page => {
+        await page.evaluate(() => upstreamTests.show());
+        const latest = page.locator(".release-versions a").nth(1);
+        await latest.click({ button: "right" });
+        const href = await latest.getAttribute("href");
+        assert.match(href, /releases\/tag\/v2.0$/);
+        assert.equal(await page.getByRole("menuitem", { name: "Open in new tab" }).getAttribute("href"), href);
+        await page.getByRole("menuitem", { name: /Edit .* watch/ }).click();
+        await page.getByRole("dialog").waitFor();
+      }, 800, false],
+      ["context menu edits the chosen project and can discard the draft", "projects", "projectsTests", 1280, async page => {
+        const library = page.locator(".project-list .item").filter({ hasText: "Library" });
+        await library.click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Enable automatic work" }).click();
+        assert.match(await library.textContent(), /included/);
+        assert.equal(await page.locator(".detail-head h2").textContent(), "Example app");
+        await page.locator(".save-bar").click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Discard changes" }).click();
+        await page.locator(".save-bar").waitFor({ state: "hidden" });
+        assert.match(await library.textContent(), /off/);
+      }, 800, false],
+      ["context menu reopens a collapsed Epic group", "queue", "queueTests", 1280, async page => {
+        await page.evaluate(() => queueTests.showEpics());
+        const group = page.locator(".epic-group").first(), heading = group.locator("summary");
+        await heading.click();
+        await heading.press("Shift+F10");
+        await page.getByRole("menuitem", { name: "Expand section" }).click();
+        assert(await group.locator(".next-ticket").first().isVisible());
+      }, 800, false],
       ["control targets: selection", "session-tickets", "sessionTests", 382, async page => {
         await page.getByRole("button", { name: "Select tickets" }).tap();
         const check = page.locator(".next .check").first();

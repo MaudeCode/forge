@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
+import { webListener } from "./web-listener.ts";
 import { createFactoryWeb, webConfigSchema } from "../src/web.ts";
 import { dispatchFixture } from "./dispatch-fixture.ts";
 import { matchesRunFilters } from "../web/lib/format.js";
@@ -17,7 +17,6 @@ import { randomUUID } from 'node:crypto';
 import { savedOperations, saveOperation, type Operation } from '../src/operations.ts';
 import { Store } from "../src/store.ts";
 
-const freePort = () => new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const port = (s.address() as { port: number }).port; s.close(() => resolve(port)); }); });
 async function pairSession(url: string, secret: string) {
   const headers = { Origin: url, "Content-Type": "application/json" };
   const pair = await (await fetch(`${url}/api/pair`, { method: "POST", headers: { ...headers, Authorization: `Bearer ${secret}` } })).json();
@@ -54,7 +53,7 @@ test('warm operation recovery skips settled payloads and notices replacement and
 });
 
 test('web restart preserves scheduler-owned queued, checking, expired and uncertain operations without replay', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-operation-reload-')), secret = 'f'.repeat(64), port = await freePort(), url = `http://127.0.0.1:${port}`;
+  const dir = mkdtempSync(join(tmpdir(), 'factory-operation-reload-')), secret = 'f'.repeat(64), { listener, port, url } = await webListener();
   const input = { ticket: 'APP-1', model: 'auto', overrideLimits: true };
   const operations: Operation[] = ['queued', 'checking', 'expired', 'uncertain'].map(phase => ({ id: randomUUID(), input, command: { manual: true, ticket: 'APP-1' }, createdAt: new Date().toISOString(),
     state: phase === 'expired' ? 'done' : phase === 'uncertain' ? 'uncertain' : 'running',
@@ -63,13 +62,13 @@ test('web restart preserves scheduler-owned queued, checking, expired and uncert
   }));
   operations.forEach(operation => saveOperation(dir, operation));
   let sends = 0;
-  const server = createFactoryWeb({ config: webConfigSchema.parse({ publicOrigin: url }), secret, dataDir: dir, readState: () => ({}), run: async (_args, dispatch) => {
+  const server = createFactoryWeb({ config: webConfigSchema.parse({ publicOrigin: url, port }), secret, dataDir: dir, readState: () => ({}), run: async (_args, dispatch) => {
     sends++;
     const id = (dispatch as { requestId: string }).requestId;
     saveOperation(dir, { ...operations[1], id });
     return { code: 1, data: { uncertain: true, message: 'The scheduler stopped answering after taking the request.' } };
   } });
-  await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve));
+  await new Promise<void>(resolve => server.listen(listener, resolve));
   try {
     const headers = await pairSession(url, secret);
     for (const operation of operations) {
@@ -89,23 +88,67 @@ test('web restart preserves scheduler-owned queued, checking, expired and uncert
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(dir, { recursive: true, force: true }); }
 });
 
+async function readFrames(url: string, headers: HeadersInit, signal?: AbortSignal) {
+  const response = await fetch(url, { headers, signal });
+  assert.equal(response.status, 200);
+  const reader = response.body!.getReader(), decoder = new TextDecoder();
+  let buffered = "";
+  return async () => {
+    while (!buffered.includes("\n\n")) {
+      const chunk = await reader.read();
+      assert(!chunk.done, "stream closed before the next frame");
+      buffered += decoder.decode(chunk.value, { stream: true });
+    }
+    const end = buffered.indexOf("\n\n"), { now, ...data } = JSON.parse(buffered.slice(0, end).split("data: ")[1]);
+    buffered = buffered.slice(end + 2);
+    return data;
+  };
+}
+
 // A real CLI process covers main.ts composition, which injected createFactoryWeb callbacks bypass.
-async function webCli(f: ReturnType<typeof dispatchFixture>, check: (url: string, headers: Awaited<ReturnType<typeof pairSession>>) => Promise<void>) {
-  const port = await freePort(), secret = "c".repeat(64), url = `http://127.0.0.1:${port}`;
+async function webCli(f: ReturnType<typeof dispatchFixture>, check: (url: string, headers: Awaited<ReturnType<typeof pairSession>>, pair: () => ReturnType<typeof pairSession>) => Promise<void>) {
+  const secret = "c".repeat(64);
   const envFile = join(f.dir, ".env"); writeFileSync(envFile, "");
-  const child = spawn(process.execPath, [new URL("../src/main.ts", import.meta.url).pathname, "web"], { env: { ...process.env, FORGE_ENV: envFile, FORGE_AUTH_MODE: "pairing", FORGE_WEB_HOST: "127.0.0.1", FORGE_WEB_PORT: String(port), FORGE_PUBLIC_ORIGIN: url, FORGE_WEB_SESSION_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [new URL("./web-listener.ts", import.meta.url).pathname, "web"], { env: { ...process.env, FORGE_ENV: envFile, FORGE_AUTH_MODE: "pairing", FORGE_WEB_HOST: "127.0.0.1", FORGE_WEB_SESSION_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] });
   let errors = "";
   child.stderr.on("data", chunk => { errors += chunk; });
   f.beforeClose.push(async () => {
     if (child.exitCode === null && child.signalCode === null) { child.kill("SIGTERM"); await once(child, "exit"); }
   });
-  await new Promise<void>((resolve, reject) => {
-    child.stdout.on("data", chunk => { if (String(chunk).includes("Forge web controls listening")) resolve(); });
+  const url = await new Promise<string>((resolve, reject) => {
+    let output = "";
+    child.stdout.on("data", chunk => {
+      output += chunk;
+      const ready = output.match(/Forge web controls listening on (127\.0\.0\.1:\d+)\r?\n/);
+      if (ready) resolve(`http://${ready[1]}`);
+    });
     child.once("error", reject);
     child.once("exit", code => reject(new Error(`Web CLI exited ${code}: ${errors}`)));
   });
-  await check(url, await pairSession(url, secret));
+  const pair = () => pairSession(url, secret);
+  await check(url, await pair(), pair);
 }
+
+test("Epic pins reach another paired device and survive stale browser imports", { timeout: 10000 }, async t => {
+  const f = dispatchFixture(t);
+  await webCli(f, async (url, desktop, pair) => {
+    const phone = await pair(), stop = new AbortController();
+    const change = (headers: HeadersInit, input: object) => fetch(url + "/api/epic-pins", { method: "POST", headers, body: JSON.stringify(input) });
+    try {
+      const next = await readFrames(url + "/api/events?with=", phone, stop.signal);
+      assert.deepEqual((await next()).status.pinnedEpics, []);
+      assert.equal((await change(desktop, { id: "e1", pinned: "false" })).status, 400);
+      assert.equal((await change(desktop, { id: "e1", pinned: true })).status, 200);
+      assert.deepEqual(await next(), { delta: true, status: { pinnedEpics: ["e1"] } });
+      assert.equal((await change(phone, { id: "e2", pinned: true })).status, 200);
+      assert.deepEqual(f.store.pinnedEpics().sort(), ["e1", "e2"], "both changes reached the shared database");
+      assert.equal((await change(desktop, { id: "e1", pinned: false })).status, 200);
+      assert.equal((await change(phone, { import: ["e1", "e3"] })).status, 200);
+      const state = await (await fetch(url + "/api/state?with=", { headers: await pair() })).json();
+      assert.deepEqual(state.status.pinnedEpics.sort(), ["e2", "e3"]);
+    } finally { stop.abort(); }
+  });
+});
 
 test('core Queue counts follow visible rows and cached updates without sending heavy sections', async t => {
   const f = dispatchFixture(t), { store } = f;
@@ -234,7 +277,7 @@ test("the web CLI exposes filterable snapshot metadata through state, history an
 test("state is pushed over the event stream whenever the factory writes, and runs expose history, reports, and stop", async t => {
   const dir = mkdtempSync(join(tmpdir(), "factory-web-live-"));
   const secret = "b".repeat(64);
-  const port = await freePort();
+  const { listener, port, url } = await webListener();
   let version = 0;
   let jobs: { id: string }[] = [];
   const stopped: string[] = [];
@@ -245,7 +288,7 @@ test("state is pushed over the event stream whenever the factory writes, and run
   const unwatched = Promise.withResolvers<void>(), reclosed = Promise.withResolvers<void>();
   let closes = 0;
   const server = createFactoryWeb({
-    config: webConfigSchema.parse({ publicOrigin: `http://127.0.0.1:${port}`, host: "127.0.0.1", port }),
+    config: webConfigSchema.parse({ publicOrigin: url, host: "127.0.0.1", port }),
     secret,
     dataDir: dir,
     readState: () => ({ config: { enabled: true }, status: { jobs, journal: [{ id: 1, text: "hello" }, ...store.events()] }, now: new Date().toISOString(), version }),
@@ -254,8 +297,7 @@ test("state is pushed over the event stream whenever the factory writes, and run
     watch: (fn) => { const stop = store.watch(fn); return () => { stop(); (++closes === 1 ? unwatched : reclosed).resolve(); }; },
     run: async (args) => { stopped.push(args.join(" ")); return { code: 0, data: args[0] === "sources" ? { runtime: [], tracker: { name: "Kanvil", projects: [], columns: {}, labels: [] } } : { ok: true } }; },
   });
-  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
-  const url = `http://127.0.0.1:${port}`;
+  await new Promise<void>((resolve) => server.listen(listener, resolve));
   try {
     const auth = await pairSession(url, secret);
 
@@ -363,25 +405,16 @@ test("Epic CLI reads directly even while an older scheduler socket is running", 
 
 // Epics, Up next and session-ticket rows go only to a page that asked for them; the rest of the status always goes.
 test("each stream carries only the heavy sections it asked for, from one shared publish", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "factory-web-sections-")), secret = "d".repeat(64), port = await freePort(), url = `http://127.0.0.1:${port}`;
+  const dir = mkdtempSync(join(tmpdir(), "factory-web-sections-")), secret = "d".repeat(64), { listener, port, url } = await webListener();
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   let status: Record<string, unknown> = { jobs: [], epics: [{ id: "e1" }], upNext: { tickets: [{ id: "t1" }], held: [] }, sessionTickets: { at: "a1", error: null, rows: [{ taskId: "s1" }] } };
   let wake = () => {};
   const server = createFactoryWeb({ config: webConfigSchema.parse({ publicOrigin: url, host: "127.0.0.1", port }), secret, dataDir: dir,
     readState: () => ({ config: { enabled: true }, status, now: new Date().toISOString(), version: "v1" }), watch: fn => { wake = fn; return () => {}; } });
-  await new Promise<void>(resolve => server.listen(port, "127.0.0.1", resolve));
+  await new Promise<void>(resolve => server.listen(listener, resolve));
   try {
     const auth = await pairSession(url, secret);
-    const open = async (query: string) => {
-      const reader = (await fetch(`${url}/api/events${query}`, { headers: auth })).body!.getReader(), decoder = new TextDecoder();
-      let buffered = "";
-      return async () => {
-        while (!buffered.includes("\n\n")) buffered += decoder.decode((await reader.read()).value, { stream: true });
-        const end = buffered.indexOf("\n\n"), { now, ...data } = JSON.parse(buffered.slice(0, end).split("data: ")[1]);
-        buffered = buffered.slice(end + 2);
-        return data;
-      };
-    };
+    const open = (query: string) => readFrames(url + "/api/events" + query, auth);
     const publish = (next: Record<string, unknown>) => { status = { ...status, ...next }; wake(); t.mock.timers.tick(150); };
     const base = await open(""), all = await open("?with=epics,upNext,sessionTickets"), queue = await open("?with=upNext");
     const light = (total: number) => ({ at: "a1", error: null, total });

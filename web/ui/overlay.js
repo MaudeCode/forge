@@ -1,39 +1,9 @@
 // Dialog and toast. Both stay mounted so open and close can animate.
-import { html, useEffect, useId, useLayoutEffect, useRef, useState } from "../lib/h.js";
-import { isBackdropClick, selectPosition } from "../lib/format.js";
-import { useAnchoredPopover } from "./primitives.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "../lib/h.js";
+import { isBackdropClick } from "../lib/format.js";
+import { ActionRow } from "./popover.js";
 import { Button, Input, Segmented } from "./controls.js";
 import { chooseConfirmation, confirmation, confirmationUnanswered, finishConfirmation } from "../lib/confirmation.js";
-
-// Small panel anchored under `anchor` (a ref to the trigger), opened and closed by `useAnchoredPopover`.
-// `beside` opens the panel to the right of a trigger that sits in the sidebar, so it never covers the navigation.
-// A `mounted` panel keeps its content in the page while closed, for controls other parts of the page read.
-export function Popover({ open, onClose, anchor, label, width = 300, children, class: extra = "", beside, mounted, closeOnAction }) {
-  const ref = useRef(), id = useId();
-  const position = () => {
-    const panel = ref.current, trigger = anchor.current;
-    if (!trigger.getClientRects().length) { onClose(); return; }
-    const t = trigger.getBoundingClientRect(), viewport = window.visualViewport ?? { width: innerWidth, height: innerHeight };
-    const w = Math.min(width, viewport.width - 16);
-    panel.style.width = `${w}px`;
-    if (beside && t.right + 8 + w <= viewport.width - 8) {
-      const height = Math.min(panel.scrollHeight + 2, viewport.height - 16);
-      Object.assign(panel.style, { left: `${t.right + 8}px`, top: `${Math.max(8, Math.min(t.top, viewport.height - 8 - height))}px`, bottom: "auto", maxHeight: `${viewport.height - 16}px` });
-      return;
-    }
-    const height = panel.scrollHeight + 2;
-    const p = selectPosition({ left: t.right - w, top: t.top, bottom: t.bottom, width: w }, viewport, height, Infinity);
-    // A cap at the initial content height hides growth from ResizeObserver. Pin the edge next to the trigger.
-    const above = p.top < t.top;
-    Object.assign(panel.style, {
-      left: `${p.left}px`, top: above ? "auto" : `${p.top}px`,
-      bottom: above ? `${document.documentElement.clientHeight - p.top - p.height}px` : "auto",
-      maxHeight: p.height < height ? `${p.height}px` : "",
-    });
-  };
-  useAnchoredPopover({ open, onClose, anchorRef: anchor, panelRef: ref, position, focusPanel: true, closeOnAction });
-  return (open || mounted) && html`<div ref=${ref} id=${id} tabindex="-1" class=${`popover ${extra}`} popover="manual" role="group" aria-label=${label}>${children}</div>`;
-}
 
 const CONTROLS = "a, button, input, select, textarea, label, summary, [role=button], [role=switch], [tabindex], dialog, [popover], .toast";
 // Native <dialog>; closes on Escape, backdrop click, or its Close button. With `modal` false it opens beside the page
@@ -150,11 +120,11 @@ export function SaveBar({ count, busy, onDiscard, onSave }) {
     observer.observe(ref.current);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); document.documentElement.style.removeProperty("--save-bar-height"); };
   }, []);
-  return html`<div ref=${ref} class="save-bar" role="region" aria-label="Unsaved changes">
+  return html`<${ActionRow} toolbar elementRef=${ref} label="Unsaved changes" class="save-bar" role="region" aria-label="Unsaved changes">
   <span>${count} unsaved ${count === 1 ? "change" : "changes"}</span>
   <${Button} variant="ghost" icon="x" label="Discard changes" disabled=${busy} onClick=${onDiscard} />
   <${Button} variant="primary" icon="check" label="Save changes" disabled=${busy} onClick=${onSave} />
-</div>`;
+<//>`;
 }
 
 export function Toast({ notice, onDone, ttl = 4000 }) {
@@ -227,6 +197,7 @@ export function useTooltips() {
     const enter = e => {
       if (e.pointerType === "touch" || (e.type === "focusin" && !e.target.matches(":focus-visible"))) return;
       const target = e.target.closest?.("[data-tip]");
+      if (target?.closest(".next-menu") && !target.dataset.menuLabel && target.dataset.tip === target.getAttribute("aria-label")) return clear();
       if (e.target === tip || (!target && tip.isConnected && e.type === "pointerover")) return;
       if (target === owner && tip.isConnected) { clearTimeout(timer); return; }
       clear();

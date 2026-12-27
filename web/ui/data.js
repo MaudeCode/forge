@@ -4,7 +4,8 @@ import { markdown } from "../lib/markdown.js";
 import { html, Component, useEffect, useState } from "../lib/h.js";
 import { clockTime, dayLabel, stateLabel, toneOf, prLabel, formatBytes, ago, brief, duration, until } from "../lib/format.js";
 import { serverNow } from "../lib/store.js";
-import { Help, Icon, Progress } from "./primitives.js";
+import { ActionRow } from "./popover.js";
+import { Button, Help, Icon, Progress } from "./primitives.js";
 
 export { Icon };
 
@@ -96,8 +97,11 @@ export const RowBody = ({ title, children, tip }) => html`<span class="row-body"
 // Titled block of a page. `aside` sits on the title line; `hint` explains the block from a question mark beside
 // the title; `count` follows the title. A `collapsible` block is a closed disclosure unless `open` says otherwise.
 export const Section = ({ title, hint, count, aside, children, class: extra, collapsible = false, open, onToggle }) =>
-  collapsible ? html`<details class=${`section disclosure ${extra ?? ""}`} open=${open} onToggle=${onToggle}><summary>${title}${count != null && html`<small>${count}</small>`}<${Help} text=${hint} /></summary><div>${children}</div></details>` : html`<section class=${`section ${extra ?? ""}`}>
-    ${title && html`<header><h2>${title}${count != null && html`<small>${count}</small>`}<${Help} text=${hint} /></h2>${aside && html`<div class="section-aside">${aside}</div>`}</header>`}
+  collapsible ? html`<${ActionRow} as="details" class=${`section disclosure ${extra ?? ""}`} open=${open} onToggle=${onToggle}
+    label="Section actions" menu=${row => html`<${Button} icon=${row.open ? "arrowUp" : "arrowDown"} label=${row.open ? "Collapse section" : "Expand section"} onClick=${() => row.querySelector("summary").click()} />`}>
+    <summary>${title}${count != null && html`<small>${count}</small>`}<${Help} text=${hint} /></summary><div>${children}</div>
+  <//>` : html`<section class=${`section ${extra ?? ""}`}>
+    ${title && html`<${ActionRow} as="header" toolbar=${!!aside} label="Section actions"><h2>${title}${count != null && html`<small>${count}</small>`}<${Help} text=${hint} /></h2>${aside && html`<div class="section-aside">${aside}</div>`}<//>`}
     ${children}
   </section>`;
 
@@ -117,8 +121,8 @@ export class Contain extends Component {
 // view tabs can put their filter beside the tabs, leaving selection and start controls in the head. `pinned` puts
 // the head and the tabs in one block, for a page that keeps both on top of its list.
 export const Page = ({ title, count, hint, lead, actions, tools, tabs, filter, narrow, pinned, class: extra, children }) => {
-  const top = html`${title && html`<div class="page-head"><div><h1>${title}${(count != null || hint) && html`<span class="title-meta">${count != null && html`<small>${count}</small>`}<${Help} text=${hint} /></span>`}</h1>${lead && html`<p>${lead}</p>`}</div>${typeof title === "string" && html`<${Skyline} scene=${title} />`}${actions && html`<div class="page-actions">${actions}</div>`}${tools && html`<div class="page-tools">${tools}</div>`}</div>`}
-    ${(tabs || filter) && html`<div class="view-bar">${tabs}${filter}<//>`}`;
+  const top = html`${title && html`<${ActionRow} class="page-head" toolbar label="Page actions" copy=${{ label: "Page link", text: location.href }}><div><h1>${title}${(count != null || hint) && html`<span class="title-meta">${count != null && html`<small>${count}</small>`}<${Help} text=${hint} /></span>`}</h1>${lead && html`<p>${lead}</p>`}</div>${typeof title === "string" && html`<${Skyline} scene=${title} />`}${actions && html`<div class="page-actions">${actions}</div>`}${tools && html`<div class="page-tools">${tools}</div>`}<//>`}
+    ${(tabs || filter) && html`<${ActionRow} class="view-bar" toolbar label="View actions">${tabs}${filter}<//>`}`;
   return html`<div data-view=${typeof title === "string" ? title : undefined} class=${`page ${narrow ? "narrow" : ""} ${extra ?? ""}`}>
     ${pinned ? html`<div class="page-top">${top}</div>` : top}
     ${children}
@@ -140,7 +144,7 @@ export const Table = ({ head, rows, stack = true }) =>
 export const Link = ({ href, children, class: extra, title, compactPR }) => {
   if (!href) return null;
   const label = compactPR ? prLabel(href) : undefined;
-  return html`<a class=${extra} href=${href} title=${label ?? title} aria-label=${label} target="_blank" rel="noopener noreferrer">${children}${label && html`<span>${label.replace(/^PR /, "")}</span>`}</a>`;
+  return html`<a class=${extra} href=${href} title=${label ?? title} aria-label=${label ?? title} target="_blank" rel="noopener noreferrer">${children}${label && html`<span>${label.replace(/^PR /, "")}</span>`}</a>`;
 };
 
 // Label and value pairs as a property list: the label in a quiet column, the value beside it.
@@ -152,7 +156,7 @@ export const Facts = ({ items }) =>
 const TONES = { "job.state": (e) => ({ waiting: "attention", complete: "ok", dismissed: "" })[e.data.state] ?? "on", "job.created": () => "on", "job.pr": () => "ok", "job.stop": () => "attention", decision: (e) => (e.data.reason === "error" ? "attention" : "") };
 
 // Journal entries grouped by day, newest first.
-export const Timeline = ({ events = [], actions, renderText, heading = "h3" }) => {
+export const Timeline = ({ events = [], actions, eventLink, heading = "h3" }) => {
   if (actions) events = actions.map(a => ({ id: a.id, time: a.updatedAt, kind: "cleanup." + a.state, data: a, text: `${a.state} · ${a.operator} · ${a.reason}. ${a.outcomes.map(o => `${o.path}: ${o.message}${o.freeSpaceChange == null ? "" : `; measured free-space change ${formatBytes(o.freeSpaceChange)}`}`).join("; ")}` }));
   const groups = [];
   for (const e of events) {
@@ -166,11 +170,14 @@ export const Timeline = ({ events = [], actions, renderText, heading = "h3" }) =
       (g) => html`<section key=${g.day}>
         <${heading}>${g.day}<//>
         ${g.items.map(
-          (e) => html`<div class="event" key=${e.id}>
-            <time datetime=${e.time}>${clockTime(e.time)}</time>
-            <i class=${`dot ${TONES[e.kind]?.(e) ?? ""}`}></i>
-            <span>${renderText ? renderText(e) : e.text}</span>
-          </div>`,
+          (e) => {
+            const link = eventLink?.(e);
+            return html`<${ActionRow} class="event" key=${e.id} label="Log entry" link=${link} openLabel="Open run" copy=${{ label: "Entry", text: e.text }}>
+              <time datetime=${e.time}>${clockTime(e.time)}</time>
+              <i class=${`dot ${TONES[e.kind]?.(e) ?? ""}`}></i>
+              <span>${link ? html`<a ...${link}>${e.text}</a>` : e.text}</span>
+            <//>`;
+          },
         )}
       </section>`,
     )}

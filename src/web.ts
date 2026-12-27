@@ -11,11 +11,17 @@ import { createStaticHandler } from "./web-static.ts";
 import { createWebStream, ON_DEMAND, sectionSet, shown, type WebStreamOptions } from "./web-stream.ts";
 import { spawn } from "node:child_process";
 import { z } from "zod";
+import type { Store } from "./store.ts";
 import { closeReasons } from "./tracker.ts";
 
 export { webConfigSchema, webSettings } from "./web-auth.ts";
 
 type Result = NonNullable<Operation["result"]>;
+const epicId = z.string().regex(/^\w[\w-]{0,63}$/);
+const epicPinSchema = z.union([
+  z.strictObject({ id: epicId, pinned: z.boolean() }),
+  z.strictObject({ import: z.array(epicId).max(1000) }),
+]);
 const dispatchSchema = z
   .object({
     ticket: z
@@ -34,7 +40,7 @@ const dispatchSchema = z
     answer: holdAnswerSchema.required({ holdReason: true, automationReady: true }).optional(),
     ticketKeyRevision: z.string().min(1).optional(),
     upstream: z.string().trim().regex(githubRepoPattern).transform(repo => repo.toLowerCase()).optional(),
-    epic: z.string().regex(/^\w[\w-]{0,63}$/).optional(),
+    epic: epicId.optional(),
     // Set by POST /api/tickets/:key/reconcile, which names the ticket in its address.
     reconcile: z.literal(true).optional(),
   })
@@ -167,6 +173,7 @@ export async function runWebControl(dataDir: string, command: WebCommand, run = 
 }
 
 export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
+  epicPins?: Pick<Store, "pinnedEpics" | "setEpicPin" | "importEpicPins">;
   ticketKeyRevision?: () => string | null | undefined;
   // `after` is a cursor in milliseconds: only jobs changed later, with the newest change they cover.
   history?: (after?: number, taskId?: string) => unknown;
@@ -181,7 +188,12 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
   const { dataDir, run = runFactory, now = Date.now } = options;
   const control = (command: WebCommand) => runWebControl(dataDir, command, run, options.offlineOwner);
   const auth = createWebAuth(options);
-  const stream = createWebStream(options);
+  const { epicPins } = options;
+  const readState = () => {
+    const state = options.readState();
+    return epicPins ? { ...state, status: { ...state.status, pinnedEpics: epicPins.pinnedEpics() } } : state;
+  };
+  const stream = createWebStream({ ...options, readState });
   const serveStatic = createStaticHandler(options.assetDir);
   for (const saved of savedOperations(dataDir, true)) {
     if (saved.state === "running" && !saved.command)
@@ -218,7 +230,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           return json(res, result.code ? 409 : 200, result.data);
         };
         if (path === "/api/state" && req.method === "GET") {
-          const state = options.readState(), fields = query.has("fields") && sectionSet(query.get("fields")), held = query.has("with") && sectionSet(query.get("with"));
+          const state = readState(), fields = query.has("fields") && sectionSet(query.get("fields")), held = query.has("with") && sectionSet(query.get("with"));
           if (fields === undefined || held === undefined) return json(res, 400, { message: `Sections are ${ON_DEMAND.join(", ")}` });
           if (fields) return json(res, 200, { status: Object.fromEntries([...fields].map(name => [name, (state.status as Record<string, unknown> | undefined)?.[name] ?? null])), now: state.now });
           return json(res, 200, held ? shown(state, held) : state);
@@ -250,6 +262,14 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         }
         if (job && job[2] === "stop" && req.method === "POST") {
           return await apply({ type: "job-stop", jobId: job[1] });
+        }
+        if (path === "/api/epic-pins" && req.method === "POST" && epicPins) {
+          const change = epicPinSchema.parse(await body(req));
+          if ("import" in change) epicPins.importEpicPins(change.import);
+          else epicPins.setEpicPin(change.id, change.pinned);
+          // SQLite's data_version only reports writes from other connections.
+          stream.notify();
+          return json(res, 200, { pinnedEpics: epicPins.pinnedEpics() });
         }
         const session = path.match(/^\/api\/session-tickets\/([\w-]{1,64})\/dismiss$/);
         if (session && req.method === "POST") {

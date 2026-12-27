@@ -1,9 +1,9 @@
 import { html } from "../lib/h.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { promotionLimit, triageSummary, orderBy, providerName, streamReason } from "../lib/format.js";
+import { projectLink, promotionLimit, triageSummary, orderBy, providerName, streamReason } from "../lib/format.js";
 import { follow } from "../lib/router.js";
 import { config, statusSection, actions, busy, live } from "../lib/store.js";
-import { Tag, RelativeTime, Button, Icon, Page, Empty, Section } from "../ui/index.js";
+import { ActionRow, Tag, RelativeTime, Button, Icon, Page, Empty, Section } from "../ui/index.js";
 import { useListFilters, useListOrder, matchesRunFilters, RunFilters } from "../components/ListFilters.js";
 import { DuplicateLink, reportRow, workingReports, triagingNow, narrowedBy, Result, decide, heldReason } from "../components/Reports.js";
 import { PagedRows, TicketRow } from "../components/Rows.js";
@@ -15,13 +15,15 @@ const HINT = "Untrusted inbox reports are checked against each project's tickets
 function InboxLine({ row, owed }) {
   const c = config.value, p = c.projects.find((p) => p.trackerProjectId === row.projectId && p.inbox?.trackerProjectId === row.inboxId);
   const limit = p ? p.inbox.maxPromotionsPerDay : row.limit;
-  return html`<div class="triage-inbox">
+  const href = row.inboxId && projectLink(c, row.inboxId);
+  return html`<${ActionRow} class="triage-inbox" label=${row.project} link=${href && { href, target: "_blank", rel: "noopener noreferrer" }} openLabel="Open inbox"
+    menu=${html`<${Button} href="/settings/sources" onClick=${follow} label="Triage settings" icon="gear" />`}>
     <b>${row.project}</b>
     ${row.running ? html`<${Tag} tone="on">triaging<//>` : row.untriaged ? html`<${Tag} tone="attention">${row.untriaged} waiting<//>` : row.synchronized ? html`<${Tag} tone="ok">clear<//>` : html`<${Tag}>not synchronized<//>`}
     ${owed > 0 && html`<${Tag} tone="attention">${owed} ${owed === 1 ? "needs" : "need"} you<//>`}
     <${Tag} tone=${limit === 0 ? "attention" : ""}>${promotionLimit(limit)}<//>
     <${RelativeTime} class="muted" text=${(now) => triageSummary(row, now)} />
-  </div>`;
+  <//>`;
 }
 
 // A ticket that confirmed matches point at, with a link to each of its reports and who confirmed it. The menu takes a match back.

@@ -2,7 +2,7 @@ import { html, useMemo, useState, useEffect, useRef } from "../lib/h.js";
 import { ORDERS, matchesRunFilters, projectsByUse, PROVIDERS, DIFFICULTIES, PRIORITIES, providerIcon } from "../lib/format.js";
 import { search, route, railPage, nativeFiltersEnabled, useRailCommand } from "../lib/router.js";
 import { projectUse, noteProjectUse, config, busy } from "../lib/store.js";
-import { Segmented, Check, Dialog, Popover, Icon, Field, Chips, Button, Select, Toggle, Bars } from "../ui/index.js";
+import { ActionRow, Segmented, Check, Dialog, Popover, Icon, Field, Chips, Button, Select, Toggle, Bars } from "../ui/index.js";
 
 export { matchesRunFilters };
 
@@ -29,13 +29,23 @@ export function useSelection(ids) {
   };
 }
 // The bar over a list in selection mode: every row at once, the count, and the bulk actions as children. `what` names the rows.
-export const SelectionBar = ({ selection: { ids, picked, toggleAll }, what, disabled, children }) => html`<div class="selection-bar">
+export const SelectionBar = ({ selection: { ids, picked, toggleAll }, what, disabled, children }) => html`<${ActionRow} class="selection-bar" label="Selection actions"
+  menu=${html`<${Button} icon="checklist" label=${picked.length === ids.length ? "Clear selection" : `Select visible ${what}`} disabled=${disabled} onClick=${toggleAll} />${children}`}>
   <${Check} label="Select visible" aria-label=${`Select visible ${what}`} checked=${picked.length > 0 && picked.length === ids.length} indeterminate=${picked.length > 0 && picked.length < ids.length} disabled=${disabled} onChange=${toggleAll} />
   <span class="muted">${picked.length} selected</span>
   ${children}
-</div>`;
+<//>`;
 // One row's checkbox, shown only in selection mode.
-export const SelectionCheck = ({ selection: { selecting, picked, toggle }, id, name, disabled }) => selecting && html`<${Check} aria-label=${`Select ${name}`} checked=${picked.includes(id)} disabled=${disabled} onChange=${() => toggle(id)} />`;
+export function SelectionCheck({ selection: { selecting, picked, toggle, toggleMode }, id, name, disabled = busy.value, menu }) {
+  const checked = picked.includes(id);
+  const change = () => {
+    if (!selecting) toggleMode();
+    toggle(id);
+  };
+  return menu
+    ? html`<${Button} icon=${checked ? "dash" : "check"} label=${`${checked ? "Deselect" : "Select"} ${name}`} disabled=${disabled} onClick=${change} />`
+    : selecting && html`<${Check} aria-label=${`Select ${name}`} checked=${checked} disabled=${disabled} onChange=${change} />`;
+}
 
 // Shared by ticket, session, report and run lists. Keep only filter fields and the sort in the
 // address. Never carry panel parameters or view choices across destinations.

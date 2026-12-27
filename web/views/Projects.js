@@ -1,7 +1,7 @@
 import { html, useEffect, useState } from "../lib/h.js";
 import { config, statusSection, needSection, jobs, history, sources, trackerName, selectedProject, actions, set, update, runtimeShortName } from "../lib/store.js";
 import { isOpen, isActive, ago, until, projectLink, repoLink, minutesSpan } from "../lib/format.js";
-import { Button, Field, Input, Select, Segmented, Chips, Slots, Toggle, Range, Tag, Icon, Link, Facts, Dialog, Empty, Section, Page, RowBody, SortableList, RelativeTime } from "../ui/index.js";
+import { ActionRow, Button, Field, Input, Select, Segmented, Chips, Slots, Toggle, Range, Tag, Icon, Link, Facts, Dialog, Empty, Section, Page, RowBody, SortableList, RelativeTime } from "../ui/index.js";
 import { follow } from "../lib/router.js";
 
 const runtimeOptions = (current) => {
@@ -53,16 +53,18 @@ function PriorityTiers({ index, project }) {
   const count = (rank) => queued.filter((t) => rankOf(t) === rank).length;
   const save = (next) => set(path, next.filter((tier) => tier.length));
   const edit = (i, labels) => save(tiers.map((tier, j) => (j === i ? labels : tier)));
+  const removeLabel = (i, label) => edit(i, tiers[i].filter(x => x !== label));
   const upNext = (n) => html`<small class="muted tier-count">${n} up next</small>`;
   const items = tiers.map((labels, i) => ({ labels, i }));
   return html`<div class="ladder">
     <${SortableList} label="Priority ranks" items=${items} keyOf=${(t) => t.labels.join(", ")}
+      itemActions=${({ labels, i }) => labels.map(l => html`<${Button} icon="x" label=${`Remove ${l} from rank ${i + 1}`} onClick=${() => removeLabel(i, l)} />`)}
       onMove=${(from, to) => { const next = [...tiers]; next.splice(to, 0, ...next.splice(from, 1)); save(next); }}
       render=${({ labels, i }, _, grip) => html`<div class="tier">
         ${grip}
         <span class="rank">${i + 1}</span>
         <span class="chips tier-labels" role="group" aria-label=${`Rank ${i + 1} labels`}>
-          ${labels.map((l) => html`<button key=${l} type="button" aria-pressed="true" aria-label=${`Remove ${l} from rank ${i + 1}`} title="Remove from this rank" onClick=${() => edit(i, labels.filter((x) => x !== l))}>${l}<${Icon} name="x" /></button>`)}
+          ${labels.map((l) => html`<button key=${l} type="button" aria-pressed="true" aria-label=${`Remove ${l} from rank ${i + 1}`} title="Remove from this rank" onClick=${() => removeLabel(i, l)}>${l}<${Icon} name="x" /></button>`)}
           <${LabelPicker} label=${`Add a label to rank ${i + 1}`} text="Add label" exclude=${ranked} onPick=${(l) => edit(i, [...labels, l])} />
         </span>
         ${upNext(count(i))}
@@ -87,7 +89,7 @@ function LabelLimits({ index, project }) {
     ${Object.keys(limits).map((label) => {
       const setting = limits[label], legacy = typeof setting === 'number', mode = legacy ? 'running' : setting.mode;
       const n = jobs.value.filter((j) => j.projectId === project.trackerProjectId && (mode === 'full' ? isOpen(j) : isActive(j)) && j.labels?.includes(label)).length;
-      return html`<div class="label-limit" key=${label}>
+      return html`<${ActionRow} toolbar class="label-limit" key=${label} label=${label}>
         <span><${Tag}>${label}<//> <small class="muted">${n} ${mode === 'full' ? 'open' : 'running'}</small></span>
         <${Segmented} label=${`${label} block mode`} value=${mode} named options=${[['full', 'Full block'], ['running', 'Running block']]} icons=${{ full: 'lock', running: 'play' }}
           onChange=${(mode) => set([...path, label], { limit: legacy ? setting : setting.limit, mode })} />
@@ -95,7 +97,7 @@ function LabelLimits({ index, project }) {
           <${Slots} label=${`${label} runs at once`} path=${legacy ? [...path, label] : [...path, label, 'limit']} running=${n} busyLabel=${mode === 'full' ? 'reserved by an open run' : undefined} />
           <${Button} variant="ghost" size="sm" icon="x" label=${`Remove the ${label} limit`} onClick=${() => update((c) => delete c.projects[index].labelLimits[label])} />
         </div>
-      </div>`;
+      <//>`;
     })}
     <${LabelPicker} label="Limit a label" exclude=${new Set(Object.keys(limits))} onPick=${(v) => set([...path, v], 1)} />
   </div>`;
@@ -161,7 +163,9 @@ const Scheduling = ({ index, project }) => html`<${Section} title="Priority" hin
 
 const Releases = ({ project }) => html`<${Section} title="Watched releases" hint="Each new release of these repositories gets a review run.">
     ${project.upstreams?.length
-      ? project.upstreams.map((u) => html`<div class="row" key=${u.repo}><span><b>${u.name}</b> <small class="muted mono">${u.repo}</small></span><small class="muted">${u.prereleases ? "including pre-releases" : "releases only"}${u.checkMinutes ? `, every ${minutesSpan(u.checkMinutes)}` : ""}</small></div>`)
+      ? project.upstreams.map((u) => html`<${ActionRow} class="row" key=${u.repo} label=${u.name} openLabel="Open repository"
+        link=${{ href: repoLink(u.repo), target: "_blank", rel: "noopener noreferrer" }}
+        menu=${html`<${Button} icon="gear" label="Manage watched releases" href="/upstream" onClick=${follow} />`}><span><b>${u.name}</b> <small class="muted mono">${u.repo}</small></span><small class="muted">${u.prereleases ? "including pre-releases" : "releases only"}${u.checkMinutes ? `, every ${minutesSpan(u.checkMinutes)}` : ""}</small><//>`)
       : html`<${Empty}>None yet.<//>`}
     <p class="small"><a href="/upstream" onClick=${follow}>Manage watched releases</a></p>
   <//>`;
@@ -187,7 +191,15 @@ export function Projects({ lead } = {}) {
     };
   };
   const s = stats(current);
-  const inUse = jobs.value.some((j) => j.projectId === current.trackerProjectId && isOpen(j));
+  const remove = (project, index) => {
+    const inUse = jobs.value.some(j => j.projectId === project.trackerProjectId && isOpen(j));
+    return html`<${Button} variant="danger" size="sm" disabled=${inUse || entries.length === 1} icon="trash" label=${inUse ? "Runs are still open for this project" : "Remove project"} onClick=${() => actions.removeProject(index)} />`;
+  };
+  const projectActions = (project, index) => html`
+    ${project.githubRepo && html`<${Button} icon="repo" label="Open on GitHub" href=${repoLink(project.githubRepo)} target="_blank" rel="noopener noreferrer" />`}
+    ${project.trackerProjectId && html`<${Button} icon="issueOpened" label=${`Open in ${trackerName()}`} href=${projectLink(c, project.trackerProjectId)} target="_blank" rel="noopener noreferrer" />`}
+    <${Toggle} menu path=${["projects", String(index), "enabled"]} label="automatic work" />
+    ${remove(project, index)}`;
   const discovery = (statusSection("discovery").value || []).find((d) => d.projectId === current.trackerProjectId);
   const runtimeProject = sources.value?.runtime.find((x) => x.id === current.runtimeProjectId);
   const pathMismatch = runtimeProject && runtimeProject.workspaceRoot !== current.repoPath;
@@ -197,7 +209,7 @@ export function Projects({ lead } = {}) {
     ${lead}
     <${AddProject} open=${adding} onClose=${() => setAdding(false)} />
     <div class="split">
-      <div class="project-list"><${SortableList} label="Projects, in priority order" items=${entries} keyOf=${(x) => x.name} onMove=${actions.moveProject}
+      <div class="project-list"><${SortableList} label="Projects, in priority order" items=${entries} keyOf=${(x) => x.name} onMove=${actions.moveProject} itemActions=${projectActions}
         selected=${i} onSelect=${(next) => (selectedProject.value = next)}
         render=${(x) => {
           const st = stats(x);
@@ -209,7 +221,7 @@ export function Projects({ lead } = {}) {
           `;
         }} /></div>
       <div class="detail" key=${i}>
-        <div class="detail-head">
+        <${ActionRow} class="detail-head" label=${current.name} menu=${() => projectActions(current, i)}>
           <div>
             <h2>${current.name}</h2>
             <p class="links-row">
@@ -217,8 +229,8 @@ export function Projects({ lead } = {}) {
               ${current.trackerProjectId && html`<${Link} href=${projectLink(c, current.trackerProjectId)}>${trackerName()}<//>`}
             </p>
           </div>
-          <${Button} variant="danger" size="sm" disabled=${inUse || entries.length === 1} icon="trash" label=${inUse ? "Runs are still open for this project" : "Remove project"} onClick=${() => actions.removeProject(i)} />
-        </div>
+          ${remove(current, i)}
+        <//>
         <${Facts}
           items=${[
             ["Running", String(s.active)],

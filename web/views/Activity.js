@@ -18,10 +18,9 @@ export function Activity() {
   }, []);
   const list = journal.value.filter((e) => kind === "all" || (kind === "runs" ? e.kind.startsWith("job.") : kind === "cleanup" ? e.kind.startsWith("cleanup.") : e.kind === kind));
   const known = new Set([...jobs.value, ...(history.value ?? [])].map((j) => j.id));
-  const text = (e) =>
-    e.jobId && known.has(e.jobId) ? html`<a href=${`/runs/${e.jobId}`} onClick=${follow}>${e.text}</a>` : e.text;
+  const link = e => e.jobId && known.has(e.jobId) && { href: `/runs/${e.jobId}`, onClick: follow };
   return html`<${Page} title="Log" hint="A check is recorded when its outcome changes." count=${list.length}>
     <${Segmented} label="Kind" value=${kind} onChange=${setKind} options=${KINDS} />
-    ${list.length ? html`<${Timeline} heading="h2" events=${list} renderText=${text} />` : html`<${Empty}>Nothing recorded yet.<//>`}
+    ${list.length ? html`<${Timeline} heading="h2" events=${list} eventLink=${link} />` : html`<${Empty}>Nothing recorded yet.<//>`}
   <//>`;
 }

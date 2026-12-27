@@ -4,7 +4,7 @@ import { confirmAction } from "../lib/confirmation.js";
 import { ago, threadLink, orderBy, overrideText, operationText } from "../lib/format.js";
 import { runtimeShortName, runtimeName, serverNow, actions, busy, config, sessionTicketList, startingRun, issuesOpen, launchOperations, SESSION_ORIGIN, TRIAGE_ORIGIN } from "../lib/store.js";
 import { Icon, Button, Section, Empty, RelativeTime } from "../ui/index.js";
-import { useListFilters, useListOrder, TICKET_ORDERS, matchesRunFilters, useSelection, RunFilters, TicketSelection, SelectionBar, SelectionCheck } from "./ListFilters.js";
+import { useListFilters, useListOrder, TICKET_ORDERS, matchesRunFilters, useSelection, RunFilters, TicketSelection, SelectionBar } from "./ListFilters.js";
 import { QueuePage } from "./QueueShell.js";
 import { Operations, TicketRow, useRowPage } from "./Rows.js";
 import { startOptions, openRun, startHold, runSelected, RunNow } from "./StartControls.js";
@@ -58,7 +58,7 @@ export function SessionTickets({ lead } = {}) {
               // One session action per row, for the latest report; the facet line names every session.
               const ticket = { ...t, id: t.taskId }, hold = startHold(ticket) ?? t.unavailable, op = startingRun(t.key);
               return html`<${TicketRow} key=${t.taskId} ticket=${ticket} project=${project(t.projectId)}
-                selection=${html`<${SelectionCheck} selection=${selection} id=${t.taskId} name=${t.key} disabled=${busy.value} />`}
+                selection=${selection}
                 actions=${html`<${RunNow} ticket=${ticket} hold=${hold} origin=${SESSION_ORIGIN} ...${start} />`}
                 secondaryActions=${html`<${SessionActions} ticket=${t} />`}>
                 ${op && html`<span class="row-progress" role="status"><i class="spinner"></i>${operationText(op)}</span>`}

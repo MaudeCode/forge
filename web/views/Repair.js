@@ -3,7 +3,7 @@ import { html } from "../lib/h.js";
 import { follow } from "../lib/router.js";
 import { config, statusSection, jobs } from "../lib/store.js";
 import { byNewest, repoLink, safeLink, minutesSpan } from "../lib/format.js";
-import { Field, Input, Range, Chips, Tag, Empty, Link, Section, Page, RowBody, RelativeTime } from "../ui/index.js";
+import { ActionRow, Button, Field, Input, Range, Chips, Tag, Empty, Link, Section, Page, RowBody, RelativeTime } from "../ui/index.js";
 import { RunGroup } from "../components/Rows.js";
 import { SectionSwitch } from "../components/StartControls.js";
 
@@ -16,8 +16,11 @@ function WorkflowRow({ row: r }) {
     : r.pending ? html`<${Tag} tone="attention">repair due<//>`
     : failed ? html`<${Tag} tone="attention">failing<//>`
     : r.finished ? html`<${Tag} tone="ok">passing<//>` : html`<${Tag}>not checked<//>`;
-  return html`<div class="release">
-    <span><${RowBody} title=${html`<b>${r.workflow}</b>`}><${Link} href=${`${repoLink(r.repo)}/actions/workflows/${encodeURIComponent(r.workflow)}`}>${r.repo}<//>, ${r.branch}, ${r.project}<//></span>
+  const href = `${repoLink(r.repo)}/actions/workflows/${encodeURIComponent(r.workflow)}`;
+  const menu = html`${[r.finished, r.following].map(run => safeLink(run?.url) && html`<${Button} icon="external" label=${`Open run ${run.id}`} href=${safeLink(run.url)} target="_blank" rel="noopener noreferrer" />`)}
+    ${r.lastRepair && html`<${Button} icon="sync" label="Open last repair" href=${`/runs/${r.lastRepair.jobId}`} onClick=${follow} />`}`;
+  return html`<${ActionRow} class="release" label=${r.workflow} link=${{ href, target: "_blank", rel: "noopener noreferrer" }} openLabel="Open workflow" menu=${menu}>
+    <span><${RowBody} title=${html`<b>${r.workflow}</b>`}><${Link} href=${href}>${r.repo}<//>, ${r.branch}, ${r.project}<//></span>
     <span class="release-state row-actions">${state}</span>
     <span class="release-versions">
       <span><small>result</small>${r.finished ? html`${runLink(r.finished)} ${r.finished.conclusion}${failed && r.finished.failedJobs?.length ? `: ${r.finished.failedJobs.join(", ")}` : ""}` : html`<span class="muted">none yet</span>`}</span>
@@ -27,7 +30,7 @@ function WorkflowRow({ row: r }) {
       ${failed && !r.pending && !r.repairing && !r.cooldownEndsAt && r.hold && html`<span class="muted">${r.hold}</span>`}
       ${r.checkError && html`<span class="tone-attention">${r.checkError}</span>`}
     </span>
-  </div>`;
+  <//>`;
 }
 
 export function Repair({ lead } = {}) {

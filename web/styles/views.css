@@ -205,25 +205,54 @@ h2 .icon,
 .next-menu .next-action-label {
   display: inline;
 }
-.next-menu {
-  padding: var(--space-1);
+/* Both More and right-click show the row's live controls as a compact action list. */
+.popover.next-menu {
+  padding: 5px;
+  border-color: color-mix(in srgb, var(--ink) 16%, transparent);
+  background: color-mix(in srgb, var(--surface) 92%, var(--surface-2));
+  box-shadow: var(--shadow), 0 2px 6px rgb(0 0 0 / 12%);
 }
-.next-menu .next-run {
+.next-menu > hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 5px 6px;
+}
+.popover.next-menu > :is(.btn, .next-run) {
+  display: flex;
   width: 100%;
-  min-height: 44px;
+  min-height: 34px;
+  margin: 0;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
   justify-content: flex-start;
-  gap: var(--space-3);
-  padding: 0 var(--space-3);
+  gap: 10px;
   color: var(--ink);
-  font-size: var(--text-md);
-  font-weight: 400;
+  font: 500 var(--text-md)/1.35 var(--font);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.next-menu .next-run .icon {
+.popover.next-menu > .btn > .icon {
+  flex: none;
+  font-size: 16px;
   color: var(--muted);
 }
-.next-menu .btn-danger,
-.next-menu .btn-danger .icon {
+.popover.next-menu > .btn:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  outline-offset: -2px;
+}
+.popover.next-menu > .btn:is(:hover, :focus-visible) > .icon { color: inherit; }
+.popover.next-menu > .btn:is(.btn-danger, button:has(.icon-trash)),
+.popover.next-menu > .btn:is(.btn-danger, button:has(.icon-trash)) > .icon {
   color: var(--danger);
+}
+.context-menu > .btn:not(:has(.next-action-label))::after { content: attr(aria-label); }
+.context-menu > .btn[data-menu-label]::after { content: attr(data-menu-label); }
+@media (pointer: coarse) {
+  .popover.next-menu > :is(.btn, .next-run) { min-height: 44px; }
 }
 .meta .spinner {
   width: 10px;
@@ -331,6 +360,7 @@ button.next-chevron:not(:disabled):hover > .icon {
   gap: var(--space-2);
   padding-block: var(--space-1);
 }
+.epic-pin { margin-left: 6px; color: var(--accent-text); font-size: var(--text-md); }
 .epic-issue {
   display: inline-flex;
   margin-left: 6px;
@@ -1629,7 +1659,7 @@ dialog.ticket-panel[open].closing {
   list-style: none;
   min-width: 0;
 }
-.ticket-related a,
+.ticket-related li > a,
 .ticket-related-plain {
   display: flex;
   align-items: center;
@@ -1637,11 +1667,11 @@ dialog.ticket-panel[open].closing {
   min-height: 28px;
   color: var(--ink);
 }
-.ticket-related a:hover {
+.ticket-related li > a:hover {
   text-decoration: none;
   color: var(--accent-text);
 }
-.ticket-related a > span:last-child,
+.ticket-related li > a > span:last-child,
 .ticket-related-plain {
   min-width: 0;
   overflow: hidden;
@@ -1722,14 +1752,14 @@ dialog.ticket-panel[open].closing {
   margin: 0;
   padding: 0;
 }
-.ticket-runs a {
+.ticket-runs li > a {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--control);
   color: var(--ink);
 }
-.ticket-runs a:hover {
+.ticket-runs li > a:hover {
   text-decoration: none;
 }
 .ticket-runs b {

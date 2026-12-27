@@ -1,7 +1,7 @@
 import { html, useState } from "../lib/h.js";
 import { config, statusSection, jobs, actions, operations, pendingReview } from "../lib/store.js";
 import { until, byNewest, githubRepoPattern, repoLink, releaseLink, minutesSpan } from "../lib/format.js";
-import { Button, Field, Input, Select, Toggle, Range, Tag, Empty, Link, Dialog, Section, Page, RowBody, Icon, RelativeTime } from "../ui/index.js";
+import { ActionRow, Button, Field, Input, Select, Toggle, Range, Tag, Empty, Link, Dialog, Section, Page, RowBody, Icon, RelativeTime } from "../ui/index.js";
 import { RunGroup, Operations } from "../components/Rows.js";
 import { requestStart, SectionSwitch } from "../components/StartControls.js";
 import { follow } from "../lib/router.js";
@@ -73,20 +73,28 @@ export function Upstream({ lead } = {}) {
         <${Section} title="Watched releases" aside=${html`<a class="btn btn-sm btn-icon" href="/settings/sources" onClick=${follow} aria-label="Upstream settings" title="Upstream settings"><${Icon} name="gear" /></a><${Button} size="sm" icon="plus" label="Watch a repository" onClick=${() => setEdit({ project: Math.max(0, c.projects.findIndex((p) => p.enabled)), index: -1 })} />`}>
           ${watched.length
             ? watched.map(
-                ({ entry: u, live: r, ...w }) => html`<div class="release" key=${u.repo}>
-                  <span><${RowBody} title=${html`<b>${u.name}</b>`}><${Link} href=${repoLink(u.repo)}>${u.repo}<//>${u.prereleases ? ", pre-releases" : ""}, ${w.projectName}${w.enabled ? "" : " (off)"}<//></span>
-                  <span class="release-state row-actions">
-                    ${r?.reviewing ? html`<${Tag} tone="on">reviewing<//>` : r?.pending ? html`<${Tag} tone="attention">review due<//>` : r?.latest ? html`<${Tag} tone="ok">up to date<//>` : html`<${Tag}>new<//>`}
-                    ${r?.pending && html`<${Button} size="sm" icon="play" label=${`Review ${u.name} now`} disabled=${pendingReview(u.repo)} onClick=${() => requestStart({ upstream: u.repo, model: "auto", overrideLimits: true })} />`}
-                    <${Button} size="sm" icon="gear" label=${`Edit ${u.name} watch`} onClick=${() => setEdit({ ...w, entry: u })} />
-                  </span>
-                  <span class="release-versions">
-                    <span><small>reviewed</small><${Link} href=${releaseLink(u.repo, r?.reviewed ?? u.firstBase)} class="mono">${r?.reviewed ?? u.firstBase}<//></span>
-                    <span><small>latest</small>${r?.latest ? html`<${Link} href=${releaseLink(u.repo, r.latest)} class="mono">${r.latest}<//>` : html`<span class="muted">not checked</span>`}</span>
-                    <span><small>checked</small>${r?.checkedAt ? html`<${RelativeTime} at=${r.checkedAt} /><em class="muted">, next <${RelativeTime} text=${(now) => nextCheck(r.checkedAt, u.checkMinutes ?? minutesDefault, now)} /></em>` : html`<span class="muted">not yet</span>`}</span>
-                    ${r?.checkError && html`<span class="tone-attention">${r.checkError}</span>`}
-                  </span>
-                </div>`,
+                ({ entry: u, live: r, ...w }) => {
+                  const reviewed = releaseLink(u.repo, r?.reviewed ?? u.firstBase), latest = releaseLink(u.repo, r?.latest);
+                  const commands = html`
+                    ${r?.pending && html`<${Button} size="sm" icon="play" data-menu-label="Review now" label=${`Review ${u.name} now`} disabled=${pendingReview(u.repo)} onClick=${() => requestStart({ upstream: u.repo, model: "auto", overrideLimits: true })} />`}
+                    <${Button} size="sm" icon="gear" data-menu-label="Edit watch" label=${`Edit ${u.name} watch`} onClick=${() => setEdit({ ...w, entry: u })} />`;
+                  return html`<${ActionRow} class="release" key=${u.repo} label=${u.name}
+                    menu=${html`${latest && html`<${Button} icon="versions" label="Open latest release" href=${latest} target="_blank" rel="noopener noreferrer" />`}
+                      ${reviewed && reviewed !== latest && html`<${Button} icon="clock" label="Open reviewed release" href=${reviewed} target="_blank" rel="noopener noreferrer" />`}${commands}`}
+                    link=${{ href: repoLink(u.repo), target: "_blank", rel: "noopener noreferrer" }} openLabel="Open repository">
+                    <span><${RowBody} title=${html`<b>${u.name}</b>`}><${Link} href=${repoLink(u.repo)}>${u.repo}<//>${u.prereleases ? ", pre-releases" : ""}, ${w.projectName}${w.enabled ? "" : " (off)"}<//></span>
+                    <span class="release-state row-actions">
+                      ${r?.reviewing ? html`<${Tag} tone="on">reviewing<//>` : r?.pending ? html`<${Tag} tone="attention">review due<//>` : r?.latest ? html`<${Tag} tone="ok">up to date<//>` : html`<${Tag}>new<//>`}
+                      ${commands}
+                    </span>
+                    <span class="release-versions">
+                      <span><small>reviewed</small><${Link} href=${reviewed} class="mono">${r?.reviewed ?? u.firstBase}<//></span>
+                      <span><small>latest</small>${r?.latest ? html`<${Link} href=${latest} class="mono">${r.latest}<//>` : html`<span class="muted">not checked</span>`}</span>
+                      <span><small>checked</small>${r?.checkedAt ? html`<${RelativeTime} at=${r.checkedAt} /><em class="muted">, next <${RelativeTime} text=${(now) => nextCheck(r.checkedAt, u.checkMinutes ?? minutesDefault, now)} /></em>` : html`<span class="muted">not yet</span>`}</span>
+                      ${r?.checkError && html`<span class="tone-attention">${r.checkError}</span>`}
+                    </span>
+                  <//>`;
+                },
               )
             : html`<${Empty}>No watched repositories yet.<//>`}
 

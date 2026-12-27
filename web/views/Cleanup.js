@@ -3,7 +3,7 @@ import { html, useEffect, useLayoutEffect, useState, useRef } from "../lib/h.js"
 import { config, statusSection, operations, loadCleanup, inspectCleanup, startCleanup, stopCleanupQueue, cleanupOperationHolds, actions, message, runtimeName, runtimeShortName } from "../lib/store.js";
 import { cleanupResultSummary, projectCleanupResults, clockTime, formatBytes as bytes, ticketLink, threadLink, safeLink, prLabel } from "../lib/format.js";
 import { useViewState, follow } from "../lib/router.js";
-import { Button, RowBody, Meta, Tag, Help, Icon, Page, Section, Segmented, Facts, Empty, Timeline, Link, RelativeTime } from "../ui/index.js";
+import { ActionRow, Button, RowBody, Meta, Tag, Help, Icon, Page, Section, Segmented, Facts, Empty, Timeline, Link, RelativeTime } from "../ui/index.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { writeAddress, useSelection, SelectionBar, SelectionCheck, RunFilters, TicketSelection } from "../components/ListFilters.js";
 
@@ -78,19 +78,37 @@ function CleanupRow({ item, selection, onRemove, refreshing }) {
   const busy = op?.state === "queued" ? "Queued" : op?.state === "running" ? "Deleting…" : loading || reviewing ? "Checking…" : null;
   // Icon-only, like the queue's Run now; the label carries the verb and the folder.
   const primary = busy ? html`<${Button} size="sm" icon class="next-run" disabled label=${`${busy} ${folder}`}><i class="spinner"></i><//>`
-    : action === "remove" ? html`<${Button} size="sm" icon="trash" class="next-run" label=${`Delete ${folder}`} disabled=${pending || refreshing} onClick=${() => onRemove([item])} />`
+    : action === "remove" ? html`<${Button} size="sm" icon="trash" class="next-run" data-menu-label="Delete worktree" label=${`Delete ${folder}`} disabled=${pending || refreshing} onClick=${() => onRemove([item])} />`
     : action === "thread" ? html`<${Link} class="btn btn-sm btn-icon next-run" href=${threadLink({ threadId: owner })} title=${`Open the thread using ${folder} in ${runtimeName()}`}><${Icon} name="commentDiscussion" label=${`Open the thread using ${folder} in ${runtimeName()}`} /><//>`
     : action === "ticket" ? html`<${Link} class="btn btn-sm btn-icon next-run" href=${ticket} title=${`Open the ticket for ${folder}`}><${Icon} name="arrowRight" label=${`Open the ticket for ${folder}`} /><//>`
-    : action === "force" ? html`<${Button} size="sm" icon="trash" class="next-run tone-attention" label=${`Delete ${folder} anyway: ${next.reason}`} disabled=${pending} onClick=${deleteAnyway} />`
+    : action === "force" ? html`<${Button} size="sm" icon="trash" class="next-run tone-attention" data-menu-label="Delete anyway…" label=${`Delete ${folder} anyway: ${next.reason}`} disabled=${pending} onClick=${deleteAnyway} />`
     : action === "retry" ? html`<${Button} size="sm" icon="sync" class="next-run" label=${`Retry cleanup of ${folder}`} disabled=${pending} onClick=${() => startCleanup({ type: "retry", targets: [targetOf(item)], reason: "Retry the current maintenance step" })} />`
     : action === "inspect" ? html`<${Button} size="sm" icon="checklist" class="next-run" label=${`Check ${folder}`} onClick=${() => refresh()} />` : null;
+  const inspectionTools = menu => html`
+    ${(!menu || (action !== "inspect" && !busy)) && html`<${Button} variant="ghost" size="sm" icon=${detail ? "sync" : "search"} label=${`${detail ? "Check again" : "Check"}: ${folder}`} disabled=${loading} onClick=${() => refresh()} />`}
+    ${loading && html`<${Button} size="sm" variant="ghost" icon="x" label="Cancel the check" onClick=${() => { inspection.current?.abort(); setLoading(false); }} />`}
+    ${selectable(item) && (!menu || (!busy && action !== "remove")) && action !== "force" && html`<${Button} variant="danger" size="sm" icon="trash" label="Delete anyway…" disabled=${reviewing || pending} onClick=${deleteAnyway} />`}`;
+  const links = menu => {
+    const link = (href, label, icon, internal = false) => {
+      const attrs = internal ? { onClick: follow } : { target: "_blank", rel: "noopener noreferrer" };
+      return menu ? html`<${Button} icon=${icon} href=${href} label=${`Open ${label}`} ...${attrs} />`
+        : html`<a href=${href} ...${attrs}>${label[0].toUpperCase() + label.slice(1)}</a>`;
+    };
+    return html`${item.jobs.map(j => link(`/runs/${j.id}`, `run ${j.ticketKey || "details"}`, "pulse", true))}
+      ${ticket && (!menu || action !== "ticket") && link(ticket, "ticket", "tag")}
+      ${item.jobs.flatMap(j => j.prUrls).map(safeLink).filter(Boolean).map(url => link(url, prLabel(url), "pullRequest"))}
+      ${owner && (!menu || action !== "thread") && link(threadLink({ threadId: owner }), "thread", "commentDiscussion")}`;
+  };
   const checks = list => list.map(c => html`<div class="cleanup-check" key=${c.name}><strong>${c.name}</strong><span>${c.detail}</span><small>${c.state} · ${stamp(c.checkedAt)}</small></div>`);
   const blocked = detail?.checks.filter(c => c.state !== "pass") ?? [], passed = detail?.checks.filter(c => c.state === "pass") ?? [];
   const [groupLabel, tone] = GROUPS[next.group] ?? GROUPS.attention;
   // Why the row is not simply deletable, on hover or focus; the last failed attempt rides along.
   const note = next.group === "ready" ? "" : `${next.reason}${previous && !next.reason.includes(previous.message) ? `. Last attempt: ${previous.message}` : ""}${outcome?.state === "failed" && !next.reason.includes(outcome.message) ? `. Failed: ${outcome.message}` : ""}`;
   return html`<div class=${`cleanup-row-group ${open ? "is-current" : ""}`}>
-    <div class="cleanup-row">
+    <${ActionRow} class="cleanup-row" label=${folder} copy=${{ label: "Path", text: item.path }}
+      menu=${() => html`<${Button} icon=${open ? "arrowUp" : "arrowDown"} label=${open ? "Hide details" : "Show details"} onClick=${toggle} />
+        ${selectable(item) && html`<${SelectionCheck} menu selection=${selection} id=${keyOf(item)} name="worktree" disabled=${pending} />`}
+        ${links(true)}${primary}${inspectionTools(true)}`}>
       ${selectable(item) ? html`<${SelectionCheck} selection=${selection} id=${keyOf(item)} name=${item.path} disabled=${pending} />` : selection.selecting && html`<span class="cleanup-spacer"></span>`}
       <button type="button" class="cleanup-open" aria-expanded=${open} onClick=${toggle}>
         <span class="visually-hidden">Details for </span>
@@ -101,12 +119,12 @@ function CleanupRow({ item, selection, onRemove, refreshing }) {
       <span class="cleanup-note">${note && html`<${Help} text=${note} glyph="!" tone=${next.group === "attention" ? "attention" : undefined} />`}</span>
       <span class="cleanup-age muted small" title=${ageOf(item) ? `Finished ${clockTime(ageOf(item))}` : undefined}>${ageOf(item) && html`<${RelativeTime} at=${ageOf(item)} compact />`}</span>
       <div class="cleanup-row-actions">${primary}</div>
-    </div>
+    <//>
     ${open && html`<section class="cleanup-inspector" aria-label=${`Details for ${folder}`}>
       <div class="cleanup-path-line"><code class="cleanup-path">${item.path}</code><${Button} size="sm" variant="ghost" onClick=${async () => { try { await navigator.clipboard.writeText(item.path); setCopied(true); } catch { setError("Couldn't copy the path. Select it here to copy."); } }} icon=${copied ? "check" : "versions"} label=${copied ? "Copied" : "Copy path"} /></div>
       <${Facts} items=${[["State", `${groupLabel} · ${next.reason}`], ["Branch", item.branch || "Detached"], ["Size", item.size.bytes != null ? `${bytes(item.size.bytes)} estimated${item.size.state === "stale" ? ", stale" : ""}` : null], ["Last result", previous && html`${previous.message}${previous.at && html` · ${stamp(previous.at)}`}`], ["This request", op && (outcome?.state === "confirmed" ? `${outcome.physicalRemoval === false ? "Already gone" : "Deleted"}${outcome.freeSpaceChange > 0 ? ` · ${bytes(outcome.freeSpaceChange)} freed` : ""}` : outcome?.message || op.result?.data?.message || busy)]]} />
-      <div class="links-row small">${item.jobs.map(j => html`<a href=${`/runs/${j.id}`} onClick=${follow}>Run ${j.ticketKey || "details"}</a>`)}${ticket && html`<${Link} href=${ticket}>Ticket<//>`}${item.jobs.flatMap(j => j.prUrls).map(safeLink).filter(Boolean).map(url => html`<${Link} href=${url}>${prLabel(url)}<//>`)}${owner && html`<${Link} href=${threadLink({ threadId: owner })}>Thread<//>`}</div>
-      <div class="links-row cleanup-inline-tools"><${Button} variant="ghost" size="sm" icon=${detail ? "sync" : "search"} label=${`${detail ? "Check again" : "Check"}: ${folder}`} disabled=${loading} onClick=${() => refresh()} />${loading && html`<${Button} size="sm" variant="ghost" icon="x" label="Cancel the check" onClick=${() => { inspection.current?.abort(); setLoading(false); }} />`}${selectable(item) && action !== "force" && html`<${Button} variant="danger" size="sm" icon="trash" label="Delete anyway…" disabled=${reviewing || pending} onClick=${deleteAnyway} />`}${detail && html`<span class="small muted">Checked ${stamp(detail.checkedAt)}</span>`}</div>
+      <div class="links-row small">${links(false)}</div>
+      <div class="links-row cleanup-inline-tools">${inspectionTools(false)}${detail && html`<span class="small muted">Checked ${stamp(detail.checkedAt)}</span>`}</div>
       ${error && html`<p role="alert" class="alert">${error}</p>`}
       ${detail && html`<div class="cleanup-verdict">${blocked.length ? checks(blocked) : html`<p>No blocker found. Delete rechecks before removing.</p>`}</div>
         <${Section} collapsible title=${`${passed.length} checks passed`}>${checks(passed)}<//>
@@ -191,7 +209,7 @@ export function Cleanup() {
     ${error && html`<p role="alert" class="alert">${error}</p>`}
     ${data?.errors.map(e => html`<p role="alert" class="alert">Couldn't scan ${e.repository === "T3" ? `${runtimeShortName()} ownership` : e.repository.split("/").at(-1)}. ${e.message} <${Button} size="sm" icon="sync" label="Retry scan" onClick=${refresh} /></p>`)}
     ${data?.stalled && html`<p role="alert" class="alert">Automatic cleanup has stalled since ${clockTime(data.maintenance.lastAttempt)}: ${data.maintenance.error || "no error recorded"}.</p>`}
-    ${totalTargets > 0 && html`<div class=${`cleanup-progress ${summary.failed > 0 ? "error" : ""}`} role=${summary.failed > 0 ? "alert" : "status"}><span>${outcomeSummary || "Nothing deleted"}${running ? ` · ${summary.processed} of ${totalTargets} done` : ""}</span>${running ? html`<${Button} size="sm" icon="circleSlash" label="Stop queued deletions" onClick=${stopCleanupQueue} />` : html`<${Button} size="sm" variant="ghost" onClick=${() => ops.filter(op => !pendingState(op.state) && op.result?.data?.state !== "uncertain").forEach(op => actions.dismissOperation(op.id))} icon="x" label="Dismiss" />`}</div>`}
+    ${totalTargets > 0 && html`<${ActionRow} toolbar label="Cleanup actions" class=${`cleanup-progress ${summary.failed > 0 ? "error" : ""}`} role=${summary.failed > 0 ? "alert" : "status"}><span>${outcomeSummary || "Nothing deleted"}${running ? ` · ${summary.processed} of ${totalTargets} done` : ""}</span>${running ? html`<${Button} size="sm" icon="circleSlash" label="Stop queued deletions" onClick=${stopCleanupQueue} />` : html`<${Button} size="sm" variant="ghost" onClick=${() => ops.filter(op => !pendingState(op.state) && op.result?.data?.state !== "uncertain").forEach(op => actions.dismissOperation(op.id))} icon="x" label="Dismiss" />`}<//>`}
     ${!data && html`<${Empty}>${loading ? "Loading worktrees…" : "Inventory unavailable."}<//>`}
     ${data && html`
       <${Section} class="list">

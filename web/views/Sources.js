@@ -2,8 +2,8 @@
 import { html } from "../lib/h.js";
 import { config, statusSection, sessionTicketCount, jobs, runtimeShortName } from "../lib/store.js";
 import { search, visitView, follow } from "../lib/router.js";
-import { ago, until, byNewest, stateLabel, toneOf } from "../lib/format.js";
-import { Segmented, Tag, Icon, Empty, Page, Section, RowBody, RelativeTime } from "../ui/index.js";
+import { projectLink, ago, until, byNewest, stateLabel, toneOf } from "../lib/format.js";
+import { ActionRow, Button, Segmented, Tag, Icon, Empty, Page, Section, RowBody, RelativeTime } from "../ui/index.js";
 import { Triage } from "./Triage.js";
 import { Upstream } from "./Upstream.js";
 
@@ -25,10 +25,13 @@ function Discovery({ lead }) {
         ? c.projects.map((p) => {
             const d = state.get(p.trackerProjectId), last = runs.find((j) => j.projectId === p.trackerProjectId);
             const text = (now) => !p.enabled ? "Not included in automatic work" : d?.nextAt && Date.parse(d.nextAt) > now ? `Found nothing; resting, looks again ${until(d.nextAt, now)}` : d?.lastAt ? `Last looked ${ago(d.lastAt, now)}` : "Never run";
-            return html`<div class="next" key=${p.trackerProjectId}>
+            const link = last && { href: `/runs/${last.id}`, onClick: follow };
+            return html`<${ActionRow} class="next" key=${p.trackerProjectId} label=${p.name} link=${link} openLabel="Latest discovery run"
+              menu=${html`<${Button} icon="repo" label="Open project" href=${projectLink(c, p.trackerProjectId)} target="_blank" rel="noopener noreferrer" />
+                <${Button} icon="gear" label="Discovery settings" href="/settings/sources" onClick=${follow} />`}>
               <span class="next-ticket"><${RowBody} title=${html`<b>${p.name}</b>`}><${RelativeTime} class=${p.enabled ? "muted" : "tone-attention"} text=${text} /><//></span>
-              ${last && html`<a class="source-run" href=${`/runs/${last.id}`} onClick=${follow} title="Latest discovery run"><${Tag} tone=${toneOf(last.state)}>${stateLabel(last.state)}<//> <${RelativeTime} class="muted" at=${last.createdAt} /></a>`}
-            </div>`;
+              ${last && html`<a class="source-run" ...${link} title="Latest discovery run"><${Tag} tone=${toneOf(last.state)}>${stateLabel(last.state)}<//> <${RelativeTime} class="muted" at=${last.createdAt} /></a>`}
+            <//>`;
           })
         : html`<${Empty}>No projects yet.<//>`}
     <//>
@@ -37,15 +40,16 @@ function Discovery({ lead }) {
 
 // T3 sessions report tickets on their own; the list itself is a view of the Queue.
 function Sessions({ lead }) {
+  const link = { href: "/queue?origin=sessions", onClick: follow };
   const s = statusSection("sessionTickets").value, n = sessionTicketCount();
   return html`<${Page} title="Sources" hint=${`Tickets that ${runtimeShortName()} sessions reported creating, confirmed against the tracker. Nothing here starts on its own.`}>
     ${lead}
     <${Section} class="list">
       ${s?.error && html`<p class="hint tone-attention stale-list"><${Icon} name="alert" />${s.error.message}</p>`}
-      <div class="next">
+      <${ActionRow} class="next" link=${link} label="Session tickets" openLabel="Open in Queue">
         <span class="next-ticket"><${RowBody} title=${html`<b>${n} ${n === 1 ? "ticket" : "tickets"} not started</b>`}>${s?.at ? html`<${RelativeTime} class="muted" text=${(now) => `Sessions read ${ago(s.at, now)}`} />` : html`<span class="muted">Sessions have not been read yet</span>`}<//></span>
-        <a class="btn btn-sm btn-icon" href="/queue?origin=sessions" onClick=${follow} aria-label="Open in Queue" title="Open in Queue"><${Icon} name="arrowRight" /></a>
-      </div>
+        <a class="btn btn-sm btn-icon" ...${link} aria-label="Open in Queue" title="Open in Queue"><${Icon} name="arrowRight" /></a>
+      <//>
     <//>
   <//>`;
 }

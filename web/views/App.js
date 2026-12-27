@@ -1,8 +1,8 @@
 import { html, signal, useState, useEffect, useRef } from "../lib/h.js";
 import { authenticated, auth, version, connection, unavailable, retryConnection, reconnecting, config, statusSection, live, waitingCount, dashboard, notice, dirty, changes, busy, blocked, actions, runChain, message, issues, issueCount, issuesOpen } from "../lib/store.js";
 import { route, search, NAV, PAGES, TABS, MORE_PAGES, CONTROLS, tabBadge, follow, isModifiedClick, visitTab, forgetViews } from "../lib/router.js";
-import { Page as PageFrame, Contain, useTooltips, Button, Dialog, Confirmation, SaveBar, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
-import { ago, brief, until, moment, issueProblems } from "../lib/format.js";
+import { ActionRow, Page as PageFrame, Contain, useTooltips, Button, Dialog, Confirmation, SaveBar, Toast, Segmented, Switch, Icon, Tag, Meta, RowBody, Popover, RelativeTime } from "../ui/index.js";
+import { ticketLink, ago, brief, until, moment, issueProblems } from "../lib/format.js";
 import { confirmAction } from "../lib/confirmation.js";
 import { THEMES, APPEARANCES, theme, choose, appearance } from "../lib/theme.js";
 import { display, useBodyClass } from "../lib/display.js";
@@ -77,7 +77,7 @@ function Updates() {
     <${Popover} class="issues" open=${issuesOpen.value} onClose=${close} anchor=${anchor} label="Issues" width=${400}>
       ${list.map((i) => html`<section key=${i.source} class="issue-source">
         <header><a href=${i.href} onClick=${(e) => { close(); follow(e); }}>${i.source}</a><span>${i.note ?? html`Last failure <${RelativeTime} at=${i.error.at} />`}</span></header>
-        ${issueProblems(i.error).map((p) => html`<div class="issue">
+        ${issueProblems(i.error).map((p) => html`<${ActionRow} class="issue" label=${p.title} copy=${{ label: "Issue", text: [p.title, p.cause].filter(Boolean).join("\n") }} menu=${p.op && html`<${OperationActions} op=${p.op} />`}>
           <p class="issue-title">${p.title}</p>
           ${p.cause && html`<p>${p.cause}</p>`}
           ${p.op && html`<div class="issue-actions"><${OperationActions} op=${p.op} /></div>`}
@@ -86,7 +86,7 @@ function Updates() {
             ${p.subjects.length > 0 && html`<ul class="issue-subjects">${p.subjects.map((id) => html`<li><${Tag}><code>${id}</code><//></li>`)}</ul>`}
             ${p.raw.map((r) => html`<p class="mono">${r}</p>`)}
           </details>`}
-        </div>`)}
+        <//>`)}
       </section>`)}
     <//>
   </span>`;
@@ -203,7 +203,7 @@ function Start({ beside }) {
 }
 
 function Shell() {
-  useEffect(() => forgetViews, []);
+  useEffect(() => { actions.importEpicPins(); return forgetViews; }, []);
   const { page, param } = route.value;
   const [picking, setPicking] = useState(false);
   const controls = page === CONTROLS[0];
@@ -224,9 +224,9 @@ function Shell() {
   const leave = () => dirty.value ? confirmAction({ title: "Discard unsaved changes?", message: "Your unsaved settings will be lost.", label: auth.value.mode === "oidc" ? "Discard and sign out" : "Discard and disconnect" }, () => actions.logout()) : actions.logout();
   const versionTag = version.value && html`<${Tag} tone="label" class="version" title="Version">${version.value}<//>`;
   const wordmark = html`<a class="wordmark" href="/" onClick=${follow} aria-label="Forge: Now"><svg viewBox="0 0 28 26" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M1 24V9h3v2h3v2h2V9h3v2h3v2h3V3h7v21zm3-4h4v-3H4zm7 0h4v-3h-4zm7 0h4v-3h-4zM17 0h9v2h-9z"/></svg><span>Forge</span></a>`;
-  const link = ([path, name, icon], groupCurrent = false) => html`<a key=${path} href=${path} title=${name} onClick=${(e) => { if (TABS.some(([key]) => key === path) && !isModifiedClick(e)) { e.preventDefault(); visitTab(path); } else follow(e); }} aria-current=${current(path) ? "page" : groupCurrent === true ? "location" : undefined}>
+  const link = ([path, name, icon], groupCurrent = false) => html`<${ActionRow} as="a" key=${path} label=${name} openLabel=${`Open ${name}`} href=${path} title=${name} onClick=${(e) => { if (TABS.some(([key]) => key === path) && !isModifiedClick(e)) { e.preventDefault(); visitTab(path); } else follow(e); }} aria-current=${current(path) ? "page" : groupCurrent === true ? "location" : undefined}>
     <${Icon} name=${icon} /><span>${name}</span>${badge(path)}
-  </a>`;
+  <//>`;
   const account = html`<${Button} variant="ghost" icon="paintbrush" label="Appearance" onClick=${() => setPicking(true)} />
     <${Button} variant="ghost" icon="signOut" label=${signOut} onClick=${leave} />`;
   return html`<div data-page=${page} class=${`shell${phone ? " phone" : rail.value ? " rail" : ""}`}>
@@ -236,17 +236,17 @@ function Shell() {
       document.getElementById("main").focus();
     }}>Skip to main content</a>
     ${phone
-      ? !controls && html`<header class="top">${wordmark}<span class="right"><${Updates} /><${Automation} bare /><${Start} /></span></header>`
+      ? !controls && html`<${ActionRow} toolbar as="header" label="Forge controls" class="top">${wordmark}<span class="right"><${Updates} /><${Automation} bare /><${Start} /></span><//>`
       : html`<aside class="side" aria-label="Sidebar">
-        <div class="side-head">${wordmark}${rail.value && !controls && html`<${Updates} />`}<${Button} variant="ghost" size="sm" icon=${rail.value ? "sidebarExpand" : "sidebar"} label=${rail.value ? "Expand sidebar" : "Collapse sidebar"} aria-expanded=${!rail.value} onClick=${() => setRail(!rail.value)} /></div>
-        ${!controls && html`<div class="side-run"><${Automation} /><${Start} beside /></div>`}
+        <${ActionRow} toolbar class="side-head" label="Forge controls">${wordmark}${rail.value && !controls && html`<${Updates} />`}<${Button} variant="ghost" size="sm" icon=${rail.value ? "sidebarExpand" : "sidebar"} label=${rail.value ? "Expand sidebar" : "Collapse sidebar"} aria-expanded=${!rail.value} onClick=${() => setRail(!rail.value)} /><//>
+        ${!controls && html`<${ActionRow} toolbar class="side-run" label="Forge controls"><${Automation} /><${Start} beside /><//>`}
         ${NAV.map(([group, list]) => html`<nav key=${group} aria-label=${group}><h2>${group}</h2>${list.map(link)}</nav>`)}
-        <div class="side-foot">${rail.value ? link(CONTROLS) : !controls && html`<${Updates} />${versionTag}${account}`}</div>
+        <${ActionRow} toolbar class="side-foot" label="Forge controls">${rail.value ? link(CONTROLS) : !controls && html`<${Updates} />${versionTag}${account}`}<//>
       </aside>`}
     <div class="content">
       <div ref=${ptr} class="ptr" aria-live="polite"></div>
       <main id=${composerParent ? undefined : "main"} tabindex="-1" hidden=${!!composerParent} key=${underlying.startsWith("/runs") ? "/runs" : underlying === "/settings" ? underlying : underlying + (param ?? "")}>${controls ? html`<${PageFrame} title="Controls" tools=${account}>
-        <div class="factory-control-row"><${Automation} named /><${Updates} /><${Start} /></div>
+        <${ActionRow} toolbar class="factory-control-row" label="Forge controls"><${Automation} named /><${Updates} /><${Start} /><//>
         <nav class="more-list" aria-label="Forge controls">${MORE_PAGES.map(item => link(item))}</nav>
         ${version.value && html`<p class="more-version">Version ${version.value}</p>`}
       <//>` : html`<${Contain} at=${route.value.path + search.value} fallback=${html`<${LoadFailed} title=${PAGES.findLast(([path]) => underlying.startsWith(path))[1]} />`}>
@@ -280,12 +280,14 @@ function Blocked() {
         ${tickets.map(
           (t) => {
             const ahead = t.blockedBy.map((id) => byId.get(id)?.key).filter(Boolean);
-            return html`<div class="chain-row" key=${t.id}>
+            const href = ticketLink(config.value, { taskId: t.id, projectId: t.projectId });
+            return html`<${ActionRow} class="chain-row" key=${t.id} label=${t.key} openLabel="Open in tracker"
+              link=${href && { href, target: "_blank", rel: "noopener noreferrer" }} copy=${{ label: "Ticket key", text: t.key }}>
               <${Tag} tone=${ahead.length ? "" : t.runnable ? "ok" : "attention"}>${ahead.length ? "waits" : t.runnable ? "can start" : "not included"}<//>
               <${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>
                 <${Meta} automationReady=${t.automationReady} priority=${t.priority} difficulty=${t.difficulty || false}>${ahead.length ? `after ${ahead.join(", ")}` : "nothing ahead of it"}<//>
               <//>
-            </div>`;
+            <//>`;
           },
         )}
       </div>`}

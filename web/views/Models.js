@@ -1,7 +1,7 @@
 import { html, useEffect } from "../lib/h.js";
 import { config, statusSection, providers, selectedModel, actions, chooseModel, setModelOption, instanceDriver } from "../lib/store.js";
 import { DIFFICULTIES, difficultyLabel, providerName, providerIcon, modelStatus } from "../lib/format.js";
-import { Button, Field, Input, Select, Segmented, Toggle, Tag, Meta, Icon, SortableList, Page, RowBody } from "../ui/index.js";
+import { ActionRow, Button, Field, Input, Select, Segmented, Toggle, Tag, Meta, Icon, SortableList, Page, RowBody } from "../ui/index.js";
 
 // What the scheduler thinks of each model right now.
 function liveState(m) {
@@ -13,6 +13,12 @@ function liveState(m) {
   }
   return modelStatus(m);
 }
+
+const remove = index => {
+  const last = config.value.models.length === 1;
+  return html`<${Button} variant="danger" size="sm" disabled=${last} icon="trash" label=${last ? "Keep at least one model" : "Remove model"} onClick=${() => actions.removeModel(index)} />`;
+};
+const modelActions = (model, index) => html`<${Toggle} menu path=${["models", String(index), "automatic"]} label="automatic runs" />${remove(index)}`;
 
 function Editor({ index }) {
   const m = config.value.models[index];
@@ -30,12 +36,11 @@ function Editor({ index }) {
     ...available.map((x) => [x.slug, x.name || x.slug]),
   ];
   const live = liveState(m);
-  const last = config.value.models.length === 1;
   return html`<div class="detail">
-    <div class="detail-head">
+    <${ActionRow} class="detail-head" label=${m.name} menu=${() => modelActions(m, index)}>
       <div><h2><${Icon} name=${providerIcon(instanceDriver(m.model.instanceId))} /> ${m.name}</h2><p class="muted">${live.next ? "next automatic run" : live.text}${provider && provider.status && provider.status !== "ready" ? `. Provider ${provider.status}` : ""}</p></div>
-      <${Button} variant="danger" size="sm" disabled=${last} icon="trash" label=${last ? "Keep at least one model" : "Remove model"} onClick=${() => actions.removeModel(index)} />
-    </div>
+      ${remove(index)}
+    <//>
     <${Toggle} path=${[...p, "automatic"]} label="Takes tickets automatically" hint=${m.automatic ? "The scheduler may pick this model when it is next in priority and inside its allowance." : "Only used when you start a run and choose it."} />
     <div>
       <${Field} label="Name"><${Input} path=${[...p, "name"]} /><//>
@@ -68,7 +73,7 @@ export function Models({ lead } = {}) {
         label="Models by priority"
         items=${list}
         keyOf=${(m) => m.id}
-        onMove=${actions.moveModel}
+        onMove=${actions.moveModel} itemActions=${modelActions}
         selected=${index} onSelect=${(next) => (selectedModel.value = next)}
         render=${(m, i) => {
           const live = liveState(m);

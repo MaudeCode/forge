@@ -4,7 +4,7 @@ import { html, useEffect, useState } from "../lib/h.js";
 import { api, post } from "../lib/api.js";
 import { run, message, busy } from "../lib/store.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { Button, Field, Input, Chips, Dialog, Empty, Section, Page, RowBody, RelativeTime } from "../ui/index.js";
+import { ActionRow, Button, Field, Input, Chips, Dialog, Empty, Section, Page, RowBody, RelativeTime } from "../ui/index.js";
 
 // A new token, or the name and permissions of an existing one. Each permission's chip names the MCP tools it grants.
 function TokenDialog({ edit, catalog, onClose, onSaved }) {
@@ -69,18 +69,20 @@ export function Tokens({ lead } = {}) {
       ${error ? html`<p class="tone-attention">${error}</p>`
         : !tokens ? html`<p class="muted">Loading…</p>`
         : !tokens.length ? html`<${Empty}>No tokens. Remote MCP clients are refused until you create one.<//>`
-        : tokens.map((t) => html`<div class="release" key=${t.id}>
+        : tokens.map((t) => {
+          const commands = html`
+            <${Button} size="sm" icon="pencil" label=${`Edit ${t.name}`} onClick=${() => setEdit({ token: t })} />
+            <${Button} size="sm" icon="sync" label=${`Regenerate ${t.name}`} disabled=${busy.value} onClick=${() => regenerate(t)} />
+            <${Button} size="sm" variant="danger" icon="trash" label=${`Revoke ${t.name}`} disabled=${busy.value} onClick=${() => revoke(t)} />`;
+          return html`<${ActionRow} class="release" key=${t.id} label=${t.name} menu=${commands}>
             <span><${RowBody} title=${html`<b>${t.name}</b>`}>${t.permissions.length ? t.permissions.map((p) => names.get(p) ?? p).join(", ") : "No permissions"}<//></span>
-            <span class="release-state row-actions">
-              <${Button} size="sm" icon="pencil" label=${`Edit ${t.name}`} onClick=${() => setEdit({ token: t })} />
-              <${Button} size="sm" icon="sync" label=${`Regenerate ${t.name}`} disabled=${busy.value} onClick=${() => regenerate(t)} />
-              <${Button} size="sm" variant="danger" icon="trash" label=${`Revoke ${t.name}`} disabled=${busy.value} onClick=${() => revoke(t)} />
-            </span>
+            <span class="release-state row-actions">${commands}</span>
             <span class="release-versions">
               <span><small>created</small><${RelativeTime} at=${t.createdAt} /></span>
               <span><small>last used</small>${t.lastUsedAt ? html`<${RelativeTime} at=${t.lastUsedAt} />` : html`<span class="muted">never</span>`}</span>
             </span>
-          </div>`)}
+          <//>`;
+        })}
     <//>
   <//>`;
 }

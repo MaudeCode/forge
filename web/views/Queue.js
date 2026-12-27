@@ -4,12 +4,12 @@ import { useState, html, useLayoutEffect } from "../lib/h.js";
 import { queueTickets, queueHeld } from "../lib/format.js";
 import { search, navigate, viewAddress, visitView } from "../lib/router.js";
 import { statusSection, actions, busy, pendingRun, needSection } from "../lib/store.js";
-import { Button, Mark, RowBody, Meta, SortableList, Segmented } from "../ui/index.js";
+import { ActionRow, Button, Mark, RowBody, Meta, SortableList, Segmented } from "../ui/index.js";
 import { epicLists, EpicRow, openEpics, showGroupOf, matchEpics, Epics } from "../components/Epics.js";
 import { carryListFilters, filtersIn, matchesRunFilters, useListFilters, QUEUE_ORDERS, EPIC_ORDERS, useListOrder, RunFilters } from "../components/ListFilters.js";
 import { planName, CancelPlan, planProgress, Fold, PlanProviderDialog, QueuePage } from "../components/QueueShell.js";
 import { narrowedBy, reportTickets, workingReports, ReadyReports, InboxReports } from "../components/Reports.js";
-import { PlanRows, RowActions, swipeActions, Operations, UpNext } from "../components/Rows.js";
+import { ticketTarget, PlanRows, RowActions, swipeActions, Operations, UpNext } from "../components/Rows.js";
 import { SessionTickets } from "../components/SessionTickets.js";
 import { forceStart, planProviderIcon, planProviderBadge, startOptions } from "../components/StartControls.js";
 
@@ -28,12 +28,19 @@ function Queued() {
   // Any item but the first can jump the line; a drag or the arrow keys on its handle place it exactly.
   const top = (p, i) => i > 0 && html`<${Button} variant="ghost" size="sm" icon="arrowUp" class="btn-icon next-run" label=${`Move ${planName(p)} to the top`} onClick=${() => move(i, 0)}><span class="next-action-label">Move to the top</span><//>`;
   const changeProvider = (p) => html`<${Button} variant="ghost" size="sm" icon=${planProviderIcon(p)} class="btn-icon next-run" label=${`Change provider for ${planName(p)}`} disabled=${busy.value} onClick=${() => setProviderPlanId(p.id)}><span class="next-action-label">Change provider</span><//>`;
-  const item = (p, i) => p.epic ? html`<${EpicRow} epic=${epics.find((e) => e.id === p.id)} show=${() => true} menu extra=${html`${top(p, i)}${changeProvider(p)}`} />`
-    : p.queued ? html`<div class="queued-run"><${PlanRows} plan=${p} /><div class="next-actions"><${Button} size="sm" icon="play" class="next-run" label=${`Start ${p.target.key} now: every limit overridden`} disabled=${busy.value || pendingRun(p.target.key)} onClick=${() => startNow(p)} />
-        <${RowActions} menu label=${`More actions for ${p.target.key}`}>${top(p, i)}${changeProvider(p)}<${CancelPlan} plan=${p} title=${`Cancel the queued run for ${p.target.key}?`} label="Cancel queued run" icon="x" class="next-run" danger /><//></div></div>`
-    : html`<div class="queued-run"><div class="chain-row"><${Mark} label="Chain" /><${RowBody} title=${html`Chain to <b class="key">${p.target.key}</b>`}><${Meta} model=${planProviderBadge(p)}><span>${planProgress(p)}</span><//><//></div>
-        <div class="next-actions"><${RowActions} menu label=${`More actions for the chain to ${p.target.key}`}>${top(p, i)}${changeProvider(p)}<${CancelPlan} plan=${p} title=${`Cancel the chain to ${p.target.key}?`} label="Cancel chain" icon="x" class="next-run" danger /><//></div></div>
-      <div class="epic-tickets"><${PlanRows} plan=${p} /></div>`;
+  const item = (p, i) => {
+    const options = html`${top(p, i)}${changeProvider(p)}`;
+    if (p.epic) return html`<${EpicRow} epic=${epics.find((e) => e.id === p.id)} show=${() => true} menu extra=${options} />`;
+    const key = p.target.key, label = p.queued ? `More actions for ${key}` : `More actions for the chain to ${key}`;
+    const start = p.queued && html`<${Button} size="sm" icon="play" class="next-run" label=${`Start ${key} now: every limit overridden`} disabled=${busy.value || pendingRun(key)} onClick=${() => startNow(p)} />`;
+    const rest = html`${options}<${CancelPlan} plan=${p} title=${p.queued ? `Cancel the queued run for ${key}?` : `Cancel the chain to ${key}?`} label=${p.queued ? "Cancel queued run" : "Cancel chain"} class="next-run" danger />`;
+    const members = html`<${PlanRows} plan=${p} />`;
+    return html`<${ActionRow} class="queued-run" label=${label} link=${ticketTarget(p.target)} openLabel="Open ticket" menu=${html`${start}${rest}`}>
+      ${p.queued ? members : html`<div class="chain-row"><${Mark} label="Chain" /><${RowBody} title=${html`Chain to <b class="key">${key}</b>`}><${Meta} model=${planProviderBadge(p)}><span>${planProgress(p)}</span><//><//></div>`}
+      <div class="next-actions">${start}<${RowActions} menu label=${label}>${rest}<//></div>
+    <//>
+    ${!p.queued && html`<div class="epic-tickets">${members}</div>`}`;
+  };
   return html`<${Fold} id="queue.mine" class="queued" title="Your queue" count=${plans.length} hint=${plans.length > 1 && "The top row gets the next free slot. Drag a handle to reorder, or focus it and press the arrow keys."}>
     <${SortableList} label="Queued, in the order they start" items=${plans} keyOf=${planName} onMove=${move}
       render=${(p, i, grip) => html`<div class="queued-item" onTouchStart=${p.epic ? undefined : swipeActions}>${plans.length > 1 && grip}<div class="queued-body">${item(p, i)}</div></div>`} />

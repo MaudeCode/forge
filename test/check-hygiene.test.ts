@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { importProblems, timerProblems } from '../scripts/check-hygiene.ts';
+import { importProblems, fixtureProblems } from '../scripts/check-hygiene.ts';
 
 const races = {
   'on one line': 'await Promise.race([work, delay(50)]);',
   'over several lines': 'await Promise\n  .race([\n    work,\n    delay(50).then(() => { throw new Error("slow"); }),\n  ]);',
 };
 for (const [name, source] of Object.entries(races)) test(`a test may not race its result against a timer: ${name}`, () => {
-  assert.match(timerProblems('test/a.test.ts', source).join('\n'), /^test\/a\.test\.ts:1 races its result against a timer/);
+  assert.match(fixtureProblems('test/a.test.ts', source).join('\n'), /^test\/a\.test\.ts:1 races its result against a timer/);
 });
 
 const sleeps = {
@@ -18,11 +18,11 @@ const sleeps = {
   'waitForTimeout': 'await page.waitForTimeout(50);',
 };
 for (const [name, source] of Object.entries(sleeps)) test(`a test may not sleep for a fixed time: ${name}`, () => {
-  assert.match(timerProblems('test/browser/a.mjs', source).join('\n'), /^test\/browser\/a\.mjs:\d sleeps for a fixed time/);
+  assert.match(fixtureProblems('test/browser/a.mjs', source).join('\n'), /^test\/browser\/a\.mjs:\d sleeps for a fixed time/);
 });
 
 test('fake timers, a race between held work, and a callback on a timer are allowed', () => {
-  assert.deepEqual(timerProblems('test/a.test.ts', `
+  assert.deepEqual(fixtureProblems('test/a.test.ts', `
     t.mock.timers.enable({ apis: ['setTimeout'] });
     await Promise.race([started.promise, once(t.signal, 'abort')]);
     await new Promise(resolve => setImmediate(resolve));
@@ -31,8 +31,8 @@ test('fake timers, a race between held work, and a callback on a timer are allow
 });
 
 test('the shared fixture waits may poll on a timer but not race one', () => {
-  assert.deepEqual(timerProblems('test/browser/search.js', sleeps['a promise around setTimeout']), []);
-  assert.equal(timerProblems('test/browser/search.js', races['on one line']).length, 1);
+  assert.deepEqual(fixtureProblems('test/browser/search.js', sleeps['a promise around setTimeout']), []);
+  assert.equal(fixtureProblems('test/browser/search.js', races['on one line']).length, 1);
 });
 
 test('browser JavaScript may import only files that are there', () => {
@@ -53,5 +53,17 @@ test('browser JavaScript may import only files that are there', () => {
     import assert from "node:assert/strict";
     await import("/test/browser/search.js");
     await import(path);
+  `), []);
+});
+
+test('a fixture must keep the port it hands to a server bound', () => {
+  const probe = `listener.listen(0, '127.0.0.1', () => {
+    const port = listener.address().port;
+    listener.close(() => resolve(port));
+  });`;
+  assert.match(fixtureProblems('test/a.test.ts', probe).join('\n'), /releases a probed port/);
+  assert.deepEqual(fixtureProblems('test/a.test.ts', `
+    listener.listen(0, '127.0.0.1', () => resolve(listener.address().port));
+    t.after(() => listener.close());
   `), []);
 });
