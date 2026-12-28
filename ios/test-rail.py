@@ -42,6 +42,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
     installed = False
     native = False
     native_read = False
+    disconnected = False
     waiting = 1
     first_snapshot = False
     next_poll = Event()
@@ -82,6 +83,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if mode == "pairing" and url.path in ("/api/events", "/api/state") and self.headers.get("X-Forge-Native") == "liveState":
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
+            if self.disconnected:
+                return self.reply(503)
             if url.path == "/api/events":
                 return self.reply(404)
             if self.native:
@@ -200,6 +203,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.installed = False
             cls.native = False
             cls.native_read = False
+            cls.disconnected = False
             cls.waiting = 1
             cls.first_snapshot = False
             cls.next_poll = Event()
@@ -220,6 +224,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
                    "Set-Cookie": "factory_session=; HttpOnly; Path=/; Max-Age=0"})
 
     def do_POST(self):
+        if self.path in ("/__disconnect", "/__reconnect"):
+            SignInFixture.disconnected = self.path == "/__disconnect"
+            return self.reply(204)
         if self.path == "/api/config" and self.native:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             edits = body["native"]["input"]["edits"]
@@ -229,6 +236,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if (self.cookie not in self.headers.get("Cookie", "").split("; ")
                     or self.headers.get("Origin") != "http://" + self.headers["Host"]):
                 return self.reply(403)
+            if self.disconnected:
+                return self.reply(503)
             if self.native and body.get("route") in ("/", "/queue"):
                 now = body["route"] == "/"
                 def group(key, title, rows):

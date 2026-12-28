@@ -66,12 +66,44 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
     }
 }
 
+// Tab changes are lateral. Keep push and interactive Back transitions on the
+// navigation stack, without cross-fading two lists and their toolbar items.
+private final class TabSwitch: NSObject, UIViewControllerAnimatedTransitioning {
+    func transitionDuration(using context: UIViewControllerContextTransitioning?) -> TimeInterval { 0 }
+
+    func animateTransition(using context: UIViewControllerContextTransitioning) {
+        guard let next = context.viewController(forKey: .to), let view = context.view(forKey: .to) else {
+            context.completeTransition(false)
+            return
+        }
+        view.frame = context.finalFrame(for: next)
+        context.containerView.addSubview(view)
+        context.completeTransition(!context.transitionWasCancelled)
+    }
+}
+
 // Commands belong to the page, including when another tab or a pushed detail
 // is in front of it. UIKit owns both bars and the interactive pop gesture.
 private final class DashboardHost: UIHostingController<AnyView> {
     var address = ""
     weak var primary: PageToolbar.Bridge?
     weak var companion: PageToolbar.Bridge?
+
+    func scrollToTop() {
+        // A hosting controller can have a header before its List. Prefer
+        // UIKit's nominated scroll view, then find the visible vertical list.
+        func list(in view: UIView) -> UIScrollView? {
+            guard !view.isHidden else { return nil }
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height { return scroll }
+            for child in view.subviews {
+                if let scroll = list(in: child) { return scroll }
+            }
+            return nil
+        }
+        guard let scroll = contentScrollView(for: .top) ?? list(in: view) else { return }
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top),
+                                animated: !UIAccessibility.isReduceMotionEnabled)
+    }
 
     var commands: [UIBarButtonItem] {
         let main = primary?.items ?? []
@@ -133,9 +165,28 @@ struct PageToolbar: UIViewControllerRepresentable {
     }
 }
 
+struct ConnectionToast: View {
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wifi.slash").foregroundStyle(.orange).accessibilityHidden(true)
+            Text("Can’t connect to Forge").font(.subheadline.weight(.medium))
+                .accessibilityAddTraits(.updatesFrequently)
+            Button("Retry connection", systemImage: "arrow.clockwise", action: retry)
+                .labelStyle(.iconOnly).frame(width: 44, height: 44).help("Retry connection")
+        }
+        .padding(.leading, 16).padding(.trailing, 2)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .shadow(color: .black.opacity(0.16), radius: 8, y: 2)
+        .padding(12)
+    }
+}
+
 private struct DashboardContent<Content: View>: View {
     @ObservedObject var live: LiveStore
     let badgeEntry: Screen.Entry?
+    let settings: Bool
     let countsChanged: ([String: Int]) -> Void
     let content: Content
     @State private var badgeFields: [String]?
@@ -143,7 +194,13 @@ private struct DashboardContent<Content: View>: View {
 
     var body: some View {
         content
+            .disabled(settings && live.connection == .offline)
             .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
+            .overlay(alignment: .bottom) {
+                if live.connection == .offline {
+                    ConnectionToast { live.foreground() }
+                }
+            }
             .onChange(of: live.tabCounts, initial: true) { _, counts in countsChanged(counts) }
         .task(id: badgeInputs) {
             guard let badgeEntry, !badgeInputs.isEmpty, badgeInputs != lastBadgeInputs else { return }
@@ -245,6 +302,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var nativeTabs = [Screen.Entry]()
     private weak var pressedTab: UIView?
     private var nativePath: String?
+    private var warming: Task<Void, Never>?
     private var currentTab = "/"
     private var dashboardEntries = [Screen.Entry]()
     private var nativeBadges: [String: Int]?
@@ -275,7 +333,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var rail: RailState?
     private weak var filterSheet: UIViewController?
     private var filterPath: String?
-    private var unavailableView: UIContentUnavailableView?
+    private var unavailableView: UIView?
     private var retryURL: URL?
     private let defaults: UserDefaults
     private let dataStore: WKWebsiteDataStore
@@ -326,6 +384,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         super.viewDidLoad()
         view.backgroundColor = FactoryScene.canvas
         delegate = self
+        tabBarMinimizeBehavior = .onScrollDown
         // Duo can host the tabs in its floating toolbar, outside UITabBar.
         view.addInteraction(UIContextMenuInteraction(delegate: self))
         setTabBarHidden(true, animated: false)
@@ -408,6 +467,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func clearLiveState() {
+        warming?.cancel()
+        warming = nil
         nativeBadges = nil
         savedViews.removeAll()
         removeDetail()
@@ -496,7 +557,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         }
     }
 
-    func suspend() { live?.suspend() }
+    func suspend() {
+        warming?.cancel()
+        live?.suspend()
+    }
 
     func disconnect() {
         removeDetail()
@@ -509,6 +573,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private func page(_ name: String? = nil, icon: String? = nil) -> UINavigationController {
         let content = UIViewController()
+        content.view.backgroundColor = FactoryScene.canvas
         let navigation = UINavigationController(rootViewController: content)
         navigation.setNavigationBarHidden(true, animated: false)
         if let name {
@@ -648,6 +713,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private func place(_ items: [UIBarButtonItem], on content: UIViewController, in nav: UINavigationController,
                        back: Bool, adaptive: Bool) {
+        // On Duo keep the page actions reachable. UIKit folds the tabs into
+        // one expandable button when space in the vertical bar runs short.
+        content.navigationItem.verticalBarCompressionBehavior = .prefersBarItems
+        for item in items { item.visibilityPriority = .high }
         let above = adaptive && commandsAbove && !items.isEmpty
         // A bar item can belong to only one bar. Detach from the old one
         // before installing on the new one, including the return to the side.
@@ -784,12 +853,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         currentTab = nativeTabs[index].route
         func mounted<Content: View>(_ view: Content) -> DashboardHost {
             let badges = ["/", "/controls"].contains(entry.route) ? nil : dashboardEntries.first { $0.route == "/controls" }
-            let content = DashboardContent(live: live, badgeEntry: badges, countsChanged: { [weak self] counts in
+            let content = DashboardContent(live: live, badgeEntry: badges, settings: entry.route == "/settings", countsChanged: { [weak self] counts in
                 guard let self, self.live === live, self.nativePath != nil else { return }
                 self.updateBadges(self.nativeTabs.map { counts[$0.route] ?? 0 })
             }, content: view)
             let host = DashboardHost(rootView: AnyView(content))
             host.address = path
+            host.navigationItem.verticalBarCompressionBehavior = .prefersBarItems
             host.navigationItem.backButtonDisplayMode = .minimal
             return host
         }
@@ -803,6 +873,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             let list = ["/queue", "/runs", "/cleanup", "/sources"].contains(entry.route)
             var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil)
             screen.initialStart = initial
+            screen.opening = subject.flatMap { live.summary(for: $0) }
             screen.standalone = true
             screen.back = !push && nav.viewControllers.count == 1 && (subject != nil || base != currentTab)
             screen.systemBars = true
@@ -876,6 +947,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private func rollback(_ path: String) {
         let url = dashboard.localPage(path) ?? dashboard.resolve(nil, restoring: lastPage)
+        warming?.cancel()
         nativeTabs = []
         nativePath = nil
         live?.suspend()
@@ -899,6 +971,35 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 self.command("openPage", path: path)
             }
         } else { command("openPage", path: path) }
+    }
+
+    // Once the first useful page is ready, prepare the two heavy lists serially.
+    // These are read-only previews. A visit always validates with a fresh read.
+    private func prepareLists(after route: String, live: LiveStore) {
+        guard warming == nil, self.live === live, nativePath != nil,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let entries = [queueEntry, listEntry].compactMap { $0 }.filter { $0.route != route && ["/queue", "/runs"].contains($0.route) }
+        warming = Task(priority: .utility) { [weak self] in
+            for entry in entries {
+                guard let self, self.live === live, !Task.isCancelled, self.nativePath != nil,
+                      live.connection != .offline else { return }
+                let path = live.tabAddress(entry.route, dashboard: dashboard)
+                if self.nativePath == path { continue }
+                let address = URLComponents(string: path)?.percentEncodedQuery ?? ""
+                var input = ["address": address, "offset": "0"]
+                if entry.route == "/queue" {
+                    input.merge(ScreenView.queueOptions(live.startDraft)) { _, new in new }
+                    input.merge(live.requestInput(overview: false)) { _, new in new }
+                    input["expanded"] = ""
+                }
+                do { _ = try await live.screen(entry, input: input) }
+                catch LiveError.revoked {
+                    guard !Task.isCancelled, self.live === live else { return }
+                    await self.endSession()
+                    return
+                } catch { return }
+            }
+        }
     }
 
     private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil) -> ScreenView {
@@ -928,6 +1029,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 }
                 let page = try await live.screen(entry, input: values)
                 if let run, page.layout != "detail" || (page.state != "error" && page.head?.id != run) { throw LiveError.missing }
+                self?.prepareLists(after: entry.route, live: live)
                 return page
             } catch LiveError.revoked {
                 if let self, self.live === live, !Task.isCancelled { await self.endSession() }
@@ -955,7 +1057,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         }, follow: { [weak self] path, copy in
             guard let self, self.live === live else { return }
             self.follow(path, copy: copy)
-        }, close: close, inline: run != nil, address: address, live: live, saved: savedViews[entry.route] ?? Screen.ListState(), save: { [weak self] state, apply in
+        }, close: close, preview: { input in
+            live.preview(entry.route, input: run.map { ["id": $0] } ?? input)
+        }, inline: run != nil, address: address, live: live, saved: savedViews[entry.route] ?? Screen.ListState(), save: { [weak self] state, apply in
             guard let self, self.live === live, let query = state.address else { return }
             self.savedViews[entry.route] = state
             if self.nativePath != nil || entry.route != "/queue" { self.savedViews[entry.route]?.finish() }
@@ -1190,9 +1294,15 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             nav.popToRootViewController(animated: !UIAccessibility.isReduceMotionEnabled)
             return
         }
+        let destination = live.tabAddress(route, dashboard: dashboard)
+        if let page = nav.topViewController as? DashboardHost, page.address == destination,
+           (savedViews[route]?.offset ?? 0) == 0 {
+            page.scrollToTop()
+            return
+        }
         savedViews[route]?.anchor = nil
         savedViews[route]?.offset = 0
-        showNative(live.tabAddress(route, dashboard: dashboard), replacing: true)
+        showNative(destination, replacing: true)
     }
 
     private var pageShortcuts: [String: () -> Void] {
@@ -1293,6 +1403,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
                                 dismissalPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
         tabPreview()
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, animationControllerForTransitionFrom fromVC: UIViewController,
+                          to toVC: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+        nativePath == nil ? nil : TabSwitch()
     }
 
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
@@ -1543,7 +1658,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     func retryUnavailable() {
         guard let url = retryURL, let unavailableView else { return }
         web?.stopLoading()
-        unavailableView.configuration = unavailableScreen(retrying: true)
+        (unavailableView as? UIContentUnavailableView)?.configuration = unavailableScreen(retrying: true)
         if checking { checkSession() } else { loadPage(url) }
     }
 
@@ -1564,9 +1679,27 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         screenSheet?.dismiss(animated: true)
         // Retry only a page GET. Action requests and sign-in callbacks belong to their original attempts.
         retryURL = dashboard.resolve(url)
-        let config = unavailableScreen(message: message)
-        if let unavailableView { unavailableView.configuration = config; return }
-        let screen = UIContentUnavailableView(configuration: config)
+        let screen: UIView
+        if checking, let live, let status = live.lastKnownStatus {
+            // Only the installed cookie's protected summary is available before
+            // authentication. Do not construct a live tab or restore commands.
+            screen = UIHostingConfiguration {
+                VStack(spacing: 0) {
+                    ScreenHeader(heading: Text("Forge").font(.title2.bold()), actions: EmptyView(), commands: [])
+                    ScrollView {
+                        Text(verbatim: status).font(.body.monospacedDigit()).lineSpacing(8)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }
+                    ConnectionToast { [weak self] in self?.retryUnavailable() }
+                }
+                .background(Color(uiColor: FactoryScene.canvas))
+            }.margins(.all, 0).makeContentView()
+        } else {
+            let config = unavailableScreen(message: message)
+            if let current = unavailableView as? UIContentUnavailableView { current.configuration = config; return }
+            screen = UIContentUnavailableView(configuration: config)
+        }
+        unavailableView?.removeFromSuperview()
         screen.accessibilityViewIsModal = true
         screen.backgroundColor = .systemBackground
         screen.translatesAutoresizingMaskIntoConstraints = false

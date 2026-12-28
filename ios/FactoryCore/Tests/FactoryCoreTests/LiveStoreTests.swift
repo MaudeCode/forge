@@ -197,6 +197,28 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertNil(try open("first").lastKnownStatus)
     }
 
+    func testLastQueueSurvivesRelaunchWithoutTitlesOrCommands() async throws {
+        let file = try directory().appending(path: "session"), peer = Peer()
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/queue","text":"Queue"}"#.utf8))
+        peer.read = { _ in Data("""
+        {"version":1,"presentation":"native","route":"/queue","requires":["lists"],"revision":"one",
+         "state":"ready","layout":"list","panel":{"text":"Queue"},"sections":[{"id":"next","rows":[
+          {"id":"APP-8","key":"APP-8","text":"APP-8 · private title","menu":[{"intent":"review","text":"Start"}]},
+          {"id":"other","key":"invalid key","text":"private details"}]}]}
+        """.utf8) }
+        let store = try LiveStore(file: file, transport: peer)
+        _ = try await store.screen(entry, input: [:])
+        XCTAssertEqual(store.preview("/queue", input: [:])?.sections.first?.rows.first?.text, "APP-8 · private title")
+        XCTAssertNil(store.preview("/queue", input: ["address": "view=epics"]))
+        let reopened = try LiveStore(file: file, transport: peer)
+        XCTAssertNil(reopened.preview("/queue", input: [:]))
+        XCTAssertTrue(reopened.lastKnownStatus?.contains("APP-8") == true, "Show the last known Queue without a connection")
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        for value in ["private", "invalid key", "review", "Start"] { XCTAssertFalse(saved.contains(value)) }
+        reopened.logout()
+        XCTAssertNil(try LiveStore(file: file, transport: peer).lastKnownStatus)
+    }
+
     func testFailedPollBacksOffAndRevocationEndsRecovery() async throws {
         let peer = Peer()
         var delays: [Duration] = []

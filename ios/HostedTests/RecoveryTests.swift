@@ -49,6 +49,10 @@ final class RecoveryTests: XCTestCase {
             let summary = try await self.element("Queue on", window, scene)
             let tab = try await self.element("Up next · 228", window, scene)
             XCTAssertLessThanOrEqual(tab.accessibilityFrame.maxY, summary.accessibilityFrame.minY)
+            let queue = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
+            let list = try XCTUnwrap(queue.topViewController)
+            controller.tabBarController(controller, didSelect: queue)
+            XCTAssertTrue(queue.topViewController === list, "Retapping Queue must scroll the existing list without reloading it")
             XCTAssertNil(window.find(WKWebView.self))
         }
     }
@@ -62,6 +66,31 @@ final class RecoveryTests: XCTestCase {
         let key = try XCTUnwrap(shortcut(input, in: controller), "Missing keyboard command for \(input)")
         let action = try XCTUnwrap(key.action)
         XCTAssertTrue(UIApplication.shared.sendAction(action, to: controller, from: key, for: nil))
+    }
+
+    func testQueueRetainsRowsDuringOutageAndRecoversInPlace() async throws {
+        let size = try XCTUnwrap((UIApplication.shared.connectedScenes.first as? UIWindowScene)?.effectiveGeometry.coordinateSpace.bounds.size)
+        try await mount("queue", size: size, style: .dark, category: .large, store: .nonPersistent(),
+                        installed: true, native: true) { window, scene, controller, _ in
+            let ticket = "APP-8 · Preserve the saved workspace"
+            _ = try await self.element(ticket, window, scene)
+            try await fixture("disconnect")
+            try await self.activateToolbar("Refresh", in: window, scene: scene)
+            let offline = "Can’t connect to Forge"
+            let result: String = try await self.rendered("offline status", scene: scene) {
+                [offline, "Couldn’t load this page"].first { self.visibleElement($0, in: window) != nil }
+            }
+            XCTAssertEqual(result, offline)
+            let row = try XCTUnwrap(self.visibleElement(ticket, in: window), "A failed read must preserve cached rows")
+            XCTAssertTrue(row.accessibilityTraits.contains(.notEnabled))
+            try await fixture("reconnect")
+            controller.resume()
+            let _: Bool = try await self.rendered("revalidated Queue", scene: scene) {
+                guard self.visibleElement(offline, in: window) == nil,
+                      let fresh = self.visibleElement(ticket, in: window) else { return nil }
+                return fresh.accessibilityTraits.contains(.notEnabled) ? nil : true
+            }
+        }
     }
 
     func testNativeKeyboardCommandsFollowTheVisiblePage() async throws {

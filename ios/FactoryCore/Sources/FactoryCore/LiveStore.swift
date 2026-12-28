@@ -5,7 +5,7 @@ import Foundation
 /// Operation receipts belong to the session, independent of navigation.
 @MainActor
 public final class LiveStore: ObservableObject {
-    public enum Connection { case stale, polling, live, signedOut }
+    public enum Connection { case stale, polling, live, offline, signedOut }
     public struct Selection: Equatable, Sendable {
         public var sections: Set<LiveSection>
         public var history: Bool
@@ -20,11 +20,13 @@ public final class LiveStore: ObservableObject {
 
     @Published public private(set) var connection = Connection.stale
     @Published public private(set) var state = LiveState()
+    public private(set) var recovery = 0
     @Published public private(set) var report: LiveValue?
     @Published public private(set) var readFailed = false
     @Published private var history = RunHistory()
     @Published private var cache: LiveCache
     public var runs: [LiveRun] { history.rows }
+    public private(set) var jobsByID = [String: LiveValue]()
     public var lastKnownRuns: [String: String] { cache.runs }
     public var operations: [UUID: LiveOperation] { cache.operations }
     public func receipt(_ id: UUID) -> AnyPublisher<LiveOperation, Never> {
@@ -32,8 +34,45 @@ public final class LiveStore: ObservableObject {
     }
     public var canWrite: Bool { connection == .live || connection == .polling }
     public var lastKnownStatus: String? {
-        guard let count = cache.waiting else { return nil }
-        return "Last known status · Read only\n" + (count == 1 ? "1 run waiting" : "\(count) runs waiting")
+        var rows = [String]()
+        if let count = cache.waiting { rows.append(count == 1 ? "1 run waiting" : "\(count) runs waiting") }
+        if let keys = cache.queueKeys, !keys.isEmpty { rows.append("Up next · " + keys.joined(separator: ", ")) }
+        return rows.isEmpty ? nil : (["Last known status · Read only"] + rows).joined(separator: "\n")
+    }
+
+    // Full projections stay in this session's memory. They are for display
+    // while a new read is pending, never a response to a command or review.
+    private var previews = [(route: String, input: [String: String], page: Screen)]()
+
+    public func preview(_ route: String, input: [String: String]) -> Screen? {
+        guard connection != .signedOut else { return nil }
+        return previews.last { $0.route == route && $0.input == input }?.page
+    }
+
+    public func summary(for subject: String) -> Screen.Row? {
+        for snapshot in previews.reversed() where snapshot.page.layout == "list" {
+            for section in snapshot.page.sections {
+                if let row = section.visibleRows.first(where: { $0.key == subject || $0.id == subject }) { return row }
+            }
+        }
+        return nil
+    }
+
+    private func remember(_ page: Screen, input: [String: String]) {
+        guard ["/", "/queue", "/runs", "/ticket", "/runs/:id", "/sources"].contains(page.route),
+              page.decision == nil, page.cleanup == nil, input["review"] == nil,
+              page.form == nil || ["options", "ticket", "triage"].contains(page.form?.id ?? ""),
+              page.layout != "detail" || page.head?.id == input["id"] else { return }
+        previews.removeAll { $0.route == page.route && $0.input == input }
+        guard page.state != "error" else { return }
+        if previews.count >= 10 { previews.removeFirst() }
+        previews.append((page.route, input, page))
+        guard page.route == "/queue", (input["address"] ?? "").isEmpty, (input["offset"] ?? "0") == "0",
+              let next = page.sections.first(where: { $0.id == "next" }) else { return }
+        let keys = next.rows.prefix(6).compactMap(\.key).filter { Screen.Link.ticketPath($0) != nil }
+        guard keys != cache.queueKeys else { return }
+        cache.queueKeys = keys
+        try? cache.save(file)
     }
 
     private let file: URL
@@ -149,9 +188,16 @@ public final class LiveStore: ObservableObject {
         try Task.checkCancellation()
         guard connection != .signedOut else { throw LiveError.revoked }
         // A legacy or incompatible projection returns to the mounted dashboard.
-        guard var page = try? Screen.decode(data, route: entry.route) else { throw LiveError.missing }
+        guard var page = try? await Screen.read(data, route: entry.route) else {
+            try Task.checkCancellation()
+            previews.removeAll { $0.route == entry.route }
+            throw LiveError.missing
+        }
+        try Task.checkCancellation()
+        guard connection != .signedOut else { throw LiveError.revoked }
         if let recent = cache.recentProjects { page.filters?.prioritizeProjects(recent) }
         if entry.route == "/activity" { journalKind = page.form?.initial["kind"] }
+        remember(page, input: input)
         return page
     }
 
@@ -276,7 +322,7 @@ public final class LiveStore: ObservableObject {
         cancelReads()
         reconciliation?.cancel()
         reconciliation = nil
-        if connection != .signedOut { connection = .stale }
+        if connection != .signedOut && connection != .offline { connection = .stale }
     }
 
     public func logout() {
@@ -285,10 +331,12 @@ public final class LiveStore: ObservableObject {
         settings.logout()
         connection = .signedOut
         tabCounts = [:]
+        previews.removeAll()
         cache = LiveCache()
         state = LiveState()
         report = nil
         history = RunHistory()
+        jobsByID.removeAll()
         selection = Selection()
         try? FileManager.default.removeItem(at: file)
     }
@@ -332,8 +380,10 @@ public final class LiveStore: ObservableObject {
                     return
                 } catch { /* A new connection must start from a snapshot. */ }
                 guard self?.generation == token, !Task.isCancelled else { return }
-                if self?.connection == .live { delay = 1 }
-                self?.connection = .stale
+                if self?.connection == .live {
+                    delay = 1
+                    self?.connection = .stale
+                }
                 do {
                     let data = try await transport.send(.snapshot(sections))
                     let frame = try JSONDecoder().decode(LiveFrame.self, from: data)
@@ -343,7 +393,10 @@ public final class LiveStore: ObservableObject {
                 } catch LiveError.revoked {
                     if self?.generation == token { self?.logout() }
                     return
-                } catch { /* Remain read-only until a complete read succeeds. */ }
+                } catch {
+                    guard self?.generation == token, !Task.isCancelled else { return }
+                    if self?.connection != .offline { self?.connection = .offline }
+                }
                 do { try await wait(.seconds(delay)) } catch { return }
                 delay = min(delay * 2, 30)
             }
@@ -354,9 +407,14 @@ public final class LiveStore: ObservableObject {
         guard connection != .signedOut else { return }
         let previous = state.ticketKeyRevision
         try state.apply(frame)
+        // A screen request can fail between two healthy stream snapshots.
+        // Publish the successful reconnect even if SwiftUI coalesces the intermediate states.
+        if !canWrite { recovery += 1 }
         if connection != source { connection = source }
         if selection.history { history.mergeLive(frame.status["jobs"]) }
+        if frame.delta != true || frame.status["jobs"] != nil { jobsByID.removeAll(keepingCapacity: true) }
         if case .array(let jobs) = frame.status["jobs"] {
+            for job in jobs { if let id = job["id"]?.text { jobsByID[id] = job } }
             var next = cache
             next.update(jobs)
             if next.runs != cache.runs || next.waiting != cache.waiting {

@@ -87,9 +87,61 @@ protocol LiveTransport: Sendable {
     func events(_ sections: Set<LiveSection>, receive: @MainActor @Sendable (LiveFrame) throws -> Void) async throws
 }
 
-struct LiveHTTP: LiveTransport {
+// URLSession delivers a task's data callbacks in order on its serial delegate
+// queue. Bound the decoded bytes as chunks arrive, including chunked responses.
+private final class ScreenReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let request: URLRequest
+    private let result: AsyncThrowingStream<Data, Error>.Continuation
+    private var buffer = Data()
+
+    init(_ request: URLRequest, result: AsyncThrowingStream<Data, Error>.Continuation) {
+        self.request = request
+        self.result = result
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        do {
+            try LiveHTTP.validate(response, for: request)
+            guard response.expectedContentLength <= Screen.byteLimit else { throw LiveError.invalid }
+            buffer.reserveCapacity(Int(max(0, response.expectedContentLength)))
+            completionHandler(.allow)
+        } catch {
+            result.finish(throwing: error)
+            completionHandler(.cancel)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard data.count <= Screen.byteLimit - buffer.count else {
+            result.finish(throwing: LiveError.invalid)
+            dataTask.cancel()
+            return
+        }
+        buffer.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { result.finish(throwing: error) }
+        else { result.yield(buffer); result.finish() }
+    }
+}
+
+final class LiveHTTP: LiveTransport {
     let transport: SessionTransport
     let cookie: HTTPCookie
+    private let session: URLSession
+
+    init(transport: SessionTransport, cookie: HTTPCookie) {
+        self.transport = transport
+        self.cookie = cookie
+        session = transport.session()
+    }
+
+    deinit { session.invalidateAndCancel() }
 
     static func validate(_ response: URLResponse, for request: URLRequest, data: Data? = nil) throws {
         guard let http = response as? HTTPURLResponse, http.url == request.url else { throw LiveError.invalid }
@@ -124,18 +176,14 @@ struct LiveHTTP: LiveTransport {
 
     func send(_ route: LiveRequest) async throws -> Data {
         let request = try route.request(using: transport, cookie: cookie)
-        let session = transport.session()
-        defer { session.finishTasksAndInvalidate() }
         if case .screen = route {
-            let (bytes, response) = try await session.bytes(for: request, delegate: transport)
-            defer { bytes.task.cancel() }
-            try Self.validate(response, for: request)
-            var data = Data()
-            for try await byte in bytes {
-                guard data.count < Screen.byteLimit else { throw LiveError.invalid }
-                data.append(byte)
-            }
-            return data
+            let (stream, result) = AsyncThrowingStream<Data, Error>.makeStream()
+            let task = session.dataTask(with: request)
+            task.delegate = ScreenReader(request, result: result)
+            defer { task.cancel() }
+            task.resume()
+            for try await data in stream { return data }
+            throw CancellationError()
         }
         let (data, response) = try await session.data(for: request, delegate: transport)
         if case .thread = route, let http = response as? HTTPURLResponse, http.url == request.url,
