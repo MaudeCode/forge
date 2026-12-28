@@ -10,6 +10,7 @@ extension Screen {
         public struct Group: Decodable, Identifiable, Sendable {
             public let id, text: String
             public let detail, order, parent: String?
+            public let dates: [Form.Option]?
             public let fields: [Form.Field]
             public let menu, actions: [Command]
             public let head: [Command]?
@@ -98,7 +99,11 @@ public final class SettingsDraft: ObservableObject {
             case .refresh: break
             }
             guard !signedOut else { return }
-            let changed = pending
+            var changed = pending
+            // Pin even an untouched date picker when a timer is switched on.
+            for field in page?.fields ?? [] where field.control == "datetime" && field.visible(values) {
+                if let parent = field.when?.field, changed[parent] != nil { changed[field.id] = values[field.id] }
+            }
             var journal = edits
             if !changed.isEmpty || action != nil { journal.append(Edit(values: changed, action: action)) }
             let request = Request(input: .init(base: journal.isEmpty ? nil : page?.base, edits: journal))

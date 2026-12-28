@@ -128,11 +128,11 @@ export const surfaces = {
     linkRuntime: "project path-mismatch adopt", linkTracker: "workspace reset-project prefix ready-columns done-columns",
     scheduling: "rank add-label remove-label reorder limits legacy full running remove", releases: "discovery watch-links",
   }),
-  "/settings/models": surface(409, "test/browser/capacity.js", "models", {
+  "/settings/models": surface(407, "test/browser/capacity.js", "models", {
     catalog: "refresh failed stale", ensureCatalog: "cold cached", addModel: "instance slug options automatic manual ceiling unavailable",
     moveModel: "priority retained-selection next busy", removeModel: "selected last-denied",
   }),
-  "/settings/limits": surface(409, "test/browser/capacity.js", "capacity", {
+  "/settings/limits": surface(407, "test/browser/capacity.js", "capacity", {
     limits: "quota-windows reserve concurrency waiting off unlimited idle recovery polling allowance-freshness hold-epic",
     schedule: "on off custom-time weekly-reset early-reset local-date server-decision",
   }),

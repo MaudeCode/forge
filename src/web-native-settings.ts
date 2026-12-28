@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isOpen, projectLink, repoLink } from "../web/lib/format.js";
+import { DIFFICULTIES, PROVIDERS, WINDOW_NAMES, isOpen, modelStatus, projectLink, repoLink } from "../web/lib/format.js";
 import type { Config } from "./config.ts";
 import { previewEnabled, versioned } from "./web-native-offers.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
@@ -25,7 +25,7 @@ type Command = {
 };
 type Group = {
   id: string; text: string; detail?: string; fields: Field[]; menu: Command[];
-  actions: Command[]; order?: string; parent?: string; head?: Command[];
+  actions: Command[]; dates?: Option[]; order?: string; parent?: string; head?: Command[];
 };
 type Tab = { id: string; text: string; groups: Group[] };
 
@@ -128,12 +128,30 @@ const sourceSchema = z.object({
     columns: z.record(z.string(), z.array(z.object({ slug: z.string(), name: z.string(), isFinal: z.boolean().optional() }))),
   }),
 });
+const scalar = z.union([z.string(), z.number(), z.boolean()]);
+const modelOption = z.object({ id: scalar, label: z.string().nullish(), isDefault: z.boolean().optional() });
+const select = z.object({ type: z.literal("select"), id: z.string(), label: z.string().nullish(),
+  currentValue: scalar.nullish(), options: z.array(modelOption) });
+const modelSchema = z.object({ providers: z.array(z.object({
+  instanceId: z.string(), driver: z.string(), enabled: z.boolean().optional(), installed: z.boolean().optional(),
+  models: z.array(z.object({ slug: z.string(), name: z.string().nullish(), isDefault: z.boolean().optional(),
+    capabilities: z.object({ optionDescriptors: z.array(z.unknown()).optional() }).nullish() })),
+})) });
+const quota = z.object({
+  driver: z.string().optional(), capturedAt: z.string().nullish(), allowed: z.boolean().optional(),
+  factoryRouting: z.object({ modelId: z.string().optional(), fableRemainingPercent: z.number().nullish() }).nullish(),
+  windows: z.array(z.object({ name: z.string(), remaining: z.number().nullish(), reserved: z.number().nullish(),
+    resetsAt: z.string().nullish() })).default([]),
+});
 const statusSchema = z.object({
+  streams: z.array(z.object({ driver: z.string(), quota: quota.nullish(),
+    models: z.array(z.object({ id: z.string(), reason: z.string().optional() })).optional() })).catch([]),
+  decision: z.object({ quota: quota.nullish() }).nullish().catch(null),
   jobs: z.array(z.object({ projectId: z.string().nullish(), state: z.string(), historyOnly: z.boolean().optional() })).optional(),
   discovery: z.array(z.object({ projectId: z.string(), nextAt: z.string().nullish(), lastAt: z.string().nullish() })).catch([]),
 });
 type Project = Config["projects"][number];
-type Context = { sources?: z.infer<typeof sourceSchema>; status: z.infer<typeof statusSchema>; original: Map<Project, string> };
+type Context = { providers: z.infer<typeof modelSchema>["providers"]; now: number; sources?: z.infer<typeof sourceSchema>; status: z.infer<typeof statusSchema>; original: Map<Project, string> };
 
 function projects(r: Registry, c: Config, { sources, status, original }: Context) {
   const group = r.tab("projects", "Projects"), tracker = sources?.tracker;
@@ -259,11 +277,127 @@ function projects(r: Registry, c: Config, { sources, status, original }: Context
   });
 }
 
+function models(r: Registry, c: Config, { providers, status }: Context) {
+  const group = r.tab("models", "Models");
+  const enabled = providers.filter(p => p.enabled !== false && p.installed !== false && p.models.length);
+  const first = enabled.find(p => p.driver === "codex") ?? enabled[0];
+  type Provider = typeof providers[number];
+  type Preset = Config["models"][number];
+  function descriptors(model?: Provider["models"][number]) {
+    return (model?.capabilities?.optionDescriptors ?? []).flatMap(value => {
+      const d = select.safeParse(value).data;
+      return d?.options.length ? [d] : [];
+    });
+  }
+  function choose(m: Preset, provider: Provider, slug?: string) {
+    const model = provider.models.find(x => slug ? x.slug === slug : x.isDefault) ?? provider.models[0];
+    m.model = { instanceId: provider.instanceId, model: model.slug, options: descriptors(model).map(d => ({
+      id: d.id, value: d.options.find(o => o.isDefault)?.id ?? d.currentValue ?? d.options[0].id,
+    })) };
+    if (model.slug.includes("fable")) m.quotaWindowId = "seven_day_fable";
+    else delete m.quotaWindowId;
+  }
+  const add = group("presets", "Priority", first ? undefined : "Model catalog unavailable. Saved choices are unchanged.");
+  add.actions.push(r.action("addModel", "Add model", "plus", () => {
+    let n = 1;
+    while (c.models.some(m => m.id === "model-" + n)) n++;
+    const preset: Preset = { id: "model-" + n, name: "New model", automatic: false, maxDifficulty: "high",
+      model: { instanceId: "", model: "", options: [] } };
+    choose(preset, first);
+    c.models.push(preset);
+  }, first ? undefined : "Refresh to add a model"));
+  c.models.forEach((m, i) => {
+    const id = "models." + i, instance = m.model.instanceId;
+    const provider = enabled.find(p => p.instanceId === instance);
+    const model = provider?.models.find(x => x.slug === m.model.model);
+    const stream = status.streams.find(s => s.models?.some(x => x.id === m.id) || s.quota?.factoryRouting?.modelId === m.id);
+    const live = modelStatus(m, stream?.quota, stream?.models?.find(x => x.id === m.id)?.reason);
+    const state = !model ? "Unavailable" : live.next ? "Next" : live.working ? "Busy" : live.text;
+    const row = group(id, m.name || m.model.model, [instance, m.model.model, state].join(" · "));
+    r.sortable(row, c.models, i, "models", [
+      r.action(id + ":toggle", (m.automatic ? "Disable" : "Enable") + " automatic runs", "power", () => m.automatic = !m.automatic),
+      r.action(id + ":remove", "Remove model", "trash", () => c.models.splice(i, 1),
+        c.models.length === 1 ? "Keep at least one model" : undefined, "Remove " + m.name + " when you save?"),
+    ]);
+    r.text(row, id + ".name", "Name", m.name, v => m.name = v);
+    r.choice(row, id + ".automatic", "Run mode", String(m.automatic),
+      [option("true", "Automatic"), option("false", "Manual")], v => m.automatic = v === "true", "segment", false);
+    r.choice(row, id + ".difficulty", "Hardest ticket", m.maxDifficulty, DIFFICULTIES.map(([v, text]) => option(v, text)),
+      v => m.maxDifficulty = v as Preset["maxDifficulty"], "segment", false);
+    r.choice(row, id + ".provider", "Provider", instance, enabled.map(p => option(p.instanceId, p.driver + " · " + p.instanceId)),
+      v => choose(m, enabled.find(p => p.instanceId === v)!));
+    r.choice(row, id + ".model", "Model", m.model.model, provider?.models.map(x => option(x.slug, x.name || x.slug)) ?? [],
+      v => choose(m, provider!, v));
+    for (const d of descriptors(model)) {
+      const current = m.model.options.find(o => o.id === d.id)?.value ?? d.currentValue ?? d.options.find(o => o.isDefault)?.id;
+      const options = d.options.map(o => option(String(o.id), o.label || String(o.id)));
+      r.choice(row, id + ".option." + d.id, d.label || d.id, String(current ?? ""), options, v => {
+        m.model.options = [...m.model.options.filter(o => o.id !== d.id), { id: d.id, value: d.options.find(o => String(o.id) === v)!.id }];
+      }, options.length <= 5 ? "segment" : "picker", false);
+    }
+  });
+}
+
+function capacity(r: Registry, c: Config, { status, now }: Context) {
+  const group = r.tab("limits", "Limits");
+  const s = c.schedule;
+  const schedule = group("schedule", "Schedule", "Timers change automation and queued runs together.");
+  const concurrency = group("concurrency", "Runs at once");
+  const timing = group("timing", "Timing and recovery", (status.jobs ?? []).filter(j => j.state === "waiting").length + " waiting");
+  r.number(timing, "idleMinutes", "Idle minutes", c.idleMinutes, n => c.idleMinutes = n, 1, 180);
+  r.number(timing, "pollSeconds", "Queue check in seconds", c.pollSeconds, n => c.pollSeconds = n, 15, 900, 15);
+  r.number(timing, "monitoringTimeoutMinutes", "Monitor timeout in minutes", c.monitoringTimeoutMinutes,
+    n => c.monitoringTimeoutMinutes = n, 5, 240, 5);
+  r.number(timing, "quota.maxAgeSeconds", "Allowance age in seconds", c.quota.maxAgeSeconds, n => c.quota.maxAgeSeconds = n, 30, 1800, 30);
+  r.field(timing, { id: "holdEpicTicketsUntilStarted", control: "toggle", text: "Hold Epic tickets until the Epic starts",
+    value: String(c.holdEpicTicketsUntilStarted) }, v => c.holdEpicTicketsUntilStarted = v === "true");
+  r.slots(timing, "maxWaitingPRs", "Waiting runs", c.maxWaitingPRs, v => c.maxWaitingPRs = v, true);
+  r.slots(timing, "maxValidating", "Validating runs", c.maxValidating, v => c.maxValidating = v, true);
+  const resets = new Map<string, { key: NonNullable<typeof s.offAtReset>; date: string; name: string }>();
+  for (const { name, driver, concurrency: key } of PROVIDERS) {
+    r.slots(concurrency, "concurrency." + key, name, c.concurrency[key], v => c.concurrency[key] = v!);
+    const direct = status.decision?.quota;
+    const reading = [status.streams.find(x => x.driver === driver)?.quota, direct?.driver === driver ? direct : null]
+      .filter(x => !!x).sort((a, b) => (Date.parse(b!.capturedAt ?? "") || 0) - (Date.parse(a!.capturedAt ?? "") || 0))[0];
+    for (const [window, budget] of Object.entries(c.quota[key])) {
+      const live = reading?.windows.find(w => w.name === window);
+      const remaining = window === "fable" ? reading?.factoryRouting?.fableRemainingPercent ?? live?.remaining : live?.remaining;
+      const id = "quota." + key + "." + window;
+      const detail = [remaining == null ? "No reading" : remaining + "% remaining",
+        live?.reserved != null && live.reserved + "% held", reading?.allowed === false && "Starts paused"].filter(Boolean).join(" · ");
+      const row = group(id, name + " · " + WINDOW_NAMES[window as keyof typeof WINDOW_NAMES], detail);
+      row.dates = [...(reading?.capturedAt ? [option(reading.capturedAt, "Read")] : []),
+        ...(live?.resetsAt ? [option(live.resetsAt, "Resets")] : [])];
+      r.number(row, id + ".reserve", "Reserve %", budget.reservePercent, n => budget.reservePercent = n, 0, 100);
+      r.number(row, id + ".floor", "Minimum remaining %", budget.minRemainingPercent, n => budget.minRemainingPercent = n, 0, 100);
+      if (window === "weekly" && live?.resetsAt && Date.parse(live.resetsAt) > now)
+        resets.set(key + "@" + live.resetsAt, { key, date: live.resetsAt, name });
+    }
+  }
+  for (const direction of ["on", "off"] as const) {
+    const id = "schedule." + direction, key = direction === "off" ? "offAt" : "onAt";
+    const reset = direction === "off" && s.offAtReset;
+    const modes = [option("manual", "By hand"), option("at", "At a time")];
+    if (direction === "off") for (const [token, entry] of resets) modes.push(option(token, entry.name + " weekly reset"));
+    const mode = reset ? reset + "@" + s.offAt : s[key] ? "at" : "manual";
+    r.choice(schedule, id, "Turn " + direction, mode, modes, v => {
+      const selected = resets.get(v);
+      if (direction === "off") s.offAtReset = selected?.key ?? null;
+      s[key] = selected?.date ?? (v === "at" ? s[key] : null);
+    }, modes.length > 3 ? "picker" : "segment", false);
+    const when = { field: id, equals: "at" };
+    const date = s[key] ?? new Date(Math.ceil((now + 1) / 3600000) * 3600000).toISOString();
+    r.field(schedule, { id: id + ".date", text: "Turn " + direction + " at", control: "datetime", value: date, when },
+      v => s[key] = v);
+    if (reset && s.offAt) schedule.dates = [option(s.offAt, "Weekly reset")];
+  }
+}
+
 function describe(c: Config, ctx: Context) {
   const r = new Registry();
   projects(r, c, ctx);
-  r.tab("models", "Models");
-  r.tab("limits", "Limits");
+  models(r, c, ctx);
+  capacity(r, c, ctx);
   r.tab("notifications", "Notifications");
   const sources = r.tab("sources", "Sources");
   const discovery = sources("discovery", "Discovery");
@@ -296,8 +430,10 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
   if (client.route !== settings.route || !previewEnabled(settings.route) || !client.versions.includes(1) ||
       !requires.every(key => client.capabilities.includes(key))) return;
   const data = input.parse(client.input);
-  const sources = sourceSchema.safeParse(await catalog("sources").catch(() => null)).data;
-  const { config: current, status } = read();
+  const [projects, models] = await Promise.all([catalog("sources").catch(() => null), catalog("model-catalog").catch(() => null)]);
+  const sources = sourceSchema.safeParse(projects).data;
+  const providers = modelSchema.safeParse(models).data?.providers ?? [];
+  const { config: current, status, now } = read();
   const base = current as Config;
   if (!base?.discovery || !base.repair) return;
   // Immediate actions are never replayed or reverted. The save still passes
@@ -305,7 +441,7 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
   const stamp = versioned({ ...base, repair: { ...base.repair, enabled: undefined } }).revision;
   if (data.base !== stamp && (data.base || data.edits.length)) return;
   const config = structuredClone(base);
-  const ctx: Context = { sources, status: statusSchema.parse(status ?? {}),
+  const ctx: Context = { sources, providers, now: now ? Date.parse(now) : Date.now(), status: statusSchema.parse(status ?? {}),
     original: new Map(config.projects.map(p => [p, p.trackerProjectId])) };
   let registry = describe(config, ctx);
   for (const edit of data.edits) {
@@ -313,6 +449,13 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
     // A workspace and the old workspace's project cannot be submitted together.
     const keys = Object.keys(edit.values);
     if (keys.some(k => k.endsWith(".workspace") && Object.hasOwn(edit.values, k.slice(0, -9) + "tracker"))) return;
+    for (const direction of ["on", "off"]) {
+      const id = "schedule." + direction;
+      const mode = edit.values[id];
+      if (mode === "at" && !edit.values[id + ".date"]) return;
+      if (edit.values[id + ".date"] && (mode ? mode !== "at" :
+        direction === "on" ? !config.schedule.onAt : !config.schedule.offAt || config.schedule.offAtReset)) return;
+    }
     for (const [key, value] of Object.entries(edit.values)) {
       const write = registry.writes.get(key);
       if (!write) return;

@@ -71,7 +71,7 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { streams: [] as object[], catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
@@ -81,7 +81,7 @@ async function webFixture(t: TestContext) {
     report: () => f.report,
     history: after => after === undefined ? f.history : { jobs: f.history, cursor: "2026-01-02T00:00:00Z" },
     ticketKeyRevision: () => f.ticketKeyRevision,
-    readState: () => ({ config: f.settings ?? { enabled: false, projects: [{ key: "APP" }] }, status: { jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
+    readState: () => ({ config: f.settings ?? { enabled: false, projects: [{ key: "APP" }] }, status: { streams: f.streams, jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
@@ -223,6 +223,32 @@ test("native project edits invalidate workspace mappings and keep label limits w
   f.jobs = [{ projectId: project.trackerProjectId, state: "waiting" }];
   const draft = { base: (await read()).base, edits: [{ values: {}, action: "projects.0:remove" }] };
   assert.equal((await save(draft)).status, 409);
+});
+
+test("native capacity accepts new model options and refuses a superseded weekly reset", async t => {
+  const { f, config, read, save } = await settingsFixture(t);
+  const model = config.models[0].model;
+  const descriptor = { type: "select", id: "future", options: [{ id: "small" }, { id: "large" }] };
+  f.catalogs.set("model-catalog", { providers: [{ instanceId: model.instanceId, driver: "claudeAgent",
+    models: [{ slug: model.model, capabilities: { optionDescriptors: [descriptor] } }] }] });
+  const window = { name: "weekly", resetsAt: "2030-01-01T00:00:00Z", remaining: 34 };
+  f.streams = [{ driver: "claudeAgent", quota: { windows: [window] } }];
+  const page = await read(), base = page.base;
+  const fields = page.tabs.flatMap((tab: any) => tab.groups.flatMap((g: any) => g.fields));
+  const option = fields.find((x: any) => x.text === "future");
+  assert.equal(option?.options[1].value, "large");
+  assert.equal((await save({ base, edits: [{ action: "models.0:remove", values: {} }] })).status, 409);
+  const values = { [option.id]: "large", "concurrency.codex": "0", maxWaitingPRs: "unlimited" };
+  assert.equal((await save({ base, edits: [{ values }] })).status, 200);
+  const saved = (f.calls.at(-1)?.input as { config: typeof config }).config;
+  assert.deepEqual(saved.models[0].model.options, [{ id: "future", value: "large" }]);
+  assert.equal(saved.concurrency.codex, 0);
+  assert.equal(saved.maxWaitingPRs, null);
+  const reset = fields.find((x: any) => x.id === "schedule.off").options.find((o: any) => o.text.includes("Claude"));
+  const timer = { base, edits: [{ values: { "schedule.off": reset.value } }] };
+  assert.equal((await save(timer)).status, 200);
+  window.resetsAt = "2030-01-08T00:00:00Z";
+  assert.equal((await save(timer)).status, 409);
 });
 
 async function actionFixture(t: TestContext, start = false) {

@@ -100,6 +100,11 @@ struct SettingsView: View {
     @ViewBuilder private func group(_ group: Group) -> some View {
         Section {
             if let detail = group.detail { Text(verbatim: detail).foregroundStyle(.secondary) }
+            ForEach(group.dates ?? []) { stamp in
+                if let date = Date.forgeTimestamp(stamp.value) {
+                    LabeledContent(stamp.text) { Text(date.formatted(date: .abbreviated, time: .shortened)) }
+                }
+            }
             ForEach(group.fields.filter { $0.visible(draft.values) }) { field in
                 control(field)
             }
