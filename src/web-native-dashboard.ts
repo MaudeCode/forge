@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { decisionSentence, nowSections, modelStatus, providerOf, PROVIDERS, QUOTA_HOLDS, streamReason,
+import { decisionSentence, nowSections, milestoneFeeds, modelStatus, providerOf, PROVIDERS, QUOTA_HOLDS, streamReason,
   WINDOW_NAMES } from "../web/lib/format.js";
 import { APPEARANCES, THEMES } from "../web/lib/theme.js";
 import { MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
@@ -107,7 +107,8 @@ function capacity(ctx: Context, active: Job[]) {
 
 function issues(ctx: Context) {
   const feeds = (ctx.status as { milestones?: { feeds?: Record<string, { error?: string }> } }).milestones?.feeds;
-  const errors = Object.entries(feeds ?? {}).flatMap(([title, feed]) => feed.error ? [{ title, cause: feed.error }] : []);
+  const names: Record<string, string> = milestoneFeeds;
+  const errors = Object.entries(feeds ?? {}).flatMap(([id, feed]) => feed.error ? [{ title: names[id] ?? id, cause: feed.error }] : []);
   return [
     { source: "T3 session milestones", href: "/settings/sources", error: errors.length ? { problems: errors } : null },
     { source: "Session tickets", href: "/queue?origin=sessions", error: ctx.status.sessionTickets?.error },

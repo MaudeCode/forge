@@ -59,9 +59,10 @@
       hidden: !!(obscured || dirty?.value || unavailable?.value || document.querySelector("dialog:modal, :popover-open")) };
   }
   let queued = false, listRevision = 0, settingsRevision = 0;
-  for (const key of ["repairs", "upstreams", "discovery", "sessionTickets", "milestones"])
+  for (const key of ["repairs", "upstreams", "discovery", "sessionTickets", "milestones", "triageStreams"])
     statusSection?.(key).subscribe(() => { settingsRevision++; refresh(); });
-  for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "triageReports", "triageMatches", "triageResults", "ticketKeyRevision"].map(key => statusSection?.(key))])
+  statusSection?.("triageReports").subscribe(() => { listRevision++; settingsRevision++; refresh(); });
+  for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "triageMatches", "triageResults", "ticketKeyRevision"].map(key => statusSection?.(key))])
     source?.subscribe(() => { listRevision++; refresh(); });
   statusSection?.("journal").subscribe(refresh);
   for (const source of [operations, statusSection?.("cleanupRevision")])
