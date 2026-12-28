@@ -71,7 +71,7 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
@@ -86,6 +86,7 @@ async function webFixture(t: TestContext) {
     run: async (args, input) => {
       calls.push({ args, input });
       if (args[0] === "cleanup") return { code: 0, data: f.inspection };
+      if (f.catalogs.has(args[0])) return { code: 0, data: f.catalogs.get(args[0]) };
       if (args[0] === "dispatch")
         return new Promise((resolve) => {
           f.finish = resolve;
@@ -196,6 +197,32 @@ test("native settings bind edits to the offered fields and original configuratio
   config.idleMinutes++;
   assert.equal((await save(draft)).status, 409);
   assert.equal(f.calls.filter(c => c.args[0] === "config-save").length, 1);
+});
+
+test("native project edits invalidate workspace mappings and keep label limits with their project", async t => {
+  const { f, config, read, save } = await settingsFixture(t);
+  const project = config.projects[0];
+  project.priorityLabels = [["ios"], ["web"]];
+  project.labelLimits = { ios: 2, web: { mode: "full", limit: 1 } };
+  const unavailable = await read();
+  assert.match(unavailable.tabs[0].groups[0]?.detail ?? "", /unavailable/);
+  f.catalogs.set("sources", { runtime: [], tracker: { name: "Tracker", labels: ["ios", "web"],
+    workspaces: [{ id: "other", name: "Other" }], projects: [{ id: "new", workspaceId: "other", name: "New", slug: "NEW" }],
+    columns: { new: [{ slug: "todo", name: "Ready" }, { slug: "done", name: "Done", isFinal: true }] } } });
+  const { base } = await read();
+  const workspace = { values: { "projects.0.workspace": "other" } };
+  const moved = await read({ base, edits: [workspace] });
+  const fields = moved.tabs[0].groups.flatMap((g: any) => g.fields);
+  assert.equal(fields.find((x: any) => x.id === "projects.0.tracker").value, "");
+  assert.equal((await save({ base, edits: [{ values: {}, action: "projects.0:remove" }] })).status, 409);
+  const rank = { values: {}, action: "projects.0.rank.1:up" };
+  assert.equal((await save({ base, edits: [rank] })).status, 200);
+  const saved = (f.calls.at(-1)?.input as { config: typeof config }).config;
+  assert.deepEqual(saved.projects[0], { ...project, priorityLabels: [["web"], ["ios"]] });
+  config.projects.push({ ...project, key: "WEB", trackerProjectId: "web", runtimeProjectId: "web" });
+  f.jobs = [{ projectId: project.trackerProjectId, state: "waiting" }];
+  const draft = { base: (await read()).base, edits: [{ values: {}, action: "projects.0:remove" }] };
+  assert.equal((await save(draft)).status, 409);
 });
 
 async function actionFixture(t: TestContext, start = false) {

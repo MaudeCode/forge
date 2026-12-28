@@ -14,6 +14,8 @@ import type { Job, Plan, PlanTicket, ReconcileEvidence, TicketLaunchBlock } from
 
 export function operationText(op: import("../../src/operations.ts").Operation): string;
 export function parseTicketInput(text: string, keys?: string[]): { project?: string; number: string };
+export function projectLink(config: { tracker: { url: string } }, id: string): string;
+export function repoLink(repo: string): string;
 export function ticketKey(value?: string | null): string;
 export function repoFromDescription(description?: string | null): string | null;
 export function formatBytes(bytes: number | null | undefined): string;

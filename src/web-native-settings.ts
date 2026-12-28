@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOpen, projectLink, repoLink } from "../web/lib/format.js";
 import type { Config } from "./config.ts";
 import { previewEnabled, versioned } from "./web-native-offers.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
@@ -65,6 +66,47 @@ class Registry {
     });
   }
 
+  choice(group: Group, id: string, text: string, value: string, options: Option[], write: (v: string) => void,
+         control = "picker", refresh = true) {
+    const choices = options.length ? options : [option("unavailable", value || "Unavailable")];
+    this.field(group, { id, text, value, control, options: choices, refresh, available: options.length > 0 }, write);
+  }
+
+  slots(group: Group, id: string, text: string, value: number | null, write: (v: number | null) => void, unlimited = false) {
+    const min = unlimited ? 1 : 0;
+    this.field(group, { id, text, value: String(value ?? "unlimited"), control: "slots", min, max: 1000000,
+      options: [0, 1, 2, 3, 5, 10, 20].filter(n => n >= min).map(n => option(String(n), n ? String(n) : "Off")), unlimited },
+      v => write(v === "unlimited" ? null : Number(v)));
+  }
+
+  action(target: string, text: string, symbol: string, apply: () => void, denial?: string, warning?: string): Command {
+    if (!denial) this.actions.set(target, apply);
+    return { intent: "apply", target, text, symbol, available: !denial, denial, ...(warning ? {
+      destructive: true, dialog: { title: text + "?", message: warning, confirm: text },
+    } : {}) };
+  }
+
+  sortable<T>(row: Group, items: T[], i: number, name: string, own: Command[], edit = true) {
+    row.order = name;
+    const move = (to: number) => () => items.splice(to, 0, items.splice(i, 1)[0]);
+    const moves: Command[] = [];
+    if (i) moves.push(this.action(row.id + ":up", "Move up", "arrow.up", move(i - 1)));
+    if (i + 1 < items.length) moves.push(this.action(row.id + ":down", "Move down", "arrow.down", move(i + 1)));
+    this.moves.set(row.id, { name, size: items.length, move });
+    if (edit) row.head = own;
+    row.menu = [...(edit ? [{ intent: "choose", target: row.id, text: "Edit", symbol: "pencil" }] : []), ...moves, ...own];
+  }
+
+  moves = new Map<string, { name: string; size: number; move: (n: number) => () => void }>();
+  resolve(key: string) {
+    const [source, destination] = key.split(":to:");
+    if (!destination) return this.actions.get(key);
+    const order = this.moves.get(source);
+    if (!order || order.name !== this.moves.get(destination)?.name) return;
+    const index = Number(destination.split(".").at(-1));
+    return Number.isInteger(index) && index >= 0 && index < order.size ? order.move(index) : undefined;
+  }
+
   number(group: Group, id: string, text: string, value: number | null, set: (n: number) => void, min: number, max: number, step = 1) {
     this.field(group, { id, text, value: String(value), control: "range", min, max, step }, v => set(Number(v)));
   }
@@ -75,9 +117,151 @@ class Registry {
 }
 
 const invalid = () => new Error("This setting changed or is no longer available.");
-function describe(c: Config) {
+const option = (value: string, text = value): Option => ({ value, text });
+const link = (text: string, target: string): Command => ({ intent: "external", text, target, symbol: "arrow.up.right", available: !!target });
+export type Catalog = (name: "sources" | "model-catalog") => Promise<unknown>;
+const named = z.object({ id: z.string(), name: z.string() });
+const sourceSchema = z.object({
+  runtime: z.array(z.object({ id: z.string(), title: z.string(), workspaceRoot: z.string() })),
+  tracker: z.object({ name: z.string(), workspaces: z.array(named), labels: z.array(z.string()),
+    projects: z.array(named.extend({ workspaceId: z.string().optional(), slug: z.string(), githubRepo: z.string().nullish() })),
+    columns: z.record(z.string(), z.array(z.object({ slug: z.string(), name: z.string(), isFinal: z.boolean().optional() }))),
+  }),
+});
+const statusSchema = z.object({
+  jobs: z.array(z.object({ projectId: z.string().nullish(), state: z.string(), historyOnly: z.boolean().optional() })).optional(),
+  discovery: z.array(z.object({ projectId: z.string(), nextAt: z.string().nullish(), lastAt: z.string().nullish() })).catch([]),
+});
+type Project = Config["projects"][number];
+type Context = { sources?: z.infer<typeof sourceSchema>; status: z.infer<typeof statusSchema>; original: Map<Project, string> };
+
+function projects(r: Registry, c: Config, { sources, status, original }: Context) {
+  const group = r.tab("projects", "Projects"), tracker = sources?.tracker;
+  const add = group("setup", "Setup", sources ? undefined : "Catalog unavailable. Saved mappings are unchanged.");
+  add.actions.push(r.action("addProject", "Add project", "plus", () => c.projects.push({
+    name: "New project", enabled: false, trackerProjectId: "", runtimeProjectId: "", key: "", repoPath: "",
+    githubRepo: "", baseBranch: "main", readyStatuses: ["todo"], doneStatuses: ["done"],
+    priorityLabels: [], labelLimits: {}, upstreams: [], phoneValidation: false, repairWorkflows: [],
+  }), sources ? undefined : "Refresh to add a project"));
+  c.projects.forEach((p, i) => {
+    const id = "projects." + i, d = status.discovery.find(x => x.projectId === p.trackerProjectId);
+    const row = group(id, p.name || "New project", d?.nextAt ? "Next discovery · " + d.nextAt :
+      d?.lastAt ? "Last discovery · " + d.lastAt : "Discovery hasn’t run");
+    const busy = !status.jobs || status.jobs.some(j => j.projectId && isOpen(j) &&
+      (j.projectId === p.trackerProjectId || j.projectId === original.get(p)));
+    r.sortable(row, c.projects, i, "projects", [
+      link("Open on GitHub", repoLink(p.githubRepo)), link("Open in " + (tracker?.name ?? "tracker"), projectLink(c, p.trackerProjectId)),
+      r.action(id + ":toggle", (p.enabled ? "Disable" : "Enable") + " automatic work", "power", () => p.enabled = !p.enabled),
+      r.action(id + ":remove", "Remove project", "trash", () => c.projects.splice(i, 1),
+        c.projects.length === 1 ? "Keep at least one project" : busy ? "Runs are still open for this project" : undefined,
+        "Remove " + p.name + " and its settings when you save?"),
+    ]);
+    const text = (key: "name" | "repoPath" | "githubRepo" | "baseBranch" | "key", name: string) =>
+      r.text(row, id + "." + key, name, p[key], v => p[key] = v);
+    text("name", "Name");
+    r.field(row, { id: id + ".enabled", control: "toggle", text: "Automatic work", value: String(p.enabled) }, v => p.enabled = v === "true");
+    text("githubRepo", "GitHub owner/repository");
+    text("baseBranch", "Base branch");
+    const runtime = sources?.runtime.filter(t => !c.projects.some(other => other !== p && other.runtimeProjectId === t.id)) ?? [];
+    r.choice(row, id + ".runtime", "T3 project", p.runtimeProjectId, runtime.map(t => option(t.id, t.title)), v => {
+      p.runtimeProjectId = v;
+      p.repoPath = runtime.find(t => t.id === v)!.workspaceRoot;
+    });
+    text("repoPath", "Repository path");
+    const path = runtime.find(t => t.id === p.runtimeProjectId)?.workspaceRoot;
+    if (path && path !== p.repoPath) row.actions.push(r.action(id + ":path", "Use T3 path " + path, "folder", () => p.repoPath = path));
+
+    const workspace = p.trackerWorkspaceId ?? c.tracker.workspaceId;
+    r.choice(row, id + ".workspace", "Workspace", workspace, tracker?.workspaces.map(w => option(w.id, w.name)) ?? [], v => {
+      if (v === workspace) return;
+      p.trackerWorkspaceId = v;
+      p.trackerProjectId = p.key = "";
+      p.readyStatuses = [];
+      p.doneStatuses = [];
+    });
+    const choices = tracker?.projects.filter(t => (t.workspaceId ?? c.tracker.workspaceId) === workspace &&
+      !c.projects.some(other => other !== p && other.trackerProjectId === t.id)) ?? [];
+    r.choice(row, id + ".tracker", (tracker?.name ?? "Tracker") + " project", p.trackerProjectId,
+      choices.map(t => option(t.id, t.name + " (" + t.slug + ")")), v => {
+        const target = choices.find(t => t.id === v)!;
+        p.trackerProjectId = v;
+        p.trackerWorkspaceId = workspace;
+        p.key = target.slug;
+        if (p.name === "New project") p.name = target.name;
+        if (!p.githubRepo && target.githubRepo) p.githubRepo = target.githubRepo;
+        const columns = tracker?.columns[v] ?? [];
+        p.readyStatuses = [columns.find(x => x.slug === "todo")?.slug ?? columns.find(x => !x.isFinal)?.slug ?? "todo"];
+        p.doneStatuses = columns.filter(x => x.isFinal).map(x => x.slug);
+        if (!p.doneStatuses.length) p.doneStatuses = [columns.at(-1)?.slug ?? "done"];
+      });
+    text("key", "Ticket prefix");
+    const columns = tracker?.columns[p.trackerProjectId] ?? [];
+    for (const key of ["readyStatuses", "doneStatuses"] as const) {
+      const opts = columns.map(x => option(x.slug, x.name));
+      for (const saved of p[key]) if (!opts.some(x => x.value === saved)) opts.push(option(saved));
+      r.choice(row, id + "." + key, key === "readyStatuses" ? "Ready columns" : "Done columns", p[key].join(","),
+        opts, v => p[key] = v ? v.split(",") : [], "chips", false);
+    }
+
+    const child = (suffix: string, text: string, detail?: string) => {
+      const child = group(id + "." + suffix, text, detail);
+      child.parent = id;
+      return child;
+    };
+    const ranked = new Set(p.priorityLabels.flat()), labels = tracker?.labels ?? [];
+    const available = labels.filter(label => !ranked.has(label)).map(v => option(v));
+    const priority = child("priority", "Priority");
+    const custom = (suffix: string, text: string, add: (label: string) => void) =>
+      r.field(priority, { id: id + "." + suffix, text, control: "text", value: "" }, v => {
+        const label = v.trim();
+        if (!label || ["__proto__", "constructor", "prototype"].includes(label)) throw invalid();
+        add(label);
+      });
+    custom("customRank", "New rank with custom label", v => {
+      if (ranked.has(v)) throw invalid();
+      p.priorityLabels.push([v]);
+    });
+    custom("customLimit", "Limit a custom label", v => {
+      if (Object.hasOwn(p.labelLimits, v)) throw invalid();
+      p.labelLimits[v] = 1;
+    });
+    if (available.length) r.choice(priority, id + ".rank", "New rank", "", available, v => p.priorityLabels.push([v]));
+    p.priorityLabels.forEach((tier, index) => {
+      const rank = child("rank." + index, "Rank " + (index + 1), tier.join(", "));
+      if (available.length) r.choice(rank, rank.id + ".add", "Add label", "", available, v => tier.push(v));
+      r.sortable(rank, p.priorityLabels, index, id + ".ranks", tier.map((name, j) =>
+        r.action(rank.id + ":remove:" + j, "Remove " + name, "minus.circle", () => {
+          tier.splice(j, 1);
+          if (!tier.length) p.priorityLabels.splice(index, 1);
+        })), false);
+    });
+    const free = labels.filter(v => !Object.hasOwn(p.labelLimits, v)).map(v => option(v));
+    if (free.length) r.choice(priority, id + ".limit", "New label limit", "", free, v => {
+      p.labelLimits = { ...p.labelLimits, [v]: 1 };
+    });
+    Object.entries(p.labelLimits).forEach(([label, value], n) => {
+      const limit = child("limit." + n, label);
+      const current = () => {
+        const setting = p.labelLimits[label];
+        return typeof setting === "number" ? { limit: setting, mode: "running" as const } : setting;
+      };
+      r.choice(limit, limit.id + ".mode", "Block mode", current().mode,
+        [option("full", "Full block"), option("running", "Running block")],
+        v => p.labelLimits[label] = { ...current(), mode: v === "full" ? "full" : "running" }, "segment", false);
+      r.slots(limit, limit.id + ".count", "Runs at once", current().limit,
+        n => p.labelLimits[label] = typeof value === "number" && typeof p.labelLimits[label] === "number" ? n! : { ...current(), limit: n! });
+      limit.menu.push(r.action(limit.id + ":remove", "Remove " + label + " limit", "trash", () => delete p.labelLimits[label]));
+    });
+    for (const [j, u] of p.upstreams.entries()) {
+      const release = child("watch." + j, u.name, u.repo);
+      release.menu = [link("Open repository", repoLink(u.repo)), link("Manage watched releases", "/upstream")];
+    }
+  });
+}
+
+function describe(c: Config, ctx: Context) {
   const r = new Registry();
-  r.tab("projects", "Projects");
+  projects(r, c, ctx);
   r.tab("models", "Models");
   r.tab("limits", "Limits");
   r.tab("notifications", "Notifications");
@@ -107,31 +291,39 @@ function differences(a: unknown, b: unknown): number {
     count + differences(Reflect.get(a, key), Reflect.get(b, key)), 0);
 }
 
-export function settingsDraft(client: { versions: number[]; capabilities: string[]; route: string; input?: unknown },
-                              read: WebStreamOptions["readState"]) {
+export async function settingsDraft(client: { versions: number[]; capabilities: string[]; route: string; input?: unknown },
+                              read: WebStreamOptions["readState"], catalog: Catalog) {
   if (client.route !== settings.route || !previewEnabled(settings.route) || !client.versions.includes(1) ||
       !requires.every(key => client.capabilities.includes(key))) return;
   const data = input.parse(client.input);
-  const base = read().config as Config;
+  const sources = sourceSchema.safeParse(await catalog("sources").catch(() => null)).data;
+  const { config: current, status } = read();
+  const base = current as Config;
   if (!base?.discovery || !base.repair) return;
   // Immediate actions are never replayed or reverted. The save still passes
   // the full freshly read base to saveSettings for its on-disk race check.
   const stamp = versioned({ ...base, repair: { ...base.repair, enabled: undefined } }).revision;
   if (data.base !== stamp && (data.base || data.edits.length)) return;
   const config = structuredClone(base);
-  let registry = describe(config);
+  const ctx: Context = { sources, status: statusSchema.parse(status ?? {}),
+    original: new Map(config.projects.map(p => [p, p.trackerProjectId])) };
+  let registry = describe(config, ctx);
   for (const edit of data.edits) {
+    // A dependent choice belongs to the catalog shown for its parent.
+    // A workspace and the old workspace's project cannot be submitted together.
+    const keys = Object.keys(edit.values);
+    if (keys.some(k => k.endsWith(".workspace") && Object.hasOwn(edit.values, k.slice(0, -9) + "tracker"))) return;
     for (const [key, value] of Object.entries(edit.values)) {
       const write = registry.writes.get(key);
       if (!write) return;
       try { write(value); } catch { return; }
     }
     if (edit.action) {
-      const apply = registry.actions.get(edit.action);
+      const apply = registry.resolve(edit.action);
       if (!apply) return;
       apply();
     }
-    registry = describe(config);
+    registry = describe(config, ctx);
   }
   const screen = versioned({ version: 1, route: settings.route, presentation: "native", requires,
     base: stamp, changes: differences(base, config), tabs: registry.tabs });

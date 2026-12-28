@@ -7,7 +7,6 @@ struct SettingsView: View {
     let open: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.horizontalSizeClass) private var width
     @State private var selected: [String: String] = [:]
     @State private var confirm: Screen.Command?
     @State private var leaving = false
@@ -166,7 +165,20 @@ struct SettingsView: View {
         switch command.intent {
         case "choose": selected[draft.tab] = key
         case "external": open(key)
-        case "apply": run(.stage(key))
+        case "apply":
+            let tab = draft.tab
+            let rows = draft.page?.tabs.first { $0.id == tab }?.groups.filter { $0.parent == nil && $0.order != nil } ?? []
+            Task {
+                await draft.perform(.stage(key))
+                guard draft.message == nil else { return }
+                if let i = rows.firstIndex(where: { key.hasPrefix($0.id + ":") }) {
+                    let next = i + (key.hasSuffix(":up") ? -1 : key.hasSuffix(":down") ? 1 : 0)
+                    if rows.indices.contains(next) { selected[tab] = rows[next].id }
+                } else if let added = draft.page?.tabs.first(where: { $0.id == tab })?.groups
+                    .last(where: { $0.parent == nil && $0.order != nil && !rows.map(\.id).contains($0.id) }) {
+                    selected[tab] = added.id
+                }
+            }
         default: break
         }
     }

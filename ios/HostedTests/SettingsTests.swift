@@ -38,8 +38,7 @@ final class SettingsTests: XCTestCase {
             let save = try await element("Save changes", window, scene)
             XCTAssertTrue(save.accessibilityTraits.contains(.button))
             XCTAssertEqual(draft.values["file"], "/tmp/prompt")
-            let close = try await element("Close settings", window, scene)
-            XCTAssertTrue(close.accessibilityActivate())
+            try await activateToolbar("Close settings", in: window, scene: scene)
             _ = try await element("Keep draft and close", window, scene)
         }
     }
@@ -53,8 +52,7 @@ final class SettingsTests: XCTestCase {
             window.makeKeyAndVisible()
             _ = try await element("Couldn’t load settings. Retry or use the dashboard.", window, scene)
             peer.failure = false
-            let retry = try await element("Refresh settings", window, scene)
-            XCTAssertTrue(retry.accessibilityActivate())
+            try await activateToolbar("Refresh settings", in: window, scene: scene)
             _ = try await element("No settings available", window, scene)
         }
     }

@@ -122,7 +122,7 @@ export const surfaces = {
     edit: "default-projects cross-tab draft conditional catalog-missing immediate-toggle unknown-field",
     save: "change-count keyboard validated normalized field-error conflict retain-draft", revert: "discard reload leave-guard",
   }),
-  "/settings/projects": surface(408, "test/browser/projects.js", "projects", {
+  "/settings/projects": surface(407, "test/browser/projects.js", "projects", {
     addProject: "empty select rename enable repository branch", moveProject: "drag keyboard",
     removeProject: "confirmed last-denied in-use-denied", ensureSources: "load unavailable",
     linkRuntime: "project path-mismatch adopt", linkTracker: "workspace reset-project prefix ready-columns done-columns",

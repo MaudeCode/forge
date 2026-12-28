@@ -1,4 +1,4 @@
-import { settingsDraft, settings } from "./web-native-settings.ts";
+import { settingsDraft, settings, type Catalog } from "./web-native-settings.ts";
 import { z } from "zod";
 import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
@@ -169,6 +169,7 @@ function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, i
 }
 
 export async function nativeScreen(body: unknown, readState: WebStreamOptions["readState"], dataDir: string, reads: {
+  catalog: Catalog;
   storage: StorageRead;
   archive: () => NativeJob[]; report?: (id: string) => unknown;
   ticket: (key: string) => Promise<{ code: number; data?: unknown }>;
@@ -195,7 +196,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
   }
   if (client.route === settings.route) {
     if (!previewEnabled(client.route)) return legacy("disabled");
-    return settingsDraft(client, readState)?.screen ?? legacy("unavailable");
+    return (await settingsDraft(client, readState, reads.catalog))?.screen ?? legacy("unavailable");
   }
   const blocked = fallback(client.route);
   if (blocked) return blocked;

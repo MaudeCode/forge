@@ -154,7 +154,7 @@ extension FilterSheet {
         case "segment", "picker":
             let picker = Picker(field.text, selection: value) {
                 if !choices.contains(where: { $0.id == value.wrappedValue }) {
-                    Text("Select").tag(value.wrappedValue)
+                    Text(value.wrappedValue.isEmpty ? "Select" : value.wrappedValue).tag(value.wrappedValue)
                 }
                 ForEach(choices) { option in Text(verbatim: option.text).tag(option.value) }
             }
