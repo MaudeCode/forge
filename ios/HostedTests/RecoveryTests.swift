@@ -38,7 +38,6 @@ final class RecoveryTests: XCTestCase {
         try await fixture("installed")
         try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), cookie: installedCookie()) { _, scene, controller, _ in
-            try await fixture("signed-in")
             let items: [UIBarButtonItem] = try await rendered("Runs toolbar", scene: scene) {
                 guard let nav = controller.selectedViewController as? UINavigationController,
                       !nav.isToolbarHidden, let items = nav.topViewController?.toolbarItems,
@@ -56,7 +55,6 @@ final class RecoveryTests: XCTestCase {
         try await fixture("installed")
         try await mount("runs/paired", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
-            try await fixture("signed-in")
             let page: WKWebView = try await rendered("signed-in dashboard", scene: scene) {
                 guard !controller.isTabBarHidden else { return nil }
                 return window.find(WKWebView.self)
@@ -69,6 +67,7 @@ final class RecoveryTests: XCTestCase {
                 controller.tabBar.items?.first { $0.badgeValue == "2" }
             }
             controller.openLink(URL(string: "factory://")!)
+            try await fixture("offline")
             let screen: UIContentUnavailableView = try await rendered("unreachable dashboard", scene: scene) {
                 guard let screen = window.find(UIContentUnavailableView.self),
                       screen.find(UILabel.self, where: { $0.text == "Forge is unreachable" }) != nil else { return nil }
@@ -105,9 +104,8 @@ final class RecoveryTests: XCTestCase {
                 XCTAssertTrue(target.configuration.websiteDataStore === store)
                 XCTAssertNil(target.url)
                 form.submit(String(repeating: "a", count: 32))
+                try await fixture("signed-in")
             }
-            // Start the layout check after the authenticated page has loaded the rail modules.
-            try await fixture("signed-in")
             let page: WKWebView = try await rendered("the authenticated run", scene: scene) {
                 guard !controller.isTabBarHidden, let web = window.find(WKWebView.self),
                       web.url?.path == "/runs/paired", !web.isLoading else { return nil }
@@ -163,6 +161,8 @@ final class RecoveryTests: XCTestCase {
             window.rootViewController = controller
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
+            // Start layout checks only after the session probe or the installed page's rail modules.
+            try await fixture(cookie == nil ? "auth-requested" : "signed-in")
             try await body(window, scene, controller, defaults)
         }
     }

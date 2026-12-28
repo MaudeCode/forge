@@ -87,16 +87,21 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 retried.set()
             return
         if url.path == "/" and mode != "serve":
-            return self.reply(503)
+            self.reply(503)
+            # The host app can load / as well. Only the installed session owns this outage.
+            if mode == "pairing" and cookie in self.headers.get("Cookie", "").split("; "):
+                offline.set()
+            return
         if url.path == "/api/auth":
-            auth_requested.set()
             status = {"mode": "oidc", "nativeHandoff": True}
             if mode == "pairing":
                 status = {"mode": "pairing", "nativeHandoff": False,
                           "screen": {"route": "/run-summary", "text": "Run summary", "symbol": "chart.bar"}}
             if mode in ("serve", "pairing") and self.headers.get("X-Forge-Native") == "session":
                 status["signedIn"] = cookie in self.headers.get("Cookie", "").split("; ")
-            return self.reply(200, json.dumps(status).encode(), **{"Content-Type": "application/json"})
+            self.reply(200, json.dumps(status).encode(), **{"Content-Type": "application/json"})
+            auth_requested.set()
+            return
         if url.path == "/auth/login":
             query = parse_qs(url.query, keep_blank_values=True)
             challenges = query.get("native_challenge", [])
