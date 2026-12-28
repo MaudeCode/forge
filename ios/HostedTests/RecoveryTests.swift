@@ -43,30 +43,21 @@ final class RecoveryTests: XCTestCase {
         try await session(installed: true)
     }
 
-    func testInstalledSessionOffersTheServerScreenOnRuns() async throws {
+    func testRunsSummaryFallsBackToTheCachedWaitingCount() async throws {
         try await fixture("installed")
         try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
-                        category: .large, store: .nonPersistent(), cookie: installedCookie()) { _, scene, controller, _ in
-            let items: [UIBarButtonItem] = try await rendered("Runs toolbar", scene: scene) {
-                guard let nav = controller.selectedViewController as? UINavigationController,
+                        category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
+            // Check the online and offline states of the same authenticated Runs page.
+            let (page, items): (WKWebView, [UIBarButtonItem]) = try await rendered("Runs toolbar", scene: scene) {
+                guard !controller.isTabBarHidden, let page = window.find(WKWebView.self),
+                      let nav = controller.selectedViewController as? UINavigationController,
                       !nav.isToolbarHidden, let items = nav.topViewController?.toolbarItems,
                       items.contains(where: { $0.accessibilityLabel == "Start a run" }) else { return nil }
-                return items
+                return (page, items)
             }
             let entry = try XCTUnwrap(items.first { $0.accessibilityLabel == "Run summary" })
             XCTAssertTrue(entry.isEnabled)
             XCTAssertNotNil(entry.image)
-        }
-    }
-
-    func testOfflinePageShowsLastKnownWaitingCount() async throws {
-        try await fixture("installed")
-        try await mount("runs/paired", size: CGSize(width: 390, height: 844), style: .light,
-                        category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
-            let page: WKWebView = try await rendered("signed-in dashboard", scene: scene) {
-                guard !controller.isTabBarHidden else { return nil }
-                return window.find(WKWebView.self)
-            }
             _ = try await page.callAsyncJavaScript("""
                 const { applyState } = await import("/lib/store.js")
                 applyState({status:{jobs:[{id:"a", state:"waiting"},{id:"b", state:"waiting"}]}})
@@ -168,8 +159,9 @@ final class RecoveryTests: XCTestCase {
             window.rootViewController = controller
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
-            // Start layout checks only after the session probe or the installed page's rail modules.
-            try await fixture(cookie == nil ? "auth-requested" : "signed-in")
+            // The cookie store must finish its cold probe before timing the document load.
+            try await fixture("auth-requested")
+            if cookie != nil { try await fixture("signed-in") }
             try await body(window, scene, controller, defaults)
         }
     }
