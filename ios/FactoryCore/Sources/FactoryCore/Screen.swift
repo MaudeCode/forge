@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "start.v1"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
@@ -24,9 +24,10 @@ public struct Screen: Decodable, Sendable {
         public let symbol, verb, confirmation: String?
         public let available, required: Bool?
         public let dialog: Dialog?
+        public let values: [String: String]?
         public var id: String { intent }
         public var supported: Bool {
-            verb == nil && confirmation == nil && ["open", "copyLink", "refresh", "apply"].contains(intent)
+            verb == nil && confirmation == nil && ["open", "copyLink", "refresh", "apply", "choose", "chain", "investigate"].contains(intent)
         }
     }
     public struct Link: Decodable, Sendable {
@@ -67,6 +68,19 @@ public struct Screen: Decodable, Sendable {
         public let rows: [Row]
     }
 
+    // Only a Start preview can produce a batch. Its entries carry choices, never URLs or tokens.
+    public struct Decision: Decodable, Sendable, Identifiable {
+        public struct Item: Codable, Sendable, Equatable {
+            public let subjectId, revision: String
+            public let parameters: [String: String]
+        }
+        public let title, message, confirm: String
+        public let items: [Item]
+        public var id: String { items.map(\.revision).joined() }
+    }
+    public let decision: Decision?
+    public let numbering, hold: String?
+
     public let version: Int
     public let route, presentation, revision, layout, state: String
     public let requires: [String]
@@ -106,6 +120,17 @@ public struct Screen: Decodable, Sendable {
               page.requires.allSatisfy(capabilities.contains), ["list","detail"].contains(page.layout),
               ["ready","empty","error"].contains(page.state), !page.panel.text.isEmpty,
               page.sections.count <= 32, unique(page.sections) else { throw LiveError.invalid }
+        if let decision = page.decision {
+            guard ["/start", "/start/new"].contains(route), page.requires.contains("start.v1"),
+                  page.state == "ready", page.form?.id == "start", page.numbering != nil,
+                  !decision.title.isEmpty, !decision.message.isEmpty, !decision.confirm.isEmpty,
+                  (1...25).contains(decision.items.count),
+                  Set(decision.items.map(\.subjectId)).count == decision.items.count,
+                  decision.items.allSatisfy({ item in
+                      item.revision.wholeMatch(of: #/[a-f0-9]{64}/#) != nil &&
+                      item.subjectId == (item.parameters["ticket"] == "" ? "next" : item.parameters["ticket"])
+                  }) else { throw LiveError.invalid }
+        }
         func commands(_ items: [Command]?, form: Bool = false) throws {
             guard let items else { return }
             guard items.count <= 12, unique(items), items.allSatisfy({

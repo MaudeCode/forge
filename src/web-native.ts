@@ -1,14 +1,18 @@
 import { z } from "zod";
 import { runsList, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, TABS, tabBadge } from "../web/lib/router.js";
-import { nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-actions.ts";
+import { nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
+import { composeScreen, startContext } from "./web-native-start.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
 
 // A client advertises its installed vocabulary. Only the server can opt a
 // surface in. A link to a rolled-back surface still opens the dashboard.
 export const summary = { route: "/run-summary", text: "Run summary", symbol: "chart.bar" } as const;
 export const detail = { route: "/runs/:id", text: "Run" } as const;
+export const composer = ["/start/new", "/start"].map(route => ({ route, text: "Start a run", symbol: "play.fill" }));
+const startRequirements = ["rail", "controls", "screen.v1", "start.v1"];
 const requirements = {
+  "/start/new": startRequirements,
   [summary.route]: ["controls", "screen.v1"],
   "/start": ["rail", "controls", "composer", "actions", "picker"],
   "/runs": ["rail", "controls", "lists", "runs", "segment"],
@@ -60,7 +64,7 @@ function commands<T extends { available: boolean }>(menu: Intent[], buttons?: In
 }
 const legacy = (reason: "disabled" | "capability" | "version" | "unavailable") => ({ presentation: "legacy", reason } as const);
 
-export function nativeScreen(body: unknown, readState: WebStreamOptions["readState"]) {
+export function nativeScreen(body: unknown, readState: WebStreamOptions["readState"], dataDir: string) {
   const client = request.parse(body);
   if (!client.versions.includes(1)) return legacy("version");
   const supports = (capability: string) => client.capabilities.includes(capability);
@@ -69,9 +73,20 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
     if (!previewEnabled(path)) return legacy("disabled");
     if (!requirements[path as Surface].every(supports)) return legacy("capability");
   }
+  if (client.route === "/start/new" || (client.route === "/start" && supports("start.v1"))) {
+    if (!previewEnabled(client.route)) return legacy("disabled");
+    if (!startRequirements.every(supports)) return legacy("capability");
+    const context = startContext(readState(), dataDir);
+    if (!context) return legacy("unavailable");
+    return versioned({
+      version: 1, presentation: "native", route: client.route, requires: startRequirements,
+      layout: "list", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision"],
+      ...composeScreen(context, client.input, client.route === "/start"),
+    });
+  }
   const blocked = fallback(client.route);
   if (blocked) return blocked;
-  const surface = client.route as Surface;
+  const surface = client.route as Exclude<Surface, "/start/new">;
   const input = surface === summary.route ? { ...summaryFilters.parse(client.input === undefined ? {} : client.input), offset: 0, limit: 10 }
     : surface === "/runs" ? filters.parse(client.input) : detailInput.parse(client.input);
   const hasQuery = surface === "/runs" && "query" in input && input.query;

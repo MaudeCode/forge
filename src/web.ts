@@ -196,7 +196,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
     const state = options.readState();
     return epicPins ? { ...state, status: { ...state.status, pinnedEpics: epicPins.pinnedEpics() } } : state;
   };
-  const nativeAction = createNativeActions(readState, now);
+  const nativeAction = createNativeActions(readState, now, dataDir);
   const stream = createWebStream({ ...options, readState, signedIn: auth.signedIn });
   const serveStatic = createStaticHandler(options.assetDir);
   for (const saved of savedOperations(dataDir, true)) {
@@ -234,7 +234,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           return json(res, result.code ? 409 : 200, result.data);
         };
         if (path === "/api/native/screen" && req.method === "POST")
-          return json(res, 200, nativeScreen(await body(req), readState));
+          return json(res, 200, nativeScreen(await body(req), readState, dataDir));
         if (path === "/api/state" && req.method === "GET") {
           const state = readState(), fields = query.has("fields") && sectionSet(query.get("fields")), held = query.has("with") && sectionSet(query.get("with"));
           if (fields === undefined || held === undefined) return json(res, 400, { message: `Sections are ${ON_DEMAND.join(", ")}` });

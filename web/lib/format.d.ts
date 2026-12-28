@@ -12,6 +12,8 @@ import type { CleanupNext } from '#format-runtime';
 import type { CleanupAction, CleanupRequest } from '../../src/cleanup.ts';
 import type { Job, Plan, PlanTicket, ReconcileEvidence, TicketLaunchBlock } from '../../src/store.ts';
 
+export function operationText(op: import("../../src/operations.ts").Operation): string;
+export function parseTicketInput(text: string, keys?: string[]): { project?: string; number: string };
 export function ticketKey(value?: string | null): string;
 export function repoFromDescription(description?: string | null): string | null;
 export function formatBytes(bytes: number | null | undefined): string;

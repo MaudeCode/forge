@@ -64,6 +64,26 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    func testStartLinkRequiresReviewAndDecliningKeepsTheDraft() async throws {
+        try await mount("start?ticket=APP-8", size: CGSize(width: 390, height: 844), style: .light,
+                        category: .large, store: .nonPersistent(), installed: true) { window, scene, controller, _ in
+            let review = try await self.element("Review start", window, scene)
+            let sheet = try XCTUnwrap(controller.presentedViewController as? UIHostingController<StartScreen>)
+            let live = sheet.rootView.live
+            let field = try XCTUnwrap(window.find(UITextField.self) { $0.text == "8" })
+            XCTAssertTrue(review.accessibilityTraits.contains(.button))
+            XCTAssertTrue(live.starts.isEmpty)
+            XCTAssertTrue(review.accessibilityActivate())
+            _ = try await self.element("Start APP-8?", window, scene)
+            try await self.cancelAlert(in: window, scene: scene)
+            window.frame.size = CGSize(width: 669, height: 951)
+            _ = try await self.element("Label limits", window, scene)
+            XCTAssertEqual(window.find(UITextField.self) { $0.text == "8" }?.text, field.text)
+            XCTAssertTrue(live.starts.isEmpty)
+            sheet.dismiss(animated: false)
+        }
+    }
+
     func testNativeRunFoldsAndReturnsToTheSameDashboard() async throws {
         try await mount("runs/run-1", size: CGSize(width: 951, height: 585), style: .dark,
                         category: .large, store: .nonPersistent(), installed: true) { window, scene, controller, _ in

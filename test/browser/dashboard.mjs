@@ -50,10 +50,10 @@ export const surfaces = {
   "/activity": surface(406, "test/browser/now.js", "journal", {
     filter: "all runs decision cleanup triage saved-kind empty", entry: "copy known-run unknown-run",
   }),
-  "/start": surface(400, "test/browser/start.js", "composer", {
+  "/start": surface(400, "test/browser/start.js", "start.v1", {
     compose: "prefilled parsed pasted repeated-ticket invalid signed-out no-auto-submit override-confirm decline",
   }),
-  "/start/new": surface(400, "test/browser/start.js", "start", {
+  "/start/new": surface(400, "test/browser/start.js", "start.v1", {
     compose: "global rail next-eligible named project provider model preset saved-defaults overrides labels draft cancel",
     dispatch: "single bulk captured-order answer-hold investigate excluded refused partial-failure duplicate",
     chain: "first all cancel blocked excluded waiting no-runnable",
@@ -61,7 +61,7 @@ export const surfaces = {
   "shell/actions": surface(394, "test/web.test.ts", "actions", {
     submit: "confirm cancel denied typed-parameters stale-target stale-catalog hold revoked expired duplicate recover",
   }, "package"),
-  "shell/requests": surface(400, "test/web-ui.test.ts", "requestQueue", {
+  "shell/requests": surface(400, "test/web-ui.test.ts", "start.v1", {
     restore: "queued running poll uncertain interrupted revision-mismatch no-replay",
     retry: "not-received same-id denied", dismissOperation: "failed refused uncertain choice-handled pending-denied",
   }, "package"),
@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "1de738e4250beed2212b1dacf6f2ee4f04214d2ce3f3c4358081795b499c6bb0",
+  reviewed: "5523efc8d7c45eda38a5621d037ba17b143fc4d579e7b85c289495c2a4e01b08",
   default: "legacy",
   installed: null,
   builds: {},

@@ -8,6 +8,10 @@ struct ScreenView: View {
     let close: () -> Void
     var inline = false
     var address: String?
+    var start: LiveStore?
+    var operations: [LiveOperation] = []
+    var link: String?
+    var catalog: [LiveValue?] = []
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -18,6 +22,8 @@ struct ScreenView: View {
     @State private var request = 0
     @State private var pending: Screen.Command?
     @State private var pendingPath: String?
+    @State private var review: Screen.Decision?
+    @State private var problem: String?
 
     static func symbol(_ name: String?, fallback: String = "ellipsis.circle") -> String {
         guard let name, name.utf8.count <= 80, UIImage(systemName: name) != nil else { return fallback }
@@ -43,12 +49,16 @@ struct ScreenView: View {
                 if let page {
                     List {
                         if let head = page.head, head.supported { row(head) }
+                        if let problem {
+                            Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        }
+                        if !operations.isEmpty { requests(page) }
                         if let form = page.form {
                             Section {
                                 ForEach(form.fields.filter { $0.visible(draft) }) { field in
                                     FilterSheet.control(field, draft: $draft, largeText: typeSize.isAccessibilitySize)
                                         .disabled(field.available == false)
-                                    if field.available != false, !field.accepts(draft[field.id] ?? "", draft: draft) {
+                                    if field.available != false, draft[field.id] != "", !field.accepts(draft[field.id] ?? "", draft: draft) {
                                         Text("Check \(field.text)").font(.footnote).foregroundStyle(.red)
                                     }
                                 }
@@ -58,7 +68,7 @@ struct ScreenView: View {
                             Label(message, systemImage: page.state == "error" ? "exclamationmark.triangle" : "magnifyingglass")
                                 .foregroundStyle(.secondary)
                         }
-                        ForEach(page.sections.filter { ($0.when?.matches(draft) ?? true) && $0.rows.contains(where: \.supported) }) { section in
+                        ForEach(page.sections.filter { $0.id != "requests" || start == nil }.filter { ($0.when?.matches(draft) ?? true) && $0.rows.contains(where: \.supported) }) { section in
                             Section {
                                 ForEach(section.rows.filter(\.supported)) { item in row(item) }
                             } header: {
@@ -99,18 +109,100 @@ struct ScreenView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        .alert(review?.title ?? "", isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } }),
+               presenting: review) { decision in
+            Button(decision.confirm) {
+                guard let page, page.decision?.id == decision.id, let start else { return }
+                do {
+                    try start.enqueue(page)
+                    if link == nil { draft["tickets"] = "" }
+                    draft["answer"] = nil
+                    reload()
+                } catch { problem = "Check the connection, ticket numbers and pending requests before starting again." }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(verbatim: $0.message) }
+        .onChange(of: draft) { _, _ in
+            if page != nil, let start {
+                if link == nil { start.rememberStart(startInput) }
+                else {
+                    let defaults = draft.filter { ["model", "provider", "limits"].contains($0.key) }
+                    start.rememberStart(start.startDraft.merging(defaults) { _, new in new })
+                }
+            }
+        }
+        .onChange(of: catalog) { _, _ in
+            if review == nil, page != nil { reload() }
+        }
+        .onChange(of: operations) { old, new in
+            if review == nil, page != nil, new.contains(where: { op in
+                op.dismissible && old.first(where: { $0.id == op.id })?.state != op.state
+            }) { reload() }
+        }
         .onChange(of: phase) { _, next in if next == .active { reload() } }
         .task(id: request) {
             do {
-                let result = try await load(applied)
+                var input = applied
+                let requested = start != nil && input.removeValue(forKey: "review") != nil
+                if let start {
+                    input = (draft.isEmpty ? start.startDraft : startInput).merging(input) { _, new in new }
+                    if let link {
+                        if draft.isEmpty { input = input.filter { ["model", "provider", "limits"].contains($0.key) } }
+                        input["link"] = link
+                    }
+                    input["receipts"] = operations.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
+                    input["pending"] = operations.filter { !$0.dismissible || $0.state == .uncertain }
+                        .map(\.subjectID).joined(separator: ",")
+                    if requested { input["review"] = "yes" }
+                    applied = [:]
+                }
+                let result = try await load(input)
                 try Task.checkCancellation()
                 draft = result.form?.initial ?? [:]
                 page = result
+                if requested && start != nil { review = result.decision }
             } catch {
                 guard !Task.isCancelled else { return }
                 if case LiveError.missing = error { close() }
                 else if case LiveError.revoked = error { close() }
                 else { failed = true }
+            }
+        }
+    }
+
+    private var startInput: [String: String] {
+        var values = draft
+        values["hold"] = page?.hold ?? applied["hold"]
+        values["numbering"] = page?.numbering ?? applied["numbering"]
+        return values
+    }
+
+    private func requests(_ page: Screen) -> some View {
+        Section("Requests") {
+            ForEach(operations) { op in
+                let id = op.id.uuidString.lowercased()
+                let result = page.sections.first(where: { $0.id == "requests" })?.rows.first(where: { $0.id == id })
+                VStack(alignment: .leading, spacing: 6) {
+                    if let result, op.dismissible { row(result) }
+                    else {
+                        Text(op.subjectID == "next" ? "Next eligible ticket" : op.subjectID).font(.headline)
+                        Text(op.reason ?? op.state.rawValue.capitalized).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        if start?.canRetry(op) == true {
+                            Button("Retry request", systemImage: "arrow.clockwise") {
+                                do { try start?.retryStart(op.id) }
+                                catch { problem = "This request changed. Review the tickets again." }
+                            }.help("Retry request")
+                        }
+                        if op.dismissible {
+                            Button("Dismiss request", systemImage: "xmark") {
+                                do { try start?.dismissStart(op.id) }
+                                catch { problem = "Check the request again." }
+                            }.help("Dismiss request")
+                        }
+                    }.buttonStyle(.borderless).labelStyle(.iconOnly).controlSize(.large)
+                }
             }
         }
     }
@@ -136,6 +228,12 @@ struct ScreenView: View {
     }
 
     private func reload() {
+        if start != nil, page != nil {
+            applied["hold"] = page?.hold
+            applied["numbering"] = page?.numbering
+        }
+        problem = nil
+        review = nil
         pending = nil
         page = nil
         failed = false
@@ -146,6 +244,7 @@ struct ScreenView: View {
         guard let page, command.available != false, command.supported else { return false }
         switch command.intent {
         case "refresh": return true
+        case "choose", "chain", "investigate": return start != nil && command.values != nil
         case "open", "copyLink": return path != nil
         case "apply":
             return page.state != "error" && page.form?.submission(draft) != nil
@@ -156,10 +255,15 @@ struct ScreenView: View {
     private func perform(_ command: Screen.Command, path: String?) {
         guard enabled(command, path: path) else { return }
         switch command.intent {
-        case "refresh": reload()
+        case "refresh": start?.reconcile(); reload()
+        case "choose", "chain", "investigate":
+            applied = command.values ?? [:]
+            applied["review"] = "yes"
+            reload()
         case "apply":
             guard let values = page?.form?.submission(draft) else { return }
             applied = values
+            if start != nil { applied["review"] = "yes" }
             reload()
         case "open", "copyLink":
             if let path { follow(path, command.intent == "copyLink") }
@@ -235,5 +339,23 @@ struct ScreenView: View {
             buttons(item.buttons, path: path).buttonStyle(.borderless)
         }
         .contextMenu { buttons(item.menu, path: path, menu: true) }
+    }
+}
+
+// Observe the session outside the shared renderer so read-only screens need no store.
+struct StartScreen: View {
+    @ObservedObject var live: LiveStore
+    let screen: ScreenView
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        var view = screen
+        view.operations = live.starts
+        view.catalog = ["models", "upNext", "plans", "ticketKeyRevision"].map { live.state.status[$0] }
+        return view
+            .onAppear { live.select(.init(sections: [.upNext])) }
+            .onChange(of: phase) { _, next in if next == .active { live.foreground() } }
+            .onChange(of: live.connection) { _, next in if next == .signedOut { screen.close() } }
+            .onDisappear { live.leaveStart() }
     }
 }
