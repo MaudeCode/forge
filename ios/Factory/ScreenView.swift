@@ -205,7 +205,7 @@ struct ScreenView: View {
         default:
             VStack(alignment: .leading, spacing: 5) {
                 if let metadata = item.metadata {
-                    if item.kind == "timeline", let date = try? Date(metadata, strategy: .iso8601) {
+                    if item.kind == "timeline", let date = Date.forgeTimestamp(metadata) {
                         Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                     } else { Text(verbatim: metadata).font(.caption).foregroundStyle(.secondary) }
                 }

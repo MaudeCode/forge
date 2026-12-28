@@ -192,10 +192,9 @@ extension FilterSheet {
                 }
             }
         case "datetime":
-            let formatter = ISO8601DateFormatter()
-            if let date = formatter.date(from: field.initial) {
-                DatePicker(field.text, selection: Binding(get: { formatter.date(from: value.wrappedValue) ?? date },
-                                                         set: { value.wrappedValue = formatter.string(from: $0) }))
+            if let date = Date.forgeTimestamp(field.initial) {
+                DatePicker(field.text, selection: Binding(get: { Date.forgeTimestamp(value.wrappedValue) ?? date },
+                                                         set: { value.wrappedValue = $0.ISO8601Format() }))
             }
         case "stepper", "range", "slots":
             if let low = field.min, let high = field.max {

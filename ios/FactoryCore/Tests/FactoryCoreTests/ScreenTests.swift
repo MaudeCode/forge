@@ -51,6 +51,17 @@ final class ScreenTests: XCTestCase {
         XCTAssertNil(form.submission(["mode":"all","tag":"d"]))
     }
 
+    func testDateTimeAcceptsServerMillisecondsAndWholeSeconds() throws {
+        let plain = "2026-12-28T00:00:00Z", milliseconds = "2026-12-28T00:00:00.000Z"
+        for (initial, edit) in [(plain, milliseconds), (milliseconds, plain)] {
+            let field = #"{"id":"at","text":"Start","control":"datetime","value":"\#(initial)","required":true}"#
+            let form = try XCTUnwrap(page([field]).form)
+            XCTAssertEqual(form.submission(form.initial), ["at": initial])
+            XCTAssertEqual(form.submission(["at": edit]), ["at": edit])
+            XCTAssertNil(form.submission(["at": "tomorrow"]))
+        }
+    }
+
     func testBoundedNumbersAndUnavailableRequiredFieldsBlockApply() throws {
         let numeric = #"{"id":"count","control":"stepper","text":"Slots","required":true,"min":0,"max":12,"step":3,"unlimited":true,"value":"3"}"#
         let form = try XCTUnwrap(page([numeric]).form)

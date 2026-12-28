@@ -24,7 +24,7 @@ extension Screen {
                 case "search", "text":
                     return (0...4096).contains(maxLength ?? 4096) && (0...(maxLength ?? 4096)).contains(minLength ?? 0)
                 case "toggle", "switch": return ["true", "false"].contains(initial)
-                case "datetime": return ISO8601DateFormatter().date(from: initial) != nil
+                case "datetime": return Date.forgeTimestamp(initial) != nil
                 case "segment", "picker", "chips", "slots":
                     guard let options, !options.isEmpty, Screen.unique(options), options.allSatisfy({
                         !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.value.contains(",")
@@ -57,7 +57,7 @@ extension Screen {
                     return ((minLength ?? 0)...(maxLength ?? 4096)).contains(input.utf16.count)
                         && (required != true || !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 case "toggle", "switch": return ["true","false"].contains(input)
-                case "datetime": return ISO8601DateFormatter().date(from: input) != nil
+                case "datetime": return Date.forgeTimestamp(input) != nil
                 case "stepper", "range", "slots":
                     if control == "slots", options?.contains(where: { $0.value == input }) == true,
                        !choices(draft).contains(where: { $0.value == input }) { return false }
