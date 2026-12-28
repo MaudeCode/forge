@@ -20,11 +20,11 @@ Run the narrowest check that covers the change while working, then `npm run chec
 
 | Suite | Runs | Reached by |
 | --- | --- | --- |
-| `core` | `npm run check` and `npm test` | Everything but the other suites' workflows, the release workflows and the hook |
+| `core` | `npm run check` and `npm test` | Everything but the other suites' workflows, the release-freeze workflow and the hook |
 | `browser` | The fixtures, one job for each runner and browser | `web/`, `test/browser/` and the rail bridge |
 | `ios` | [Swift package, hosted and system tests](ios-client.md#tests) | `ios/`, `design/`, the dashboard and shared fixtures, HTTP contracts and test routing |
 
-- The shared router uses both the old and new suite rules when those change. For pull requests and merge groups, iOS narrows the comparison to individual test targets for direct test edits. App views and the shared fixture select both simulator targets. Package sources, build inputs, changes to routing itself, shared contracts and uncertain selections run every tier. Relevant main pushes, manual verification and releases without CI proof run the full selection.
+- The shared router uses both the old and new suite rules when those change. For pull requests and merge groups, iOS narrows the comparison to individual test targets for direct test edits. App views and the shared fixture select both simulator targets. Package sources, build inputs, changes to routing itself, shared contracts and uncertain selections run every tier. Relevant main pushes, manual verification and changed TestFlight candidates without native proof run the full selection.
 - Linux checks the UI budget against the comparison commit before either Mac job starts. The Swift package and simulator jobs can then run in parallel. Preview with `python3 ios/test_plan.py --base origin/main` and check the guard with `python3 ios/test_tooling.py`.
 - A path no rule names runs every suite, as do `ci.yml`, the package files and `.node-version`. When a suite starts reading a new directory, add the directory to that suite's rule.
 - `node_modules/.bin/maudecode-ci suites --base origin/main --merge-base --explain` shows what a branch would run and why.

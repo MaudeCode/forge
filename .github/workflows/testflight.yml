@@ -1,0 +1,166 @@
+name: Publish Forge to TestFlight
+run-name: TestFlight ${{ inputs.version }} at ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA on main
+        required: true
+        type: string
+      version:
+        description: Marketing version, such as 1.2.3
+        required: true
+        type: string
+      notes:
+        description: What to Test for this build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Serialize comparison through receipt, including same-version retries.
+concurrency:
+  group: forge-testflight
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read, deployments: read }
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
+      changed: ${{ steps.plan.outputs.changed }}
+      verified: ${{ steps.plan.outputs.verified }}
+      attempt: ${{ steps.plan.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          # Last processed upload before the split, run 52040920037, build 2.0.0 (1).
+          LEGACY_SHA: 811d85295228c45e5512fe00f647ad6049281e29
+          NOTES: ${{ inputs.notes }}
+        run: node scripts/testflight.ts plan
+
+  verify-ios:
+    needs: preflight
+    if: needs.preflight.outputs.changed == 'true' && needs.preflight.outputs.verified != 'true'
+    uses: ./.github/workflows/ios-verify.yml
+    with:
+      sha: ${{ needs.preflight.outputs.sha }}
+
+  publish-ios:
+    name: Publish changed iOS client
+    needs: [preflight, verify-ios]
+    if: >-
+      ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.changed == 'true' &&
+      (needs.verify-ios.result == 'success' || (needs.preflight.outputs.verified == 'true' && needs.verify-ios.result == 'skipped')) }}
+    runs-on: xcode-27
+    environment: testflight
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      FACTORY_HOST: ${{ secrets.FACTORY_IOS_HOST }}
+    outputs:
+      number: ${{ steps.number.outputs.build-number }}
+      build-id: ${{ steps.publish.outputs.build-id }}
+    steps:
+      - name: Require a fresh comparison after re-entering the publication lock
+        env:
+          PLANNED: ${{ needs.preflight.outputs.attempt }}
+        run: |
+          [[ "$PLANNED" == "$GITHUB_RUN_ATTEMPT" ]] || { echo "::error::Re-run all jobs to refresh the TestFlight baseline"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
+      - name: Resolve app identity
+        id: app
+        run: |
+          set -euo pipefail
+          [[ -n "${FACTORY_HOST:-}" && "$FACTORY_HOST" != factory.example.com ]] || { echo "::error::Set FACTORY_IOS_HOST for the testflight environment"; exit 1; }
+          bundle=$(xcodebuild -project ios/Factory.xcodeproj -scheme Factory -configuration Release \
+            -destination generic/platform=iOS -showBuildSettings -json | jq -er '.[] | select(.target == "Factory") | .buildSettings.PRODUCT_BUNDLE_IDENTIFIER')
+          echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
+      - id: number
+        uses: MaudeCode/.github/actions/ios-build-number@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
+        with:
+          bundle-id: ${{ steps.app.outputs.bundle }}
+          version: ${{ inputs.version }}
+          commit: ${{ needs.preflight.outputs.sha }}
+          app-store-connect-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          app-store-connect-issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          app-store-connect-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      - id: signing
+        uses: MaudeCode/.github/actions/ios-signing@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
+        with:
+          bundle-ids: ${{ steps.app.outputs.bundle }}
+          certificate-p12-base64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 }}
+          certificate-password: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          app-store-connect-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          app-store-connect-issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          app-store-connect-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      - name: Archive the release commit
+        env:
+          TEAM: ${{ steps.signing.outputs.team-id }}
+          PROFILE: ${{ fromJSON(steps.signing.outputs.profiles)[steps.app.outputs.bundle] }}
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ steps.number.outputs.build-number }}
+        run: |
+          xcodebuild -quiet archive -project ios/Factory.xcodeproj -scheme Factory -configuration Release \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Factory.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE" FACTORY_HOST="$FACTORY_HOST" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD"
+      - id: publish
+        uses: MaudeCode/.github/actions/ios-publish@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
+        with:
+          archive: ${{ runner.temp }}/Factory.xcarchive
+          export-options: ${{ steps.signing.outputs.export-options }}
+          bundle-id: ${{ steps.app.outputs.bundle }}
+          version: ${{ inputs.version }}
+          build-number: ${{ steps.number.outputs.build-number }}
+          commit: ${{ steps.number.outputs.commit }}
+          upload: true
+          whats-new: ${{ inputs.notes }}
+          app-store-connect-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          app-store-connect-issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          app-store-connect-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+
+  receipt:
+    needs: [preflight, publish-ios]
+    if: ${{ !cancelled() && needs.publish-ios.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, deployments: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci --ignore-scripts
+      - name: Record the processed TestFlight build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.preflight.outputs.sha }}
+          VERSION: ${{ inputs.version }}
+          PLANNED: ${{ needs.preflight.outputs.attempt }}
+          FINGERPRINT: ${{ needs.preflight.outputs.fingerprint }}
+          NUMBER: ${{ needs.publish-ios.outputs.number }}
+          BUILD_ID: ${{ needs.publish-ios.outputs.build-id }}
+        run: node scripts/testflight.ts record
