@@ -40,6 +40,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
     auth_requested = Event()
     login_redirected = Event()
     installed = False
+    native = False
+    native_read = False
     session_verified = Event()
     native_exchange = False
     authenticated_page = Event()
@@ -134,6 +136,11 @@ class SignInFixture(SimpleHTTPRequestHandler):
                           "detail": {"route": "/runs/:id", "text": "Run"},
                           "screen": {"route": "/run-summary", "text": "Run summary", "symbol": "chart.bar"}}
             if mode in ("serve", "pairing") and self.headers.get("X-Forge-Native") == "session":
+                if self.native and self.headers.get("X-Forge-Dashboard") == "1":
+                    status["tabs"] = [{"route": route, "text": text} for route, text in [
+                        ("/", "Now"), ("/queue", "Queue"), ("/runs", "Runs"), ("/sources", "Sources"), ("/controls", "Controls")]]
+                    status["dashboard"] = [{"route": "/screens/recent", "text": "Recent"}]
+                    status["list"] = status["tabs"][2]
                 status["signedIn"] = cookie in self.headers.get("Cookie", "").split("; ")
             self.reply(200, json.dumps(status).encode(), **{"Content-Type": "application/json"})
             # A late probe from the app host cannot acknowledge the installed session.
@@ -177,6 +184,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.auth_requested = Event()
             cls.login_redirected = Event()
             cls.installed = False
+            cls.native = False
+            cls.native_read = False
             cls.session_verified = Event()
             cls.native_exchange = False
             cls.authenticated_page = Event()
@@ -199,6 +208,21 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if (self.cookie not in self.headers.get("Cookie", "").split("; ")
                     or self.headers.get("Origin") != "http://" + self.headers["Host"]):
                 return self.reply(403)
+            if body.get("route") in ("/runs", "/screens/recent"):
+                if not self.native:
+                    return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
+                runs = body["route"] == "/runs"
+                item = {"id": "entry", "text": "Recent work" if runs else "APP-8", "link": {
+                    "presentation": "native", "route": "/screens/recent" if runs else "/ticket"}}
+                if not runs:
+                    item["link"]["input"] = {"id": "APP-8"}
+                page = {"presentation": "native", "version": 1, "route": body["route"], "requires": ["screen.v1"],
+                        "layout": "list", "state": "ready", "revision": "one", "panel": {"text": "Runs" if runs else "Recent"},
+                        "sections": [{"id": "work", "rows": [item]}]}
+                SignInFixture.native_read = True
+                self.session_verified.set()
+                self.authenticated_page.set()
+                return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
             if body.get("route") == "/ticket" and "ticket" in body["capabilities"]:
                 key = body["input"]["id"]
                 number = int(key.split("-")[1])
@@ -250,10 +274,16 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     return self.reply(403)
                 self.authenticated_page.set()
             return self.reply(204)
-        if self.path == "/__installed":
+        if self.path == "/__native-read":
+            return self.reply(204 if self.native_read else 409)
+        if self.path == "/__rollback":
+            SignInFixture.native = False
+            return self.reply(204)
+        if self.path in ("/__installed", "/__native"):
             with SignInFixture.lock:
                 SignInFixture.mode = "pairing"
                 SignInFixture.installed = True
+                SignInFixture.native = self.path == "/__native"
                 SignInFixture.auth_requested = Event()
                 header = self.session_cookie()
             return self.reply(204, **{"Set-Cookie": header})

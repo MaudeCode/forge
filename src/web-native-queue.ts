@@ -96,7 +96,7 @@ function planCommands(ctx: Context, plan: Plan) {
   });
   const cancel = plan.epic ? "Cancel Epic" : plan.queued ? "Cancel queued run" : "Cancel chain";
   return [
-    ...index > 0 ? [move("Move up", "arrow.up", index - 1), move("Move to the top", "arrow.up.to.line", 0)] : [],
+    ...index > 0 ? [move("Move up", "arrow.up", index - 1), { ...move("Move to the top", "arrow.up.to.line", 0), swipe: true }] : [],
     ...index < ids.length - 1 ? [move("Move down", "arrow.down", index + 1)] : [],
     command("editPlan", "Change provider", "cpu", { edit: plan.id, field: "provider" }),
     command("editPlan", "Change overrides", "slider.horizontal.3", { edit: plan.id, field: "overrides" }),
@@ -382,7 +382,7 @@ function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: Retur
     const menu = [open, ...run,
       ...sourceReport ? sourceReport.menu.filter(c => c.intent === "operate") : [],
       ...latest ? [{ ...command("thread", "Open session", "bubble.left"), subjectId: latest.threadId }] : [],
-      ...report ? [{ ...command("external", "Open report", "doc.text"), target: "report" }] : [],
+      ...report ? [{ ...command("external", "Open report", "doc.text"), target: "report", swipe: true }] : [],
       ...job ? [{ ...command("run", "Open run", "arrow.right"), subjectId: job.id }] : [],
       ...sessions ? [change("Remove", "minus.circle", {
         action: "remove", target: t.id, revision: stamp([t.id, key, ctx.revision]),

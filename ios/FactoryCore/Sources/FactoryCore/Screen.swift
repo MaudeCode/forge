@@ -7,6 +7,10 @@ public struct Screen: Decodable, Sendable {
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
+        // Extension routes are opaque screen IDs, never navigable web addresses.
+        public static func extensionRoute(_ path: String) -> Bool {
+            path.wholeMatch(of: #//screens/[a-z][a-z0-9-]{0,62}/#) != nil
+        }
         public var valid: Bool {
             route.utf8.count <= 128 && (route == "/" || route == "/runs/:id" || route.wholeMatch(of: #//[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)*/#) != nil)
                 && !text.isEmpty && text.count <= 128
@@ -63,6 +67,7 @@ public struct Screen: Decodable, Sendable {
                 if route == "/ticket" { return Self.ticketPath(id) }
                 if route == "/epic", id.wholeMatch(of: #/[A-Za-z0-9_-]{1,64}/#) != nil { return "/queue?epic=" + id }
             }
+            if presentation == "native", input == nil, Entry.extensionRoute(route) { return route }
             return input == nil && Dashboard.isPagePath(route) ? route : nil
         }
     }

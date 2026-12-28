@@ -4,6 +4,7 @@ enum LiveRequest: Equatable, Sendable {
     case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
     case tokens(TokenAccess.Action, String?, String?, Data?)
     case saveSettings(Data), toggle(String, Bool), testNotification
+    case signOut, thread(String), pin(String, Bool), dismissSession(String), dismissPlan(String, String), cleanup(UUID, Data)
     case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data), queue(Data), operate(Data)
 
     func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
@@ -56,8 +57,24 @@ enum LiveRequest: Equatable, Sendable {
             request = transport.request("api/native/queue", cookies: [cookie], body: body)
         case .screen(let body):
             request = transport.request("api/native/screen", cookies: [cookie], body: body)
-        case .action(let id, let body):
-            request = transport.request("api/native/action", cookies: [cookie], body: body)
+        case .signOut:
+            request = transport.request("api/session", cookies: [cookie])
+            request.httpMethod = "DELETE"
+        case .thread(let id):
+            guard id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil else { throw LiveError.invalid }
+            request = transport.request("api/threads/\(id)/open", cookies: [cookie])
+        case .pin(let id, let pinned):
+            request = transport.request("api/epic-pins", cookies: [cookie],
+                body: try JSONSerialization.data(withJSONObject: ["id": id, "pinned": pinned]))
+        case .dismissSession(let id):
+            request = transport.request("api/session-tickets/\(id)/dismiss", cookies: [cookie], body: Data("{}".utf8))
+        case .dismissPlan(let plan, let task):
+            request = transport.request("api/plans/\(plan)/dismiss", cookies: [cookie],
+                body: try JSONEncoder().encode(["taskId": task]))
+        case .action(let id, let body), .cleanup(let id, let body):
+            let path: String
+            if case .cleanup = self { path = "api/cleanup/actions" } else { path = "api/native/action" }
+            request = transport.request(path, cookies: [cookie], body: body)
             request.setValue(id.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
         }
         request.setValue("liveState", forHTTPHeaderField: "X-Forge-Native")
@@ -121,6 +138,10 @@ struct LiveHTTP: LiveTransport {
             return data
         }
         let (data, response) = try await session.data(for: request, delegate: transport)
+        if case .thread = route, let http = response as? HTTPURLResponse, http.url == request.url,
+           http.statusCode == 302, let location = http.value(forHTTPHeaderField: "Location") {
+            return Data(location.utf8)
+        }
         try Self.validate(response, for: request, data: data)
         return data
     }

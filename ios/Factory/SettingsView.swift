@@ -8,6 +8,7 @@ struct SettingsView: View {
     var tokens: TokenAccess?
     var live: LiveStore?
     var address: String?
+    var close: (() -> Void)?
     var copyLink: (String) -> Void = { _ in }
     let open: (String) -> Void
     @State private var expanded: Set<String> = []
@@ -46,7 +47,7 @@ struct SettingsView: View {
             .disabled(draft.busy || submitting)
             .scrollDismissesKeyboard(.interactively)
             .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
-                Button("Keep draft and close") { dismiss() }
+                Button("Keep draft and close") { leave() }
                 Button("Keep editing", role: .cancel) {}
             }
             .confirmationDialog("Discard unsaved changes?", isPresented: $discarding, titleVisibility: .visible) {
@@ -74,6 +75,8 @@ struct SettingsView: View {
             .accessibilityValue(draft.changes == 0 ? "" : "\(draft.changes) unsaved")
     }
 
+    private func leave() { if let close { close() } else { dismiss() } }
+
     private var header: some View {
         HStack(spacing: 0) {
             if draft.changes > 0 {
@@ -85,7 +88,7 @@ struct SettingsView: View {
             Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
                 .frame(minWidth: 44, minHeight: 44).help("Refresh settings")
             Button("Close settings", systemImage: "xmark") {
-                if draft.changes > 0 { leaving = true } else { dismiss() }
+                if draft.changes > 0 { leaving = true } else { leave() }
             }.frame(minWidth: 44, minHeight: 44).help("Close settings")
         }.labelStyle(.iconOnly).disabled(draft.busy || submitting)
     }

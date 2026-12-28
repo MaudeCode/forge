@@ -67,6 +67,14 @@ const filters = summaryFilters.extend({
 const text = z.string().min(1).max(1024);
 const tabRoute = route.refine(path => match(path).path === path);
 const tabs = z.array(z.tuple([tabRoute, text, z.string(), z.string().regex(/^[\w.]{1,80}$/)]));
+// A partial preview still needs its legacy navigation. Offer a standalone
+// shell only when the entire set of destinations can be negotiated.
+export function dashboardTabs() {
+  if (!previewEnabled("shell/native") ||
+      ![...Object.keys(requirements), settings.route].every(path => path === summary.route || previewEnabled(path))) return;
+  return tabs.parse(TABS).map(([route, text, , symbol]) => ({ route, text, symbol }));
+}
+
 const actions = {
   open: { text: "Open run", symbol: "arrow.right" },
   openNew: { text: "Open in new tab", symbol: "plus.square" },

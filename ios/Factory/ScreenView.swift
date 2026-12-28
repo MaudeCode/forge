@@ -6,6 +6,9 @@ struct ScreenView: View {
     let load: ([String: String]) async throws -> Screen
     let follow: (String, Bool) -> Void
     let close: () -> Void
+    var standalone = false
+    var back = false
+    var compose, summary: (() -> Void)?
     var inline = false
     var address: String?
     var start: LiveStore?
@@ -629,19 +632,31 @@ struct ScreenView: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run") : editingQueue || showingEpic ? "Back" : "Close"
-            Button(exit, systemImage: inline ? "safari" : editingQueue || showingEpic ? "chevron.backward" : "xmark") {
-                if editingQueue {
-                    applied = ["address": applied["address"] ?? ""]
-                    reload()
-                } else if showingEpic {
-                    list = queueParent ?? Screen.ListState()
-                    queueParent = nil
-                    applied = ["address": list.address ?? "view=epics"]
-                    reload()
-                } else { close() }
-            }.help(exit)
-                .keyboardShortcut(.cancelAction)
+            if let compose {
+                Button("Start a run", systemImage: "play.fill", action: compose).help("Start a run")
+            }
+            if let summary {
+                Button("Run summary", systemImage: "chart.bar", action: summary).help("Run summary")
+            }
+            if standalone && !editingQueue && !showingEpic {
+                if back {
+                    Button("Back", systemImage: "chevron.backward", action: close).help("Back").keyboardShortcut(.cancelAction)
+                }
+            } else {
+                let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run") : editingQueue || showingEpic ? "Back" : "Close"
+                Button(exit, systemImage: inline ? "safari" : editingQueue || showingEpic ? "chevron.backward" : "xmark") {
+                    if editingQueue {
+                        applied = ["address": applied["address"] ?? ""]
+                        reload()
+                    } else if showingEpic {
+                        list = queueParent ?? Screen.ListState()
+                        queueParent = nil
+                        applied = ["address": list.address ?? "view=epics"]
+                        reload()
+                    } else { close() }
+                }.help(exit)
+                    .keyboardShortcut(.cancelAction)
+            }
             buttons(page?.panel.buttons, path: pagePath)
             if let menu = page?.panel.menu, !menu.isEmpty {
                 if page?.route == "/cleanup" {
@@ -1065,20 +1080,67 @@ struct StartScreen: View {
     var queue = false
     @Environment(\.scenePhase) private var phase
 
-    var body: some View {
+    var companion: ScreenView?
+    @State private var fraction: CGFloat = 0.45
+    @GestureState private var drag: CGFloat = 0
+
+    @ViewBuilder
+    private func layout(_ detail: ScreenView) -> some View {
+        if let companion {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let split = width >= 580
+                HStack(spacing: 0) {
+                    if split {
+                        let available = width - 32
+                        let lower = min(260 / available, 0.5)
+                        let position = min(1 - lower, max(lower, fraction + drag / available))
+                        rendered(companion, queue: companion.queue)
+                            .frame(width: available * position)
+                        Button("Resize panes", systemImage: "line.3.horizontal") { fraction = 0.45 }
+                            .labelStyle(.iconOnly).rotationEffect(.degrees(90))
+                            .frame(width: 32).frame(maxHeight: .infinity)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground))
+                            .contentShape(Rectangle())
+                            .help("Reset pane widths")
+                            .accessibilityValue(Double(position).formatted(.percent.precision(.fractionLength(0))))
+                            .accessibilityAdjustableAction { direction in
+                                fraction = min(1 - lower, max(lower, fraction + (direction == .increment ? 0.05 : -0.05)))
+                            }
+                            .simultaneousGesture(DragGesture(coordinateSpace: .global)
+                                .updating($drag) { value, state, _ in state = value.translation.width }
+                                .onEnded { value in
+                                    fraction = min(1 - lower, max(lower, fraction + value.translation.width / available))
+                                })
+                    }
+                    detail
+                }
+            }
+        } else { detail }
+    }
+
+    private func rendered(_ screen: ScreenView, queue: Bool) -> ScreenView {
         var view = screen
         view.queue = queue
         view.operations = screen.dashboardRoute == nil || ["/", "/controls"].contains(screen.dashboardRoute ?? "") ? live.starts : []
         let sections = ["models", "upNext", "plans", "ticketKeyRevision"] +
             (queue ? ["jobs", "epics", "pinnedEpics", "sessionTickets", "triageResults", "triageReports", "triageMatches", "triageDecision", "epicDetailsRevision"] : [])
         let overview = screen.dashboardRoute != nil
-        if overview { view.snapshot = live.state }
+        if overview || screen.standalone { view.snapshot = live.state }
         else { view.catalog = sections.map { live.state.status[$0] } + (queue ? [live.state.config] : []) }
+        if screen.standalone && screen.address?.hasPrefix("/cleanup") == true {
+            view.revision = live.queuedCleanup + live.cleanups.reduce(0) { $0 + ($1.dismissible ? 2 : 1) }
+        }
         return view
-            .onAppear { live.select(.init(sections: queue || overview ? [.upNext, .epics, .sessionTickets] : [.upNext])) }
-            .onChange(of: phase) { _, next in if next == .active { live.foreground() } }
+    }
+
+    var body: some View {
+        let overview = screen.dashboardRoute != nil
+        layout(rendered(screen, queue: queue))
+            .onAppear { if !screen.standalone { live.select(.init(sections: queue || overview ? [.upNext, .epics, .sessionTickets] : [.upNext])) } }
+            .onChange(of: phase) { _, next in if !screen.standalone && next == .active { live.foreground() } }
             .onChange(of: live.connection) { _, next in if next == .signedOut { screen.close() } }
-            .onDisappear { live.leaveStart() }
+            .onDisappear { if !screen.standalone { live.leaveStart() } }
     }
 }
 

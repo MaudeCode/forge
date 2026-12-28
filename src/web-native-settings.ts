@@ -37,7 +37,7 @@ class Registry {
   actions = new Map<string, () => void>();
   controls = new Map<string, { field: Field; write: (value: string) => void }>();
 
-  tab(id: string, text: string, paths?: string[]) {
+  tab(id: string, text: string, paths = ["/settings/" + id]) {
     const tab: Tab = { id, text, groups: [], paths };
     this.tabs.push(tab);
     return (id: string, text: string, detail?: string) => {

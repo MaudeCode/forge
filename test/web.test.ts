@@ -92,7 +92,7 @@ async function webFixture(t: TestContext) {
           f.finish = resolve;
         });
       if (args[0] === "epic") return args[1] === "epic-404" ? { code: 1, data: { notFound: true } } : args[1] === "epic-500" ? { code: 1, data: { message: "Private diagnostics" } } : { code: 0, data: { id: args[1], title: "Fixture Epic" } };
-      if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { id: "t8", key: args[1], title: "Fixture ticket", ...f.ticket } };
+      if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { id: "t8", key: args[1], title: "Fixture ticket", status: "todo", ...f.ticket } };
       return { code: 0, data: { ok: true } };
     },
   });
@@ -186,6 +186,7 @@ test("native settings bind edits to the offered fields and original configuratio
   const page = await read();
   assert.equal(page.presentation, "native");
   assert.equal(page.tabs.length, 7);
+  for (const tab of page.tabs) assert.ok(tab.paths?.includes("/settings/" + tab.id), "Missing destination for " + tab.id);
   assert.ok(!JSON.stringify(page).includes(config.runtime.credentialFile));
   const edit = (values: object) => ({ base: page.base, edits: [{ values }] });
   const draft = edit({ "discovery.emptyCooldownHours": "48" });
@@ -593,6 +594,19 @@ test("native v1 projects a signed-in Runs page without exposing dashboard state"
   assert.doesNotMatch(JSON.stringify(page), /private|config|enabled/);
 });
 
+test("native dashboard discovery requires a complete server and a compatible session probe", async t => {
+  const { f } = await nativeFixture(t, "shell/session,shell/native,/,/queue,/runs,/sources,/controls,/activity,/settings,/cleanup,/runs/:id,/ticket,/start,/start/new");
+  const discover = async (version: string) => (await f.request("/api/auth", {
+    headers: { Cookie: f.cookie, "X-Forge-Native": "session", "X-Forge-Dashboard": version },
+  })).json();
+  const current = await discover("1");
+  assert.deepEqual(current.tabs?.map((item: { route: string }) => item.route), ["/", "/queue", "/runs", "/sources", "/controls"]);
+  assert.equal((await discover("0")).tabs, undefined);
+  assert.equal((await (await f.request("/api/auth", { headers: { Cookie: f.cookie } })).json()).tabs, undefined);
+  process.env.FORGE_NATIVE_PREVIEW = "shell/session,shell/native,/,/queue,/runs,/sources,/controls";
+  assert.equal((await discover("1")).tabs, undefined);
+});
+
 test("native surfaces stay off unless the server and installed controls agree", async t => {
   const { screen } = await nativeFixture(t, undefined);
   const result = async (changes = {}) => (await screen(changes)).json();
@@ -953,7 +967,7 @@ test("a ticket read returns the allowlisted detail, and a failed or malformed on
   f.sessionTickets = { rows: [{ taskId: "other", sources: [] }, { taskId: "t8", sources, title: "Stale title" }] };
   const read = await request("/api/tickets/app-8", { headers: { Cookie: cookie } });
   assert.equal(read.status, 200);
-  assert.deepEqual(await read.json(), { id: "t8", key: "APP-8", title: "Fixture ticket", sessionSources: sources }, "only the matching session sources accompany the scheduler detail");
+  assert.deepEqual(await read.json(), { id: "t8", key: "APP-8", title: "Fixture ticket", status: "todo", sessionSources: sources }, "only the matching session sources accompany the scheduler detail");
   assert.deepEqual(calls.at(-1)?.args, ["ticket", "APP-8"], "the key is normalised before it reaches the scheduler");
   assert.equal((await request("/api/tickets/APP-404", { headers: { Cookie: cookie } })).status, 404, "an unknown ticket or project is not found");
   const failed = await request("/api/tickets/APP-500", { headers: { Cookie: cookie } });
@@ -1449,7 +1463,10 @@ test("native queue refuses a move against a replaced plan without sending a comm
   f.queue = { plans: [plan("1"), plan("2")] };
   const page = await read();
   assert.equal(page.presentation, "native");
-  const move = page.sections.find((s: any) => s.id === "mine").rows[1].menu.find((c: any) => c.text === "Move up");
+  const menu = page.sections.find((s: any) => s.id === "mine").rows[1].menu;
+  assert.deepEqual(menu.filter((c: any) => c.swipe).map((c: any) => c.text),
+    ["Move to the top", "Change provider", "Cancel queued run"]);
+  const move = menu.find((c: any) => c.text === "Move up");
   f.queue = { plans: [plan("3"), plan("2")] };
   assert.equal((await write(move.values)).status, 409);
   assert.deepEqual(f.calls, []);
@@ -1602,6 +1619,7 @@ test("native Inbox shares the reviewed duplicate and rejects a replacement targe
     .find((r: any) => r.key === "IN-8")?.menu.filter((c: any) => c.intent === "operate");
   const offered = actions(await read("/sources"));
   const close = offered?.find((c: any) => c.text === "Confirm duplicate");
+  assert.equal(close?.swipe, true);
   assert.match(close?.dialog?.message ?? "", /feedback.*APP-5/);
   for (const page of [await read("/"), await read("/ticket", { id: "IN-8" })]) {
     assert.deepEqual(actions(page).map((c: any) => c.text), offered.map((c: any) => c.text));

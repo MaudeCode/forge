@@ -117,8 +117,15 @@ export function filterFields(params: URLSearchParams) {
   return { field, fields, get paged() { return paged; }, get tooLarge() { return tooLarge; } };
 }
 
-export const command = (intent: string, text: string, symbol: string, values?: Record<string, string>) =>
-  ({ intent, text, symbol, values, target: values?.action ?? values?.field });
+// Swipe exposes the same reviewed command as the menu. Never synthesize a
+// second payload or let a gesture bypass a disabled choice or confirmation.
+export function command(intent: string, text: string, symbol: string, values?: Record<string, string>) {
+  const swipe = intent === "review" && !values?.plan || intent === "thread" ||
+    intent === "editPlan" && values?.field === "provider" ||
+    intent === "queueChange" && ["cancel", "remove"].includes(values?.action ?? "") ||
+    intent === "operate" && values?.action === "report" && values.route === "/sources";
+  return { intent, text, symbol, values, target: values?.action ?? values?.field, swipe: swipe || undefined };
+}
 export const copyKey = command("copyKey", "Copy ticket key", "doc.on.doc");
 export const fold = { ...command("collapse", "Collapse", "chevron.up"), alternate: { text: "Expand", symbol: "chevron.down" } };
 export const section = (id: string, text: string, rows: object[], count = rows.length) =>

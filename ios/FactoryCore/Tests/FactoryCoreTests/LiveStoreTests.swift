@@ -11,6 +11,90 @@ final class LiveStoreTests: XCTestCase {
         return url
     }
 
+    func testServerRevisionAddsNativeDestinationAndRollsBackInPlace() async throws {
+        let peer = Peer(), store = try LiveStore(file: directory().appending(path: "saved"), transport: peer)
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/runs","text":"Runs"}"#.utf8))
+        let first = #"{"id":"first","rows":[{"id":"one","text":"Earlier"}]}"#
+        let second = #"{"id":"second","rows":[{"id":"two","text":"Next"}]}"#
+        let updated = #"{"id":"first","rows":[{"id":"one","text":"Explore","link":{"presentation":"native","route":"/screens/recent"},"menu":[{"intent":"open","text":"Browse"}]}]}"#
+        let filter = #""filters":{"fields":[],"searchLabel":"Find runs","text":""},"#
+        let added = #"{"id":"provider","text":"Provider","control":"picker","value":"new","options":[{"text":"New provider","value":"new"}]}"#
+        for revision in ["one", "two", "one"] {
+            let newer = revision == "two"
+            peer.read = { request in
+                guard case .screen(let data) = request,
+                      let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let route = object["route"] as? String else { throw LiveError.invalid }
+                if route == "/settings" {
+                    return Data("""
+                    {"version":1,"presentation":"native","route":"/settings","requires":["settings.v1"],
+                     "base":"\(String(repeating: "a", count: 64))","changes":0,
+                     "tabs":[{"id":"one","text":"Settings","groups":[{"id":"config","text":"Configuration",
+                     "fields":[\(newer ? added : "")],"menu":[],"actions":[]}]}]}
+                    """.utf8)
+                }
+                guard route == "/runs" || (newer && route == "/screens/recent") else { throw LiveError.missing }
+                return Data("""
+                {"version":1,"presentation":"native","route":"\(route)","requires":["screen.v1"],"revision":"\(revision)",
+                 "layout":"list","state":"ready","panel":{"text":"Runs"},\(newer ? filter : "")
+                 "sections":[\(newer ? second + "," + updated : first + "," + second)]}
+                """.utf8)
+            }
+            let page = try await store.screen(entry, input: [:])
+            XCTAssertEqual(page.sections.map(\.id), newer ? ["second","first"] : ["first","second"])
+            XCTAssertEqual(page.filters?.searchLabel, newer ? "Find runs" : nil)
+            await store.settings.perform()
+            XCTAssertEqual(store.settings.values["provider"], newer ? "new" : nil)
+            let row = try XCTUnwrap(page.sections.first { $0.id == "first" }?.rows.first)
+            XCTAssertEqual(row.text, newer ? "Explore" : "Earlier")
+            if newer {
+                XCTAssertEqual(row.menu?.first?.intent, "open")
+                XCTAssertEqual(row.link?.path, "/screens/recent")
+            } else { XCTAssertNil(row.link) }
+        }
+    }
+
+    func testUncertainDeletionStopsTheRemainingReviewAndNeverReplays() async throws {
+        let peer = Peer(), file = try directory().appending(path: "cleanup")
+        let store = try LiveStore(file: file, transport: peer)
+        defer { store.suspend() }
+        store.dashboardConnection(true)
+        let item = { (name: String) in
+            #"{"type":"remove","path":"/work/\#(name)","projectId":"app","fingerprint":"\#(String(repeating: "a", count: 64))"}"#
+        }
+        let page = try Screen.decode(Data("""
+        {"version":1,"presentation":"native","route":"/cleanup","requires":["storage"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Review"},"sections":[],
+         "cleanup":{"title":"Delete","message":"Remove both folders","confirm":"Delete","items":[\(item("a")),\(item("b"))]}}
+        """.utf8), route: "/cleanup")
+        var sent = [UUID]()
+        peer.read = { request in
+            switch request {
+            case .cleanup(let id, let body):
+                sent.append(id)
+                let payload = try JSONDecoder().decode(LiveValue.self, from: body)
+                XCTAssertEqual(payload["type"]?.text, "remove")
+                guard case .array(let targets) = payload["targets"] else { throw LiveError.invalid }
+                XCTAssertEqual(targets.compactMap { $0["path"]?.text }, ["/work/a"])
+                return Data(#"{"id":"\#(id)","state":"running"}"#.utf8)
+            case .operation(let id):
+                XCTAssertEqual(id, sent.first)
+                return Data(#"{"id":"\#(id)","state":"uncertain"}"#.utf8)
+            default: throw LiveError.invalid
+            }
+        }
+        try await store.submitCleanup(XCTUnwrap(page.cleanup))
+        await store.reconciliation?.value
+        XCTAssertEqual(store.cleanups.map(\.state), [.uncertain])
+        XCTAssertEqual(store.queuedCleanup, 0, "An uncertain outcome must retire unsent deletion authority")
+        let reopened = try LiveStore(file: file, transport: peer)
+        reopened.reconcile()
+        await reopened.reconciliation?.value
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(reopened.cleanups.map(\.id), sent)
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("/work/"))
+    }
+
     func testScreenRollbackReturnsToDashboardWithoutReplayingAnAction() async throws {
         let peer = Peer(), store = try LiveStore(file: directory().appending(path: "saved"), transport: peer)
         let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/work","text":"Work"}"#.utf8))

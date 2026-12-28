@@ -32,6 +32,45 @@ final class RecoveryTests: XCTestCase {
         try await session(installed: true)
     }
 
+    func testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress() async throws {
+        try await mount("runs?state=waiting", size: CGSize(width: 390, height: 844), style: .light,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, defaults in
+            guard try await fixture("native-read").statusCode == 204 else { return }
+            let item = try await self.element("Recent work", window, scene)
+            XCTAssertTrue(item.accessibilityActivate())
+            let ticket = try await self.element("APP-8", window, scene)
+            XCTAssertTrue(ticket.accessibilityActivate())
+            _ = try await self.element("Check build 8", window, scene)
+            window.frame.size = CGSize(width: 951, height: 585)
+            let related = try await self.element("APP-9", window, scene)
+            XCTAssertTrue(related.accessibilityActivate())
+            _ = try await self.element("Check build 9", window, scene)
+            let back = try await self.element("Back", window, scene)
+            XCTAssertTrue(back.accessibilityActivate())
+            _ = try await self.element("Check build 8", window, scene)
+            let runs = try await self.element("Runs", window, scene)
+            XCTAssertTrue(runs.accessibilityActivate())
+            _ = try await self.element("Recent work", window, scene)
+            XCTAssertEqual(defaults.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:))?.query, "state=waiting",
+                           "Returning to a native tab must restore its last filter")
+            controller.openLink(URL(string: "factory://runs/run-1")!)
+            _ = try await self.element("Check the build", window, scene)
+            XCTAssertNil(window.find(WKWebView.self))
+            XCTAssertNotNil(self.visibleElement("Resize panes", in: window), "Expanded native detail needs its resizable list")
+            let queue = try XCTUnwrap(self.visibleElement("Queue", in: window))
+            let frame = window.convert(queue.accessibilityFrame, from: nil)
+            XCTAssertTrue(frame.maxX <= 100 || frame.minX >= window.bounds.width - 100 || frame.minY >= window.bounds.height - 100,
+                          "Navigation covers the expanded content at \(frame)")
+            XCTAssertEqual(defaults.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:))?.path, "/runs/run-1")
+            try await fixture("rollback")
+            controller.openLink(URL(string: "factory://runs?q=kept")!)
+            let page: WKWebView = try await rendered("legacy Runs with original query", scene: scene) {
+                window.find(WKWebView.self) { $0.url?.query == "q=kept" && !$0.isLoading }
+            }
+            XCTAssertEqual(page.url?.path, "/runs")
+        }
+    }
+
     func testRunsSummaryFallsBackToTheCachedWaitingCount() async throws {
         try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), installed: true) { window, scene, controller, _ in
@@ -204,7 +243,7 @@ final class RecoveryTests: XCTestCase {
     }
 
     private func mount(_ link: String, size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
-                       store: WKWebsiteDataStore, installed: Bool = false,
+                       store: WKWebsiteDataStore, installed: Bool = false, native: Bool = false,
                        body: @MainActor (UIWindow, UIWindowScene, FactoryController, UserDefaults) async throws -> Void) async throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -218,7 +257,7 @@ final class RecoveryTests: XCTestCase {
             if installed {
                 // Install the server-issued cookie in the isolated, mounted store.
                 // Only the app's probe and protected page can prove the handoff.
-                let response = try await fixture("installed")
+                let response = try await fixture(native ? "native" : "installed")
                 let header = try XCTUnwrap(response.value(forHTTPHeaderField: "Set-Cookie"))
                 let origin = try XCTUnwrap(response.url)
                 let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: origin).first)

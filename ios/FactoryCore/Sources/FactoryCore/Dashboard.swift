@@ -65,6 +65,33 @@ public struct Dashboard: Sendable {
         return origin
     }
 
+    // Match the browser's moved addresses before resolving a ticket panel or
+    // start link. Preserve repeated filters and encoded values on the return.
+    public func canonicalPath(_ path: String) -> String {
+        guard var parts = URLComponents(string: path) else { return path }
+        var items = parts.queryItems ?? []
+        switch parts.path {
+        case "/session-tickets":
+            parts.path = "/queue"
+            items.insert(.init(name: "origin", value: "sessions"), at: 0)
+        case "/runs":
+            let state = items.first { $0.name == "state" }?.value
+            guard state == "next" || state == "epics" else { return path }
+            parts.path = "/queue"
+            items.removeAll { $0.name == "state" }
+            if state == "epics" { items.insert(.init(name: "view", value: "epics"), at: 0) }
+        case "/triage": parts.path = "/sources"
+        case "/upstream":
+            parts.path = "/sources"
+            items.insert(.init(name: "view", value: "upstream"), at: 0)
+        case "/projects", "/models": parts.path = "/settings" + parts.path
+        case "/capacity": parts.path = "/settings/limits"
+        default: return path
+        }
+        parts.queryItems = items.isEmpty ? nil : items
+        return parts.string ?? path
+    }
+
     // A cold launch reopens the page last shown, filters and open panel included. A link opens as supplied.
     // The composer holds a draft, so its parent page is kept instead.
     public func keepsPage(_ url: URL) -> Bool {
