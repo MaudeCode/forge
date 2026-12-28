@@ -374,6 +374,8 @@ struct ScreenView: View {
         guard let page, command.available != false, command.supported, !reviewing else { return false }
         let ids = page.selection?.ids ?? []
         switch command.intent {
+        case "ticketPanel": return command.subjectId.flatMap(Screen.Link.ticketPath) != nil
+        case "cleanup": return command.subjectId == item?.id && item.flatMap { Screen.Link.runPath($0.id) } != nil
         case "refresh": return true
         case "choose", "chain", "investigate": return start != nil && command.values != nil
         case "open", "openNew", "copyLink": return path != nil
@@ -422,6 +424,8 @@ struct ScreenView: View {
             guard generation == request else { return }
             let ids = page.selection?.ids ?? []
             switch command.intent {
+            case "ticketPanel": if let path = command.subjectId.flatMap(Screen.Link.ticketPath) { follow(path, false) }
+            case "cleanup": if let id = item?.id { follow("/cleanup?query=" + id, false) }
             case "refresh": start?.reconcile(); reload()
             case "choose", "chain", "investigate":
                 applied = command.values ?? [:]

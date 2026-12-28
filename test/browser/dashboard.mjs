@@ -70,11 +70,11 @@ export const surfaces = {
     ticket: "facets position readiness hold description acceptance markdown comments evidence attachments restricted missing stale retry",
     runs: "current earlier empty thread start answer investigate dismiss planned session-remove triage-only",
   }),
-  "/runs": surface(402, "test/browser/runs.js", "runs", {
+  "/runs": surface(401, "test/browser/runs.js", "runs", {
     list: "open waiting complete dismissed all filter sort cursor paging restore live-deduplicate untitled empty",
     open: "ticket pr session detail selected split",
   }),
-  "/runs/:id": surface(402, "test/browser/runs.js", "runDetail", {
+  "/runs/:id": surface(401, "test/browser/runs.js", "runDetail", {
     inspect: "waiting owner model provider project timeline journal activity ci review human-input timing partial-error missing stale cleanup",
     stopJob: "open confirm cancel busy refused finished-denied",
   }),
@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "465074377e6937847bdcaa370fd623182044f5c951fa13f7a8055a61dad90bf5",
+  reviewed: "0d106abf2dd13dbbf05ffa9b9d5d3b76ac65a955743ee1ba75e8c15d202df431",
   default: "legacy",
   installed: null,
   builds: {},

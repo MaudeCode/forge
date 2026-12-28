@@ -2,6 +2,7 @@ import { z } from "zod";
 import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
 import { nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
+import { historyRows, inspectRun } from "./web-native-runs.ts";
 import { composeScreen, startContext } from "./web-native-start.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
 
@@ -83,24 +84,26 @@ const webMenu = [browser, { intent: "copyLink", ...actions.copyLink }];
 const collapse = { intent: "collapse", text: "Collapse section", symbol: "chevron.up",
   alternate: { text: "Expand section", symbol: "chevron.down" } };
 
-function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop: boolean, head = false, selectable = true) {
+function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop: boolean, head = false, selectable = true, panels = false) {
   const links: { id: string; text: string; href: string; symbol: string; menu: typeof webMenu }[] = [];
   function add(id: string, raw: string, text: string, symbol: string) {
     const href = safeLink(raw);
     if (!href || new URL(href).username || new URL(href).password || links.some(item => item.href === href)) return;
     links.push({ id, text, href, symbol, menu: webMenu });
   }
-  if (config.tracker && job.taskId && job.projectId)
+  const key = ticketKey(job.ticketKey ?? job.label);
+  const internal = panels && key && boundedTicketKeyPattern.test(key) && job.taskId && job.projectId;
+  if (!internal && config.tracker && job.taskId && job.projectId)
     add("ticket", ticketLink({ tracker: config.tracker }, { taskId: job.taskId, projectId: job.projectId }),
       head ? "Ticket" : "Open ticket " + job.label, "tag");
   for (const url of job.prUrls ?? []) add("pr-" + links.length, url, prLabel(url), "arrow.triangle.pull");
   const secondary: object[] = links.map(({ id, text, symbol }) => ({ intent: "external", target: id, text, symbol, swipe: true }));
+  if (internal) secondary.unshift({ intent: "ticketPanel", text: "Open ticket " + key, symbol: "tag", subjectId: key, swipe: true });
   if (job.threadId) secondary.push({ intent: "session", text: head ? "Open in T3 Code" : "Open " + job.label + " in T3 Code",
     symbol: "bubble.left.and.bubble.right", swipe: true });
   const stop = canStop ? stopOffer(job) : undefined;
   if (stop && isOpen(job)) secondary.push({ ...stop, text: head ? stop.text : "Stop run " + job.label,
     symbol: "nosign", destructive: true, swipe: true });
-  const key = ticketKey(job.ticketKey ?? job.label);
   const menu = head ? secondary : [
     { intent: "open", ...actions.open }, ...secondary,
     ...selectable ? [{ intent: "select", text: "Select " + job.label, symbol: "checkmark", alternate: { text: "Deselect " + job.label, symbol: "minus" } }] : [],
@@ -167,14 +170,8 @@ function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, i
   };
 }
 
-function historyRows(value: unknown) {
-  return Array.isArray(value) ? value.flatMap(row => {
-    const job = nativeJobs.shape.jobs.element.safeParse(row);
-    return job.success ? [job.data] : [];
-  }) : [];
-}
-
 export async function nativeScreen(body: unknown, readState: WebStreamOptions["readState"], dataDir: string, reads: {
+  archive: () => NativeJob[]; report?: (id: string) => unknown;
   ticket: (key: string) => Promise<{ code: number; data?: unknown }>;
   history?: (after?: number, taskId?: string) => unknown;
 }) {
@@ -286,7 +283,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     }
     section("runs", "Runs", runs.length ? runs.map(job => ({
       ...describe(job), metadata: job.createdAt, kind: "timeline", link: { ...link(detail.route), input: { id: job.id } },
-      ...runCommands(job, catalog, supports("actions"), false, false),
+      ...runCommands(job, catalog, supports("actions"), false, false, true),
     })) : [{ id: "none", text: ticket.inbox ? "Reports are triaged in Inbox." : "No runs yet.", kind: "notice" }], "runs");
     const tracker = ticket.url && safeLink(ticket.url);
     const result = versioned({ ...page, state: "ready", panel: { ...page.panel, menu },
@@ -321,7 +318,8 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
   const catalog = listConfig.safeParse(config).data ?? {};
   const source = nativeJobs.safeParse(status);
   if (!rail.success || !source.success) return legacy("unavailable");
-  const { all, list, counts } = runsList(null, source.data.jobs, "id" in input ? {} : input);
+  const inspection = enhanced && supports("inspection");
+  const { all, list, counts } = runsList(browse && inspection ? reads.archive() : null, source.data.jobs, "id" in input ? {} : input);
   function link(path: string) {
     return { route: path, presentation: fallback(path)?.presentation ?? "native", ...commands(["openNew", "copyLink"]) };
   }
@@ -404,14 +402,25 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
       ...(rows.length ? { state: "ready" } : { state: "empty", message: "No runs match." }),
       sections: [{ id: "runs", heading: { text: panel.text, menu: [collapse] }, rows: rows.map(job => ({
         ...describe(job), link: { ...link(detail.route), input: { id: job.id } },
-        ...runCommands(job, catalog, supports("actions")),
+        ...runCommands(job, catalog, supports("actions"), false, true, supports("ticket")),
       })) }],
     });
     return Buffer.byteLength(JSON.stringify(page)) <= 512 * 1024 ? page : legacy("unavailable");
   }
   const stop = (job: typeof all[number]) => supports("actions") ? stopOffer(job) : undefined;
   if ("id" in input) {
-    const job = all.find(item => item.id === input.id);
+    const active = source.data.jobs.find(item => item.id === input.id);
+    const inspected = inspection && input.id.length <= 64 ? inspectRun(input.id, active, reads.report) : undefined;
+    const job = active ?? inspected?.job;
+    if (job && inspected) {
+      const project = catalog.projects?.find(p => p.trackerProjectId === job.projectId);
+      const actions = runCommands(job, catalog, !!active && supports("actions"), true, false, supports("ticket"));
+      actions.menu.unshift({ intent: "cleanup", text: "Cleanup review", symbol: "externaldrive", subjectId: job.id });
+      return versioned({ ...common, layout: "detail", input, state: "ready",
+        requires: [...common.requires, "inspection"], invalidateOn: ["jobs", "journal", "recent"],
+        panel: { ...common.panel, text: detail.text, menu: [pageLink] },
+        head: { ...describe(job), metadata: project?.name ?? job.projectId, ...actions }, sections: inspected.sections });
+    }
     return versioned({
       ...common, layout: "detail", input, panel: { ...common.panel, text: detail.text,
         ...(enhanced && { menu: [pageLink] }) },

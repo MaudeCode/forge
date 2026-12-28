@@ -81,6 +81,8 @@ The title, section headings, selection count, detail head, list rows and nested 
 
 **FORGE-399 parity evidence.** For `shell/lists`, `test/web.test.ts` owns negotiated filtering and menu targets. `ScreenTests` owns addresses, window selection and invalidation. `LiveStoreTests` verifies one request ID from review through receipt. Hosted `ScreenViewTests` checks the ordered accessible actions, disabled reason, nested link, cancellation and compact and expanded recovery. The Duo rail fixture follows an applied address through Back. These checks leave installed-build evidence and the default unchanged.
 
+With `inspection`, the Runs list includes the archive. The server merges inclusive history updates by ID before applying live jobs, tabs and filters. Detail reads use the report for the selected ID only. A missing report leaves the live job visible. Partial timing keeps successful buckets, CI, review and human activity alongside errors. The job menu links to the filtered Storage view. A session always opens through Forge’s thread resolver. Only current live jobs can offer Stop. FORGE-401 keeps the original Runs and runDetail owners in the parity register.
+
 ### Confirming a native action
 
 FORGE-394 adds the optional `actions` capability. Without it Runs keeps its read-only commands. With it the server can offer `stopJob` on an open run’s row and detail head. A finished run has no Stop menu item. Its disabled button carries a `denial`. Start offers `startRun` with a required model picker and all limits in effect. Subscribe to the screen’s `invalidateOn` keys, including the on-demand `upNext` section for Start.

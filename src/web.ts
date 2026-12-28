@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildDispatchCommand, callControl, type ControlCommand } from "./control.ts";
 import { overrideLimitsSchema, dispatchProviderSchema } from "./config.ts";
 import { body, createWebAuth, json, type WebAuthOptions } from "./web-auth.ts";
+import { nativeHistory } from "./web-native-runs.ts";
 import { nativeScreen } from "./web-native.ts";
 import { createNativeActions } from "./web-native-actions.ts";
 import { createStaticHandler } from "./web-static.ts";
@@ -196,6 +197,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
     const state = options.readState();
     return epicPins ? { ...state, status: { ...state.status, pinnedEpics: epicPins.pinnedEpics() } } : state;
   };
+  const archive = nativeHistory(options.history);
   const nativeAction = createNativeActions(readState, now, dataDir);
   const stream = createWebStream({ ...options, readState, signedIn: auth.signedIn });
   const serveStatic = createStaticHandler(options.assetDir);
@@ -235,7 +237,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         };
         if (path === "/api/native/screen" && req.method === "POST")
           return json(res, 200, await nativeScreen(await body(req), readState, dataDir, {
-            ticket: key => control({ type: "ticket", key }), history: options.history,
+            ticket: key => control({ type: "ticket", key }), history: options.history, archive, report: options.report,
           }));
         if (path === "/api/state" && req.method === "GET") {
           const state = readState(), fields = query.has("fields") && sectionSet(query.get("fields")), held = query.has("with") && sectionSet(query.get("with"));

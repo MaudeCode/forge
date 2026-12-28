@@ -47,6 +47,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/cowtail.ts` | Phone notifications from journal events | `test/cowtail.test.ts` |
 | `src/web.ts` | HTTP server, JSON routes, typed scheduler commands and CLI fallback | `test/web.test.ts`, `test/web-live.test.ts`, `test/cleanup-api.test.ts` |
 | `src/web-native.ts` | [Native screen negotiation](ios-client.md#native-screen-contract), ticket panels, Runs facets, paged IDs, destination and action menus, summary and Start projections and per-surface fallback | `test/web.test.ts`, [v1 fixture](../test/fixtures/native-screen-v1.json) |
+| `src/web-native-runs.ts` | Incremental run history, report and timeline projections | `test/web.test.ts` |
 | `src/web-native-start.ts` | [Native Start](ios-client.md#native-start-preview), reviewed scope, holds, captured blocker choices and per-request results | `test/web.test.ts`, `test/hold-answer.test.ts` |
 | `src/web-native-actions.ts`, `src/web-native-offers.ts` | [Native action offers](ios-client.md#confirming-a-native-action), target revisions, typed input and session-bound confirmation before the HTTP operation is saved | `test/web.test.ts`, `test/oidc.test.ts` |
 | `src/web-auth.ts`, `src/oidc.ts` | Host and origin checks, pairing, session, lists, Controls, summary, Start, ticket and run detail discovery, OIDC, native sign-in and API tokens | `test/oidc.test.ts`, `test/web.test.ts`, `test/web-sign-in.test.ts` |

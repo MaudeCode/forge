@@ -50,7 +50,8 @@
     }
     if (!pane || ticket || pane.dataset.run !== id || !pane.clientWidth) return null;
     const job = jobs?.value.find(item => item.id === id);
-    const key = JSON.stringify([id, job?.state, job?.label, job?.title, job?.createdAt]);
+    const key = JSON.stringify([id, job?.state, job?.label, job?.title, job?.createdAt, job?.reason, job?.prUrls,
+      job?.thread?.status, job?.thread?.pendingId, statusSection?.("journal").value?.find(event => event.jobId === id)?.id]);
     if (key !== previousJob) { previousJob = key; revision++; }
     // During rotation innerWidth can still describe the previous display.
     // Measure both sides in the same layout pass.
@@ -60,6 +61,7 @@
   let queued = false, listRevision = 0;
   for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "ticketKeyRevision"].map(key => statusSection?.(key))])
     source?.subscribe(() => { listRevision++; refresh(); });
+  statusSection?.("journal").subscribe(refresh);
   let lastPayload;
   function refresh() {
     if (queued) return;

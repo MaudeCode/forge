@@ -71,13 +71,14 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { ticket: {} as object, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
     secret,
     dataDir: dir,
-    history: () => f.history,
+    report: () => f.report,
+    history: after => after === undefined ? f.history : { jobs: f.history, cursor: "2026-01-02T00:00:00Z" },
     ticketKeyRevision: () => f.ticketKeyRevision,
     readState: () => ({ config: { enabled: false, projects: [{ key: "APP" }] }, status: { jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
@@ -1160,4 +1161,27 @@ test("native ticket panel keeps only this ticket's history and maps unreadable r
     assert.equal(unavailable.state, "error");
     assert.doesNotMatch(JSON.stringify(unavailable), /connection failed|Fixture ticket/);
   }
+});
+
+test("native run inspection merges archived and live jobs and keeps partial timing without a stop", async t => {
+  const { f, screen } = await nativeFixture(t, "/runs,/runs/:id");
+  const capabilities = [...native.request.capabilities, "actions", "listActions", "inspection"];
+  const archived = { ...native.jobs[0], id: "past", state: "complete", threadId: "old-thread", historyOnly: true };
+  f.history = [archived, { ...native.jobs[0], state: "complete" }];
+  const list = async () => (await screen({ capabilities, input: { address: "state=complete" } })).json();
+  assert.deepEqual((await list()).selection.matches, [["past"]]);
+  f.history = [{ ...archived, id: "second" }];
+  assert.deepEqual((await list()).selection.matches, [["past", "second"]]);
+  f.report = { job: archived, events: [{ id: 1, time: archived.createdAt, text: "Checks finished", kind: "job.complete" }],
+    timing: { rows: [{ label: "Hosted CI", duration: "8m", share: "50%" }], errors: ["Review unavailable"],
+      activity: { humanRequests: 2, ci: [{ check: "Core", runs: 2, failures: 1 }] } } };
+  const read = async (id: string) => (await screen({ capabilities, route: "/runs/:id", input: { id } })).json();
+  const page = await read("past");
+  assert.equal(page.head.id, "past");
+  assert.ok(!page.head.menu.some((command: any) => command.intent === "stopJob"));
+  assert.ok(page.head.menu.some((command: any) => command.intent === "cleanup"));
+  const rows = page.sections.flatMap((section: any) => section.rows);
+  for (const value of ["8m", "Review unavailable", "Core", "Checks finished", "Human requests"])
+    assert.ok(rows.some((row: any) => JSON.stringify(row).includes(value)), value);
+  assert.equal((await read("unknown")).state, "error", "a different job's report must not fill the detail");
 });
