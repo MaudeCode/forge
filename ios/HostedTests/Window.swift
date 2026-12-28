@@ -72,6 +72,16 @@ extension XCTestCase {
         }
     }
 
+    // A list can publish new accessibility labels before moving the existing cells.
+    // Compare both frames on the same display update, reacquiring both after each layout.
+    func assertAbove(_ first: String, _ second: String, in window: UIWindow, scene: UIWindowScene) async throws {
+        let _: Bool = try await rendered("\(first) above \(second)", scene: scene) {
+            guard let upper = visibleElement(first, in: window), let lower = visibleElement(second, in: window),
+                  upper.accessibilityFrame.midY < lower.accessibilityFrame.midY else { return nil }
+            return true
+        }
+    }
+
     // Navigation bars expose a label proxy. Deliver the primary action to
     // the enabled control hit by that label rather than activating the proxy.
     func activateToolbar(_ label: String, in window: UIWindow, scene: UIWindowScene) async throws {

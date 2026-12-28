@@ -40,15 +40,11 @@ final class ScreenViewTests: XCTestCase {
             }, follow: { _, _ in XCTFail("Unexpected link") }, close: { XCTFail("Unexpected dismissal") })
             window.rootViewController = UIHostingController(rootView: view)
             window.makeKeyAndVisible()
-            let first = try await element("Search work", window, scene)
-            let oldChoice = try await element("Open", window, scene)
-            XCTAssertLessThan(first.accessibilityFrame.midY, oldChoice.accessibilityFrame.midY)
+            try await assertAbove("Search work", "Open", in: window, scene: scene)
             let refresh = try await element("Refresh", window, scene)
             XCTAssertTrue(refresh.accessibilityTraits.contains(.button))
             XCTAssertTrue(refresh.accessibilityActivate())
-            let added = try await element("Waiting", window, scene)
-            let updated = try await element("Find runs", window, scene)
-            XCTAssertLessThan(added.accessibilityFrame.midY, updated.accessibilityFrame.midY)
+            try await assertAbove("Waiting", "Find runs", in: window, scene: scene)
             // A second presentation proves SwiftUI cleared the pending command after Cancel.
             for _ in 0..<2 {
                 let apply = try await element("Apply", window, scene)
