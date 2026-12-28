@@ -34,6 +34,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
     held = Event()
     retried = Event()
     auth_requested = Event()
+    exchange_verified = Event()
+    authenticated_page = Event()
     release = Event()
 
     def reply(self, status, body=b"", **headers):
@@ -49,6 +51,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             offline = SignInFixture.offline
             mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
             retried, auth_requested = SignInFixture.retried, SignInFixture.auth_requested
+            cookie, authenticated_page = self.cookie, self.authenticated_page
         if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
             if mode == "fail":
                 self.reply(404)  # The public gateway serves only Apple's association file.
@@ -82,13 +85,15 @@ class SignInFixture(SimpleHTTPRequestHandler):
             self.grants[code] = challenge
             callback = "house.thezoo.t3factory://sign-in?" + urlencode({"state": challenge, "code": code})
             return self.reply(302, Location=callback)
-        if url.path == "/" and self.cookie not in self.headers.get("Cookie", "").split("; "):
+        if url.path == "/" and cookie not in self.headers.get("Cookie", "").split("; "):
             # Follow Forge's automatic login navigation with stale page-supplied challenges.
             return self.reply(200, b"""<meta name="viewport" content="width=device-width"><script>
                               location.assign('/auth/login?native_challenge=old&returnTo=%2F&native_challenge=stale')
                               </script>""",
                               **{"Content-Type": "text/html"})
         super().do_GET()
+        if url.path == "/":
+            authenticated_page.set()
 
     @classmethod
     def reset(cls):
@@ -100,6 +105,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.held = Event()
             cls.retried = Event()
             cls.auth_requested = Event()
+            cls.exchange_verified = Event()
+            cls.authenticated_page = Event()
             cls.mode = "fail"
             cls.grants.clear()
             cls.cookie = "fixture=" + secrets.token_urlsafe()
@@ -121,16 +128,25 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return self.reply(204)
         if self.path == "/__auth-requested":
             return self.reply(204 if SignInFixture.auth_requested.wait(30) else 409)
+        if self.path == "/__signed-in":
+            # The browser callback and the cookie-authenticated WebKit navigation are separate requests.
+            with SignInFixture.lock:
+                verified, page = self.exchange_verified, self.authenticated_page
+            return self.reply(204 if verified.wait(30) and page.wait(30) else 409)
         if self.path == "/__retried":
             return self.reply(204 if SignInFixture.retried.wait(30) else 409)
         if self.path != "/api/auth/native/exchange":
             return self.reply(404)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         challenge = base64.urlsafe_b64encode(hashlib.sha256(body["verifier"].encode()).digest()).decode().rstrip("=")
-        if self.grants.pop(body["code"], None) != challenge:
+        with SignInFixture.lock:
+            verified = self.grants.pop(body["code"], None) == challenge
+            exchange_verified, cookie = self.exchange_verified, self.cookie
+        if not verified:
             return self.reply(403)
+        exchange_verified.set()
         self.reply(200, b'{"returnTo":"/"}', **{"Content-Type": "application/json",
-                  "Set-Cookie": self.cookie + "; Path=/; HttpOnly; SameSite=Lax"})
+                  "Set-Cookie": cookie + "; Path=/; HttpOnly; SameSite=Lax"})
 
     def log_request(self, code="-", size="-"):
         # Keep callback parameters and session cookies out of the test log.
