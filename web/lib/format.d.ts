@@ -78,6 +78,10 @@ export function projectsByUse<T extends { trackerProjectId: string }>(
   projects: readonly T[], used?: Record<string, number>, rows?: readonly { projectId: string }[]
 ): T[];
 type Run = RunRow & { id: string; state: string; createdAt: string; historyOnly?: boolean; providerDriver?: string };
+export function isOpen(job: Pick<Run, 'state' | 'historyOnly'>): boolean;
+export function queueTickets<T>(up: { tickets: T[]; manual?: { tickets: T[] } }): T[];
+export function openTickets(jobs: (Pick<Run, 'state' | 'historyOnly'> & { taskId?: string | null; ticketKey?: string | null })[],
+  plans?: { state: string; target?: { id: string; key: string } }[]): (ticket: { id: string; key: string }) => boolean;
 export function stateLabel(state: string): string;
 export function toneOf(state: string): string;
 export function runsList<T extends Run>(history: readonly T[] | null, jobs: readonly T[], options?: {

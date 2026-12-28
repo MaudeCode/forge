@@ -24,12 +24,13 @@ Before FORGE-417 enables the native default, run both parity checks and `node sc
 
 ## Native screen contract
 
-The installed app still opens the dashboard. A test or simulator server can opt in with `FORGE_NATIVE_PREVIEW=/runs,/runs/:id`. Each entry enables only that exact surface. Remove either entry to roll it back independently or unset the variable to disable all previews. No request can enable a surface. The [v1 fixture](../test/fixtures/native-screen-v1.json) and `test/web.test.ts` prove the server contract for FORGE-393. They grant no installed build or cutover evidence.
+The installed app still opens the dashboard. A test or simulator server can opt in with `FORGE_NATIVE_PREVIEW=/runs,/runs/:id,/start`. Each entry enables only that exact surface. Remove any entry to roll it back independently or unset the variable to disable all previews. No request can enable a surface. The [v1 fixture](../test/fixtures/native-screen-v1.json) and `test/web.test.ts` prove the server contract for FORGE-393. They grant no installed build or cutover evidence.
 
 Send JSON to `POST /api/native/screen` with the usual Forge session and Origin. The read requires `versions` (integers the client understands), `capabilities` (installed names) and a stable `route`. The optional `input` object depends on that route.
 
 | Route | Required capabilities in v1 | Input |
 | --- | --- | --- |
+| `/start` | `rail`, `controls`, `composer`, `actions`, `picker` | Required `id` of a ticket in Up next, including manual projects. Use the same ID format as run detail. Other starts use the dashboard. |
 | `/runs` | `rail`, `controls`, `lists`, `runs`, `segment` | `state` defaults to `open` and also accepts `waiting` or `all`. `query` defaults to empty, accepts up to 120 UTF-16 units and requires `search` when nonempty. Integer `offset` starts at 0 and `limit` defaults to 25 (1–100). |
 | `/runs/:id` | `rail`, `controls`, `lists`, `runDetail` | Required `id` of 1–128 ASCII letters, digits, underscores or hyphens. |
 
@@ -44,6 +45,19 @@ The server selects v1 when offered. A 200 with `presentation` set to `legacy` ex
 - Rows, nested links, section headings, detail heads and panel bars each own an ordered `menu` independent of visible `buttons`. Missing lists are empty. A tap invokes a button or opens the row's link. Long press offers the target's menu. `open`, `openNew` and `copyLink` use the target link or current route, built locally from the recognized route and typed input. Honor each destination's own `presentation`. `refresh` repeats the read. These intents have no scheduler side effects.
 
 Extend v1 with optional fields or negotiated capabilities. Ignore unknown optional fields and skip unsupported optional controls. Fall back for an unknown required field type, intent, layout or capability. Keep existing IDs and defaults stable. Changing their meaning or removing a required field needs a new version. Retain the old projection until supported builds can negotiate the replacement, then return the legacy fallback for retired versions.
+
+### Confirming a native action
+
+FORGE-394 adds the optional `actions` capability. Without it Runs keeps its read-only commands. With it the server can offer `stopJob` on an open run’s row and detail head. A finished run has no Stop menu item. Its disabled button carries a `denial`. Start offers `startRun` with a required model picker and all limits in effect. Subscribe to the screen’s `invalidateOn` keys, including the on-demand `upNext` section for Start.
+
+A command with `verb` set to `submit` uses the same exchange wherever the server places it. Treat `intent` and `subjectId` as opaque IDs. Only the server maps them to commands. Render known parameter controls, show the denial when `available` is false and decline unsupported verbs, controls, confirmation policies or result kinds. A descriptor cannot specify a URL, HTTP method or executable code.
+
+1. Generate and keep one UUID for this decision. With the screen’s session and Origin, POST JSON to `/api/native/action` with that UUID in `Idempotency-Key`. Send the screen’s `route`, the command’s `intent`, `subjectId` and `revision`, and a `parameters` object. Stop takes `{}`. Start takes a listed value such as `{"model":"auto"}`.
+2. This first POST only prepares the prompt. Show its `title`, `consequence` and any `choice`. Cancel discards the prompt. On explicit acceptance, repeat the same POST with the same key and add the returned `confirmation` object unchanged. Its token binds the session, request, route, target, revision, parameters and expiry. It expires after two minutes or a server restart. A changed selection needs a fresh prompt.
+3. Forge rechecks the owner session, enabled surface, live offer and parameters before recording a request. Ticket identity, numbering, holds, active work and model changes can invalidate a start. A changed run or thread can invalidate a stop. The scheduler still owns final admission. A 400 means correct the input, a 401 requires sign-in and a 409 requires checking the original request or refreshing the offer. Never silently accept a replacement.
+4. For `result.kind` of `operation`, save the key before sending. A 202 acknowledges receipt. A matching duplicate can return the saved operation with 200. After a lost reply or restart, GET `/api/operations/<uuid>` with the authenticated session. Follow `state` and inspect `result.code` and `result.data` even for `done`. A stop acknowledges the request to stop. Refresh Runs for the final state. For `uncertain` inspect the existing work without replay. For a missing record recheck the target and retain the same key for any retry.
+
+The synthetic HTTP and OIDC cases in `test/web.test.ts` and `test/oidc.test.ts` exercise the server side of `shell/actions`. Installed capability evidence stays empty until the client proves the exchange. Browser dispatch, hold answers, cleanup reviews and duplicate confirmations keep their own inputs and tokens.
 
 ## iPhone Duo app
 

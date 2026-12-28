@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as client from "openid-client";
+import { setEnv } from "./test-env.ts";
 import { createOidc, oidcSchema } from "../src/oidc.ts";
 import { createFactoryWeb, webSettings, webConfigSchema } from "../src/web.ts";
 
@@ -29,7 +30,7 @@ const jwk = {
 };
 
 // The control server signed in through a scripted identity provider; `restart` reopens its saved sessions.
-async function ssoFixture(t: TestContext) {
+async function ssoFixture(t: TestContext, jobs: object[] = []) {
   const config = new client.Configuration(
     {
       issuer,
@@ -134,7 +135,7 @@ async function ssoFixture(t: TestContext) {
     oidc: auth,
     now: () => f.time,
     dataDir: dir,
-    readState: () => ({ ok: true }),
+    readState: () => ({ ok: true, status: { jobs } }),
     run: async () => {
       f.commands++;
       return { code: 0, data: {} };
@@ -396,6 +397,29 @@ test("a session is private to the browser, survives a restart and refreshes its 
   );
   await restart();
   assert.equal(await state(session), 200);
+  assert.equal(f.commands, 0);
+});
+
+test("native action cannot cross sessions or survive group revocation", async t => {
+  const route = "/runs/:id", subjectId = "run-1";
+  setEnv(t, "FORGE_NATIVE_PREVIEW", route);
+  const f = await ssoFixture(t, [{ id: subjectId, label: "APP-1", state: "running", threadId: "thread", createdAt: "2026-01-01T00:00:00Z" }]);
+  const session = await f.signInCookie(), other = await f.signInCookie();
+  const page = await f.req("/api/native/screen", "POST", session, {}, {
+    versions: [1], route, input: { id: subjectId }, capabilities: ["rail", "controls", "lists", "runDetail", "actions"],
+  });
+  const action = JSON.parse(page.data).head.buttons?.[0];
+  assert.equal(action?.intent, "stopJob");
+  const send = (cookie: string, confirmation?: object) => f.req("/api/native/action", "POST", cookie,
+    { "Idempotency-Key": "00000000-0000-4000-8000-000000000042" },
+    { route, subjectId, intent: action.intent, revision: action.revision, parameters: {}, confirmation });
+  const { confirmation } = JSON.parse((await send(session)).data);
+  assert.ok(confirmation.token);
+  assert.equal((await send(other, confirmation)).status, 409);
+  f.groups = [];
+  f.time += 60_000;
+  assert.ok(f.time < Date.parse(confirmation.expiresAt));
+  assert.equal((await send(session, confirmation)).status, 401);
   assert.equal(f.commands, 0);
 });
 

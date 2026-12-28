@@ -137,6 +137,12 @@ export function createWebAuth(options: WebAuthOptions) {
     );
   };
 
+  const requireSession = async (req: IncomingMessage, res: ServerResponse) => {
+    if (options.oidc ? await options.oidc.authenticated(req) : authenticated(req)) return true;
+    json(res, 401, { message: options.oidc ? "Sign in to control Forge" : "Pair this device to control Forge" });
+    return false;
+  };
+
   // Only a request that can proceed to the router returns its address.
   const authorize = async (req: IncomingMessage, res: ServerResponse): Promise<URL | void> => {
     const host = req.headers.host ?? "";
@@ -265,17 +271,7 @@ export function createWebAuth(options: WebAuthOptions) {
     }
     if (path.startsWith("/api/")) {
       const tokenPath = options.tokens && path.match(/^\/api\/tokens(?:\/([\w-]{1,64})(\/regenerate)?)?$/);
-      if (
-        !(tokenPath && admin) &&
-        !(options.oidc
-          ? await options.oidc.authenticated(req)
-          : authenticated(req))
-      )
-        return json(res, 401, {
-          message: options.oidc
-            ? "Sign in to control Forge"
-            : "Pair this device to control Forge",
-        });
+      if (!(tokenPath && admin) && !await requireSession(req, res)) return;
       if (path === "/api/session" && req.method === "DELETE") {
         if (!allowedOrigins.includes(req.headers.origin ?? ""))
           return json(res, 403, { message: "Origin is not allowed" });
@@ -312,5 +308,5 @@ export function createWebAuth(options: WebAuthOptions) {
     return address;
   };
   const operator = (req: IncomingMessage) => `web-session:${sign(req.headers.cookie ?? "").slice(0, 16)}`;
-  return { authorize, operator };
+  return { authorize, operator, requireSession };
 }
