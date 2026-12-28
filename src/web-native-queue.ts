@@ -21,6 +21,8 @@ const mutation = z.strictObject({
   model: modelId.optional(), provider: z.string().optional(), limits: z.string().optional(),
 });
 
+const planChoice = (ctx: Context, plan: Plan) => plan.provider ??
+  ctx.data.models.find(model => model.id === plan.model)?.name ?? (plan.model === "auto" ? "Auto" : plan.model);
 const enabled = (ctx: Context) => ctx.config.queue?.enabled ?? true;
 const order = (ctx: Context) => ctx.plans.map(p => p.id);
 const stamp = (binding: object) => versioned(binding).revision;
@@ -140,7 +142,7 @@ function personalQueue(ctx: Context, pending: Set<string>) {
     const row = { id: "plan:" + plan.id, key, link: plan.epic ? epicLink(plan.epic.id) : key ? ticketLink(key) : undefined, menu,
       drag: ctx.plans.length > 1 ? { plan: plan.id, revision: stamp(order(ctx)) } : undefined,
       text: plan.epic?.title ?? (plan.queued ? key + " · " + target?.title : "Chain to " + key),
-      detail: [plan.provider ?? plan.model, plan.queued ? target?.note : members.filter(t => t.done).length + " of " + members.length + " done",
+      detail: [planChoice(ctx, plan), plan.queued ? target?.note : members.filter(t => t.done).length + " of " + members.length + " done",
         plan.epic?.after && "After " + plan.epic.after.title, key && pending.has(key) && "Request pending"].filter(Boolean).join(" · ") };
     return [row, ...plan.queued || plan.epic ? [] : members.map(m => memberRow(ctx, plan, m, pending))];
   });
@@ -211,9 +213,9 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
     fields: startFields(ctx, input.model ?? "auto", input.provider ?? "auto", input.limits ?? limits.join(",")) };
   const views = [
     { id: "next", text: "Up next", address: "", count: ctx.status.queueCounts?.next },
+    { id: "epics", text: "Epics", address: "view=epics", count: ctx.status.queueCounts?.epics },
     { id: "sessions", text: "Sessions", address: "origin=sessions", count: ctx.status.queueCounts?.sessions },
     { id: "reports", text: "Reports", address: "origin=reports", count: ctx.status.queueCounts?.reports },
-    { id: "epics", text: "Epics", address: "view=epics", count: ctx.status.queueCounts?.epics },
   ];
   const normal = { ...base, views, sections, state: sections.some(s => s.rows.length) ? "ready" : "empty",
     message: !up ? "The queue has not been read yet." : !next.length && !manual.length ? "No ready tickets match." : undefined,
@@ -302,7 +304,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
     const group = finished ? "Finished" : sort === "project" ? ctx.config.projects[project]?.name ?? "No project" : label;
     const progress = tickets.filter(t => t.done || plan?.dismissed?.includes(t.id)).length;
     const detail = [pinned && "Pinned", state, progress + " of " + tickets.length + " complete",
-      shown.length < tickets.length && shown.length + " matching", plan?.provider ?? plan?.model,
+      shown.length < tickets.length && shown.length + " matching", plan && planChoice(ctx, plan),
       after && (after.cancelled ? after.title + " was cancelled. Cancel this Epic and queue it again." : "After " + after.title),
       e.restrictedCount && e.restrictedCount + " restricted", e.denial, pending.has("epic-" + id) && "Request pending"]
       .filter(Boolean).join(" · ");
@@ -385,10 +387,14 @@ function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: Retur
       ...sessions ? [change("Remove", "minus.circle", {
         action: "remove", target: t.id, revision: stamp([t.id, key, ctx.revision]),
       }, key + " · " + removal)] : [], select, copyKey];
+    const project = ctx.config.projects.find(p => p.trackerProjectId === t.projectId)?.name ?? t.projectId;
+    const priority = PRIORITIES.find(([value]) => value === t.priority)?.[1];
+    const difficulty = DIFFICULTIES.find(([value]) => value === t.difficulty)?.[1];
     return { id: key, key, text: key + " · " + t.title, link: ticketLink(key), menu, buttons: run, links,
-      metadata: [ctx.config.projects.find(p => p.trackerProjectId === t.projectId)?.name ?? t.projectId, t.priority, t.difficulty].filter(Boolean).join(" · "),
+      kind: "timeline", metadata: t.createdAt,
       detail: [reason, t.refreshError && "Tracker read failed", ...new Set(t.sources.map(s => s.title || "Session")),
-        event?.ticket && "From " + event.ticket, t.createdAt].filter(Boolean).join(" · ").slice(0,4096) };
+        event?.ticket && "From " + event.ticket, project, priority && priority + " priority", difficulty && difficulty + " difficulty"]
+        .filter(Boolean).join(" · ").slice(0,4096) };
   });
   const menu = [...selection];
   if (sessions) menu.splice(2, 0, { ...command("removeSelected", "Remove selected", "minus.circle"), destructive: true,

@@ -308,20 +308,30 @@ struct ScreenView: View {
 
     private func destinations(_ views: [Screen.Destination]) -> some View {
         let current = queryValue("origin", in: list.address) ?? queryValue("view", in: list.address) ?? "next"
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
-                ForEach(views) { view in
-                    Button(view.text + (view.count.map { " · " + String($0) } ?? "")) {
-                        applied = ["address": view.address]
-                        list = Screen.ListState()
-                        reload()
+        let count = typeSize.isAccessibilitySize ? 1 : typeSize > .xLarge ? 2 : max(1, views.count)
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: count), spacing: 4) {
+            ForEach(views) { view in
+                let active = current == view.id
+                Button {
+                    applied = ["address": view.address]
+                    list = Screen.ListState()
+                    reload()
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(verbatim: view.text).font(.subheadline.weight(active ? .semibold : .regular))
+                        if let number = view.count { Text(String(number)).font(.caption.monospacedDigit()) }
                     }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    .tint(current == view.id ? Color.accentColor : Color.secondary)
-                    .accessibilityAddTraits(current == view.id ? .isSelected : [])
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                    .background(active ? Color.accentColor.opacity(0.14) : Color.clear, in: .rect(cornerRadius: 12))
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel(view.text + (view.count.map { " · " + String($0) } ?? ""))
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .buttonStyle(.plain)
             }
-        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+        }.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0)).listRowBackground(Color.clear)
     }
 
     private func navigate(_ path: String) {

@@ -597,6 +597,19 @@ await runBrowsers(async (browser, name) => {
         await tapRail(page, "Filter");
         assert.equal(await query.inputValue(), "APP-1");
       }],
+      ["native Queue restores the filtered list after opening a ticket", "ticket", "ticketTests", 382, async page => {
+        await page.evaluate(() => ticketTests.show("/queue"));
+        await installRail(page);
+        await page.evaluate(async () => {
+          factoryRail.applyList("q=APP-1");
+          await (await import("/test/browser/search.js")).settle();
+          factoryRail.openPage("/queue?q=APP-1&ticket=APP-1");
+        });
+        await page.locator('dialog.ticket-panel[open][aria-label="APP-1"]').waitFor();
+        await page.evaluate(() => factoryRail.back());
+        await page.locator("dialog.ticket-panel[open]").waitFor({ state: "hidden" });
+        assert.equal(new URL(page.url()).search, "?q=APP-1");
+      }],
       ["native Runs address updates the mounted list and survives Back", "runs", "runsTests", 382, async page => {
         await installRail(page);
         await page.waitForFunction(() => window.railItems?.some(a => a.nativeFilters));
