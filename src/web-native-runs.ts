@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isOpen, providerName, providerOf, STOPS, stopOf, waitingReason } from "../web/lib/format.js";
+import { DIFFICULTIES, isOpen, providerName, providerOf, STOPS, stopOf, waitingReason } from "../web/lib/format.js";
 import { nativeJobs } from "./web-native-offers.ts";
 
 type Job = z.infer<typeof nativeJobs>["jobs"][number];
@@ -57,7 +57,7 @@ export function inspectRun(id: string, live: Job | undefined, read?: (id: string
   const fact = (text: string, value?: string | number | null) => {
     if (value != null && value !== "") info.push({ id: "fact-" + info.length, text, detail: String(value) });
   };
-  fact("Progress", STOPS.slice(0, stopOf(job.state)).join(" → "));
+  fact("Stage", STOPS[stopOf(job.state) - 1]);
   if (!resolved || !job.reason?.endsWith("is awaiting human input")) {
     fact(job.state === "waiting" ? "Waiting for" : "Scheduler note",
       [...new Set([job.state === "waiting" && waitingReason(job), job.reason].filter(Boolean))].join(" · "));
@@ -65,11 +65,11 @@ export function inspectRun(id: string, live: Job | undefined, read?: (id: string
   fact("Provider", providerName(providerOf(job)));
   fact("Model", job.modelSelection?.model ?? "Forge");
   fact("Why this model", job.modelReason);
-  fact("Difficulty", job.difficulty);
-  fact("Started", job.createdAt);
-  fact("Last activity", job.lastExecutionAt);
-  fact("Your last reply", job.lastPersonalActivity);
-  fact("Finished", job.completedAt ?? job.dismissedAt);
+  fact("Difficulty", DIFFICULTIES.find(([id]) => id === job.difficulty)?.[1] ?? job.difficulty);
+  for (const [text, metadata] of [["Started", job.createdAt], ["Last activity", job.lastExecutionAt],
+    ["Your last reply", job.lastPersonalActivity], ["Finished", job.completedAt ?? job.dismissedAt]]) {
+    if (metadata) info.push({ id: "fact-" + info.length, kind: "timeline", text, metadata });
+  }
   fact("Branch", job.thread?.branch);
   fact("Worktree", job.thread?.worktreePath);
   fact("Session", [job.thread?.title, job.thread?.status, ...job.thread?.background ?? []].filter(Boolean).join(" · "));

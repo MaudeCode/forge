@@ -95,6 +95,8 @@ private struct RailState: Decodable, Equatable {
     let detail: Detail?
     let start, prefill: String?
     let listRevision: Int?
+    let storage: Bool?
+    let cleanupStates: [String]?
     let connected: Bool?
     let signedIn: Bool
     let signedOut: Bool?
@@ -134,8 +136,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var live: LiveStore?
     private var starts = [Screen.Entry]()
     private weak var startSheet: UIViewController?
-    private var screenEntry, detailEntry, ticketEntry, listEntry, controlsEntry: Screen.Entry?
-    private var savedList = Screen.ListState()
+    private var screenEntry, detailEntry, ticketEntry, listEntry, storageEntry, controlsEntry: Screen.Entry?
+    private var savedList = Screen.ListState(), savedStorage = Screen.ListState()
     private var detailHost: UIHostingController<ScreenView>?
     private var detailWidth: NSLayoutConstraint?
     private var fullRun: String?
@@ -264,6 +266,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                     controlsEntry = status.controls
                     detailEntry = status.detail
                     ticketEntry = status.ticket
+                    storageEntry = status.storage
                     starts = status.starts.filter { $0.valid && ["/start", "/start/new"].contains($0.route) }
                     if !signedIn {
                         let expired = cookies.contains(where: dashboard.isSession)
@@ -283,6 +286,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func clearLiveState() {
         savedList = Screen.ListState()
+        savedStorage = Screen.ListState()
         removeDetail()
         screenSheet?.dismiss(animated: false)
         startSheet?.dismiss(animated: false)
@@ -432,7 +436,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 }) : nil
             content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Back"
         }
-        if previous == nil || previous?.actions != rail.actions || previous?.tab != rail.tab || previous?.back != rail.back {
+        if previous == nil || previous?.storage != rail.storage || previous?.actions != rail.actions || previous?.tab != rail.tab || previous?.back != rail.back {
             updateToolbar(rail, in: nav)
         }
         if !hasControls, previous?.more != rail.more {
@@ -464,6 +468,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             for entry in [screenEntry, rail.detail == nil ? listEntry : nil].compactMap({ $0 }) where entry.valid {
                 items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
             }
+        }
+        if rail.storage == true, let entry = storageEntry, entry.route == "/cleanup", entry.valid, live != nil {
+            items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
         }
         if rail.tab == "/controls", !rail.back, let entry = controlsEntry, entry.valid, live != nil {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
@@ -543,7 +550,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
         return ScreenView(title: entry.text, load: { [weak self] input in
             do {
-                let page = try await live.screen(entry, input: run.map { ["id": $0] } ?? input)
+                var values = run.map { ["id": $0] } ?? input
+                if entry.route == "/cleanup" {
+                    values["operations"] = self?.rail?.cleanupStates?.suffix(100).joined(separator: ",")
+                }
+                let page = try await live.screen(entry, input: values)
                 if let run, page.layout != "detail" || (page.state != "error" && page.head?.id != run) { throw LiveError.missing }
                 return page
             } catch LiveError.revoked {
@@ -555,6 +566,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 if run == nil, let self, self.live === live, let rail = self.rail,
                    let nav = self.selectedViewController as? UINavigationController {
                     if entry.route == "/runs" { self.listEntry = nil }
+                    else if entry.route == "/cleanup" { self.storageEntry = nil }
                     else if entry.route == "/controls" { self.controlsEntry = nil }
                     else { self.screenEntry = nil }
                     self.updateToolbar(rail, in: nav)
@@ -569,8 +581,14 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 self.screenSheet?.dismiss(animated: true)
                 self.command("openPage", path: path)
             }
-        }, close: close, inline: run != nil, address: address, live: live, saved: savedList, save: { [weak self] state, apply in
+        }, close: close, inline: run != nil, address: address, live: live, saved: entry.route == "/cleanup" ? savedStorage : savedList, save: { [weak self] state, apply in
             guard let self, self.live === live, let query = state.address else { return }
+            if entry.route == "/cleanup" {
+                self.savedStorage = state
+                self.savedStorage.finish()
+                if apply { self.command("applyList", path: query) }
+                return
+            }
             self.savedList = state
             self.savedList.finish()
             if apply, self.web.url?.path == "/runs", (self.web.url?.query ?? "") != query {
@@ -582,6 +600,19 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }, session: { [weak self] id in
             guard let self, self.live === live else { return }
             self.command("openSession", path: id)
+        }, cleanupAction: { [weak self] review in
+            guard let self, self.live === live, live.canWrite, self.rail?.storage == true,
+                  self.isFactory(self.web.url), entry.route == "/cleanup" else { throw LiveError.readOnly }
+            let items = try JSONSerialization.jsonObject(with: JSONEncoder().encode(review.targets))
+            let accepted = try await self.web.callAsyncJavaScript("return window.factoryRail.submitCleanup(items)",
+                arguments: ["items": items], in: nil, contentWorld: .page)
+            guard accepted as? Bool == true else { throw LiveError.unavailable }
+        }, storageCommand: { [weak self] intent in
+            guard let self, self.live === live, entry.route == "/cleanup" else { return }
+            self.command("storageCommand", path: intent)
+        }, thread: { [weak self] id in
+            guard let self, self.live === live else { return }
+            self.command("openThread", path: id)
         }, ticketAction: { [weak self] action in
             guard let self, self.live === live, let run, self.rail?.detail?.id == run,
                   let subject = action.subjectId else { return }
@@ -603,7 +634,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private func openScreen(_ entry: Screen.Entry) {
         guard presentedViewController == nil, unavailableView == nil, rail?.signedIn == true,
               isFactory(web.url), let live else { return }
-        let address = entry.route == "/runs" ? web.url.flatMap(dashboard.returnPath) : nil
+        let address = ["/runs", "/cleanup"].contains(entry.route) ? web.url.flatMap(dashboard.returnPath) : nil
         let screen = screenView(entry, live: live, address: address)
         let sheet = UIHostingController(rootView: screen)
         screenSheet = sheet
@@ -687,7 +718,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             filterSheet.dismiss(animated: true)
         }
         if !next.signedIn || rail?.detail?.id != next.detail?.id || rail?.start != next.start || rail?.prefill != next.prefill { startSheet?.dismiss(animated: false) }
-        if !next.signedIn || next.tab != rail?.tab { screenSheet?.dismiss(animated: false) }
+        if !next.signedIn || next.tab != rail?.tab || next.storage != rail?.storage { screenSheet?.dismiss(animated: false) }
         if next.signedOut == true { clearLiveState() }
         if next.signedOut == true, nativeMode != nil {
             guard signInTask == nil else { return }

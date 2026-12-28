@@ -339,3 +339,19 @@ test('manual deletion closes idle T3 shells but never a terminal running a comma
     assert.equal(idle.state, 'confirmed', JSON.stringify(idle.outcomes)); assert.deepEqual(f.closes, [{ threadId: 'owner', terminalId: 'setup-shell' }]); assert.ok(!existsSync(f.path));
   } finally { f.close(); }
 });
+
+test('reviewed normal removal refuses a replacement at the same clean branch and path', async () => {
+  const f = fixture();
+  try {
+    const check = await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'inspect', ...f.target }, 'fixture', f.boundary);
+    assert.equal(check.state, 'eligible');
+    f.git('worktree', 'move', f.path, join(f.dir, 'original'));
+    f.git('worktree', 'add', '-q', '--force', f.path, 'feat/FIX-1');
+    const result = await manageCleanup(f.c, f.store, f.t3, f.kanvil, { type: 'remove', id: randomUUID(),
+      targets: [{ ...f.target, fingerprint: check.fingerprint }], reason: 'Reviewed worktree' }, 'fixture', f.boundary);
+    assert.equal(result.outcomes[0].state, 'failed');
+    assert.match(result.outcomes[0].message, /review again/i);
+    assert.ok(existsSync(f.path));
+    assert.equal(f.calls[0], 0);
+  } finally { f.close(); }
+});

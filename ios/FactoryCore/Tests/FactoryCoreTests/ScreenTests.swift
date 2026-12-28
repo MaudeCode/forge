@@ -161,3 +161,19 @@ extension ScreenTests {
         XCTAssertEqual(try form.address(values: form.values, search: ""), "tags=ios&tags=docs")
     }
 }
+
+extension ScreenTests {
+    func testCleanupReviewIsBoundToStorageAndNeverStartsWork() throws {
+        func review(_ route: String, _ type: String) throws -> Screen {
+            try Screen.decode(Data("""
+            {"version":1,"presentation":"native","route":"\(route)","requires":["controls"],"revision":"one",
+             "layout":"list","state":"ready","panel":{"text":"Review"},"sections":[],
+             "cleanup":{"title":"Delete?","message":"Remove the reviewed folder","confirm":"Delete",
+               "items":[{"type":"\(type)","projectId":"p","path":"/work/app","fingerprint":"\(String(repeating: "a", count: 64))"}]}}
+            """.utf8), route: route)
+        }
+        XCTAssertThrowsError(try review("/start", "remove"))
+        XCTAssertThrowsError(try review("/cleanup", "force"))
+        XCTAssertNil(try review("/cleanup", "remove").decision)
+    }
+}

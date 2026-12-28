@@ -198,6 +198,10 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
     return epicPins ? { ...state, status: { ...state.status, pinnedEpics: epicPins.pinnedEpics() } } : state;
   };
   const archive = nativeHistory(options.history);
+  const cleanupRead = async (input: import("./web-native-storage.ts").StorageRequest) =>
+    input.type === "inventory" && options.cleanupInventory
+      ? { code: 0, data: options.cleanupInventory(input) }
+      : control({ type: "cleanup", input });
   const nativeAction = createNativeActions(readState, now, dataDir);
   const stream = createWebStream({ ...options, readState, signedIn: auth.signedIn });
   const serveStatic = createStaticHandler(options.assetDir);
@@ -237,6 +241,12 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         };
         if (path === "/api/native/screen" && req.method === "POST")
           return json(res, 200, await nativeScreen(await body(req), readState, dataDir, {
+            storage: async input => {
+              if (res.destroyed) throw new Error("Inspection cancelled");
+              const result = await cleanupRead(input);
+              if (result.code) throw new Error("Cleanup read unavailable");
+              return result.data;
+            },
             ticket: key => control({ type: "ticket", key }), history: options.history, archive, report: options.report,
           }));
         if (path === "/api/state" && req.method === "GET") {
@@ -390,9 +400,8 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         }
         if (path === "/api/cleanup" && req.method === "GET") {
           const input = cleanupRequestSchema.parse({ type: "inventory", ...query.has("refresh") ? { refresh: z.enum(["true", "false"]).parse(query.get("refresh")) === "true" } : {}, offset: Number(query.get("offset") ?? 0), limit: Number(query.get("limit") ?? 50), ...Object.fromEntries(["query", "repository", "ownership", "state", "view", "sort", "inspectionId"].filter(k => query.has(k)).map(k => [k, query.get(k)])) });
-          const result = options.cleanupInventory
-            ? { code: 0, data: options.cleanupInventory(input as Extract<import("./cleanup.ts").CleanupRequest, { type: "inventory" }>) }
-            : await control({ type: "cleanup", input });
+          if (input.type !== "inventory") throw new Error("Invalid inventory");
+          const result = await cleanupRead(input);
           if (!result.code && query.get("actions") === "0" && result.data && typeof result.data === "object") {
             const { actions, ...page } = result.data as Record<string, unknown>;
             return json(res, 200, page);

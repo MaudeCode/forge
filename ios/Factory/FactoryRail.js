@@ -2,7 +2,7 @@
 // router and store so switching native tabs keeps one page and one event stream.
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);
-  const { actions, loadRun, history: archive, statusSection, authenticated, connection, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
+  const { actions, operations, startCleanup, stopCleanupQueue, loadRun, history: archive, statusSection, authenticated, connection, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
   const { theme } = await import(new URL("/lib/theme.js", location.origin).href);
   const destination = ([path, name, , symbol]) => ({ path, name, symbol });
   const tabs = router.TABS.map(destination);
@@ -62,6 +62,8 @@
   for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "ticketKeyRevision"].map(key => statusSection?.(key))])
     source?.subscribe(() => { listRevision++; refresh(); });
   statusSection?.("journal").subscribe(refresh);
+  for (const source of [operations, statusSection?.("cleanupRevision")])
+    source?.subscribe(() => { if (location.pathname === "/cleanup") { listRevision++; refresh(); } });
   let lastPayload;
   function refresh() {
     if (queued) return;
@@ -84,7 +86,9 @@
         start: path === "/start/new" || path === "/start" ? path : undefined,
         prefill: path === "/start" ? router.route.value.param : undefined,
         connected: !unavailable?.value && ["live", "polling"].includes(connection?.value),
-        listRevision: path === "/runs" ? listRevision : undefined,
+        storage: path === "/cleanup",
+        cleanupStates: path === "/cleanup" ? operations?.value.filter(op => op.kind === "cleanup").map(op => op.state) : undefined,
+        listRevision: path === "/runs" || path === "/cleanup" ? listRevision : undefined,
         detail: detailState(runDetail && router.route.value.param, split, ticket || epic, ticket),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
@@ -116,13 +120,27 @@
       if ([...tabs, ...more].some(item => item.path === path)) (router.visitTab ?? router.navigate)(path);
     },
     applyList(query) {
-      if (location.pathname !== "/runs") return;
+      const path = location.pathname;
+      if (!["/runs", "/cleanup"].includes(path)) return;
       const command = pageActions().find(action => action.editFilters && !action.disabled);
       if (!command) return;
       const params = new URLSearchParams(query);
       const values = Object.fromEntries([...params.keys()].map(key => [key, params.getAll(key)]));
-      command.editFilters({ values, text: params.get("q") ?? "", apply: true });
-      router.navigate("/runs?" + query, true);
+      if (path === "/cleanup") {
+        values.order = values.sort;
+        values.ownership ??= [""];
+        values.repository ??= [""];
+      }
+      command.editFilters({ values, text: params.get(path === "/cleanup" ? "query" : "q") ?? "", apply: true });
+      router.navigate(path + (query ? "?" + query : ""), true);
+    },
+    storageCommand(intent) {
+      if (location.pathname !== "/cleanup" || !authenticated.value) return;
+      if (intent === "stopQueue") stopCleanupQueue();
+      if (intent === "dismissCleanup") {
+        for (const op of operations.value) if (op.kind === "cleanup" && ["failed", "done", "cancelled"].includes(op.state)
+          && op.result?.data?.state !== "uncertain") actions.dismissOperation(op.id);
+      }
     },
     async openSession(id) {
       const { threadLink } = await import(new URL("/lib/format.js", location.origin).href);
@@ -130,6 +148,24 @@
       const job = jobs?.value.find(item => item.id === id) ?? archive?.value?.find(item => item.id === id)
         ?? (await loadRun(id).catch(() => null))?.job;
       if (job?.id === id && job.threadId && authenticated.value) location.assign(threadLink(job));
+    },
+    openThread(id) {
+      if (authenticated.value && id && location.pathname === "/cleanup")
+        location.assign("/api/threads/" + encodeURIComponent(id) + "/open");
+    },
+    submitCleanup(targets) {
+      if (!authenticated.value || location.pathname !== "/cleanup" || !startCleanup) return false;
+      const reason = "Reviewed in Storage";
+      let accepted = true;
+      for (const { type, path, projectId, reviewId, fingerprint } of targets) {
+        const target = { projectId, path };
+        const id = type === "force" && reviewId
+          ? startCleanup({ type, reviewId, confirmation: path, reason }, target)
+          : ["remove", "retry"].includes(type) && fingerprint &&
+            startCleanup({ type, targets: [{ ...target, fingerprint }], reason });
+        if (!id) accepted = false;
+      }
+      return accepted;
     },
     async ticketAction({ key, intent, subject, plans }) {
       if (!authenticated.value || router.ticketPanel.value !== key) return;

@@ -71,12 +71,13 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
     secret,
     dataDir: dir,
+    cleanupInventory: () => f.storage,
     report: () => f.report,
     history: after => after === undefined ? f.history : { jobs: f.history, cursor: "2026-01-02T00:00:00Z" },
     ticketKeyRevision: () => f.ticketKeyRevision,
@@ -84,6 +85,7 @@ async function webFixture(t: TestContext) {
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
+      if (args[0] === "cleanup") return { code: 0, data: f.inspection };
       if (args[0] === "dispatch")
         return new Promise((resolve) => {
           f.finish = resolve;
@@ -1184,4 +1186,32 @@ test("native run inspection merges archived and live jobs and keeps partial timi
   for (const value of ["8m", "Review unavailable", "Core", "Checks finished", "Human requests"])
     assert.ok(rows.some((row: any) => JSON.stringify(row).includes(value)), value);
   assert.equal((await read("unknown")).state, "error", "a different job's report must not fill the detail");
+});
+
+test("native storage separates a fresh check from a review and rejects a replaced selection", async t => {
+  const { f, screen } = await nativeFixture(t, "/cleanup");
+  const target = { projectId: "app", path: "/fixture/work" };
+  const item = { ...target, repository: "/fixture/app", branch: "topic", head: "abc", ownership: "orphan",
+    present: true, next: { group: "ready", reason: "No owner", action: "remove" },
+    jobs: [{ id: "r1", prUrls: ["https://github.com/example/app/pull/17"] }], bindings: [] };
+  f.storage = { items: [item], total: 1, errors: [], groups: { ready: 1 }, actions: [], repositories: [{ path: item.repository }] };
+  f.inspection = { ...target, fingerprint: "a".repeat(64), state: "eligible", checks: [], actions: [], bindings: [], jobs: item.jobs,
+    workspace: { head: "abc", branch: "topic", changes: [] } };
+  const read = async (input = {}) => (await screen({ route: "/cleanup", input,
+    capabilities: [...native.request.capabilities, "storage", "listActions", "filterPages"] })).json();
+  const inventory = await read();
+  assert.equal(inventory.presentation, "native");
+  const id = inventory.selection.matches[0][0];
+  const row = inventory.sections[0].rows[0];
+  const pr = row.menu.find((action: any) => action.intent === "external");
+  assert.equal(row.links.find((link: any) => link.id === pr.target)?.href, item.jobs[0].prUrls[0]);
+  const checked = await read({ check: id, inspectionId: randomUUID() });
+  assert.equal(checked.cleanup, undefined);
+  const review = { review: "remove", selected: id, inspectionId: randomUUID() };
+  const page = await read(review);
+  assert.equal(page.cleanup.items[0].fingerprint, "a".repeat(64));
+  assert.equal(page.decision, undefined, "cleanup must never be a launch decision");
+  item.head = "replacement";
+  assert.equal((await read({ ...review, inspectionId: randomUUID() })).cleanup, undefined);
+  assert.deepEqual(f.calls.map(c => [c.args[0], (c.input as any).type]), [["cleanup", "inspect"], ["cleanup", "inspect"]]);
 });

@@ -19,6 +19,9 @@ struct ScreenView: View {
     var save: (Screen.ListState, Bool) -> Void = { _, _ in }
     var browser: (String) -> Void = { _ in }
     var session: (String) -> Void = { _ in }
+    var cleanupAction: (Screen.Cleanup) async throws -> Void = { _ in throw LiveError.unavailable }
+    var storageCommand: (String) -> Void = { _ in }
+    var thread: (String) -> Void = { _ in }
     var ticketAction: (Screen.Command) -> Void = { _ in }
     var copyLinks: ([String]) -> Void = { _ in }
 
@@ -34,6 +37,9 @@ struct ScreenView: View {
     @State private var problem: String?
 
     @State private var pending: Alert?
+    @State private var inspection: UUID?
+    @State private var checkingRow: String?
+    @State private var checking: Task<Void, Never>?
     @State private var reviewing = false
     @State private var showingFilters = false
     @State private var editing = false
@@ -73,6 +79,13 @@ struct ScreenView: View {
                 }
                 .padding(.horizontal)
                 .labelStyle(.iconOnly)
+            }
+            if inspection != nil {
+                HStack {
+                    ProgressView("Checking worktrees")
+                    Button("Cancel the check", systemImage: "xmark.circle") { cancelInspection() }
+                        .labelStyle(.iconOnly).help("Cancel the check")
+                }
             }
             Group {
                 if let page { contents(page) }
@@ -131,8 +144,9 @@ struct ScreenView: View {
             }) { reload() }
         }
         .onChange(of: phase) { _, next in if next == .active { reload() } }
-        .onChange(of: revision) { _, _ in reload() }
+        .onChange(of: revision) { _, _ in if inspection == nil { reload() } }
         .onDisappear {
+            cancelInspection()
             if page?.filters != nil { save(list, false) }
         }
         .task(id: request) {
@@ -161,6 +175,7 @@ struct ScreenView: View {
                 try Task.checkCancellation()
                 guard start != nil || input == applied else { return }
                 let tab = draft["tab"]
+                applied["refresh"] = nil
                 draft = result.form?.initial ?? [:]
                 if result.route == "/ticket", let tab { draft["tab"] = tab }
                 list.reconcile(result, address: applied["address"] ?? "")
@@ -237,6 +252,7 @@ struct ScreenView: View {
     }
 
     private func move(to offset: Int) {
+        applied["expanded"] = nil
         applied["offset"] = String(offset)
         list.anchor = nil
         reload()
@@ -249,7 +265,7 @@ struct ScreenView: View {
         guard !editing else { throw LiveError.invalid }
         editing = true
         defer { editing = false }
-        let query = try form.address(values: values, search: search)
+        let query = try form.address(values: values, search: search, searchKey: page?.route == "/cleanup" ? "query" : "q")
         let next = try await load(["address": query])
         try Task.checkCancellation()
         guard let filters = next.filters else { throw LiveError.missing }
@@ -287,7 +303,7 @@ struct ScreenView: View {
                 do { _ = try await edit(form, values: values, search: search, apply: true) }
                 catch { unavailable() }
             }
-        }.disabled(editing).buttonStyle(.bordered).buttonBorderShape(.capsule).help("Remove " + text).accessibilityLabel("Remove " + text)
+        }.disabled(editing || inspection != nil).buttonStyle(.bordered).buttonBorderShape(.capsule).help("Remove " + text).accessibilityLabel("Remove " + text)
     }
 
     private var startInput: [String: String] {
@@ -339,7 +355,10 @@ struct ScreenView: View {
                 .keyboardShortcut(.cancelAction)
             buttons(page?.panel.buttons, path: pagePath)
             if let menu = page?.panel.menu, !menu.isEmpty {
-                if page?.filters != nil {
+                if page?.route == "/cleanup" {
+                    buttons(menu.filter { $0.intent == "filter" })
+                    Menu("Worktree actions", systemImage: "ellipsis.circle") { buttons(menu, path: pagePath, menu: true) }.help("Worktree actions")
+                } else if page?.filters != nil {
                     buttons(menu.filter { $0.intent == "filter" }).keyboardShortcut("f", modifiers: .command)
                 } else {
                     Menu("More", systemImage: "ellipsis.circle") { buttons(menu, path: pagePath, menu: true) }.help("More")
@@ -358,6 +377,7 @@ struct ScreenView: View {
             applied["hold"] = page?.hold
             applied["numbering"] = page?.numbering
         }
+        cancelInspection()
         problem = nil
         review = nil
         if start != nil { page = nil }
@@ -374,25 +394,83 @@ struct ScreenView: View {
         guard let page, command.available != false, command.supported, !reviewing else { return false }
         let ids = page.selection?.ids ?? []
         switch command.intent {
+        case "check" where checkingRow != nil: return checkingRow == item?.id
+        case "check", "delete", "force", "retry", "unused", "selected":
+            return page.route == "/cleanup" && inspection == nil && live?.canWrite == true &&
+                (command.intent == "unused" || (command.intent == "selected" ? !list.selected.isEmpty : item != nil))
+        case "stopQueue", "dismissCleanup", "expand", "rescan": return page.route == "/cleanup" && inspection == nil
+        case "thread": return page.route == "/cleanup" && command.subjectId != nil
+        case "run": return command.subjectId.flatMap(Screen.Link.runPath) != nil
         case "ticketPanel": return command.subjectId.flatMap(Screen.Link.ticketPath) != nil
         case "cleanup": return command.subjectId == item?.id && item.flatMap { Screen.Link.runPath($0.id) } != nil
         case "refresh": return true
         case "choose", "chain", "investigate": return start != nil && command.values != nil
         case "open", "openNew", "copyLink": return path != nil
         case "apply": return page.state != "error" && page.form?.submission(draft) != nil
-        case "filter": return page.filters != nil && !editing
+        case "filter": return page.filters != nil && !editing && inspection == nil
         case "collapse": return section != nil
         case "copyKey": return item?.key?.isEmpty == false
         case "external": return item?.links?.contains { $0.id == command.target && $0.url != nil } == true
         case "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic":
             return page.route == "/ticket" && command.subjectId != nil && live?.canWrite == true
         case "session": return item != nil || command.subjectId != nil
-        case "select": return item.map { ids.contains($0.id) } ?? false
-        case "selectAll": return !ids.isEmpty
+        case "select": return inspection == nil && item.map { ids.contains($0.id) } ?? false
+        case "selectAll": return inspection == nil && !ids.isEmpty
         case "done": return list.selecting
         case "clear", "copySelected": return !list.selected.isEmpty
         case "stopJob": return command.available == true && live?.canWrite == true && command.subjectId == item?.id
         default: return false
+        }
+    }
+
+    private func cancelInspection() {
+        guard let id = inspection else { return }
+        inspection = nil
+        checkingRow = nil
+        checking?.cancel()
+        checking = nil
+        Task { await live?.cancelInspection(id) }
+    }
+
+    private func inspect(_ intent: String, item: Screen.Row?) {
+        guard inspection == nil else { return }
+        let id = UUID(), generation = request
+        inspection = id
+        checkingRow = intent == "check" ? item?.id : nil
+        var input = applied
+        input["inspectionId"] = id.uuidString.lowercased()
+        if intent == "check" { input["check"] = item?.id }
+        else {
+            input["review"] = intent == "delete" ? "remove" : intent
+            input["selected"] = item?.id ?? list.selected.sorted().joined(separator: ",")
+        }
+        checking = Task {
+            defer { if inspection == id { inspection = nil; checking = nil; checkingRow = nil } }
+            do {
+                let response = try await load(input)
+                try Task.checkCancellation()
+                guard inspection == id, generation == request, response.route == "/cleanup" else { return }
+                if response.state == "error" { problem = response.message; return }
+                if intent == "check" {
+                    guard response.cleanup == nil else { throw LiveError.invalid }
+                    applied["expanded"] = item?.id
+                    list.anchor = item?.id
+                    page = response
+                    return
+                }
+                guard let review = response.cleanup else { throw LiveError.invalid }
+                pending = Alert(title: Text(verbatim: review.title), message: Text(verbatim: review.message),
+                    primaryButton: .destructive(Text(verbatim: review.confirm)) {
+                        guard generation == request, live?.canWrite == true else { return }
+                        list.finish()
+                        Task {
+                            do { try await cleanupAction(review); reload() }
+                            catch { problem = "Check cleanup results before submitting another request." }
+                        }
+                    }, secondaryButton: .cancel())
+            } catch {
+                if inspection == id { problem = "Could not verify the worktrees. Refresh and review again." }
+            }
         }
     }
 
@@ -424,6 +502,16 @@ struct ScreenView: View {
             guard generation == request else { return }
             let ids = page.selection?.ids ?? []
             switch command.intent {
+            case "check" where checkingRow != nil: cancelInspection()
+            case "check", "delete", "force", "retry", "unused", "selected": inspect(command.intent, item: item)
+            case "stopQueue", "dismissCleanup": storageCommand(command.intent)
+            case "expand":
+                applied["expanded"] = applied["expanded"] == item?.id ? nil : item?.id
+                list.anchor = item?.id
+                reload()
+            case "rescan": applied["refresh"] = "yes"; reload()
+            case "thread": if let id = command.subjectId { thread(id) }
+            case "run": if let path = command.subjectId.flatMap(Screen.Link.runPath) { follow(path, false) }
             case "ticketPanel": if let path = command.subjectId.flatMap(Screen.Link.ticketPath) { follow(path, false) }
             case "cleanup": if let id = item?.id { follow("/cleanup?query=" + id, false) }
             case "refresh": start?.reconcile(); reload()
@@ -485,7 +573,7 @@ struct ScreenView: View {
             let name = alternate?.text ?? command.text
             let label = !active ? command.denial.map { name + ", " + $0 } ?? name : name
             let button = Button(label, systemImage: Self.symbol(alternate?.symbol ?? command.symbol),
-                                role: command.destructive == true ? .destructive : nil) {
+                                role: command.destructive == true || ["delete", "force", "selected", "unused"].contains(command.intent) ? .destructive : nil) {
                 invoke(command, path: path, item: item, section: section)
             }.disabled(!active && !voice).help(label)
             if !menu && command.intent == "selectAll" {
@@ -497,6 +585,7 @@ struct ScreenView: View {
 
     private func alternate(_ command: Screen.Command, _ item: Screen.Row?, _ section: String?) -> Screen.Command.Alternate? {
         switch command.intent {
+        case "check" where checkingRow != nil && checkingRow == item?.id: return command.alternate
         case "collapse" where list.folded.contains(section ?? ""): return command.alternate
         case "select" where list.selected.contains(item?.id ?? ""): return command.alternate
         case "selectAll" where list.selected.count == page?.selection?.ids.count: return command.alternate
@@ -551,18 +640,20 @@ struct ScreenView: View {
     private func row(_ item: Screen.Row) -> some View {
         let path = item.link == nil ? pagePath : item.link?.path
         let selectable = page?.selection?.ids.contains(item.id) == true
+        let toggle = item.menu?.first { $0.intent == "expand" }
         let selecting = selectable && list.selecting
         let selected = list.selected.contains(item.id)
         HStack {
-            if item.link?.path != nil || selecting {
+            if item.link?.path != nil || selecting || toggle != nil {
                 let main = Button {
                     if selecting { list.toggle(item.id, in: page?.selection?.ids ?? []) }
+                    else if let toggle { invoke(toggle, path: path, item: item, section: nil) }
                     else if let path { follow(path, false) }
                 } label: {
                     HStack {
                         if selecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }
                         content(item)
-                        if !selecting { Image(systemName: "chevron.forward").accessibilityHidden(true) }
+                        if !selecting { Image(systemName: toggle?.symbol ?? "chevron.forward").accessibilityHidden(true) }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(item.text)
                     .accessibilityValue([item.detail, item.status?.text].compactMap { $0 }.joined(separator: ", "))

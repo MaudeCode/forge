@@ -197,3 +197,53 @@ extension ScreenViewTests {
         }
     }
 }
+
+extension ScreenViewTests {
+    func testCleanupSelectionRequiresDistinctConfirmation() async throws {
+        let origin = try XCTUnwrap(URL(string: "https://example.test"))
+        let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:
+            ["Set-Cookie": "factory_session=fixture; HttpOnly; Secure; Path=/"], for: origin).first)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let live = try LiveStore(dashboard: Dashboard(origin: origin), cookie: cookie, directory: directory)
+        live.dashboardConnection(true)
+        defer { live.logout() }
+        try await withWindow(CGSize(width: 669, height: 867), style: .dark, category: .large) { window, scene in
+            var sent = 0
+            let view = ScreenView(title: "Storage", load: { input in
+                let contents: String
+                if let review = input["review"] {
+                    XCTAssertEqual(review, "selected")
+                    XCTAssertEqual(input["selected"], "tree")
+                    contents = """
+                    "sections":[],"cleanup":{"title":"Delete 1 worktree?","message":"Remove /work/branch","confirm":"Delete",
+                    "items":[{"type":"remove","projectId":"p","path":"/work/branch","fingerprint":"\(String(repeating: "a", count: 64))"}]}
+                    """
+                } else {
+                    contents = """
+                    "selection":{"matches":[["tree"]],"menu":[{"intent":"selected","text":"Delete selected","symbol":"trash"}]},
+                    "sections":[{"id":"trees","rows":[{"id":"tree","text":"branch","menu":[
+                    {"intent":"expand","text":"Show details"},{"intent":"select","text":"Select worktree"}]}]}]
+                    """
+                }
+                return try Screen.decode(Data("""
+                {"route":"/cleanup","version":1,"requires":["storage"],"presentation":"native","layout":"list",
+                "state":"ready","revision":"one","panel":{"text":"Worktrees"},\(contents)}
+                """.utf8), route: "/cleanup")
+            }, follow: { _, _ in XCTFail("Unexpected navigation") }, close: { XCTFail("Unexpected dismissal") },
+               live: live, cleanupAction: { _ in sent += 1 })
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let row = try await element("branch", window, scene)
+            let select = try XCTUnwrap(row.accessibilityCustomActions?.first { $0.name == "Select worktree" })
+            XCTAssertTrue(try XCTUnwrap(select.actionHandler)(select))
+            let delete = try await element("Delete selected", window, scene)
+            XCTAssertTrue(delete.accessibilityActivate())
+            _ = try await element("Delete 1 worktree?", window, scene)
+            try await cancelAlert(in: window, scene: scene)
+            _ = try await element("1 selected", window, scene)
+            XCTAssertEqual(sent, 0)
+            XCTAssertTrue(live.starts.isEmpty)
+        }
+    }
+}

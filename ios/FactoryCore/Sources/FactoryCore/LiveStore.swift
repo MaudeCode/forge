@@ -95,6 +95,11 @@ public final class LiveStore: ObservableObject {
         return page
     }
 
+    public func cancelInspection(_ id: UUID) async {
+        guard connection != .signedOut else { return }
+        _ = try? await transport.send(.cancelCheck(id))
+    }
+
     private func cancelReads() {
         selectionVersion += 1
         reads?.cancel()

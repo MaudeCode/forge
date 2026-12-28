@@ -34,6 +34,8 @@ Send JSON to `POST /api/native/screen` with the usual Forge session and Origin. 
 | `/start` | `rail`, `controls`, `composer`, `actions`, `picker` | Required `id` of a ticket in Up next, including manual projects. Use the same ID format as run detail. |
 | `/start/new`, `/start` | `rail`, `controls`, `screen.v1`, `start.v1` | Optional form draft and request IDs. The linked route requires a ticket before review. |
 | `/runs` | `rail`, `controls`, `lists`, `runs`, `segment` | `state` defaults to `open` and also accepts `waiting` or `all`. `query` defaults to empty, accepts up to 120 UTF-16 units and requires `search` when nonempty. Integer `offset` starts at 0 and `limit` defaults to 25 (1–100). |
+| `/ticket` | `rail`, `controls`, `ticket`, `segment`, `listActions` | Required ticket key in `id`. The corresponding address keeps its page and `?ticket=` query. |
+| `/cleanup` | `rail`, `controls`, `storage`, `listActions`, `filterPages`, `search` | Optional `address` and decimal `offset`. See [Worktree inspection](#worktree-inspection) for checks and review. |
 | `/runs/:id` | `rail`, `controls`, `lists`, `runDetail` | Required `id` of 1–128 ASCII letters, digits, underscores or hyphens. |
 
 The server selects v1 when offered. A 200 with `presentation` set to `legacy` explains the fallback in `reason` (`version`, `disabled`, `capability` or `unavailable`). Open the existing dashboard for that destination, also on a pre-contract server's 404 or an unreadable document. A 400 means invalid JSON, envelope or selected input. Respect authentication errors and recover the session on 401. Never treat a fallback as permission to submit an action.
@@ -82,6 +84,14 @@ The title, section headings, selection count, detail head, list rows and nested 
 **FORGE-399 parity evidence.** For `shell/lists`, `test/web.test.ts` owns negotiated filtering and menu targets. `ScreenTests` owns addresses, window selection and invalidation. `LiveStoreTests` verifies one request ID from review through receipt. Hosted `ScreenViewTests` checks the ordered accessible actions, disabled reason, nested link, cancellation and compact and expanded recovery. The Duo rail fixture follows an applied address through Back. These checks leave installed-build evidence and the default unchanged.
 
 With `inspection`, the Runs list includes the archive. The server merges inclusive history updates by ID before applying live jobs, tabs and filters. Detail reads use the report for the selected ID only. A missing report leaves the live job visible. Partial timing keeps successful buckets, CI, review and human activity alongside errors. The job menu links to the filtered Storage view. A session always opens through Forge’s thread resolver. Only current live jobs can offer Stop. FORGE-401 keeps the original Runs and runDetail owners in the parity register.
+
+### Worktree inspection
+
+Enable `shell/session,/cleanup` in a fixture. Open Worktrees in the Storage toolbar. The native list uses the same maintained inventory as the dashboard. Its address carries query, repository, ownership, view and sort. Select all covers the visible page. Review all unused reads every matching page in the Unused view. A failed scan, changed selection or different owner requires a fresh review.
+
+Opening details shows the cached record. Check reads files and owners using an inspection ID. Cancel aborts that read and sends the ID to the existing cancellation handler. Neither operation submits cleanup. Delete, Delete selected, Delete anyway and Retry request a separate review. Confirming sends only those reviewed targets through the dashboard’s persistent cleanup queue. Ordinary targets carry the inspection fingerprint. The scheduler checks it again under the workspace lock. Delete anyway requires the force review ID and the exact path. Stop queued deletions leaves sent requests alone. Action history retains individual outcomes.
+
+FORGE-401 covers all three inspection surfaces. The native HTTP fixtures cover descriptors and restricted records. The package rejects cleanup outside Storage and keeps Start receipts separate. The hosted selection test cancels confirmation. The rail fixture restores mixed outcomes, and the disposable worktree cases cover cancellation, changed bindings and same-path replacement. These checks do not change the installed capability register.
 
 ### Confirming a native action
 
@@ -132,7 +142,7 @@ For `shell/session`, FactoryCore’s `SessionTests` and `LinkTests` cover callba
 
 ### Native navigation preview
 
-Set `FORGE_NATIVE_PREVIEW=shell/session,/run-summary,/runs/:id` on a fixture server. The session advertises a `detail` entry. A client with `navigation` and the run detail capabilities can follow a summary row to the same address as a tap on the Runs list. Only an explicitly selected run opens the SwiftUI preview. Clients with list actions can also review Stop on an active detail head. The dashboard remains underneath the native previews and owns implicit selection, Start, ticket and Epic panels. Older clients ignore the entry.
+Set `FORGE_NATIVE_PREVIEW=shell/session,/run-summary,/runs/:id` on a fixture server. The session advertises a `detail` entry. A client with `navigation` and the run detail capabilities can follow a summary row to the same address as a tap on the Runs list. Only an explicitly selected run opens the SwiftUI preview. Clients with list actions can also review Stop on an active detail head. The dashboard remains underneath the native previews and owns implicit selection, addresses, Back and Epic panels. Ticket and Start previews are independent. Older clients ignore the entry.
 
 WebKit owns the address, tab preferences, Back history and the single event stream. The rail reports the selected run and its share of the available width. A change to that run refreshes the native projection. Resizing, folding and badge changes keep the current read. With at least 600 points available to the page, drag the divider or use its arrow keys. Double-click or press Return to reset. Runs remembers its width separately from the existing ticket and Epic width. When the Duo moves tabs to the bottom, the same commands move to the navigation bar so the tabs cannot cover them.
 

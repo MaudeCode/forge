@@ -60,7 +60,7 @@ public struct FilterForm: Decodable, Sendable {
               }) else { throw LiveError.invalid }
     }
 
-    public func address(values: [String: [String]], search: String) throws -> String {
+    public func address(values: [String: [String]], search: String, searchKey: String = "q") throws -> String {
         guard search.utf16.count <= (maxLength ?? 4096) else { throw LiveError.invalid }
         var items = [URLQueryItem]()
         for field in fields {
@@ -69,7 +69,7 @@ public struct FilterForm: Decodable, Sendable {
                   Set(selected).isSubset(of: field.options.map(\.id)) else { throw LiveError.invalid }
             for value in selected { items.append(URLQueryItem(name: field.key, value: value)) }
         }
-        if !search.isEmpty { items.append(URLQueryItem(name: "q", value: search)) }
+        if !search.isEmpty { items.append(URLQueryItem(name: searchKey, value: search)) }
         var parts = URLComponents()
         parts.queryItems = items
         let query = (parts.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
