@@ -85,6 +85,13 @@ private struct Destination: Decodable, Equatable {
 }
 
 private struct RailState: Decodable, Equatable {
+    struct Detail: Decodable, Equatable {
+        let id: String
+        let width: CGFloat
+        let hidden: Bool
+        let revision: Int
+    }
+    let detail: Detail?
     let signedIn: Bool
     let signedOut: Bool?
     let tabs: [Destination]
@@ -121,7 +128,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private let host = Bundle.main.object(forInfoDictionaryKey: "FactoryHost") as! String
     private lazy var transport = SessionTransport(dashboard: dashboard)
     private var live: LiveStore?
-    private var screenEntry: Screen.Entry?
+    private var screenEntry, detailEntry: Screen.Entry?
+    private var detailHost: UIHostingController<ScreenView>?
+    private var detailWidth: NSLayoutConstraint?
+    private var fullRun: String?
+    private var commandsAbove = false
     private weak var screenSheet: UIViewController?
     private let liveDirectory: URL
     private var checking = true
@@ -241,23 +252,25 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                    status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
                     nativeMode = status.mode
                     screenEntry = status.screen
+                    detailEntry = status.detail
                     if !signedIn {
                         let expired = cookies.contains(where: dashboard.isSession)
                         await endSession(automatic: !expired && !defaults.bool(forKey: manualKey))
                         return
                     }
                 }
-                loadPage(launchURL ?? lastPage ?? origin)
+                loadPage(dashboard.resolve(launchURL, restoring: lastPage))
                 launchURL = nil
             } catch {
                 guard !Task.isCancelled else { return }
                 if case SessionError.rejected = error { clearLiveState() }
-                unavailable(launchURL ?? lastPage ?? origin)
+                unavailable(dashboard.resolve(launchURL, restoring: lastPage))
             }
         }
     }
 
     private func clearLiveState() {
+        removeDetail()
         screenSheet?.dismiss(animated: false)
         live?.logout()
         live = nil
@@ -322,7 +335,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private var lastPage: URL? {
-        defaults.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:)).flatMap { dashboard.keepsPage($0) ? $0 : nil }
+        defaults.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:))
     }
 
     private func rememberPage(_ url: URL?) {
@@ -338,6 +351,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     func suspend() { live?.suspend() }
 
     func disconnect() {
+        removeDetail()
         suspend()
         signInTask?.cancel()
         authentication?.cancel()
@@ -388,18 +402,20 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             updateCanvas()
             mountWeb(in: content.view)
         }
+        if let next, next.tabs.indices.contains(selectedIndex), next.tabs[selectedIndex].path == next.tab {
+            updateDetail(next.detail, previous: previous?.detail, in: content)
+        } else { removeDetail() }
         guard let rail else { return }
         let hasControls = rail.tabs.contains { $0.path == "/controls" }
         if previous?.title != rail.title { content.navigationItem.title = rail.title }
         if previous?.back != rail.back {
-            nav.setNavigationBarHidden(hasControls && !rail.back, animated: false)
             content.navigationItem.leftBarButtonItem = rail.back ? UIBarButtonItem(
                 image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction(title: "Back") { [weak self] _ in
                     self?.command("back")
                 }) : nil
             content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Back"
         }
-        if previous == nil || previous?.actions != rail.actions || previous?.tab != rail.tab {
+        if previous == nil || previous?.actions != rail.actions || previous?.tab != rail.tab || previous?.back != rail.back {
             updateToolbar(rail, in: nav)
         }
         if !hasControls, previous?.more != rail.more {
@@ -412,30 +428,105 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // The Duo moves its tabs from the side to the bottom during rotation.
+        // In that posture UIKit puts the navigation toolbar behind the tabs.
+        guard let rail, !isTabBarHidden, let nav = selectedViewController as? UINavigationController else { return }
+        let frame = tabBar.convert(tabBar.bounds, to: view)
+        let bottom = !frame.isEmpty && frame.width > frame.height && frame.midY > view.bounds.midY && frame.intersects(view.bounds)
+        if commandsAbove != bottom {
+            commandsAbove = bottom
+            updateToolbar(rail, in: nav)
+        }
+    }
+
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
         var items = (rail.actions ?? []).map(toolbarItem)
         if rail.tab == "/runs", !items.isEmpty, let entry = screenEntry, entry.valid, live != nil {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
         }
-        nav.topViewController?.setToolbarItems(items, animated: false)
-        nav.setToolbarHidden(items.isEmpty, animated: false)
+        guard let content = nav.topViewController else { return }
+        let hasControls = rail.tabs.contains { $0.path == "/controls" }
+        let above = hasControls && commandsAbove && !items.isEmpty
+        content.setToolbarItems(above ? nil : items, animated: false)
+        if hasControls { content.navigationItem.rightBarButtonItems = above ? Array(items.reversed()) : nil }
+        nav.setToolbarHidden(above || items.isEmpty, animated: false)
+        nav.setNavigationBarHidden(hasControls && !rail.back && !above, animated: false)
     }
 
-    private func openScreen(_ entry: Screen.Entry) {
-        guard presentedViewController == nil, unavailableView == nil, rail?.signedIn == true,
-              isFactory(web.url), let live else { return }
-        let screen = ScreenView(title: entry.text, load: { [weak self] input in
-            do { return try await live.screen(entry, input: input) }
-            catch LiveError.missing {
-                if let self, self.live === live, !Task.isCancelled, let rail = self.rail,
+    private func removeDetail() {
+        guard let host = detailHost else { return }
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+        detailHost = nil
+        detailWidth = nil
+        command("coverDetail")
+    }
+
+    private func updateDetail(_ detail: RailState.Detail?, previous: RailState.Detail?, in content: UIViewController) {
+        if detail?.id != previous?.id { fullRun = nil }
+        guard let detail, let entry = detailEntry, entry.route == "/runs/:id", entry.valid,
+              let live, detail.id != fullRun, (0.1...1).contains(detail.width),
+              let path = Screen.Link.runPath(detail.id), web.url?.path == path else {
+            removeDetail()
+            return
+        }
+        if previous?.id != detail.id || previous?.revision != detail.revision || detailHost?.parent !== content {
+            removeDetail()
+        }
+        if detailHost == nil {
+            guard !detail.hidden else { return }
+            let screen = screenView(entry, live: live, run: detail.id, address: path)
+            let host = UIHostingController(rootView: screen)
+            detailHost = host
+            content.addChild(host)
+            host.view.translatesAutoresizingMaskIntoConstraints = false
+            content.view.addSubview(host.view)
+            NSLayoutConstraint.activate([
+                host.view.topAnchor.constraint(equalTo: web.topAnchor),
+                host.view.bottomAnchor.constraint(equalTo: web.bottomAnchor),
+                host.view.trailingAnchor.constraint(equalTo: web.trailingAnchor)
+            ])
+            host.didMove(toParent: content)
+        }
+        guard let host = detailHost else { return }
+        if detailWidth?.multiplier != detail.width {
+            detailWidth?.isActive = false
+            detailWidth = host.view.widthAnchor.constraint(equalTo: web.widthAnchor, multiplier: detail.width)
+            detailWidth?.isActive = true
+        }
+        host.view.isHidden = detail.hidden
+        command("coverDetail", path: detail.hidden ? "" : detail.id)
+    }
+
+    private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil) -> ScreenView {
+        let close: () -> Void = { [weak self] in
+            guard let self, self.live === live else { return }
+            if let run {
+                guard self.rail?.detail?.id == run else { return }
+                self.fullRun = run
+                self.removeDetail()
+            } else { self.screenSheet?.dismiss(animated: true) }
+        }
+        return ScreenView(title: entry.text, load: { [weak self] input in
+            do {
+                let page = try await live.screen(entry, input: run.map { ["id": $0] } ?? input)
+                if let run, page.layout != "detail" || page.head?.id != run { throw LiveError.missing }
+                return page
+            } catch LiveError.revoked {
+                if let self, self.live === live, !Task.isCancelled { await self.endSession() }
+                throw LiveError.revoked
+            } catch {
+                guard !Task.isCancelled else { throw CancellationError() }
+                guard let failure = error as? LiveError, failure == .missing || failure == .invalid else { throw error }
+                if run == nil, let self, self.live === live, let rail = self.rail,
                    let nav = self.selectedViewController as? UINavigationController {
                     self.screenEntry = nil
                     self.updateToolbar(rail, in: nav)
                 }
                 throw LiveError.missing
-            } catch LiveError.revoked {
-                if let self, self.live === live, !Task.isCancelled { await self.endSession() }
-                throw LiveError.revoked
             }
         }, follow: { [weak self] path, copy in
             guard let self, self.live === live, let url = self.dashboard.localPage(path) else { return }
@@ -444,7 +535,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 self.screenSheet?.dismiss(animated: true)
                 self.command("openPage", path: path)
             }
-        }, close: { [weak self] in self?.screenSheet?.dismiss(animated: true) })
+        }, close: close, inline: run != nil, address: address)
+    }
+
+    private func openScreen(_ entry: Screen.Entry) {
+        guard presentedViewController == nil, unavailableView == nil, rail?.signedIn == true,
+              isFactory(web.url), let live else { return }
+        let screen = screenView(entry, live: live)
         let sheet = UIHostingController(rootView: screen)
         screenSheet = sheet
         present(sheet, animated: true)
@@ -603,7 +700,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         let pairing = nativeMode == "pairing"
         if loginScreen != nil { showSignIn(busy: true) }
         do {
-            let destination = launchURL ?? (nativeMode == nil ? web?.url : nil) ?? origin
+            let destination = dashboard.resolve(launchURL ?? (nativeMode == nil ? web?.url : nil))
             let cookie: HTTPCookie
             if pairing {
                 cookie = try await transport.pair(input)
@@ -625,7 +722,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 loginScreen = nil
                 showLogin()
             }
-            loadPage(launchURL ?? dashboard.returnPath(destination).flatMap(dashboard.localPage) ?? origin)
+            loadPage(dashboard.resolve(launchURL ?? destination))
             launchURL = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -680,6 +777,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private enum SignInError: Error { case denied, presentation }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // Even a reload at the same address installs a new bridge and a new history.
+        if detailHost != nil || fullRun != nil { showLogin() }
+        fullRun = nil
+    }
+
     private func loadPage(_ url: URL) {
         web.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 15))
     }
@@ -708,9 +811,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         filterSheet?.dismiss(animated: true)
         screenSheet?.dismiss(animated: true)
         // Retry only a page GET. Action requests and sign-in callbacks belong to their original attempts.
-        if let url, isFactory(url), !url.path.hasPrefix("/api/"), !url.path.hasPrefix("/auth/") {
-            retryURL = url
-        } else { retryURL = origin }
+        retryURL = dashboard.resolve(url)
         let config = unavailableScreen(message: message)
         if let unavailableView { unavailableView.configuration = config; return }
         let screen = UIContentUnavailableView(configuration: config)

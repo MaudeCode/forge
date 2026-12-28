@@ -306,6 +306,27 @@ test("native surfaces stay off unless the server and installed controls agree", 
   assert.equal((await result({ ...detail, input: { id: "gone" } })).state, "error");
 });
 
+test("native navigation offers only supported run details and rolls back without losing the address", async t => {
+  const { f, screen } = await nativeFixture(t, "shell/session,/run-summary,/runs/:id");
+  const session = async () => (await f.request("/api/auth", { headers: { Cookie: f.cookie, "X-Forge-Native": "session" } })).json();
+  const capabilities = ["controls", "screen.v1", "rail", "navigation", "lists", "runDetail"];
+  const link = async (installed: string[]) => {
+    const page = await (await screen({ route: "/run-summary", capabilities: installed, input: {} })).json();
+    return page.sections[1].rows[0].link;
+  };
+  assert.equal((await session()).detail?.route, "/runs/:id");
+  const destination = await link(capabilities);
+  assert.equal(destination.presentation, "native");
+  const read = () => screen({ route: destination.route, input: destination.input, capabilities });
+  assert.equal((await (await read()).json()).head.id, destination.input.id);
+  assert.equal((await link(["controls", "screen.v1"])).presentation, "legacy");
+  process.env.FORGE_NATIVE_PREVIEW = "shell/session,/run-summary";
+  assert.equal((await session()).detail, undefined);
+  assert.deepEqual(await link(capabilities), { ...destination, presentation: "legacy" });
+  assert.equal((await (await read()).json()).presentation, "legacy");
+  assert.deepEqual(f.calls, []);
+});
+
 test("native summary negotiates a confirmed read and rolls back independently", async t => {
   const route = "/run-summary";
   const { f, screen } = await nativeFixture(t, "shell/session,/runs," + route);

@@ -70,6 +70,17 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return
         if mode == "pairing" and url.path == "/api/state":
             return self.reply(401, b'{"message":"Pair this device"}', **{"Content-Type": "application/json"})
+        if mode == "pairing" and url.path == "/runs/run-1":
+            if cookie not in self.headers.get("Cookie", "").split("; "):
+                return self.reply(401)
+            verified.set()
+            return self.reply(200, b"""<meta name="viewport" content="width=device-width">
+                <link rel="stylesheet" href="/style.css"><div id="root"></div><script type="module">
+                const request = window.fetch.bind(window), path = location.pathname + location.search;
+                await import("/runs.js");
+                await runsTests.show(path);
+                await request("/__paired-ready", {method: "POST"});
+                </script>""", **{"Content-Type": "text/html"})
         if mode == "pairing" and url.path in ("/runs/paired", "/runs"):
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
@@ -106,6 +117,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             status = {"mode": "oidc", "nativeHandoff": True}
             if mode == "pairing":
                 status = {"mode": "pairing", "nativeHandoff": False,
+                          "detail": {"route": "/runs/:id", "text": "Run"},
                           "screen": {"route": "/run-summary", "text": "Run summary", "symbol": "chart.bar"}}
             if mode in ("serve", "pairing") and self.headers.get("X-Forge-Native") == "session":
                 status["signedIn"] = cookie in self.headers.get("Cookie", "").split("; ")
@@ -160,6 +172,22 @@ class SignInFixture(SimpleHTTPRequestHandler):
                    "Set-Cookie": "factory_session=; HttpOnly; Path=/; Max-Age=0"})
 
     def do_POST(self):
+        if self.path == "/api/native/screen" and self.mode == "pairing":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if (self.cookie not in self.headers.get("Cookie", "").split("; ")
+                    or self.headers.get("Origin") != "http://" + self.headers["Host"]):
+                return self.reply(403)
+            if body.get("route") != "/runs/:id" or 1 not in body["versions"]:
+                return self.reply(400)
+            required = ["rail", "controls", "lists", "runDetail"]
+            page = {"presentation": "legacy", "reason": "disabled"}
+            if body["input"] == {"id": "run-1"} and set(required) <= set(body["capabilities"]):
+                page = {"presentation": "native", "route": "/runs/:id", "version": 1, "requires": required,
+                        "input": body["input"], "layout": "detail", "state": "ready", "revision": "first",
+                        "panel": {"text": "Run", "buttons": [{"intent": "refresh", "text": "Refresh", "symbol": "arrow.clockwise"}]},
+                        "head": {"id": "run-1", "text": "APP-1", "detail": "Check the build"},
+                        "sections": [{"id": "timing", "rows": [{"id": "created", "text": "Created", "detail": "Monday"}]}]}
+            return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
         if self.path == "/__paired-ready":
             with SignInFixture.lock:
                 if self.mode != "pairing" or self.cookie not in self.headers.get("Cookie", "").split("; "):

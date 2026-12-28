@@ -91,7 +91,8 @@ final class ScreenTests: XCTestCase {
         for id in ["run-1", "../session"] {
             rows.append(#"{"text":"Run","id":"\#(id)","link":{"route":"/runs/:id","presentation":"legacy","input":{"id":"\#(id)"}}}"#)
         }
+        rows.append(#"{"text":"Detail","id":"selected","link":{"route":"/runs/:id","presentation":"native","input":{"id":"run-2"}}}"#)
         let screen = try page([mode], rows: rows.joined(separator: ","))
-        XCTAssertEqual(screen.sections[0].rows.compactMap { $0.link?.path }, ["/queue", "/runs/run-1"])
+        XCTAssertEqual(screen.sections[0].rows.compactMap { $0.link?.path }, ["/queue", "/runs/run-1", "/runs/run-2"])
     }
 }

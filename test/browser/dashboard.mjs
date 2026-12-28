@@ -17,6 +17,7 @@ export const surfaces = {
     back: "panel-stack run-parent composer-parent split folded related-ticket restore-anchor offset-fallback",
     navigate: "tabs sidebar collapsed controls more badges selected-tab-scroll-top keyboard-skip modified-click",
     toolbar: "filter select done thread start scope-change modal-suppressed split-detail fallback-symbol",
+    detail: "native legacy rollback resize reset",
     layout: "phone duo standalone landscape pull-to-refresh reduced-motion dynamic-type voiceover",
   }),
   "shell/data": surface(396, "test/web-reconnect.test.ts", "liveState", {
@@ -168,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "7a0571a5a49ba3a139d150b976615698e35148bea3bb246b8fb0705d879bf8d4",
+  reviewed: "1de738e4250beed2212b1dacf6f2ee4f04214d2ce3f3c4358081795b499c6bb0",
   default: "legacy",
   installed: null,
   builds: {},

@@ -675,8 +675,17 @@
   .runs-split,
   .runs-split.has-run {
     display: grid;
-    grid-template-columns: minmax(285px, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(285px, 1fr) 24px clamp(285px, var(--run-width, 55%), calc(100% - 309px));
     align-items: start;
+  }
+  .runs-split > .panel-grip {
+    display: block;
+    position: sticky;
+    top: 0;
+    width: 24px;
+    height: 100dvh;
+    cursor: ew-resize;
+    touch-action: none;
   }
   /* Each side lays out by its own width, so the list reads as it does on a phone. */
   .runs-split .runs-list,

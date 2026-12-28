@@ -7,7 +7,7 @@ import { useBodyClass } from "../lib/display.js";
 import { api } from "../lib/api.js";
 import { ticketPanel, closeTicket, epicPanel, closeEpic, follow, isModifiedClick, ticketClick, navigate, restorePanelOrigin } from "../lib/router.js";
 import { ticketKey, safeLink, stateLabel, toneOf, overrideText, byNewest, ticketStatusLabel, isOpen, threadLink, waitingReason, ticketRefusal, evidenceLines, planHold, planLaunchBlock, queueHeld, holdNote, modelName } from "../lib/format.js";
-import { ActionRow, Button, Contain, Dialog, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
+import { ActionRow, Button, Contain, Dialog, PanelGrip, Icon, Tag, Mark, Meta, Facts, Empty, Text, Segmented, RelativeTime } from "../ui/index.js";
 import { runActions } from "../components/Rows.js";
 import { epicById, EpicDetail, EpicPin } from "../components/Epics.js";
 import { DismissPlanTicket, PanelBar } from "../components/QueueShell.js";
@@ -127,43 +127,8 @@ function Detail({ ticket: t, tab }) {
     <h4>Acceptance</h4><${Text}>${t.acceptanceCriteria}<//>`;
 }
 
-// The docked panel's width is the owner's: dragged by its left edge, or stepped with the arrow keys, and kept in this
-// browser. A double click returns it to the default. The stylesheet clamps whatever is stored to the window.
 // The page as it is, showing an Epic in the panel in place of this ticket.
 const epicHref = (id) => { const url = new URL(location.href); url.searchParams.delete("ticket"); url.searchParams.set("epic", id); return url.pathname + url.search; };
-const WIDTH = "factoryPanelWidth";
-const setWidth = (px) => { const root = document.documentElement.style; if (px) root.setProperty("--panel-width", `${px}px`); else root.removeProperty("--panel-width"); };
-const keepWidth = (px) => { setWidth(px); try { if (px) localStorage.setItem(WIDTH, String(px)); else localStorage.removeItem(WIDTH); } catch { /* private window: the width lasts until reload */ } };
-if (typeof document !== "undefined") { try { setWidth(Number(localStorage.getItem(WIDTH)) || 0); } catch { /* no stored width */ } }
-function PanelGrip() {
-  const ref = useRef(), [bounds, setBounds] = useState({});
-  useLayoutEffect(() => {
-    const dialog = ref.current.closest("dialog");
-    const observer = new ResizeObserver(() => {
-      const style = getComputedStyle(dialog);
-      setBounds({ width: Math.round(dialog.getBoundingClientRect().width), min: parseFloat(style.minWidth), max: parseFloat(style.maxWidth) });
-    });
-    observer.observe(dialog);
-    return () => observer.disconnect();
-  }, []);
-  // The width the stylesheet settled on, which is what gets stored and announced; nothing once the panel has gone.
-  const measure = () => { const d = ref.current?.closest("dialog"); return d ? Math.round(d.getBoundingClientRect().width) : 0; };
-  const settle = () => { const px = measure(); if (px) keepWidth(px); };
-  const drag = (e) => {
-    if (e.button) return;
-    e.preventDefault();
-    const el = e.currentTarget;
-    let moved = false;
-    el.setPointerCapture(e.pointerId);
-    const move = (ev) => { moved = true; setWidth(Math.round(innerWidth - ev.clientX)); };
-    const end = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", end); el.removeEventListener("pointercancel", end); if (moved) settle(); };
-    el.addEventListener("pointermove", move); el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
-  };
-  const key = (e) => { const step = { ArrowLeft: 32, ArrowRight: -32 }[e.key]; if (step) { e.preventDefault(); setWidth(measure() + step); settle(); } };
-  return html`<div ref=${ref} class="panel-grip" role="separator" tabindex="0" aria-orientation="vertical" aria-valuenow=${bounds.width} aria-valuemin=${bounds.min} aria-valuemax=${bounds.max}
-    aria-label="Panel width in pixels: drag, or use the arrow keys" title="Drag to resize; double-click to reset"
-    onPointerDown=${drag} onKeyDown=${key} onDblClick=${() => { setWidth(0); try { localStorage.removeItem(WIDTH); } catch { /* nothing stored */ } }}></div>`;
-}
 
 // The surrounding content width excludes the sidebar (and the system rail in the wrapper).
 function usePanelMode(open) {

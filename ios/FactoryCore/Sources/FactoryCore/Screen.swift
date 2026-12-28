@@ -3,12 +3,12 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
         public var valid: Bool {
-            route.utf8.count <= 128 && route.wholeMatch(of: #//[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)*/#) != nil
+            route.utf8.count <= 128 && (route == "/runs/:id" || route.wholeMatch(of: #//[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)*/#) != nil)
                 && !text.isEmpty && text.count <= 128
         }
     }
@@ -33,10 +33,12 @@ public struct Screen: Decodable, Sendable {
         let route, presentation: String
         let available: Bool?
         let input: [String: String]?
+        public static func runPath(_ id: String) -> String? {
+            id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil ? "/runs/" + id : nil
+        }
         public var path: String? {
-            guard available != false, presentation == "legacy" else { return nil }
-            if route == "/runs/:id", let id = input?["id"], input?.count == 1,
-               id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil { return "/runs/" + id }
+            guard available != false, presentation == "legacy" || presentation == "native" else { return nil }
+            if route == "/runs/:id", let id = input?["id"], input?.count == 1 { return Self.runPath(id) }
             return input == nil && Dashboard.isPagePath(route) ? route : nil
         }
     }

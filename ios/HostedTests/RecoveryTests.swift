@@ -65,6 +65,44 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    func testNativeRunFoldsAndReturnsToTheSameDashboard() async throws {
+        try await fixture("installed")
+        try await mount("runs/run-1", size: CGSize(width: 951, height: 585), style: .dark,
+                        category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
+            let web = try XCTUnwrap(window.find(WKWebView.self))
+            _ = try await self.element("Check the build", window, scene)
+            let full = try await self.element("Show full run", window, scene)
+            XCTAssertTrue(full.accessibilityTraits.contains(.button))
+            let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
+            let parent = try XCTUnwrap(nav.topViewController)
+            let detail = try XCTUnwrap(parent.children.first as? UIHostingController<ScreenView>)
+            // The system tab rail takes part of the window. Measure the page it actually leaves.
+            func checkLayout(split: Bool) async throws {
+                let _: Bool = try await self.rendered(split ? "native detail beside the list" : "full-width run with Back", scene: scene) {
+                    let pane = detail.view.frame
+                    guard !pane.isEmpty, abs(pane.maxX - web.frame.maxX) < 0.5,
+                          (web.bounds.width >= 600) == split else { return nil }
+                    if split {
+                        return pane.minX >= web.frame.minX + 285 && parent.navigationItem.leftBarButtonItem == nil ? true : nil
+                    }
+                    return !nav.isNavigationBarHidden && pane.width == web.bounds.width &&
+                        parent.navigationItem.leftBarButtonItem?.accessibilityLabel == "Back" ? true : nil
+                }
+            }
+            try await checkLayout(split: true)
+            window.frame.size = CGSize(width: 382, height: 580)
+            try await checkLayout(split: false)
+            XCTAssertEqual(web.url?.path, "/runs/run-1")
+            let button = try await self.element("Show full run", window, scene)
+            XCTAssertTrue(button.accessibilityActivate())
+            let _: Bool = try await self.rendered("dashboard detail restored", scene: scene) {
+                parent.children.isEmpty && !web.accessibilityElementsHidden ? true : nil
+            }
+            XCTAssertTrue(web === window.find(WKWebView.self))
+            XCTAssertEqual(web.url?.path, "/runs/run-1")
+        }
+    }
+
     private func installedCookie() throws -> HTTPCookie {
         try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
             "Set-Cookie": "factory_session=installed; Path=/; HttpOnly; SameSite=Strict"

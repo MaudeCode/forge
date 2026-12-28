@@ -7,11 +7,12 @@ import type { WebStreamOptions } from "./web-stream.ts";
 // A client advertises its installed vocabulary. Only the server can opt a
 // surface in. A link to a rolled-back surface still opens the dashboard.
 export const summary = { route: "/run-summary", text: "Run summary", symbol: "chart.bar" } as const;
+export const detail = { route: "/runs/:id", text: "Run" } as const;
 const requirements = {
   [summary.route]: ["controls", "screen.v1"],
   "/start": ["rail", "controls", "composer", "actions", "picker"],
   "/runs": ["rail", "controls", "lists", "runs", "segment"],
-  "/runs/:id": ["rail", "controls", "lists", "runDetail"],
+  [detail.route]: ["rail", "controls", "lists", "runDetail"],
 };
 type Surface = keyof typeof requirements;
 const route = z.string().max(128).regex(/^\/(?:[a-z][a-z0-9-]*(?:\/(?:[a-z][a-z0-9-]*|:id))*)?$/);
@@ -131,7 +132,7 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
         ] },
         { id: "recent", heading: { text: "Recent runs" }, rows: recent.map(job => ({
           ...describe(job), kind: "timeline", metadata: job.createdAt,
-          link: { route: "/runs/:id", presentation: "legacy", input: { id: job.id } }, ...commands(["open", "copyLink"]),
+          link: { route: detail.route, presentation: supports("navigation") && !fallback(detail.route) ? "native" : "legacy", input: { id: job.id } }, ...commands(["open", "copyLink"]),
         })) },
         { id: "attention", when: { field: "state", equals: "waiting" }, rows: [
           { id: "review", kind: "notice", text: "Open a run to review its pending request.", tone: "attention" },
@@ -153,7 +154,7 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
   if ("id" in input) {
     const job = all.find(item => item.id === input.id);
     return versioned({
-      ...common, layout: "detail", input,
+      ...common, layout: "detail", input, panel: { ...common.panel, text: detail.text },
       ...(job ? {
         state: "ready", head: { ...describe(job), ...commands(["copyLink", "refresh"], supports("actions") ? [] : undefined, stop(job)) },
         sections: [{

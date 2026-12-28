@@ -111,7 +111,14 @@ const saved = (() => {
 })();
 const entries = (value) => value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
 const views = new Map(entries(saved?.views));
-const tabs = new Map(entries(saved?.tabs).filter(([, href]) => typeof href === "string" && /^\/(?!\/)/.test(href)).map(([key, href]) => [key, { href }]));
+const tabs = new Map();
+for (const [key, address] of entries(saved?.tabs)) {
+  if (typeof address !== "string") continue;
+  const href = moved(address), { path } = match(href);
+  if (path !== href.split("?")[0] || !PAGES.some(([page]) => page === path)) continue;
+  if (key.startsWith("/") && key !== path) continue;
+  tabs.set(key, { href });
+}
 const saveViews = () => {
   const value = { views: Object.fromEntries(views), tabs: Object.fromEntries([...tabs].map(([key, { href }]) => [key, href])) };
   try {
