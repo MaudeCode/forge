@@ -1,6 +1,7 @@
 // Runs every fixture's own checks in Chromium and WebKit, at desktop and phone widths unless a fixture names its sizes.
 // FIXTURE_ORIGIN optionally names a server to load the fixtures from.
 import { engines, ready, runCases, serveFixtures } from "./fixtures.mjs";
+import { parityCases } from "./parity.mjs";
 
 const sizes = [[1280, 844], [390, 844], [669, 844]];
 const suites = [
@@ -34,6 +35,7 @@ for (const [width, height] of sizes) cases.push({ test: "queue.keptViews", fixtu
   await page.evaluate(() => queueTests.keptViews());
 } });
 
+cases.push(...parityCases);
 await using fixtures = await serveFixtures(process.env.FIXTURE_ORIGIN);
 await Promise.all(engines.map(async ([name, engine]) => {
   const browser = await engine.launch();

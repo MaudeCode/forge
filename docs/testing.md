@@ -51,6 +51,10 @@ Tests use fixtures and temporary state. They cover quota policy, provider routin
 
 When two stores open a rollback-journal database together, SQLite can refuse a lock upgrade immediately. Forge retries the switch to WAL on `SQLITE_BUSY` for up to 60 seconds. The [state store](scheduler-internals.md#state-store) tests in `test/store.test.ts` force this collision with a real writer lock.
 
+## Dashboard changes
+
+Keep the [native parity register](ios-client.md#dashboard-parity) current with every dashboard change. Run `node --test test/dashboard-parity.test.ts` for registration and evidence checks and `FIXTURE_TEST=parity. npm run test:browser` for the synthetic dashboard sessions. Each parity case runs once per engine at the width that exposes the behavior.
+
 ## Browser fixtures
 
 `npm run test:browser` runs every fixture in `test/browser` in Chromium and WebKit and fails when any check fails. Fixtures use synthetic data and never dispatch real tickets. It has two runners, which can also be started alone with `node`:
