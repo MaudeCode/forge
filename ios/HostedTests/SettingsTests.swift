@@ -9,12 +9,14 @@ private final class SettingsPeer: LiveTransport {
     var groups = ""
     var failure = false
     var refusedSwitch = false
+    var receivedDecision = false
     func send(_ request: LiveRequest) async throws -> Data {
         if case .operate(let body) = request,
            try JSONDecoder().decode([String: String].self, from: body)["action"] == "enabled" {
             refusedSwitch = true
             throw LiveError.unavailable
         }
+        if case .operate = request { receivedDecision = true; throw LiveError.unavailable }
         if case .tokens(.list, nil, nil, nil) = request {
             return Data("""
             {"create":{"intent":"create","text":"Create token"},"fields":[],"permissions":[],
@@ -149,6 +151,35 @@ extension SettingsTests {
             XCTAssertTrue(peer.refusedSwitch)
             let restored = try await element("Pause automation", window, scene)
             XCTAssertFalse(restored.accessibilityTraits.contains(.notEnabled))
+        }
+    }
+}
+
+extension SettingsTests {
+    func testInboxDecisionOpensItsConfirmationBeforeSubmitting() async throws {
+        let peer = SettingsPeer()
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let live = try LiveStore(file: file, transport: peer)
+        live.dashboardConnection(true)
+        let action = #"{"intent":"operate","text":"Confirm duplicate","symbol":"link","values":{"action":"report"},"destructive":true,"dialog":{"title":"Link IN-8 to APP-5?","message":"Feedback will follow APP-5.","confirm":"Link"}}"#
+        let page = try Screen.decode(Data("""
+        {"route":"/sources","version":1,"presentation":"native","requires":["triage"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Inbox"},
+         "sections":[{"id":"needs","rows":[{"id":"r8","text":"IN-8","link":{"route":"/ticket","presentation":"native","input":{"id":"IN-8"}},
+           "buttons":[\(action)],"menu":[\(action),{"intent":"copyKey","text":"Copy ticket key"}],"key":"IN-8"}]}]}
+        """.utf8), route: "/sources")
+        try await withWindow(CGSize(width: 382, height: 580), style: .light, category: .large) { window, scene in
+            let view = ScreenView(title: "Inbox", load: { _ in page }, follow: { _, _ in XCTFail("Opened the ticket") }, close: {}, live: live)
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let row = try await element("IN-8", window, scene)
+            XCTAssertEqual(row.accessibilityCustomActions?.map(\.name), ["Confirm duplicate", "Copy ticket key"])
+            let button = try await element("Confirm duplicate", window, scene)
+            XCTAssertTrue(button.accessibilityActivate())
+            _ = try await element("Link IN-8 to APP-5?", window, scene)
+            try await cancelAlert(in: window, scene: scene)
+            XCTAssertFalse(peer.receivedDecision)
         }
     }
 }

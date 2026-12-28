@@ -61,7 +61,7 @@
   let queued = false, listRevision = 0, settingsRevision = 0;
   for (const key of ["repairs", "upstreams", "discovery", "sessionTickets", "milestones"])
     statusSection?.(key).subscribe(() => { settingsRevision++; refresh(); });
-  for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "ticketKeyRevision"].map(key => statusSection?.(key))])
+  for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "triageReports", "triageMatches", "triageResults", "ticketKeyRevision"].map(key => statusSection?.(key))])
     source?.subscribe(() => { listRevision++; refresh(); });
   statusSection?.("journal").subscribe(refresh);
   for (const source of [operations, statusSection?.("cleanupRevision")])
@@ -130,8 +130,8 @@
       if ([...tabs, ...more].some(item => item.path === path)) (router.visitTab ?? router.navigate)(path);
     },
     applyList(query) {
-      if (location.pathname === "/queue") {
-        router.navigate("/queue" + (query ? "?" + query : ""), true);
+      if (["/queue", "/sources"].includes(location.pathname)) {
+        router.navigate(location.pathname + (query ? "?" + query : ""), true);
         return;
       }
       const path = location.pathname;

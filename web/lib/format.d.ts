@@ -146,3 +146,14 @@ export function selectPosition(trigger: Pick<DOMRect, 'left' | 'top' | 'bottom' 
   viewport: { width: number; height: number; offsetLeft?: number; offsetTop?: number },
   contentHeight: number, maxHeight?: number, contentWidth?: number
 ): Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
+
+interface ReportDecisionData {
+  ticket: string; outcome: string; project: string; verdict?: string; duplicateOf?: string | null;
+  feedback?: boolean; confirmation?: { targetId: string; version: number };
+}
+export function outcomeText(event: { text: string; data: Pick<ReportDecisionData, "ticket" | "outcome"> }): string;
+export function reportDecisions(data: ReportDecisionData): {
+  id: "promote" | "retry" | "close"; label: string;
+  confirmation?: { targetId: string; version: number }; reason?: "no_action";
+  dialog?: { title: string; message: string; label: string; choices?: { options: typeof import("#format-runtime").CLOSE_REASONS } };
+}[];

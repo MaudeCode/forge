@@ -264,12 +264,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 if let signedIn = status.signedIn,
                    status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
                     nativeMode = status.mode
-                    dashboardEntries = status.dashboard.filter { $0.valid && ["/", "/activity"].contains($0.route) }
+                    dashboardEntries = status.dashboard.filter { $0.valid && ["/", "/activity", "/sources", "/controls"].contains($0.route) }
                     screenEntry = status.screen
                     listEntry = status.list
                     settingsEntry = status.settings
                     queueEntry = status.queue
-                    controlsEntry = status.controls
+                    controlsEntry = dashboardEntries.first { $0.route == "/controls" } ?? status.controls
                     detailEntry = status.detail
                     ticketEntry = status.ticket
                     storageEntry = status.storage
@@ -472,7 +472,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
         var items = (rail.actions ?? []).map(toolbarItem)
-        if let entry = dashboardEntries.first(where: { $0.route == web.url?.path }), rail.detail == nil, live != nil {
+        let query = web.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems
+        let source = query?.first { $0.name == "view" }?.value ?? "triage"
+        if let entry = dashboardEntries.first(where: { $0.route == web.url?.path }), rail.detail == nil, live != nil,
+           entry.route != "/controls", entry.route != "/sources" || source == "triage" {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
         }
         if rail.tab == "/runs", !items.isEmpty, live != nil {
@@ -573,11 +576,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private func follow(_ path: String, copy: Bool) {
         guard let url = dashboard.localPage(path) ?? (copy ? Screen.webURL(path) : nil) else { return }
         if copy { UIPasteboard.general.url = url }
-        else {
-            if let sheet = screenSheet {
-                sheet.dismiss(animated: true) { [weak self] in self?.command("openPage", path: path) }
-            } else { command("openPage", path: path) }
-        }
+        else if let sheet = screenSheet, let live {
+            sheet.dismiss(animated: true) { [weak self] in
+                guard let self, self.live === live else { return }
+                self.command("openPage", path: path)
+            }
+        } else { command("openPage", path: path) }
     }
 
     private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil) -> ScreenView {
@@ -593,7 +597,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         return ScreenView(title: entry.text, load: { [weak self] input in
             do {
                 var values = run.map { ["id": $0] } ?? input
-                if entry.route == "/controls" {
+                if entry.route == "/controls", self?.dashboardEntries.contains(where: { $0.route == entry.route }) == true {
                     values["appearance"] = self?.rail?.appearance
                     values["palette"] = self?.rail?.palette
                 }
@@ -630,6 +634,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             if entry.route == "/cleanup" {
                 self.savedStorage = state
                 self.savedStorage.finish()
+                if apply { self.command("applyList", path: query) }
+                return
+            }
+            if entry.route == "/sources" {
                 if apply { self.command("applyList", path: query) }
                 return
             }
@@ -683,10 +691,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private func openScreen(_ entry: Screen.Entry, initial: [String: String] = [:]) {
         guard presentedViewController == nil, unavailableView == nil, rail?.signedIn == true,
               isFactory(web.url), let live else { return }
-        let address = ["/runs", "/cleanup", "/queue"].contains(entry.route) ? web.url.flatMap(dashboard.returnPath) : nil
+        let address = ["/runs", "/cleanup", "/queue", "/sources"].contains(entry.route) ? web.url.flatMap(dashboard.returnPath) : nil
         var screen = screenView(entry, live: live, address: address)
         screen.initialStart = initial
-        if ["/", "/activity", "/controls"].contains(entry.route) {
+        if dashboardEntries.contains(where: { $0.route == entry.route }) {
             screen.dashboardRoute = entry.route
             screen.reviewStart = { [weak self] values in
                 guard let self, self.live === live else { return }

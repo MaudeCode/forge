@@ -116,3 +116,15 @@ export function filterFields(params: URLSearchParams) {
   }
   return { field, fields, get paged() { return paged; }, get tooLarge() { return tooLarge; } };
 }
+
+export const command = (intent: string, text: string, symbol: string, values?: Record<string, string>) =>
+  ({ intent, text, symbol, values, target: values?.action ?? values?.field });
+export const copyKey = command("copyKey", "Copy ticket key", "doc.on.doc");
+export const fold = { ...command("collapse", "Collapse", "chevron.up"), alternate: { text: "Expand", symbol: "chevron.down" } };
+export const section = (id: string, text: string, rows: object[], count = rows.length) =>
+  ({ id, heading: { text: text + " · " + count, menu: [fold] }, rows });
+export const ticketLink = (ticket: string) => ({ route: "/ticket", presentation: "legacy", input: { id: ticket } });
+export function pagedSection<T extends { rows: object[] }>(section: T) {
+  const [rows = [], ...rowPages] = groups(section.rows);
+  return { ...section, rows, ...rowPages.length && { rowPages } };
+}

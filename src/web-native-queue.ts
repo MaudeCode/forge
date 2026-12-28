@@ -2,7 +2,8 @@ import { z } from "zod";
 import { ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
 import { planTickets, type Plan, type PlanTicket } from "./store.ts";
 import { dispatchProviderSchema } from "./config.ts";
-import { filterFields, groups, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
+import { command, copyKey, fold, ticketLink, pagedSection, section, filterFields, groups, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
+import { inboxScreen, relatedReport } from "./web-native-inbox.ts";
 import { origin, originRows, composeScreen, limits, memberAccess, receiptRows, startFields, type Context } from "./web-native-start.ts";
 
 const id = z.string().regex(/^\w[\w-]{0,63}$/);
@@ -78,18 +79,11 @@ export function queueChange(ctx: Context, raw: unknown) {
   }
 }
 
-export const command = (intent: string, text: string, symbol: string, values?: Record<string, string>) =>
-  ({ intent, text, symbol, values, target: values?.action ?? values?.field });
-export const copyKey = command("copyKey", "Copy ticket key", "doc.on.doc");
 const open = command("open", "Open ticket", "arrow.right");
 const select = { ...command("select", "Select", "checkmark.circle"), alternate: { text: "Deselect", symbol: "minus.circle" } };
-const fold = { ...command("collapse", "Collapse", "chevron.up"), alternate: { text: "Expand", symbol: "chevron.down" } };
-export const section = (id: string, text: string, rows: object[], count = rows.length) =>
-  ({ id, heading: { text: text + " · " + count, menu: [fold] }, rows });
 const review = (key: string, text: string, plan?: string, investigate = false) =>
   command(investigate ? "investigate" : "review", text, investigate ? "magnifyingglass" : "play.fill",
     { ...investigate ? { investigate: key } : { tickets: key }, ...plan && { plan }, review: "yes" });
-export const ticketLink = (ticket: string) => ({ route: "/ticket", presentation: "legacy", input: { id: ticket } });
 const change = (text: string, symbol: string, values: Record<string, string>, message?: string) =>
   ({ ...command("queueChange", text, symbol, values), ...message && {
     destructive: true, dialog: { title: text + "?", message, confirm: text },
@@ -153,12 +147,7 @@ export function personalQueue(ctx: Context, pending: Set<string>, overview = fal
   });
 }
 
-export function pagedSection<T extends { rows: object[] }>(section: T) {
-  const [rows = [], ...rowPages] = groups(section.rows);
-  return { ...section, rows, ...rowPages.length && { rowPages } };
-}
-
-export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: string) => Promise<unknown>) {
+export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: string) => Promise<unknown>, inbox = false) {
   const input = inputSchema.parse(raw ?? {}), params = new URLSearchParams(input.address);
   const pending = new Set(input.pending?.split(","));
   const receipts = receiptRows(ctx, z.array(z.uuid()).max(100).parse(input.receipts ? input.receipts.split(",") : []));
@@ -178,7 +167,8 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
   const epicId = id.safeParse(params.get("epic")).data;
   const epicView = params.get("view") === "epics" || !!epicId;
   const up = ctx.data.upNext, all = [...ctx.rows, ...ctx.waiting];
-  if (params.get("origin") === "inbox" && !epicView) return;
+  const inboxView = params.get("origin") === "inbox" && !epicView;
+  if (inboxView && !inbox) return;
   const source = epicView ? undefined : origin.safeParse(params.get("origin")).data;
   const origins = source ? originRows(ctx, source) : [];
   const candidates = source ? origins : epicView ? epicItems(ctx).flatMap(row => row.tickets) : all;
@@ -227,6 +217,8 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
     { id: "sessions", text: "Sessions", address: "origin=sessions", count: ctx.status.queueCounts?.sessions },
     { id: "reports", text: "Reports", address: "origin=reports", count: ctx.status.queueCounts?.reports },
   ];
+  if (inbox) views.push({ id: "inbox", text: "Inbox", address: "origin=inbox", count: ctx.status.queueCounts?.inbox });
+  if (inboxView) return { ...base, views, ...inboxScreen(ctx, params, true) };
   const normal = { ...base, views, sections, state: sections.some(s => s.rows.length) ? "ready" : "empty",
     message: !up ? "The queue has not been read yet." : !next.length && !manual.length ? "No ready tickets match." : undefined,
     panel: { text: "Queue", buttons: [toggle], menu: [command("filter", "Filter queue", "line.3.horizontal.decrease")] },
@@ -241,7 +233,7 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
   };
   const sourceRows = origins.filter(t => matchesRunFilters(t, filters, query))
     .toSorted((a,b) => Number(pending.has(b.key)) - Number(pending.has(a.key)) || orderBy(sort)(a,b));
-  const view = source ? { ...normal, ...originPage(ctx, source, sourceRows, pending, normal.selection.menu) } : epicView ? { ...normal,
+  const view = source ? { ...normal, ...originPage(ctx, source, sourceRows, pending, normal.selection.menu, inbox) } : epicView ? { ...normal,
     ...await epicPage(ctx, input, params, pending, filters, query, sort, epicId, readEpic),
   } : normal;
   const visible = view.sections.some(s => s.id === "requests") || !receipts.length
@@ -370,7 +362,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
 }
 
 function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: ReturnType<typeof originRows>[number][],
-  pending: Set<string>, selection: object[]) {
+  pending: Set<string>, selection: object[], inbox: boolean) {
   const sessions = source === "sessions";
   const removal = "Only the session list changes. Removed entries stay off the list even if reported again.";
   const rows = tickets.map(t => {
@@ -386,7 +378,9 @@ function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: Retur
       trackerTicket(ctx.config, { projectId: event.inboxId, taskId: event.ticketId });
     const links = report ? [{ id: "report", text: "Open report", href: report, symbol: "doc.text",
       menu: [command("openNew", "Open report", "safari"), command("copyLink", "Copy link", "link")] }] : [];
+    const sourceReport = inbox && event?.ticketId && relatedReport(ctx.status, event.ticketId, "/queue");
     const menu = [open, ...run,
+      ...sourceReport ? sourceReport.menu.filter(c => c.intent === "operate") : [],
       ...latest ? [{ ...command("thread", "Open session", "bubble.left"), subjectId: latest.threadId }] : [],
       ...report ? [{ ...command("external", "Open report", "doc.text"), target: "report" }] : [],
       ...job ? [{ ...command("run", "Open run", "arrow.right"), subjectId: job.id }] : [],

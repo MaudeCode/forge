@@ -257,6 +257,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           const ctx = startContext(readState(), dataDir);
           const change = ctx && dashboardChange(ctx, payload);
           if (!change) return json(res, 409, { message: "Changed since review. Refresh and try again." });
+          if (change.type !== "switch") return await apply(change);
           toggle = change;
         }
         let pin: { id: string; pinned: boolean } | undefined;

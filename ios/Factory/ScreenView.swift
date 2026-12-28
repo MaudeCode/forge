@@ -19,6 +19,11 @@ struct ScreenView: View {
     var link: String?
     var investigate = false
     var catalog: [LiveValue?] = []
+    var snapshot: LiveState?
+    private var observedValues: [LiveValue?] {
+        guard let snapshot, let fields = page?.invalidateOn else { return catalog }
+        return fields.map { snapshot.status[$0] } + [snapshot.config, snapshot.version.map(LiveValue.string)]
+    }
     var live: LiveStore?
     var revision = 0
     var saved = Screen.ListState()
@@ -31,6 +36,7 @@ struct ScreenView: View {
     var ticketAction: (Screen.Command) -> Void = { _ in }
     var copyLinks: ([String]) -> Void = { _ in }
 
+    @Environment(\.horizontalSizeClass) private var horizontalSize
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -158,6 +164,10 @@ struct ScreenView: View {
                 applied["kind"] = kind
                 reload()
             }
+            if page?.form?.id == "triage", let value = next["reserve"], old["reserve"] != nil, old["reserve"] != value {
+                applied["reserve"] = value
+                reload()
+            }
             if page?.form?.id == "appearance" {
                 for key in ["appearance", "palette"] {
                     if let value = next[key], old[key] != nil, old[key] != value { account(key, value) }
@@ -175,7 +185,8 @@ struct ScreenView: View {
                 }
             }
         }
-        .onChange(of: catalog) { _, _ in
+        .onChange(of: observedValues) { old, _ in
+            if snapshot != nil && old.isEmpty { return }
             if review == nil, pending == nil, page != nil, !reviewing, moving == nil, !editingQueue { reload() }
         }
         .onChange(of: operations) { old, new in
@@ -355,7 +366,8 @@ struct ScreenView: View {
 
     private func destinations(_ views: [Screen.Destination]) -> some View {
         let current = queryValue("origin", in: list.address) ?? queryValue("view", in: list.address) ?? "next"
-        let count = typeSize.isAccessibilitySize ? 1 : typeSize > .xLarge ? 2 : max(1, views.count)
+        let count = typeSize.isAccessibilitySize ? 1 : typeSize > .xLarge ? 2
+            : views.count > 4 && horizontalSize != .regular ? 3 : max(1, views.count)
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: count), spacing: 4) {
             ForEach(views) { view in
                 let active = current == view.id
@@ -484,16 +496,19 @@ struct ScreenView: View {
         var query = try form.address(values: values, search: search, searchKey: page?.route == "/cleanup" ? "query" : "q")
         if queue {
             for key in ["view", "origin"] {
-                if let value = queryValue(key, in: list.address), ["epics", "reports", "sessions"].contains(value) {
+                if let value = queryValue(key, in: list.address), ["epics", "reports", "sessions", "inbox"].contains(value) {
                     query = key + "=" + value + (query.isEmpty ? "" : "&" + query)
                 }
             }
         }
-        let next = try await load(queue ? queueInput(["address": query]) : ["address": query])
+        var input = queue ? queueInput(["address": query]) : ["address": query]
+        if dashboardRoute == "/sources" { input["reserve"] = draft["reserve"] }
+        let next = try await load(input)
         try Task.checkCancellation()
         guard let filters = next.filters else { throw LiveError.missing }
         if apply {
             applied = ["address": query]
+            applied["reserve"] = input["reserve"]
             list.reconcile(next, address: query)
             page = next
             save(list, true)
@@ -588,6 +603,11 @@ struct ScreenView: View {
                         buttons(result?.buttons, item: result, menu: true)
                     }
                 } else { buttons(result?.buttons, item: result, menu: true) }
+                if overview && op.needsAttention {
+                    Button("Copy issue", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = [op.subjectID, result?.detail ?? op.reason].compactMap { $0 }.joined(separator: "\n")
+                    }
+                }
                 if store?.canRetry(op) == true {
                     Button("Retry saved request", systemImage: "arrow.clockwise") {
                         do { try store?.retryStart(op.id) } catch { unavailable() }
@@ -783,7 +803,7 @@ struct ScreenView: View {
             defer { reviewing = false; changing = nil }
             do {
                 try await live.operate(values)
-                success = command.values?["success"] ?? "Change saved."
+                success = values["action"] == "report" ? "Decision sent." : "Change saved."
             } catch {
                 refusal = "Couldn’t save the change. Refresh and try again."
             }
@@ -1050,11 +1070,10 @@ struct StartScreen: View {
         view.queue = queue
         view.operations = screen.dashboardRoute == nil || ["/", "/controls"].contains(screen.dashboardRoute ?? "") ? live.starts : []
         let sections = ["models", "upNext", "plans", "ticketKeyRevision"] +
-            (queue ? ["jobs", "epics", "pinnedEpics", "sessionTickets", "triageResults", "epicDetailsRevision"] : [])
+            (queue ? ["jobs", "epics", "pinnedEpics", "sessionTickets", "triageResults", "triageReports", "triageMatches", "triageDecision", "epicDetailsRevision"] : [])
         let overview = screen.dashboardRoute != nil
-        let observed = overview ? sections + ["jobs", "journal", "streams", "decision", "pinnedEpics", "milestones",
-            "epicsError", "sessionTickets", "triageReports", "triageResults", "triageMatches", "triageStreams", "triageDecision"] : sections
-        view.catalog = observed.map { live.state.status[$0] } + (queue || overview ? [live.state.config] : [])
+        if overview { view.snapshot = live.state }
+        else { view.catalog = sections.map { live.state.status[$0] } + (queue ? [live.state.config] : []) }
         return view
             .onAppear { live.select(.init(sections: queue || overview ? [.upNext, .epics, .sessionTickets] : [.upNext])) }
             .onChange(of: phase) { _, next in if next == .active { live.foreground() } }
