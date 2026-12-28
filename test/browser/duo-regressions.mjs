@@ -567,6 +567,19 @@ for (const [name, engine] of engines) {
         await tapRail(page, "Filter");
         assert.equal(await query.inputValue(), "APP-1");
       }],
+      ["native Runs address updates the mounted list and survives Back", "runs", "runsTests", 382, async page => {
+        await installRail(page);
+        await page.waitForFunction(() => window.railItems?.some(a => a.nativeFilters));
+        const address = "state=all&order=oldest&projects=p&q=APP-2";
+        await page.evaluate(query => factoryRail.applyList(query), address);
+        const first = page.locator(".runs-list .next .key").first();
+        await page.waitForFunction(() => document.querySelector(".runs-list .next .key")?.textContent === "APP-28");
+        await page.evaluate(() => factoryRail.openPage("/runs/run-28"));
+        await page.waitForFunction(() => window.railBack);
+        await page.evaluate(() => factoryRail.back());
+        await page.waitForURL("**/runs?" + address);
+        assert.equal(await first.textContent(), "APP-28");
+      }],
       ["native filter draft previews choices and applies to its originating list", "session-tickets", "sessionTests", 382, async page => {
         await page.evaluate(() => sessionTests.show());
         await installRail(page);

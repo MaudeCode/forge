@@ -12,6 +12,14 @@ struct ScreenView: View {
     var operations: [LiveOperation] = []
     var link: String?
     var catalog: [LiveValue?] = []
+    var live: LiveStore?
+    var revision = 0
+    var saved = Screen.ListState()
+    var save: (Screen.ListState, Bool) -> Void = { _, _ in }
+    var browser: (String) -> Void = { _ in }
+    var session: (String) -> Void = { _ in }
+    var copyLinks: ([String]) -> Void = { _ in }
+
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -20,14 +28,24 @@ struct ScreenView: View {
     @State private var applied = [String: String]()
     @State private var draft = [String: String]()
     @State private var request = 0
-    @State private var pending: Screen.Command?
-    @State private var pendingPath: String?
     @State private var review: Screen.Decision?
     @State private var problem: String?
+
+    @State private var pending: Alert?
+    @State private var reviewing = false
+    @State private var showingFilters = false
+    @State private var editing = false
+    @State private var list = Screen.ListState()
 
     static func symbol(_ name: String?, fallback: String = "ellipsis.circle") -> String {
         guard let name, name.utf8.count <= 80, UIImage(systemName: name) != nil else { return fallback }
         return name
+    }
+
+    private var pagePath: String? {
+        guard let page, page.filters != nil else { return address ?? page.flatMap { Dashboard.isPagePath($0.route) ? $0.route : nil } }
+        let query = list.address ?? ""
+        return page.route + (query.isEmpty ? "" : "?" + query)
     }
 
     var body: some View {
@@ -45,65 +63,36 @@ struct ScreenView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            if let selection = page?.selection, list.selecting {
+                HStack {
+                    target(Text("\(list.selected.count) selected"), selection.menu)
+                    Spacer()
+                    buttons(selection.menu)
+                }
+                .padding(.horizontal)
+                .labelStyle(.iconOnly)
+            }
             Group {
-                if let page {
-                    List {
-                        if let head = page.head, head.supported { row(head) }
-                        if let problem {
-                            Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                        }
-                        if !operations.isEmpty { requests(page) }
-                        if let form = page.form {
-                            Section {
-                                ForEach(form.fields.filter { $0.visible(draft) }) { field in
-                                    FilterSheet.control(field, draft: $draft, largeText: typeSize.isAccessibilitySize)
-                                        .disabled(field.available == false)
-                                    if field.available != false, draft[field.id] != "", !field.accepts(draft[field.id] ?? "", draft: draft) {
-                                        Text("Check \(field.text)").font(.footnote).foregroundStyle(.red)
-                                    }
-                                }
-                            }
-                        }
-                        if let message = page.message {
-                            Label(message, systemImage: page.state == "error" ? "exclamationmark.triangle" : "magnifyingglass")
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(page.sections.filter { $0.id != "requests" || start == nil }.filter { ($0.when?.matches(draft) ?? true) && $0.rows.contains(where: \.supported) }) { section in
-                            Section {
-                                ForEach(section.rows.filter(\.supported)) { item in row(item) }
-                            } header: {
-                                if let heading = section.heading {
-                                    HStack {
-                                        Text(verbatim: heading.text)
-                                        Spacer()
-                                        buttons(heading.buttons)
-                                    }.contextMenu { buttons(heading.menu, menu: true) }
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.insetGrouped)
-                    .contentMargins(.top, 8, for: .scrollContent)
-                    .scrollDismissesKeyboard(.interactively)
-                    .refreshable { reload() }
-                    .id(request)
-                } else if failed {
+                if let page { contents(page) }
+                else if failed {
                     ContentUnavailableView {
                         Label("Couldn’t load this page", systemImage: "wifi.exclamationmark")
                     } actions: {
                         Button("Retry", systemImage: "arrow.clockwise") { reload() }
                             .labelStyle(.iconOnly).help("Retry")
                     }
-                } else {
-                    ProgressView("Loading \(title)")
-                }
+                } else { ProgressView("Loading \(title)") }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .alert(item: $pending) { command in
-                let dialog = command.dialog!
-                return Alert(title: Text(verbatim: dialog.title), message: Text(verbatim: dialog.message),
-                             primaryButton: .default(Text(verbatim: dialog.confirm)) { perform(command, path: pendingPath) },
-                             secondaryButton: .cancel())
+        }
+        .alert(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            pending ?? Alert(title: Text("Unavailable"))
+        }
+        .sheet(isPresented: $showingFilters) {
+            if let form = page?.filters {
+                FilterSheet(form: form) { values, search, apply in
+                    try await edit(form, values: values, search: search, apply: apply)
+                }
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
@@ -140,8 +129,17 @@ struct ScreenView: View {
             }) { reload() }
         }
         .onChange(of: phase) { _, next in if next == .active { reload() } }
+        .onChange(of: revision) { _, _ in reload() }
+        .onDisappear {
+            if page?.filters != nil { save(list, false) }
+        }
         .task(id: request) {
             do {
+                if request == 0, let address, !inline {
+                    let query = URLComponents(string: address)?.percentEncodedQuery ?? ""
+                    if saved.address == query { list = saved }
+                    applied = ["address": query, "offset": String(list.offset)]
+                }
                 var input = applied
                 let requested = start != nil && input.removeValue(forKey: "review") != nil
                 if let start {
@@ -158,16 +156,131 @@ struct ScreenView: View {
                 }
                 let result = try await load(input)
                 try Task.checkCancellation()
+                guard start != nil || input == applied else { return }
                 draft = result.form?.initial ?? [:]
+                list.reconcile(result, address: applied["address"] ?? "")
                 page = result
                 if requested && start != nil { review = result.decision }
             } catch {
                 guard !Task.isCancelled else { return }
                 if case LiveError.missing = error { close() }
                 else if case LiveError.revoked = error { close() }
-                else { failed = true }
+                else { page = nil; failed = true }
             }
         }
+    }
+
+    private func contents(_ page: Screen) -> some View {
+        List {
+            if let filters = page.filters { chips(filters) }
+            if let head = page.head, head.supported { row(head) }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            if !operations.isEmpty { requests(page) }
+            if let form = page.form {
+                Section {
+                    ForEach(form.fields.filter { $0.visible(draft) }) { field in
+                        FilterSheet.control(field, draft: $draft, largeText: typeSize.isAccessibilitySize)
+                            .disabled(field.available == false)
+                        if field.available != false, draft[field.id] != "", !field.accepts(draft[field.id] ?? "", draft: draft) {
+                            Text("Check \(field.text)").font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+                }
+            }
+            if let message = page.message {
+                Label(message, systemImage: page.state == "error" ? "exclamationmark.triangle" : "magnifyingglass")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(page.sections.filter { $0.id != "requests" || start == nil }.filter { ($0.when?.matches(draft) ?? true) && $0.rows.contains(where: \.supported) }) { section in
+                Section {
+                    if !list.folded.contains(section.id) {
+                        ForEach(section.rows.filter(\.supported)) { item in row(item) }
+                    }
+                } header: {
+                    if let heading = section.heading {
+                        HStack {
+                            target(Text(verbatim: heading.text).frame(maxWidth: .infinity, alignment: .leading),
+                                   heading.menu, section: section.id)
+                            buttons(heading.buttons, section: section.id)
+                            buttons(heading.menu?.filter { $0.intent == "collapse" }, section: section.id)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+            if let window = page.pagination, window.total > window.limit {
+                HStack {
+                    Button("Previous page", systemImage: "chevron.left") { move(to: max(0, window.offset - window.limit)) }
+                        .disabled(window.offset == 0).help("Previous page")
+                    Spacer()
+                    Text("\(window.offset + 1)–\(window.offset + min(window.limit, window.total - window.offset)) of \(window.total)")
+                        .monospacedDigit()
+                    Spacer()
+                    Button("Next page", systemImage: "chevron.right") { if let next = window.next { move(to: next) } }
+                        .disabled(window.next == nil).help("Next page")
+                }.labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .contentMargins(.top, 8, for: .scrollContent)
+        .scrollDismissesKeyboard(.interactively)
+        .scrollPosition(id: $list.anchor, anchor: .top)
+        .refreshable { reload() }
+        .id([list.address ?? "", String(list.offset)])
+    }
+
+    private func move(to offset: Int) {
+        applied["offset"] = String(offset)
+        list.anchor = nil
+        reload()
+    }
+
+    private func edit(_ form: FilterForm, values: [String: [String]], search: String, apply: Bool) async throws -> FilterForm {
+        if apply, form.values == values, form.text == search { return form }
+        guard !editing else { throw LiveError.invalid }
+        editing = true
+        defer { editing = false }
+        let query = try form.address(values: values, search: search)
+        let next = try await load(["address": query])
+        try Task.checkCancellation()
+        guard let filters = next.filters else { throw LiveError.missing }
+        if apply {
+            applied = ["address": query]
+            list.reconcile(next, address: query)
+            page = next
+            save(list, true)
+            pending = nil
+        }
+        return filters
+    }
+
+    @ViewBuilder
+    private func chips(_ form: FilterForm) -> some View {
+        if !form.text.isEmpty || form.fields.contains(where: { !$0.active.isEmpty }) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    if !form.text.isEmpty { chip(form.text, form, form.values, "") }
+                    ForEach(form.fields) { field in
+                        ForEach(field.active, id: \.self) { value in
+                            let text = field.options.first { $0.id == value }?.title ?? value
+                            let remaining = field.multiple ? field.selected.filter { $0 != value } : field.reset
+                            chip(field.label + " · " + text, form, form.values.merging([field.key: remaining]) { _, new in new }, form.text)
+                        }
+                    }
+                }
+            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        }
+    }
+
+    private func chip(_ text: String, _ form: FilterForm, _ values: [String: [String]], _ search: String) -> some View {
+        Button(text, systemImage: "xmark.circle.fill") {
+            Task {
+                do { _ = try await edit(form, values: values, search: search, apply: true) }
+                catch { unavailable() }
+            }
+        }.disabled(editing).buttonStyle(.bordered).buttonBorderShape(.capsule).help("Remove " + text).accessibilityLabel("Remove " + text)
     }
 
     private var startInput: [String: String] {
@@ -208,16 +321,22 @@ struct ScreenView: View {
     }
 
     private var heading: some View {
-        Text(verbatim: page?.panel.text ?? title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        target(Text(verbatim: page?.panel.text ?? title).font(.title2.bold()).accessibilityAddTraits(.isHeader),
+               page?.panel.menu, path: pagePath)
     }
 
     private var actions: some View {
         HStack(spacing: 8) {
             let exit = inline ? "Show full run" : "Close"
             Button(exit, systemImage: inline ? "safari" : "xmark", action: close).help(exit)
-            buttons(page?.panel.buttons)
+                .keyboardShortcut(.cancelAction)
+            buttons(page?.panel.buttons, path: pagePath)
             if let menu = page?.panel.menu, !menu.isEmpty {
-                Menu("More", systemImage: "ellipsis.circle") { buttons(menu, menu: true) }.help("More")
+                if page?.filters != nil {
+                    buttons(menu.filter { $0.intent == "filter" }).keyboardShortcut("f", modifiers: .command)
+                } else {
+                    Menu("More", systemImage: "ellipsis.circle") { buttons(menu, path: pagePath, menu: true) }.help("More")
+                }
             }
             buttons(page?.form?.buttons).buttonStyle(.glassProminent)
         }
@@ -234,51 +353,140 @@ struct ScreenView: View {
         }
         problem = nil
         review = nil
+        if start != nil { page = nil }
         pending = nil
-        page = nil
         failed = false
         request += 1
     }
 
-    private func enabled(_ command: Screen.Command, path: String?) -> Bool {
-        guard let page, command.available != false, command.supported else { return false }
+    private func unavailable() {
+        pending = Alert(title: Text("Action unavailable"), message: Text("Refresh and review the current list."))
+    }
+
+    private func enabled(_ command: Screen.Command, path: String?, item: Screen.Row?, section: String?) -> Bool {
+        guard let page, command.available != false, command.supported, !reviewing else { return false }
+        let ids = page.selection?.ids ?? []
         switch command.intent {
         case "refresh": return true
         case "choose", "chain", "investigate": return start != nil && command.values != nil
-        case "open", "copyLink": return path != nil
-        case "apply":
-            return page.state != "error" && page.form?.submission(draft) != nil
+        case "open", "openNew", "copyLink": return path != nil
+        case "apply": return page.state != "error" && page.form?.submission(draft) != nil
+        case "filter": return page.filters != nil && !editing
+        case "collapse": return section != nil
+        case "copyKey": return item?.key?.isEmpty == false
+        case "external": return item?.links?.contains { $0.id == command.target && $0.url != nil } == true
+        case "session": return item != nil
+        case "select": return item.map { ids.contains($0.id) } ?? false
+        case "selectAll": return !ids.isEmpty
+        case "done": return list.selecting
+        case "clear", "copySelected": return !list.selected.isEmpty
+        case "stopJob": return command.available == true && live?.canWrite == true && command.subjectId == item?.id
         default: return false
         }
     }
 
-    private func perform(_ command: Screen.Command, path: String?) {
-        guard enabled(command, path: path) else { return }
-        switch command.intent {
-        case "refresh": start?.reconcile(); reload()
-        case "choose", "chain", "investigate":
-            applied = command.values ?? [:]
-            applied["review"] = "yes"
-            reload()
-        case "apply":
-            guard let values = page?.form?.submission(draft) else { return }
-            applied = values
-            if start != nil { applied["review"] = "yes" }
-            reload()
-        case "open", "copyLink":
-            if let path { follow(path, command.intent == "copyLink") }
-        default: break
+    private func reviewStop(_ command: Screen.Command, page: Screen) {
+        guard let live else { return }
+        reviewing = true
+        let generation = request
+        Task {
+            defer { reviewing = false }
+            do {
+                let stop = try await live.reviewStop(command, route: page.route)
+                guard generation == request else { return }
+                pending = Alert(title: Text(verbatim: stop.title), message: Text(verbatim: stop.consequence),
+                                primaryButton: .destructive(Text(verbatim: command.text)) {
+                    guard generation == request else { return }
+                    Task {
+                        do { try await live.confirmStop(stop); reload() }
+                        catch { unavailable() }
+                    }
+                }, secondaryButton: .cancel())
+            } catch { unavailable() }
         }
     }
 
-    private func buttons(_ commands: [Screen.Command]?, path: String? = nil, menu: Bool = false) -> some View {
+    private func invoke(_ command: Screen.Command, path: String?, item: Screen.Row?, section: String?) {
+        guard let page, enabled(command, path: path, item: item, section: section) else { return }
+        let generation = request
+        let perform = {
+            guard generation == request else { return }
+            let ids = page.selection?.ids ?? []
+            switch command.intent {
+            case "refresh": start?.reconcile(); reload()
+            case "choose", "chain", "investigate":
+                applied = command.values ?? [:]
+                applied["review"] = "yes"
+                reload()
+            case "apply":
+                guard let values = page.form?.submission(draft) else { return }
+                applied = values
+                if start != nil { applied["review"] = "yes" }
+                reload()
+            case "filter": showingFilters = true
+            case "open", "copyLink":
+                if let path { follow(path, command.intent == "copyLink") }
+            case "openNew": if let path { browser(path) }
+            case "session": if let item { session(item.id) }
+            case "external":
+                if let url = item?.links?.first(where: { $0.id == command.target })?.url { browser(url.absoluteString) }
+            case "copyKey": if let key = item?.key { UIPasteboard.general.string = key }
+            case "select": if let item { list.toggle(item.id, in: ids) }
+            case "selectAll": list.toggleAll(ids)
+            case "clear": list.clear()
+            case "done": list.finish()
+            case "copySelected": copyLinks(ids.filter(list.selected.contains).compactMap(Screen.Link.runPath))
+            case "collapse":
+                if let section, !list.folded.insert(section).inserted { list.folded.remove(section) }
+            case "stopJob": reviewStop(command, page: page)
+            default: break
+            }
+        }
+        if let dialog = command.dialog {
+            let text = Text(verbatim: dialog.confirm)
+            pending = Alert(title: Text(verbatim: dialog.title), message: Text(verbatim: dialog.message),
+                            primaryButton: command.destructive == true ? .destructive(text, action: perform) : .default(text, action: perform),
+                            secondaryButton: .cancel())
+        } else { perform() }
+    }
+
+    // A menu belongs to the element it decorates. In particular, a link and
+    // the main row are sibling targets, never nested context-menu gestures.
+    @ViewBuilder
+    private func target<Content: View>(_ view: Content, _ menu: [Screen.Command]?, path: String? = nil,
+                                       item: Screen.Row? = nil, section: String? = nil) -> some View {
+        if let menu, !menu.isEmpty {
+            view.contentShape(Rectangle())
+                .contextMenu { buttons(menu, path: path, item: item, section: section, menu: true) }
+                // SwiftUI prepends each action to UIKit's custom actions.
+                .accessibilityActions { buttons(Array(menu.reversed()), path: path, item: item, section: section, menu: true, voice: true) }
+        } else { view }
+    }
+
+    private func buttons(_ commands: [Screen.Command]?, path: String? = nil, item: Screen.Row? = nil,
+                         section: String? = nil, menu: Bool = false, voice: Bool = false) -> some View {
         ForEach(commands ?? []) { command in
-            let button = Button(command.text, systemImage: Self.symbol(command.symbol)) {
-                if command.dialog != nil { pendingPath = path; pending = command }
-                else { perform(command, path: path) }
-            }.disabled(!enabled(command, path: path)).help(command.text)
-            if menu { button }
+            let alternate = alternate(command, item, section)
+            let active = enabled(command, path: path, item: item, section: section)
+            let name = alternate?.text ?? command.text
+            let label = !active ? command.denial.map { name + ", " + $0 } ?? name : name
+            let button = Button(label, systemImage: Self.symbol(alternate?.symbol ?? command.symbol),
+                                role: command.destructive == true ? .destructive : nil) {
+                invoke(command, path: path, item: item, section: section)
+            }.disabled(!active && !voice).help(label)
+            if !menu && command.intent == "selectAll" {
+                button.keyboardShortcut("a", modifiers: .command).labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+            } else if menu { button }
             else { button.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44) }
+        }
+    }
+
+    private func alternate(_ command: Screen.Command, _ item: Screen.Row?, _ section: String?) -> Screen.Command.Alternate? {
+        switch command.intent {
+        case "collapse" where list.folded.contains(section ?? ""): return command.alternate
+        case "select" where list.selected.contains(item?.id ?? ""): return command.alternate
+        case "selectAll" where list.selected.count == page?.selection?.ids.count: return command.alternate
+        default: return nil
         }
     }
 
@@ -325,20 +533,68 @@ struct ScreenView: View {
         }
     }
 
+    @ViewBuilder
     private func row(_ item: Screen.Row) -> some View {
-        let path = item.link == nil ? address : item.link?.path
-        return HStack {
-            if let path = item.link?.path {
-                Button { follow(path, false) } label: {
+        let path = item.link == nil ? pagePath : item.link?.path
+        let selectable = page?.selection?.ids.contains(item.id) == true
+        let selecting = selectable && list.selecting
+        let selected = list.selected.contains(item.id)
+        HStack {
+            if item.link?.path != nil || selecting {
+                let main = Button {
+                    if selecting { list.toggle(item.id, in: page?.selection?.ids ?? []) }
+                    else if let path { follow(path, false) }
+                } label: {
                     HStack {
+                        if selecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }
                         content(item)
-                        Image(systemName: "chevron.forward").accessibilityHidden(true)
+                        if !selecting { Image(systemName: "chevron.forward").accessibilityHidden(true) }
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityHint("Open in dashboard")
-            } else { content(item) }
-            buttons(item.buttons, path: path).buttonStyle(.borderless)
+                }.buttonStyle(.plain).accessibilityLabel(item.text)
+                    .accessibilityValue([item.detail, item.status?.text].compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                target(main, item.menu, path: path, item: item)
+            } else if let menu = item.menu, !menu.isEmpty {
+                target(content(item).accessibilityElement(children: .contain), menu, path: path, item: item)
+            } else {
+                content(item)
+            }
+            buttons(item.buttons, path: path, item: item).buttonStyle(.borderless)
+            if let menu = item.menu, !menu.isEmpty, page?.selection != nil || item.links != nil || item.link != nil {
+                Menu("More actions for " + item.text, systemImage: "ellipsis.circle") {
+                    buttons(menu, path: path, item: item, menu: true)
+                }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).help("More actions for " + item.text)
+            }
         }
-        .contextMenu { buttons(item.menu, path: path, menu: true) }
+        .id(item.id)
+        .listRowSeparator(selecting || (item.links ?? []).isEmpty ? .automatic : .hidden, edges: .bottom)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !list.selecting {
+                ForEach((item.menu ?? []).filter { $0.swipe == true }) { action in
+                    Button(role: action.destructive == true ? .destructive : nil) {
+                        invoke(action, path: path, item: item, section: nil)
+                    } label: {
+                        Image(systemName: Self.symbol(action.symbol)).accessibilityLabel(action.text)
+                    }
+                    .help(action.denial ?? action.text)
+                    .disabled(!enabled(action, path: path, item: item, section: nil))
+                }
+            }
+        }
+        // List promotes a context menu to the enclosing cell. Give each
+        // nested link a separate cell, visually joined to its owning row.
+        if !selecting {
+            ForEach(item.links ?? []) { link in
+                if let url = link.url {
+                    let button = Button(link.text, systemImage: Self.symbol(link.symbol)) { browser(url.absoluteString) }
+                        .buttonStyle(.borderless).frame(minHeight: 44).help(link.text)
+                    target(button, link.menu, path: url.absoluteString)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 16))
+                        .listRowSeparator(.hidden, edges: .top)
+                        .listRowSeparator(link.id == item.links?.last?.id ? .automatic : .hidden, edges: .bottom)
+                }
+            }
+        }
     }
 }
 

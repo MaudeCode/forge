@@ -1,0 +1,117 @@
+import Foundation
+
+// The rail bridge and the native projection use the same draft. Keep each
+// value separate, including labels containing commas, plus signs and spaces.
+public struct FilterForm: Decodable, Sendable {
+    public struct Field: Decodable, Identifiable, Sendable {
+        public struct Option: Decodable, Identifiable, Sendable {
+            public let id, title: String
+        }
+        public let key, label: String
+        public let emptyLabel: String?
+        public let multiple: Bool
+        public let options: [Option]
+        public let selected, reset: [String]
+        public var id: String { key }
+        public var active: [String] { selected == reset ? [] : selected }
+    }
+
+    public let title: String?
+    public let text, searchLabel: String
+    public let fields: [Field]
+    public let maxLength: Int?
+    public init(title: String?, text: String, searchLabel: String, fields: [Field], maxLength: Int? = nil) {
+        self.title = title
+        self.text = text
+        self.searchLabel = searchLabel
+        self.fields = fields
+        self.maxLength = maxLength
+    }
+
+    public var values: [String: [String]] { Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0.selected) }) }
+
+    func validate() throws {
+        guard fields.count <= 32, Screen.unique(fields), (0...4096).contains(maxLength ?? 4096),
+              fields.allSatisfy({ field in
+                  field.key.wholeMatch(of: #/[a-zA-Z][a-zA-Z0-9]{0,63}/#) != nil && field.key != "q"
+                      && Screen.unique(field.options) && Set(field.selected).count == field.selected.count
+                      && (field.multiple || field.selected.count <= 1)
+                      && Set(field.selected + field.reset).isSubset(of: field.options.map(\.id))
+              }) else { throw LiveError.invalid }
+    }
+
+    public func address(values: [String: [String]], search: String) throws -> String {
+        guard search.utf16.count <= (maxLength ?? 4096) else { throw LiveError.invalid }
+        var items = [URLQueryItem]()
+        for field in fields {
+            let selected = values[field.key] ?? []
+            guard (field.multiple || selected.count <= 1),
+                  Set(selected).isSubset(of: field.options.map(\.id)) else { throw LiveError.invalid }
+            for value in selected { items.append(URLQueryItem(name: field.key, value: value)) }
+        }
+        if !search.isEmpty { items.append(URLQueryItem(name: "q", value: search)) }
+        var parts = URLComponents()
+        parts.queryItems = items
+        let query = (parts.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        guard query.utf16.count <= 4096 else { throw LiveError.invalid }
+        return query
+    }
+}
+
+extension Screen {
+    public struct Selection: Decodable, Sendable {
+        let matches: [[String]]
+        public let menu: [Command]
+        public var ids: [String] { matches.flatMap { $0 } }
+    }
+
+    public struct Pagination: Decodable, Sendable {
+        public let offset, limit, total: Int
+        public let next: Int?
+    }
+
+    /// Only presentation state can outlive a sheet. A selection belongs to
+    /// one mounted view and its exact filter address, across pages.
+    public struct ListState: Sendable {
+        public private(set) var address: String?
+        public private(set) var selected = Set<String>()
+        public private(set) var selecting = false
+        public var folded = Set<String>()
+        public var anchor: String?
+        public var offset = 0
+        public init() {}
+
+        public mutating func reconcile(_ screen: Screen, address: String) {
+            if self.address != address {
+                self = Self()
+                self.address = address
+            }
+            let ids = screen.selection?.ids ?? []
+            selected.formIntersection(ids)
+            if ids.isEmpty { finish() }
+            folded.formIntersection(screen.sections.map(\.id))
+            offset = screen.pagination?.offset ?? 0
+            if let anchor, !screen.sections.contains(where: { $0.rows.contains { $0.id == anchor } }) {
+                self.anchor = nil
+            }
+        }
+
+        public mutating func toggle(_ id: String, in ids: [String]) {
+            guard ids.contains(id) else { return }
+            selecting = true
+            if !selected.insert(id).inserted { selected.remove(id) }
+        }
+
+        public mutating func toggleAll(_ ids: [String]) {
+            selecting = true
+            selected = selected == Set(ids) ? [] : Set(ids)
+        }
+
+        public mutating func clear() { selected.removeAll() }
+
+        public mutating func finish() {
+            selecting = false
+            clear()
+        }
+    }
+}

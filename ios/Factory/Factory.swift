@@ -93,6 +93,8 @@ private struct RailState: Decodable, Equatable {
     }
     let detail: Detail?
     let start, prefill: String?
+    let listRevision: Int?
+    let connected: Bool?
     let signedIn: Bool
     let signedOut: Bool?
     let tabs: [Destination]
@@ -129,9 +131,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private let host = Bundle.main.object(forInfoDictionaryKey: "FactoryHost") as! String
     private lazy var transport = SessionTransport(dashboard: dashboard)
     private var live: LiveStore?
-    private var screenEntry, detailEntry: Screen.Entry?
     private var starts = [Screen.Entry]()
     private weak var startSheet: UIViewController?
+    private var screenEntry, detailEntry, listEntry, controlsEntry: Screen.Entry?
+    private var savedList = Screen.ListState()
     private var detailHost: UIHostingController<ScreenView>?
     private var detailWidth: NSLayoutConstraint?
     private var fullRun: String?
@@ -256,6 +259,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                    status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
                     nativeMode = status.mode
                     screenEntry = status.screen
+                    listEntry = status.list
+                    controlsEntry = status.controls
                     detailEntry = status.detail
                     starts = status.starts.filter { $0.valid && ["/start", "/start/new"].contains($0.route) }
                     if !signedIn {
@@ -275,6 +280,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func clearLiveState() {
+        savedList = Screen.ListState()
         removeDetail()
         screenSheet?.dismiss(animated: false)
         startSheet?.dismiss(animated: false)
@@ -351,7 +357,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     func resume() {
         if unavailableView != nil { retryUnavailable() }
-        else if rail?.signedIn == true { live?.reconcile() }
+        else if rail?.signedIn == true {
+            live?.dashboardConnection(rail?.connected == true)
+            live?.reconcile()
+        }
     }
 
     func suspend() { live?.suspend() }
@@ -449,7 +458,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
         var items = (rail.actions ?? []).map(toolbarItem)
-        if rail.tab == "/runs", !items.isEmpty, let entry = screenEntry, entry.valid, live != nil {
+        if rail.tab == "/runs", !items.isEmpty, live != nil {
+            for entry in [screenEntry, rail.detail == nil ? listEntry : nil].compactMap({ $0 }) where entry.valid {
+                items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
+            }
+        }
+        if rail.tab == "/controls", !rail.back, let entry = controlsEntry, entry.valid, live != nil {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
         }
         guard let content = nav.topViewController else { return }
@@ -508,6 +522,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil) -> ScreenView {
+        live.dashboardConnection(rail?.connected == true)
         let close: () -> Void = { [weak self] in
             guard let self, self.live === live else { return }
             if let run {
@@ -529,25 +544,45 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 guard let failure = error as? LiveError, failure == .missing || failure == .invalid else { throw error }
                 if run == nil, let self, self.live === live, let rail = self.rail,
                    let nav = self.selectedViewController as? UINavigationController {
-                    self.screenEntry = nil
+                    if entry.route == "/runs" { self.listEntry = nil }
+                    else if entry.route == "/controls" { self.controlsEntry = nil }
+                    else { self.screenEntry = nil }
                     self.updateToolbar(rail, in: nav)
                 }
                 throw LiveError.missing
             }
         }, follow: { [weak self] path, copy in
-            guard let self, self.live === live, let url = self.dashboard.localPage(path) else { return }
+            guard let self, self.live === live,
+                  let url = self.dashboard.localPage(path) ?? (copy ? Screen.webURL(path) : nil) else { return }
             if copy { UIPasteboard.general.url = url }
             else {
                 self.screenSheet?.dismiss(animated: true)
                 self.command("openPage", path: path)
             }
-        }, close: close, inline: run != nil, address: address)
+        }, close: close, inline: run != nil, address: address, live: live, saved: savedList, save: { [weak self] state, apply in
+            guard let self, self.live === live, let query = state.address else { return }
+            self.savedList = state
+            self.savedList.finish()
+            if apply, self.web.url?.path == "/runs", (self.web.url?.query ?? "") != query {
+                self.command("applyList", path: query)
+            }
+        }, browser: { [weak self] path in
+            guard let self, self.live === live, let url = self.dashboard.localPage(path) ?? Screen.webURL(path) else { return }
+            UIApplication.shared.open(url)
+        }, session: { [weak self] id in
+            guard let self, self.live === live else { return }
+            self.command("openSession", path: id)
+        }, copyLinks: { [weak self] paths in
+            guard let self, self.live === live else { return }
+            UIPasteboard.general.urls = paths.compactMap(self.dashboard.localPage)
+        })
     }
 
     private func openScreen(_ entry: Screen.Entry) {
         guard presentedViewController == nil, unavailableView == nil, rail?.signedIn == true,
               isFactory(web.url), let live else { return }
-        let screen = screenView(entry, live: live)
+        let address = entry.route == "/runs" ? web.url.flatMap(dashboard.returnPath) : nil
+        let screen = screenView(entry, live: live, address: address)
         let sheet = UIHostingController(rootView: screen)
         screenSheet = sheet
         present(sheet, animated: true)
@@ -630,7 +665,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             filterSheet.dismiss(animated: true)
         }
         if !next.signedIn || rail?.start != next.start || rail?.prefill != next.prefill { startSheet?.dismiss(animated: false) }
-        if !next.signedIn || next.tab != "/runs" { screenSheet?.dismiss(animated: false) }
+        if !next.signedIn || next.tab != rail?.tab { screenSheet?.dismiss(animated: false) }
         if next.signedOut == true { clearLiveState() }
         if next.signedOut == true, nativeMode != nil {
             guard signInTask == nil else { return }
@@ -645,6 +680,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             return
         }
         guard rail != next else { return }
+        live?.dashboardConnection(next.connected == true)
+        if rail?.connected != next.connected { detailHost?.rootView.revision += 1 }
+        if rail?.listRevision != next.listRevision || rail?.connected != next.connected,
+           let host = screenSheet as? UIHostingController<ScreenView>,
+           host.rootView.address != nil {
+            host.rootView.revision += 1
+        }
         if rail == nil { live?.reconcile() }
         if live != nil, starts.contains(where: { $0.route == "/start/new" }) {
             command("enableStart", path: "/start/new")

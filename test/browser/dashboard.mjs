@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "5523efc8d7c45eda38a5621d037ba17b143fc4d579e7b85c289495c2a4e01b08",
+  reviewed: "461cc9c6d032a061adcfa4d2e4ba4e569219636914ed4fe7fb38cd8170709986",
   default: "legacy",
   installed: null,
   builds: {},

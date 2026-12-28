@@ -99,3 +99,60 @@ final class ScreenViewTests: XCTestCase {
         """.utf8), route: "/work")
     }
 }
+
+extension ScreenViewTests {
+    func testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/runs","version":1,"presentation":"native","requires":["controls"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Runs"},
+         "selection":{"matches":[["r1"]],"menu":[{"intent":"clear","text":"Clear selection","destructive":true,
+           "dialog":{"title":"Discard selection?","message":"Remove the selected item.","confirm":"Discard"}}]},
+         "sections":[{"id":"runs","rows":[{"id":"r1","text":"APP-1",
+           "link":{"route":"/runs/:id","presentation":"native","input":{"id":"r1"}},
+           "menu":[{"intent":"select","text":"Select APP-1"},{"intent":"open","text":"Open run","available":false,"denial":"Run unavailable"}],
+           "links":[{"id":"pr","text":"PR #7","href":"https://example.test/pull/7","menu":[{"intent":"copyLink","text":"Copy link"}]}]}]}]}
+        """.utf8), route: "/runs")
+        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
+            var visits = [String]()
+            let view = ScreenView(title: "Runs", load: { _ in page }, follow: { path, copy in
+                XCTAssertTrue(copy)
+                visits.append(path)
+            }, close: { XCTFail("Unexpected dismissal") })
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            @MainActor func actions(_ label: String) async throws -> [UIAccessibilityCustomAction] {
+                let target = try await element(label, window, scene)
+                return target.accessibilityCustomActions ?? []
+            }
+            // UIKit resolves a long press per list cell even if the two
+            // accessibility elements already have separate custom actions.
+            let row = try await actions("APP-1")
+            XCTAssertEqual(row.map(\.name), ["Select APP-1", "Open run, Run unavailable"])
+            let link = try await actions("PR #7")
+            XCTAssertEqual(link.map(\.name), ["Copy link"])
+            let cells = try XCTUnwrap(window.find(UICollectionView.self))
+            @MainActor func cell(_ label: String) throws -> IndexPath {
+                let frame = try XCTUnwrap(visibleElement(label, in: window)).accessibilityFrame
+                return try XCTUnwrap(cells.indexPathForItem(at: cells.convert(CGPoint(x: frame.midX, y: frame.midY), from: nil)))
+            }
+            XCTAssertNotEqual(try cell("APP-1"), try cell("PR #7"))
+            XCTAssertTrue(visits.isEmpty)
+            @MainActor func invoke(_ action: UIAccessibilityCustomAction) throws {
+                let handler = try XCTUnwrap(action.actionHandler)
+                XCTAssertTrue(handler(action))
+            }
+            try invoke(try XCTUnwrap(link.first))
+            try invoke(try XCTUnwrap(row.last))
+            XCTAssertEqual(visits, ["https://example.test/pull/7"])
+            try invoke(try XCTUnwrap(row.first))
+            let selection = try await actions("1 selected")
+            try invoke(try XCTUnwrap(selection.first))
+            _ = try await element("Discard selection?", window, scene)
+            let alert = try XCTUnwrap(window.rootViewController?.presentedViewController as? UIAlertController)
+            XCTAssertEqual(alert.actions.first { $0.title == "Discard" }?.style, .destructive)
+            try await cancelAlert(in: window, scene: scene)
+            _ = try await element("1 selected", window, scene)
+            XCTAssertEqual(visits.count, 1)
+        }
+    }
+}

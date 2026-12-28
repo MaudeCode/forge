@@ -405,3 +405,48 @@ private final class Peer: LiveTransport {
         try await stream(receive)
     }
 }
+
+extension LiveStoreTests {
+    func testStopReviewKeepsOneRequestIDAndSavesOnlyTheConfirmedReceipt() async throws {
+        let peer = Peer(), file = try directory().appending(path: "saved")
+        let store = try LiveStore(file: file, transport: peer)
+        defer { store.suspend() }
+        let command = try JSONDecoder().decode(Screen.Command.self, from: Data("""
+        {"intent":"stopJob","text":"Stop run","verb":"submit","confirmation":"required","available":true,
+         "subjectId":"run","destructive":true,"result":{"kind":"operation"},"revision":"\(String(repeating: "a", count: 64))"}
+        """.utf8))
+        let token = String(repeating: "b", count: 43)
+        var reviewed: UUID?
+        peer.read = { request in
+            guard case .action(let id, let body) = request else { throw LiveError.invalid }
+            let payload = try JSONDecoder().decode(LiveValue.self, from: body)
+            XCTAssertEqual(payload["subjectId"]?.text, "run")
+            XCTAssertEqual(payload["revision"]?.text, command.revision)
+            if let reviewed {
+                XCTAssertEqual(reviewed, id)
+                XCTAssertEqual(payload["confirmation"]?["token"]?.text, token)
+                XCTAssertEqual(try LiveCache.read(file).operations[id]?.state, .pending)
+                return Data(#"{"id":"\#(id)","state":"done","result":{"code":0}}"#.utf8)
+            }
+            XCTAssertNil(payload["confirmation"])
+            reviewed = id
+            return Data("""
+            {"title":"Stop run?","consequence":"Run ends.","confirmation":{"token":"\(token)","expiresAt":"2026-01-01T00:00:00Z"}}
+            """.utf8)
+        }
+        store.dashboardConnection(true)
+        let stop = try await store.reviewStop(command, route: "/runs")
+        XCTAssertEqual(stop.consequence, "Run ends.")
+        XCTAssertTrue(store.operations.isEmpty)
+        store.dashboardConnection(false)
+        do {
+            try await store.confirmStop(stop)
+            XCTFail("A stale dashboard cannot submit")
+        } catch LiveError.readOnly {}
+        store.dashboardConnection(true)
+        try await store.confirmStop(stop)
+        let id = try XCTUnwrap(reviewed)
+        XCTAssertEqual(try LiveCache.read(file).operations[id]?.state, .done)
+        XCTAssertEqual(peer.requests.count, 2)
+    }
+}

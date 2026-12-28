@@ -101,7 +101,7 @@ export function carryListFilters(href) {
 // Tags are picked twice: the ones a row must carry, and the ones that hide a row.
 // `order` is the list's sort control; it leads the filter panel, which stays mounted so the choice is always in the page.
 // `epics` offers the Epic tickets choice for lists whose rows carry `epicId`: they are hidden until it is on.
-export function RunFilters({ rows, filters, query, onFilters: setListFilters, onQuery, providers = false, sessions = false, epics = false, facets, order, searchLabel = "Find a ticket", filterLabel = "Filter runs", activeCount }) {
+export function RunFilters({ rows, filters, query, onFilters: setListFilters, onQuery, onState, providers = false, sessions = false, epics = false, facets, order, searchLabel = "Find a ticket", filterLabel = "Filter runs", activeCount }) {
   const [open, setOpen] = useState(false);
   // The web panel applies picks at once, so it keeps the project order it opened with. The native sheet
   // records picks only on Apply, so it always reads the current order.
@@ -177,6 +177,7 @@ export function RunFilters({ rows, filters, query, onFilters: setListFilters, on
         const previous = filters[key] ?? [];
         return selected.length !== previous.length || selected.some(id => !previous.includes(id));
       });
+      if (values?.state?.length) onState?.(values.state[0]);
       if (changed) onFilters(next);
       if (text !== query) onQuery(text);
       if (order && order.value !== values?.order?.[0] && orderOptions(order.options).some(([id]) => id === values?.order?.[0])) order.onChange(values.order[0]);

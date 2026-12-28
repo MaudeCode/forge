@@ -18,6 +18,7 @@ export function Runs({ id } = {}) {
   useLayoutEffect(() => {
     if (!id && state !== "open" && !new URLSearchParams(location.search).has("state")) writeAddress({ state: [state] });
   }, [id, state]);
+  const changeState = value => { setState(value); writeAddress({ state: [value] }); };
   const [filters, setFilters, query, setQuery] = useListFilters();
   const [order, setOrder] = useListOrder();
   // The list is built only when one of these inputs changes.
@@ -36,11 +37,11 @@ export function Runs({ id } = {}) {
   // With no run named in the address, the first run listed is shown beside the list.
   const selected = id ?? list[0]?.id;
   return html`<div class=${`runs-split${id ? " has-run" : ""}`}>
-  <div class="runs-list"><${Page} class="runs" title="Runs" count=${list.length} tools=${html`<${RunFilters} rows=${all} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} providers order=${{ label: "Start order", value: order, onChange: setOrder }} />`}>
+  <div class="runs-list"><${Page} class="runs" title="Runs" count=${list.length} tools=${html`<${RunFilters} rows=${all} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} onState=${changeState} providers order=${{ label: "Start order", value: order, onChange: setOrder }} />`}>
     <${Segmented}
       fitCounts label="State"
       value=${state}
-      onChange=${value => { setState(value); writeAddress({ state: [value] }); }}
+      onChange=${changeState}
       options=${[["open", "Open", counts.open], ["waiting", "Needs you", counts.waiting], ["complete", "Finished", counts.complete], ["dismissed", "Settled", counts.dismissed], ["all", "All", counts.all]]}
     />
     ${history.value === null && !jobs.value.length

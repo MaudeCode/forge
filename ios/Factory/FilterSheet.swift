@@ -1,29 +1,6 @@
 import SwiftUI
 import FactoryCore
 
-struct FilterForm: Decodable {
-    struct Field: Decodable, Identifiable {
-        struct Option: Decodable, Identifiable {
-            let id: String
-            let title: String
-        }
-        let key: String
-        let label: String
-        let emptyLabel: String?
-        let multiple: Bool
-        let options: [Option]
-        let selected: [String]
-        let reset: [String]
-        var id: String { key }
-    }
-
-    let title: String?
-    let text: String
-    let searchLabel: String
-    let fields: [Field]
-    var values: [String: [String]] { Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0.selected) }) }
-}
-
 struct FilterSheet: View {
     private static let detailColor = Color(uiColor: .label).opacity(0.8)
     @Environment(\.dismiss) private var dismiss
@@ -67,11 +44,12 @@ struct FilterSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(form.title == nil ? "Apply filters" : "Apply options", systemImage: "checkmark") { submit(form.values, apply: true) }
-                        .disabled(busy)
+                        .disabled(busy || text.utf16.count > (form.maxLength ?? 4096))
+                        .keyboardShortcut(.defaultAction)
                 }
             }
             .navigationDestination(for: String.self) { key in
@@ -104,6 +82,7 @@ struct FilterSheet: View {
         }
         // Keep the medium sheet's translucent material out from behind the form and its pickers.
         .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
+        .interactiveDismissDisabled(busy)
     }
 
     private func summary(_ field: FilterForm.Field) -> String {

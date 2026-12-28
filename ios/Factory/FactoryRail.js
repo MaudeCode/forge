@@ -2,7 +2,7 @@
 // router and store so switching native tabs keeps one page and one event stream.
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);
-  const { authenticated, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
+  const { authenticated, connection, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
   const { theme } = await import(new URL("/lib/theme.js", location.origin).href);
   const destination = ([path, name, , symbol]) => ({ path, name, symbol });
   const tabs = router.TABS.map(destination);
@@ -50,7 +50,8 @@
     return { id, revision, width: split ? pane.getBoundingClientRect().width / pane.parentElement.getBoundingClientRect().width : 1,
       hidden: !!(obscured || dirty?.value || unavailable?.value || document.querySelector("dialog:modal, :popover-open")) };
   }
-  let queued = false;
+  let queued = false, listRevision = 0;
+  jobs?.subscribe(() => { listRevision++; refresh(); });
   let lastPayload;
   function refresh() {
     if (queued) return;
@@ -72,6 +73,8 @@
         tabs: tabs.map(tab => ({ ...tab, badge: router.tabBadge?.(tab.path, counts) ?? 0 })),
         start: path === "/start/new" || path === "/start" ? path : undefined,
         prefill: path === "/start" ? router.route.value.param : undefined,
+        connected: !unavailable?.value && ["live", "polling"].includes(connection?.value),
+        listRevision: path === "/runs" ? listRevision : undefined,
         detail: detailState(runDetail && router.route.value.param, split, ticket || epic),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
@@ -101,6 +104,20 @@
     },
     navigate(path) {
       if ([...tabs, ...more].some(item => item.path === path)) (router.visitTab ?? router.navigate)(path);
+    },
+    applyList(query) {
+      if (location.pathname !== "/runs") return;
+      const command = pageActions().find(action => action.editFilters && !action.disabled);
+      if (!command) return;
+      const params = new URLSearchParams(query);
+      const values = Object.fromEntries([...params.keys()].map(key => [key, params.getAll(key)]));
+      command.editFilters({ values, text: params.get("q") ?? "", apply: true });
+      router.navigate("/runs?" + query, true);
+    },
+    async openSession(id) {
+      const { threadLink } = await import(new URL("/lib/format.js", location.origin).href);
+      const job = jobs?.value.find(item => item.id === id);
+      if (job?.threadId && authenticated.value) location.assign(threadLink(job));
     },
     openPage(path) {
       if (router.match(path).path === path) router.navigate(path);
@@ -144,5 +161,5 @@
     new MutationObserver(refresh).observe(root, { childList: true });
     new MutationObserver(refresh).observe(root, { subtree: true, attributes: true, attributeFilter: ["open"] });
   }
-  for (const signal of [theme, authenticated, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, router.railCommands, router.route, router.ticketPanel, router.epicPanel]) signal?.subscribe(refresh);
+  for (const signal of [theme, authenticated, connection, dashboard, dirty, waitingCount, issueCount, unavailable, router.railCommands, router.route, router.ticketPanel, router.epicPanel]) signal?.subscribe(refresh);
 })();

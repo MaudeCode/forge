@@ -7,6 +7,13 @@ export const subjectId = z.string().regex(/^[\w-]{1,128}$/);
 const jobSchema = z.object({
   id: subjectId, label: z.string().min(1).max(1024), title: z.string().max(4096).nullish().transform(value => value ?? undefined),
   state: z.enum(STATES), createdAt: z.iso.datetime({ offset: true }), historyOnly: z.boolean().optional(),
+  projectId: z.string().nullish().transform(value => value ?? undefined),
+  difficulty: z.string().nullish().transform(value => value ?? undefined),
+  priority: z.string().nullish().transform(value => value ?? undefined),
+  providerDriver: z.string().nullish().transform(value => value ?? undefined),
+  modelSelection: z.object({ instanceId: z.string().nullish() }).nullish(),
+  labels: z.array(z.string()).nullish().transform(value => value ?? undefined),
+  prUrls: z.array(z.string()).nullish(),
   // Binding and admission only. These fields never appear in a descriptor.
   threadId: z.string().nullish(), taskId: z.string().nullish(), ticketKey: z.string().nullish(),
   thread: z.object({ pendingId: z.string().nullish() }).nullish(),
