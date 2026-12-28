@@ -1,0 +1,104 @@
+{
+  "surface": "?epic=:id",
+  "owner": "hosted/epicDetail",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "open.direct",
+    "open.ticket-over-epic",
+    "open.return",
+    "open.canonical-state",
+    "open.plan",
+    "open.notes",
+    "open.discussion",
+    "open.missing",
+    "open.restricted",
+    "open.retry",
+    "start.eligible",
+    "start.now",
+    "start.after-plan",
+    "start.stale",
+    "start.pending",
+    "start.predecessor-cancelled",
+    "start.blocked",
+    "start.provider",
+    "start.overrides",
+    "start.cancel",
+    "epicPanel.panel-bar.Pin Epic",
+    "epicPanel.panel-bar.Unpin Epic",
+    "epicPanel.panel-bar.Run Epic",
+    "epicPanel.panel-bar.Queue Epic",
+    "epicPanel.panel-bar.Cancel Epic",
+    "epicPanel.panel-bar.Copy link",
+    "epicPanel.chain-row.Open ticket",
+    "epicPanel.chain-row.Copy ticket key",
+    "epicPanel.chain-row.Open in new tab",
+    "epicPanel.chain-row.Copy link",
+    "epicPanel.chain-row.Start :key now: every limit overridden",
+    "epicPanel.chain-row.Investigate and fix in T3",
+    "epicPanel.chain-row.Dismiss :key from plan",
+    "open.tracker",
+    "start.resume",
+    "epicPanel.panel-bar.Open in tracker"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 10,
+      "tests": [
+        "Server projection and FactoryCore decode · epics",
+        "Server projection and FactoryCore decode · groups",
+        "web:queue.epicPanel",
+        "HostedTests/Tour/testPresentation · epic (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 10,
+      "tests": [
+        "Server projection and FactoryCore decode · groups",
+        "native Epic review binds Start after to a live predecessor and never falls back to immediate dispatch",
+        "cancelling an Epic does not release its successor or let another plan queue behind the cancelled run",
+        "web:touch selects the Epic to wait for",
+        "HostedTests/Tour/testPresentation · epic (390, 669 and 951 pt)",
+        "HostedTests/RecoveryTests/testStartLinkRequiresReviewAndDecliningKeepsTheDraft"
+      ]
+    },
+    {
+      "from": 20,
+      "count": 6,
+      "tests": [
+        "web:parity.epicPanel",
+        "Server projection and FactoryCore decode · epics",
+        "Server projection and FactoryCore decode · groups",
+        "native Epic review binds Start after to a live predecessor and never falls back to immediate dispatch",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 26,
+      "count": 7,
+      "tests": [
+        "web:parity.epicPanel",
+        "native Epic opens just the named tree and explains a blocked outside member",
+        "native investigation requires held work and explicitly includes all limits",
+        "Server projection and FactoryCore decode · groups",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 33,
+      "count": 3,
+      "tests": [
+        "Server projection and FactoryCore decode · extra",
+        "web:queue.epicPanel",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · epic (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

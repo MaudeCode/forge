@@ -45,7 +45,7 @@ public struct Screen: Decodable, Sendable {
             }
             return verb == nil && confirmation == nil && (destructive != true || dialog != nil) &&
                 ["operate", "dismissIssue", "navigate", "signOut", "copyText", "open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",
-                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "review", "editPlan", "queueChange", "runSelected", "removeSelected", "choose", "chain", "investigate",
+                 "selectionMode", "startOptions", "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "review", "editPlan", "queueChange", "runSelected", "removeSelected", "choose", "chain", "investigate",
                  "stopQueue", "dismissCleanup", "expand", "check", "delete", "force", "retry", "selected", "unused", "rescan", "run", "thread",
                  "ticketPanel", "cleanup", "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic"].contains(intent)
         }
@@ -163,7 +163,7 @@ public struct Screen: Decodable, Sendable {
     public let panel: Heading
     public let message: String?
     public let form: Form?
-    public let filters: FilterForm?
+    public internal(set) var filters: FilterForm?
     public let selection: Selection?
     public let pagination: Pagination?
     public let head: Row?

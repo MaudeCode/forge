@@ -1,6 +1,6 @@
 # iOS client
 
-The iPhone app in `ios/`: a native shell around the deployed website, and how its releases reach TestFlight. The pages themselves are in [Web architecture](web-architecture.md).
+The iPhone app in `ios/` renders server-defined screens in SwiftUI. The existing [web dashboard](web-architecture.md) remains available to browsers, older apps and older servers. TestFlight publication is independent of the server release.
 
 ## Dashboard parity
 
@@ -20,11 +20,15 @@ Run `node scripts/check-dashboard.mjs` for counts. A surface with no evidence st
 
 For **verified**, use a record with `stage` set to `verified` and `receipt` pointing to the owning test run's committed JSON under `test/parity/`. A receipt names the exact `surface`, `owner`, `build`, dashboard `revision`, `result` of `passed`, and the `passed` array of contract keys. Include each `operation.state`, `alias.address`, `rail.command` and `scenario.row.action` proved by the tests. Shared menus use `shared` as the scenario, swipe rows use `swipe:` before the row name, and a suppressed swipe uses `suppressed` as its action. Reconcile stale evidence after each dashboard revision.
 
-Before FORGE-417 enables the native default, run both parity checks and `node scripts/check-dashboard.mjs --cutover`. Change `migration.default` to `native` with the cutover so ordinary CI enforces the same gate. Missing receipts, preview-only surfaces, unproved states and incompatible builds block it. Keep the combined phone review in FORGE-417. Use package tests for state and policy, hosted tests for rendering and gestures, and system journeys only for cold relaunch, system UI, WebKit gestures, the Duo hinge and bounded smoke checks.
+The server and the register read the same default. Run both parity checks and `node scripts/check-dashboard.mjs --cutover` before activating a new surface. A missing receipt, a preview, an unproved state or an incompatible build blocks cutover. Keep model and policy checks in FactoryCore, rendering and gesture checks in HostedTests and system journeys within the registered budget.
+
+The [receipts](../test/parity) group related contract keys by their test owners. Each group starts at zero-based `from` and covers `count` consecutive entries of `passed`. The names refer to XCTest selectors, server test titles, named browser fixtures and the integrated simulator checks. The same handler can cover multiple menu labels, availability states and input methods. The browser fixtures check the original registrations. Server fixtures check the offered values, permissions and outcomes. FactoryCore checks the typed projection and the hosted views check presentation, navigation and actions. These complementary checks establish coverage at the owning layer. Multiple registration keys can share the same assertion.
+
+The simulator uses a synthetic identity. Sign-in coverage ends at the system authentication sheet and the single-use exchange. It does not assert a physical passkey or biometric verdict. The web client owns its existing local pin import. Native clients read shared pins without importing web storage. Ticket comments and attachments stay behind the validated tracker link. Inbox reports cannot be selected for ticket dispatch. Queue moves use optimistic concurrency with the server order as the authority and a drop marker while dragging.
 
 ### Compatibility and rollback matrix
 
-The app adds `X-Forge-Dashboard: 1` to its existing session probe. The response can supply the five native tabs in router order. The header advertises presentation support only. It cannot grant access or select an action. The installed session cookie stays in the same website data store and the app still checks the configured origin. On compatible sessions, the tab controller mounts SwiftUI directly, without creating a web view for the dashboard.
+The app sends `X-Forge-Dashboard: 1` with its existing session probe and requests. The response can supply the five native tabs in router order. The header advertises presentation support only. It cannot grant access or select an action. The installed session cookie stays in the same website data store and the app still checks the configured origin. On compatible sessions, the tab controller mounts SwiftUI directly, without creating a web view for the dashboard.
 
 | Client and server | Observed boundary | Recovery |
 | --- | --- | --- |
@@ -94,7 +98,9 @@ Repeat the compact and expanded paths with large text, VoiceOver, light and dark
 
 ## Native screen contract
 
-The installed app still opens the dashboard. A test or simulator server can opt in with `FORGE_NATIVE_PREVIEW=shell/session,/runs,/runs/:id,/start`. Each entry enables only that exact surface. Remove any entry to roll it back independently or unset the variable to disable all previews. No request can enable a surface. The [v1 fixture](../test/fixtures/native-screen-v1.json) and `test/web.test.ts` prove the server contract for FORGE-393. They grant no installed build or cutover evidence.
+The default is native for clients advertising dashboard version 1. The session probe returns navigation and light and dark palette accents. Every destination still negotiates its own schema and required controls. The server keeps older clients on the legacy shell. A normal browser request is unchanged.
+
+For emergency rollback, set `FORGE_NATIVE_ROLLBACK=1` on the server. This disables native discovery and takes precedence over any preview list. The next incompatible screen read returns to the dashboard at the current address. Remove the override to restore discovery. During staged testing, an explicit `FORGE_NATIVE_PREVIEW` list replaces the default. Only listed surfaces are available and an empty list disables them all. The preview examples below describe this override and the older mixed shell. See the [v1 fixture](../test/fixtures/native-screen-v1.json) and `test/web.test.ts` for negotiation and rejection examples.
 
 Send JSON to `POST /api/native/screen` with the usual Forge session and Origin. The read requires `versions` (integers the client understands), `capabilities` (installed names) and a stable `route`. The optional `input` object depends on that route.
 
@@ -236,7 +242,7 @@ Shared HTTPS dashboard links and `factory://` links open the same page on cold l
 
 For HTTPS links, enable Associated Domains on the Forge bundle ID and use a provisioning profile that includes it. The app requests `applinks:$(FACTORY_HOST)`. Serve the Apple app site association JSON at `https://<forge-host>/.well-known/apple-app-site-association` with a 200 and `application/json`. For a private dashboard, public DNS can point to a static responder for that one file while internal DNS points to Forge. Use the signed app's application identifier in `applinks.details[].appIDs`. Match the supported dashboard paths in `components` and exclude fragments. Verify the file through Apple's CDN and tap a run URL from Notes on an installed device.
 
-The native tab bar reads its destinations, their SF Symbols and their counts from the deployed web router: `TABS`, `MORE_PAGES` and `tabBadge` in `web/lib/router.js`. Now counts what needs you, Runs the runs that wait, and Controls each background problem. A server from before these exports shows a generic icon and no counts. All tabs share one web view and Forge session. Native Back follows ticket history, including related tickets. The iOS system sign-in sheet opens Forge’s OIDC flow so Pocket ID can use passkeys on the phone. After the usual group check, the server returns a single-use code to the app. The native transport redeems it with the app’s private verifier. It checks that the returned address matches the requested dashboard path and query before putting the regular HttpOnly cookie in WebKit.
+The native tab bar reads its destinations, their SF Symbols and their counts from the deployed web router: `TABS`, `MORE_PAGES` and `tabBadge` in `web/lib/router.js`. Now counts what needs you, Runs the runs that wait, and Controls each background problem. A server from before these exports shows a generic icon and no counts. Standalone tabs share one Forge session. Legacy tabs share one web view. Native Back follows ticket history, including related tickets. The iOS system sign-in sheet opens Forge’s OIDC flow so Pocket ID can use passkeys on the phone. After the usual group check, the server returns a single-use code to the app. The native transport redeems it with the app’s private verifier. It checks that the returned address matches the requested dashboard path and query before putting the regular HttpOnly cookie in WebKit.
 
 #### Session preview
 
@@ -350,4 +356,4 @@ Now uses the same groups as the web app. Its response updates the rows and tab b
 
 With `triage` and `inbox`, Sources offers Inbox and Queue adds the Inbox origin. Other Sources views still use the browser. Only current open reports and confirmed links offer decisions. The same report row supplies Now, Sources, Queue, ticket details and promoted work. History never authorizes an action. The native route reconstructs the reviewed choice against current state, then hands it to the existing triage command. A replaced duplicate, an obsolete override or a withdrawn offer requires a refresh. The scheduler still checks the tracker version and match, and runs the promotion review. An Inbox override runs triage for that report only.
 
-The preview keeps the legacy default. FORGE-406 owns both parts. See the native Now, Controls, Log and Inbox cases in `test/web.test.ts`, the Log revisit in `LiveStoreTests`, the Epic in `ScreenViewTests` and the refused switch and report confirmation in `SettingsTests`. The activity fallback and confirmed match rollback remain covered in `test/triage-promotion.test.ts` and `test/triage-match-checks.test.ts`.
+FORGE-406 owns both parts of the dashboard and Inbox projection. See the native Now, Controls, Log and Inbox cases in `test/web.test.ts`, the Log revisit in `LiveStoreTests`, the Epic in `ScreenViewTests` and the refused switch and report confirmation in `SettingsTests`. The activity fallback and confirmed match rollback remain covered in `test/triage-promotion.test.ts` and `test/triage-match-checks.test.ts`.

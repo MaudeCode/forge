@@ -7,7 +7,7 @@ import { filterFields, groups, nativeJobs, previewEnabled, startOffer, stopOffer
 import { historyRows, inspectRun } from "./web-native-runs.ts";
 import { relatedReport } from "./web-native-inbox.ts";
 import { dashboardScreen } from "./web-native-dashboard.ts";
-import { queueScreen } from "./web-native-queue.ts";
+import { queueScreen, sessionLink } from "./web-native-queue.ts";
 import { composeScreen, startContext } from "./web-native-start.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
 
@@ -283,7 +283,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
         dialog: { title: "Dismiss " + id + " from active plans?", message: "Plans skip this ticket. The tracker stays unchanged.", confirm: "Dismiss" } });
     }
     const sources = state.sessionTickets?.rows?.find(row => row.taskId === ticket.id)?.sources;
-    if (sources?.length) menu.push({ intent: "dismissSession", text: "Remove from Session tickets", subjectId: ticket.id, symbol: "minus.circle" });
+    if (sources?.length) menu.push(...sessionLink(sources), { intent: "dismissSession", text: "Remove from Session tickets", subjectId: ticket.id, symbol: "minus.circle" });
     menu.push(pageLink);
     const sections: object[] = [];
     function section(name: string, text: string, rows: object[], tab = "ticket") {
@@ -472,7 +472,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
       actions.menu.unshift({ intent: "cleanup", text: "Cleanup review", symbol: "externaldrive", subjectId: job.id });
       return versioned({ ...common, layout: "detail", input, state: "ready",
         requires: [...common.requires, "inspection"], invalidateOn: ["jobs", "journal", "recent"],
-        panel: { ...common.panel, text: detail.text, menu: [pageLink] },
+        panel: { ...common.panel, text: detail.text, menu: [pageLink, ...actions.menu.filter(c => "intent" in c && c.intent === "stopJob")] },
         head: { ...describe(job), metadata: project?.name ?? job.projectId, ...actions }, sections: inspected.sections });
     }
     return versioned({

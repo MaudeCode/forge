@@ -95,6 +95,28 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("/work/"))
     }
 
+    func testAcceptedProjectFilterLeadsTheNextCatalogButDraftsDoNotChangeIt() async throws {
+        let peer = Peer(), file = try directory().appending(path: "filters")
+        let dashboard = Dashboard(origin: URL(string: "https://example.test")!)
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/queue","text":"Queue"}"#.utf8))
+        peer.read = { _ in Data("""
+        {"version":1,"presentation":"native","route":"/queue","requires":["lists"],"revision":"one",
+         "state":"ready","layout":"list","panel":{"text":"Queue"},"sections":[],
+         "filters":{"text":"","searchLabel":"Search","fields":[{"key":"projects","label":"Project",
+           "multiple":true,"selected":["A"],"reset":[],"options":[{"id":"A","title":"One"},{"id":"B","title":"Two"}]}]}}
+        """.utf8) }
+        let store = try LiveStore(file: file, transport: peer)
+        store.rememberList(try XCTUnwrap(dashboard.localPage("/runs?projects=B")), dashboard: dashboard)
+        let next = try LiveStore(file: file, transport: peer)
+        let preview = try await next.screen(entry, input: ["address": "projects=A"])
+        XCTAssertEqual(preview.filters?.fields.first?.selected, ["A"])
+        let reopened = try await next.screen(entry, input: [:])
+        XCTAssertEqual(reopened.filters?.fields.first?.options.map(\.id), ["B", "A"])
+        next.logout()
+        let clean = try await LiveStore(file: file, transport: peer).screen(entry, input: [:])
+        XCTAssertEqual(clean.filters?.fields.first?.options.map(\.id), ["A", "B"])
+    }
+
     func testScreenRollbackReturnsToDashboardWithoutReplayingAnAction() async throws {
         let peer = Peer(), store = try LiveStore(file: directory().appending(path: "saved"), transport: peer)
         let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/work","text":"Work"}"#.utf8))
@@ -424,6 +446,37 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("private"))
         try restored.dismissStart(first)
         XCTAssertEqual(restored.starts.map(\.id), [second])
+    }
+
+    func testReopenedRequestChoicesNeverTransferPermissionToAnotherRequest() async throws {
+        let peer = Peer(), file = try directory().appending(path: "requests")
+        let failed = UUID(), uncertain = UUID(), choice = UUID(), pending = UUID()
+        var cache = LiveCache()
+        for (order, pair) in [(failed, LiveOperation.State.failed), (uncertain, .uncertain), (choice, .done), (pending, .running)].enumerated() {
+            cache.operations[pair.0] = LiveOperation(id: pair.0, subjectID: "APP-" + String(order), ticketKeyRevision: "one",
+                                                   state: pair.1, route: "/start/new", order: order)
+        }
+        try cache.save(file)
+        let store = try LiveStore(file: file, transport: peer)
+        defer { store.suspend() }
+        try store.apply(JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"ticketKeyRevision":"one"}}"#.utf8)), source: .live)
+        XCTAssertThrowsError(try store.retryStart(uncertain))
+        XCTAssertThrowsError(try store.dismissStart(pending))
+        try store.dismissStart(uncertain)
+        try store.dismissStart(failed)
+
+        let data = Data("""
+        {"version":1,"presentation":"native","route":"/start/new","requires":["start.v1"],"revision":"updated",
+         "numbering":"one","layout":"list","state":"ready","panel":{"text":"Start"},"sections":[],
+         "form":{"id":"start","trigger":"submit","buttons":[],"fields":[]},
+         "decision":{"title":"Review","message":"Run chain","confirm":"Start","items":[
+         {"subjectId":"APP-8","revision":"\(String(repeating: "e", count: 64))","parameters":{"source":"\(choice)","ticket":"APP-8","choice":"all"}}]}}
+        """.utf8)
+        try store.enqueue(Screen.decode(data, route: "/start/new"))
+        store.suspend()
+        let reopened = try LiveStore(file: file, transport: peer)
+        XCTAssertEqual(reopened.starts.map(\.subjectID), ["APP-3","APP-8"])
+        XCTAssertTrue(peer.requests.isEmpty)
     }
 
     func testMissingStartRequiresExplicitRetryWithTheSameID() async throws {

@@ -141,6 +141,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
                         ("/", "Now"), ("/queue", "Queue"), ("/runs", "Runs"), ("/sources", "Sources"), ("/controls", "Controls")]]
                     status["dashboard"] = [{"route": "/screens/recent", "text": "Recent"}]
                     status["list"] = status["tabs"][2]
+                    status["accents"] = {"ocean": {"light": "#123456", "dark": "#abcdef"}}
                 status["signedIn"] = cookie in self.headers.get("Cookie", "").split("; ")
             self.reply(200, json.dumps(status).encode(), **{"Content-Type": "application/json"})
             # A late probe from the app host cannot acknowledge the installed session.

@@ -98,6 +98,11 @@ public final class LiveStore: ObservableObject {
               !(parts.queryItems ?? []).contains(where: { ["ticket", "epic", "open"].contains($0.name) }),
               cache.tabAddresses?[url.path] != path else { return }
         var next = cache
+        let picked = (parts.queryItems ?? []).filter { $0.name == "projects" }.compactMap(\.value)
+        if !picked.isEmpty {
+            var seen = Set<String>()
+            next.recentProjects = Array((picked + (next.recentProjects ?? [])).filter { seen.insert($0).inserted }.prefix(100))
+        }
         next.tabAddresses = (next.tabAddresses ?? [:]).merging([url.path: path]) { _, current in current }
         guard (try? next.save(file)) != nil else { return }
         cache = next
@@ -130,7 +135,8 @@ public final class LiveStore: ObservableObject {
         try Task.checkCancellation()
         guard connection != .signedOut else { throw LiveError.revoked }
         // A legacy or incompatible projection returns to the mounted dashboard.
-        guard let page = try? Screen.decode(data, route: entry.route) else { throw LiveError.missing }
+        guard var page = try? Screen.decode(data, route: entry.route) else { throw LiveError.missing }
+        if let recent = cache.recentProjects { page.filters?.prioritizeProjects(recent) }
         if entry.route == "/activity" { journalKind = page.form?.initial["kind"] }
         return page
     }

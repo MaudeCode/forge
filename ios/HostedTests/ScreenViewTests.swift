@@ -113,7 +113,7 @@ extension ScreenViewTests {
             let view = ScreenView(title: "Runs", load: { _ in page }, follow: { path, copy in
                 XCTAssertTrue(copy)
                 visits.append(path)
-            }, close: { XCTFail("Unexpected dismissal") })
+            }, close: { XCTFail("Unexpected dismissal") }, standalone: true)
             window.rootViewController = UIHostingController(rootView: view)
             window.makeKeyAndVisible()
             @MainActor func actions(_ label: String) async throws -> [UIAccessibilityCustomAction] {
@@ -123,9 +123,9 @@ extension ScreenViewTests {
             // UIKit resolves a long press per list cell even if the two
             // accessibility elements already have separate custom actions.
             let row = try await actions("APP-1")
-            XCTAssertEqual(row.map(\.name), ["Select APP-1", "Open run, Run unavailable"])
+            XCTAssertEqual(row.map(\.name), ["Select APP-1", "Open run, Run unavailable", "Copy link"])
             let link = try await actions("PR #7")
-            XCTAssertEqual(link.map(\.name), ["Copy link"])
+            XCTAssertEqual(link.map(\.name), ["Copy link", "Open in browser"])
             let cells = try XCTUnwrap(window.find(UICollectionView.self))
             @MainActor func cell(_ label: String) throws -> IndexPath {
                 let frame = try XCTUnwrap(visibleElement(label, in: window)).accessibilityFrame
@@ -138,7 +138,7 @@ extension ScreenViewTests {
                 XCTAssertTrue(handler(action))
             }
             try invoke(try XCTUnwrap(link.first))
-            try invoke(try XCTUnwrap(row.last))
+            try invoke(try XCTUnwrap(row.first { $0.name == "Open run, Run unavailable" }))
             XCTAssertEqual(visits, ["https://example.test/pull/7"])
             try invoke(try XCTUnwrap(row.first))
             let selection = try await actions("1 selected")

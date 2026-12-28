@@ -1,0 +1,91 @@
+{
+  "surface": "/sources?view=upstream",
+  "owner": "hosted/upstream",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "review.paused",
+    "review.due",
+    "review.current",
+    "review.pending",
+    "review.stale",
+    "review.refused",
+    "review.history",
+    "review.repository",
+    "review.latest",
+    "review.reviewed",
+    "addUpstream.project",
+    "addUpstream.repo",
+    "addUpstream.baseline",
+    "addUpstream.prerelease",
+    "addUpstream.custom-interval",
+    "setUpstream.edit",
+    "setUpstream.validate",
+    "setUpstream.cancel",
+    "removeUpstream.confirm",
+    "removeUpstream.cancel",
+    "alias./upstream",
+    "upstream.page-head.Copy page link",
+    "upstream.page-head.Resume upstream reviews",
+    "upstream.page-head.Pause upstream reviews",
+    "upstream.header.Upstream settings",
+    "upstream.header.Watch a repository",
+    "upstream.release.Open repository",
+    "upstream.release.Open latest release",
+    "upstream.release.Open reviewed release",
+    "upstream.release.Review now",
+    "upstream.release.Edit watch",
+    "upstream.release.Copy link"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 6,
+      "tests": [
+        "native Sources confirms only the displayed due release while paused",
+        "FactoryCoreTests/LiveStoreTests/testStopReviewKeepsOneRequestIDAndSavesOnlyTheConfirmedReceipt",
+        "web:upstream.run"
+      ]
+    },
+    {
+      "from": 6,
+      "count": 4,
+      "tests": [
+        "native Sources confirms only the displayed due release while paused",
+        "web:upstream.run",
+        "HostedTests/Tour/testPresentation · upstream (390, 669 and 951 pt)",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 10,
+      "tests": [
+        "native Sources keeps session origin and watch edits separate from live switches",
+        "web:upstream.run",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "FactoryCoreTests/LiveStoreTests/testSettingsKeepUnsentChangesAcrossRemovedFieldsAndSaveFailure"
+      ]
+    },
+    {
+      "from": 20,
+      "count": 6,
+      "tests": [
+        "native Sources keeps session origin and watch edits separate from live switches",
+        "web:parity.upstream",
+        "HostedTests/Tour/testPresentation · upstream (390, 669 and 951 pt)",
+        "HostedTests/SettingsTests/testRefusedAutomationPauseKeepsTheActiveSwitch"
+      ]
+    },
+    {
+      "from": 26,
+      "count": 6,
+      "tests": [
+        "native Sources confirms only the displayed due release while paused",
+        "web:parity.upstream",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink"
+      ]
+    }
+  ]
+}

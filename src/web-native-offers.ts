@@ -1,8 +1,23 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { boundedTicketKeyPattern, githubRepoPattern, isOpen, openTickets, queueTickets, STATES } from "../web/lib/format.js";
 
-export const previewEnabled = (route: string) => process.env.FORGE_NATIVE_PREVIEW?.split(",").includes(route);
+// Carry the installed presentation version across asynchronous reads and
+// confirmations without changing the preview list for concurrent legacy sessions.
+export const nativeDefault = true;
+const standalone = new AsyncLocalStorage<boolean>();
+export function withDashboardVersion<T>(version: string | string[] | undefined, serve: () => T) {
+  return standalone.run(version === "1", serve);
+}
+
+export function previewEnabled(route: string) {
+  if (process.env.FORGE_NATIVE_ROLLBACK === "1") return false;
+  const preview = process.env.FORGE_NATIVE_PREVIEW;
+  if (preview !== undefined) return preview.split(",").includes(route);
+  return standalone.getStore() === true && nativeDefault;
+}
+
 export const subjectId = z.string().regex(/^[\w-]{1,128}$/);
 const jobSchema = z.object({
   id: subjectId, label: z.string().min(1).max(1024), title: z.string().max(4096).nullish().transform(value => value ?? undefined),
@@ -123,8 +138,14 @@ export function command(intent: string, text: string, symbol: string, values?: R
   const swipe = intent === "review" && !values?.plan || intent === "thread" ||
     intent === "editPlan" && values?.field === "provider" ||
     intent === "queueChange" && ["cancel", "remove"].includes(values?.action ?? "") ||
-    intent === "operate" && values?.action === "report" && values.route === "/sources";
+    intent === "operate" && values?.action === "report" && (values.route === "/sources" || values.route === "/queue");
   return { intent, text, symbol, values, target: values?.action ?? values?.field, swipe: swipe || undefined };
+}
+export function eventActions(id?: string) {
+  return {
+    link: id ? { route: "/runs/:id", presentation: "native", input: { id } } : undefined,
+    menu: [...id ? [command("open", "Open run", "arrow.right")] : [], command("copyText", "Copy entry", "doc.on.doc")],
+  };
 }
 export const copyKey = command("copyKey", "Copy ticket key", "doc.on.doc");
 export const fold = { ...command("collapse", "Collapse", "chevron.up"), alternate: { text: "Expand", symbol: "chevron.down" } };

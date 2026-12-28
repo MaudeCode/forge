@@ -1,0 +1,63 @@
+{
+  "surface": "/settings/sources",
+  "owner": "hosted/sourceSettings",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "inspect.milestone-feeds",
+    "inspect.unhealthy",
+    "inspect.disabled",
+    "inspect.last-run",
+    "inspect.inbox",
+    "edit.unconfigured",
+    "edit.discovery-cooldown",
+    "edit.promotion-cap",
+    "edit.prompt",
+    "edit.upstream-interval",
+    "dirty.page-head.Copy page link",
+    "dirty.triage-inbox-settings.Open inbox",
+    "dirty.triage-inbox-settings.Copy link",
+    "dirty.a.Open run",
+    "dirty.a.Open in new tab",
+    "dirty.a.Copy link"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 6,
+      "tests": [
+        "Server projection and FactoryCore decode · sources",
+        "web:capacity.milestoneStatus",
+        "HostedTests/Tour/testPresentation · sources (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 6,
+      "count": 1,
+      "tests": [
+        "native settings bind edits to the offered fields and original configuration",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture"
+      ]
+    },
+    {
+      "from": 7,
+      "count": 3,
+      "tests": [
+        "Server projection and FactoryCore decode · preferences",
+        "native Sources keeps session origin and watch edits separate from live switches",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 6,
+      "tests": [
+        "Server projection and FactoryCore decode · preferences",
+        "web:parity.dirty",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "HostedTests/Tour/testPresentation · 27 native routes × compact, expanded and landscape"
+      ]
+    }
+  ]
+}

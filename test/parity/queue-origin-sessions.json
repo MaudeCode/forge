@@ -1,0 +1,177 @@
+{
+  "surface": "/queue?origin=sessions",
+  "owner": "hosted/sessionTickets",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "list.count",
+    "list.sort",
+    "list.provenance",
+    "list.latest-thread",
+    "list.consumed",
+    "list.stale",
+    "list.unread",
+    "list.unavailable",
+    "list.held",
+    "list.excluded",
+    "run.single",
+    "run.selected",
+    "run.captured-provider",
+    "run.overrides",
+    "run.partial-success",
+    "run.restore-selection",
+    "run.unanswered-chain",
+    "dismissSessionTicket.single",
+    "dismissSessionTicket.bulk",
+    "dismissSessionTicket.confirm",
+    "dismissSessionTicket.cancel",
+    "dismissSessionTicket.partial-failure",
+    "alias./session-tickets",
+    "sessions.page-head.Copy page link",
+    "sessions.page-head.Pause queued runs",
+    "sessions.page-head.Resume queued runs",
+    "sessions.page-head.Start options",
+    "sessions.page-head.Select tickets",
+    "sessions.page-head.Done selecting tickets",
+    "selected.page-head.Copy page link",
+    "selected.page-head.Pause queued runs",
+    "selected.page-head.Resume queued runs",
+    "selected.page-head.Start options",
+    "selected.page-head.Select tickets",
+    "selected.page-head.Done selecting tickets",
+    "sessions.next.Open ticket",
+    "sessions.next.Copy ticket key",
+    "sessions.next.Open in new tab",
+    "sessions.next.Copy link",
+    "sessions.next.Run :key now",
+    "sessions.next.!Run :key now",
+    "sessions.next.Open the session that reported :key in T3 Code",
+    "sessions.next.Remove :key from Session tickets",
+    "sessions.next.Select :key",
+    "sessions.swipe:next.Run :key now",
+    "sessions.swipe:next.!Run :key now",
+    "sessions.swipe:next.Open the session that reported :key in T3 Code",
+    "sessions.swipe:next.Remove :key from Session tickets",
+    "selected.next.Open ticket",
+    "selected.next.Copy ticket key",
+    "selected.next.Open in new tab",
+    "selected.next.Copy link",
+    "selected.next.Run :key now",
+    "selected.next.!Run :key now",
+    "selected.next.Open the session that reported :key in T3 Code",
+    "selected.next.Remove :key from Session tickets",
+    "selected.next.Deselect :key",
+    "selected.swipe:next.suppressed",
+    "selected.selection-bar.Clear selection",
+    "selected.selection-bar.Run selected tickets",
+    "selected.selection-bar.!Run selected tickets",
+    "selected.selection-bar.Select visible tickets",
+    "selected.selection-bar.Remove selected tickets"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 10,
+      "tests": [
+        "native session selection excludes unavailable and hidden work and rechecks consumption",
+        "Server projection and FactoryCore decode · sources",
+        "Server projection and FactoryCore decode · origins",
+        "web:session-tickets.readiness",
+        "web:session-tickets.unavailableProjects",
+        "HostedTests/Tour/testPresentation · session-tickets (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 7,
+      "tests": [
+        "native session selection excludes unavailable and hidden work and rechecks consumption",
+        "Server projection and FactoryCore decode · origins",
+        "web:session-tickets.providerChoice",
+        "web:session-tickets.overrides",
+        "web:session-tickets.bulk",
+        "FactoryCoreTests/LiveStoreTests/testUnansweredOriginChainLeavesLaterTicketsUnsentAndRecoverable",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews"
+      ]
+    },
+    {
+      "from": 17,
+      "count": 5,
+      "tests": [
+        "bulk session dismissal reconciles partial success and does not retry failed writes",
+        "Server projection and FactoryCore decode · origins",
+        "web:session-tickets.bulk",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling",
+        "HostedTests/Tour/testPresentation · Stop, Queue, session ticket, token and logout cancellation"
+      ]
+    },
+    {
+      "from": 22,
+      "count": 1,
+      "tests": [
+        "upgraded tabs keep filters and aliases but never reopen a saved Start request",
+        "web:parity.navigation.session-tickets",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 23,
+      "count": 6,
+      "tests": [
+        "web:parity.sessions",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 29,
+      "count": 6,
+      "tests": [
+        "web:parity.selected",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 35,
+      "count": 13,
+      "tests": [
+        "web:parity.sessions",
+        "Server projection and FactoryCore decode · origins",
+        "native session selection excludes unavailable and hidden work and rechecks consumption",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/Tour/testPresentation · session-tickets (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 48,
+      "count": 10,
+      "tests": [
+        "web:parity.selected",
+        "Server projection and FactoryCore decode · origins",
+        "native session selection excludes unavailable and hidden work and rechecks consumption",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/Tour/testPresentation · session-tickets (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 58,
+      "count": 5,
+      "tests": [
+        "web:parity.selected",
+        "Server projection and FactoryCore decode · origins",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    }
+  ]
+}

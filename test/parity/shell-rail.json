@@ -1,0 +1,181 @@
+{
+  "surface": "shell/rail",
+  "owner": "hosted/rail",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "back.panel-stack",
+    "back.related-ticket",
+    "back.split",
+    "back.folded",
+    "detail.native",
+    "detail.legacy",
+    "detail.rollback",
+    "detail.resize",
+    "layout.phone",
+    "layout.duo",
+    "layout.standalone",
+    "layout.landscape",
+    "back.run-parent",
+    "back.composer-parent",
+    "toolbar.start",
+    "navigate.tabs",
+    "navigate.badges",
+    "layout.dynamic-type",
+    "back.restore-anchor",
+    "back.offset-fallback",
+    "navigate.sidebar",
+    "navigate.collapsed",
+    "navigate.controls",
+    "navigate.more",
+    "toolbar.filter",
+    "toolbar.select",
+    "toolbar.done",
+    "toolbar.thread",
+    "toolbar.scope-change",
+    "toolbar.modal-suppressed",
+    "toolbar.split-detail",
+    "layout.reduced-motion",
+    "layout.voiceover",
+    "shared.navigation.Open Now",
+    "shared.navigation.Open Queue",
+    "shared.navigation.Open Runs",
+    "shared.navigation.Open Sources",
+    "shared.navigation.Open Controls",
+    "shared.navigation.Open Log",
+    "shared.navigation.Open Storage",
+    "shared.navigation.Open Settings",
+    "shared.navigation.Open in new tab",
+    "shared.navigation.Copy link",
+    "toolbar.fallback-symbol",
+    "detail.reset",
+    "shared.side-head.Collapse sidebar",
+    "shared.side-head.Expand sidebar",
+    "navigate.keyboard-skip",
+    "navigate.modified-click",
+    "navigate.selected-tab-scroll-top",
+    "layout.pull-to-refresh"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 12,
+      "tests": [
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress",
+        "HostedTests/RecoveryTests/testRelatedTicketsReturnThroughTheSamePanel",
+        "HostedTests/RecoveryTests/testNativeRunFoldsAndReturnsToTheSameDashboard"
+      ]
+    },
+    {
+      "from": 12,
+      "count": 3,
+      "tests": [
+        "FactoryUITests/RailNavigationTests/testSystemSignInThenBackRetracesRelatedTicketToQueue",
+        "web:native composer Back restores the filtered Runs list"
+      ]
+    },
+    {
+      "from": 15,
+      "count": 2,
+      "tests": [
+        "HostedTests/RecoveryTests/testRunsSummaryFallsBackToTheCachedWaitingCount",
+        "native Now moves a live run and its badges together"
+      ]
+    },
+    {
+      "from": 17,
+      "count": 1,
+      "tests": [
+        "HostedTests/ScreenViewTests/testExpandedPageRecoversFromFailedReadToEmptyState"
+      ]
+    },
+    {
+      "from": 18,
+      "count": 2,
+      "tests": [
+        "web:switching tabs from a run restores its filtered list and row",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 20,
+      "count": 4,
+      "tests": [
+        "HostedTests/Tour/testPresentation · controls (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · now (390, 669 and 951 pt)",
+        "web:touch navigation through Controls",
+        "web:desktop pages fill the space beside the sidebar",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 24,
+      "count": 7,
+      "tests": [
+        "web:Duo rail keeps selection beside an Epic",
+        "web:Duo rail tracks persistent modal dialogs without toggle events",
+        "web:Duo rail beside a selected run follows the visible list",
+        "web:rail opens the selected run's T3 thread",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 31,
+      "count": 2,
+      "tests": [
+        "web:accessibility reduced motion tab reset",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "HostedTests/ScreenViewTests/testExpandedPageRecoversFromFailedReadToEmptyState"
+      ]
+    },
+    {
+      "from": 33,
+      "count": 10,
+      "tests": [
+        "web:parity.desktop",
+        "HostedTests/Tour/testPresentation · now (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · storage (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · settings (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · controls (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · triage (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · queue (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · runs (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · activity (390, 669 and 951 pt)",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 43,
+      "count": 4,
+      "tests": [
+        "HostedTests/Tour/testPresentation · Expanded sidebar, split width reset and fallback symbol",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 47,
+      "count": 2,
+      "tests": [
+        "web:accessibility skip to main",
+        "web:keyboard focus rings",
+        "web:row context menu keeps the ticket's guards and focus",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · Expanded sidebar, split width reset and fallback symbol"
+      ]
+    },
+    {
+      "from": 49,
+      "count": 2,
+      "tests": [
+        "HostedTests/Tour/testPresentation · Scroll reset on reselect and refresh control",
+        "web:accessibility reduced motion tab reset",
+        "HostedTests/ScreenViewTests/testCompactPageRefreshesIntoANewDefinition"
+      ]
+    }
+  ]
+}

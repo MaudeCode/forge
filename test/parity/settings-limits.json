@@ -1,0 +1,73 @@
+{
+  "surface": "/settings/limits",
+  "owner": "hosted/capacity",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "limits.quota-windows",
+    "limits.reserve",
+    "limits.concurrency",
+    "limits.waiting",
+    "limits.off",
+    "limits.unlimited",
+    "limits.idle",
+    "limits.recovery",
+    "limits.polling",
+    "limits.allowance-freshness",
+    "limits.hold-epic",
+    "schedule.on",
+    "schedule.off",
+    "schedule.custom-time",
+    "schedule.weekly-reset",
+    "schedule.early-reset",
+    "schedule.local-date",
+    "schedule.server-decision",
+    "alias./capacity",
+    "limits.page-head.Copy page link"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 9,
+      "tests": [
+        "Server projection and FactoryCore decode · timers",
+        "native capacity accepts new model options and refuses a superseded weekly reset",
+        "HostedTests/Tour/testPresentation · limits (390, 669 and 951 pt)",
+        "FactoryCoreTests/ScreenTests/testBoundedNumbersAndUnavailableRequiredFieldsBlockApply"
+      ]
+    },
+    {
+      "from": 9,
+      "count": 2,
+      "tests": [
+        "provider quota displays use the newest matching snapshot and prefer the live stream on ties",
+        "web:capacity.epicHold",
+        "web:capacity.allowances",
+        "HostedTests/Tour/testPresentation · limits (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 11,
+      "count": 7,
+      "tests": [
+        "Server projection and FactoryCore decode · timers",
+        "native capacity accepts new model options and refuses a superseded weekly reset",
+        "FactoryCoreTests/ScreenTests/testDateTimeAcceptsServerMillisecondsAndWholeSeconds",
+        "web:capacity.schedule",
+        "web:capacity.scheduleStatus",
+        "a weekly reset schedule needs the reset time it was taken from"
+      ]
+    },
+    {
+      "from": 18,
+      "count": 2,
+      "tests": [
+        "web:parity.limits",
+        "the iPhone app opens exactly the addresses the router has a page for",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "HostedTests/Tour/testPresentation · limits (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

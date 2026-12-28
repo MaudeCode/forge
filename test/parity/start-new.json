@@ -1,0 +1,114 @@
+{
+  "surface": "/start/new",
+  "owner": "hosted/start.v1",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "compose.global",
+    "compose.rail",
+    "compose.next-eligible",
+    "compose.named",
+    "compose.project",
+    "compose.provider",
+    "compose.model",
+    "compose.preset",
+    "compose.saved-defaults",
+    "compose.overrides",
+    "compose.labels",
+    "compose.draft",
+    "compose.cancel",
+    "dispatch.single",
+    "dispatch.bulk",
+    "dispatch.captured-order",
+    "dispatch.excluded",
+    "dispatch.refused",
+    "dispatch.partial-failure",
+    "dispatch.duplicate",
+    "dispatch.answer-hold",
+    "dispatch.investigate",
+    "chain.first",
+    "chain.all",
+    "chain.cancel",
+    "chain.blocked",
+    "chain.excluded",
+    "chain.waiting",
+    "chain.no-runnable",
+    "requests.operation.Retry saved request",
+    "requests.operation.Choose how to run it",
+    "requests.operation.Investigate and fix in T3",
+    "requests.operation.Dismiss :key",
+    "requests.page-head.Copy page link",
+    "chain.chain-row.Open in tracker",
+    "chain.chain-row.Copy ticket key",
+    "chain.chain-row.Copy link"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 8,
+      "tests": [
+        "FactoryUITests/RailNavigationTests/testSystemSignInThenBackRetracesRelatedTicketToQueue",
+        "native composer keeps link entry inert and separates an empty start from a named one",
+        "web:start.run",
+        "HostedTests/Tour/testPresentation · new (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 8,
+      "count": 5,
+      "tests": [
+        "web:start.remembers",
+        "native composer reviews only included tickets and binds independent limits before dispatch",
+        "HostedTests/RecoveryTests/testStartLinkRequiresReviewAndDecliningKeepsTheDraft"
+      ]
+    },
+    {
+      "from": 13,
+      "count": 7,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts",
+        "native composer reviews only included tickets and binds independent limits before dispatch",
+        "native action recovers a lost start reply and deduplicates an in-flight delivery"
+      ]
+    },
+    {
+      "from": 20,
+      "count": 2,
+      "tests": [
+        "native composer binds the answer to the displayed hold and surfaces partial progress",
+        "native investigation requires held work and explicitly includes all limits",
+        "HostedTests/RecoveryTests/testStartLinkRequiresReviewAndDecliningKeepsTheDraft"
+      ]
+    },
+    {
+      "from": 22,
+      "count": 7,
+      "tests": [
+        "native blocker choices use the saved options and cannot follow a renumbered target",
+        "chain confirmation cancels safely and binds the answer to the original ticket",
+        "web:start.run",
+        "FactoryCoreTests/LiveStoreTests/testUnansweredOriginChainLeavesLaterTicketsUnsentAndRecoverable"
+      ]
+    },
+    {
+      "from": 29,
+      "count": 5,
+      "tests": [
+        "web:parity.requests",
+        "FactoryCoreTests/LiveStoreTests/testMissingStartRequiresExplicitRetryWithTheSameID",
+        "FactoryCoreTests/LiveStoreTests/testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts",
+        "native blocker choices use the saved options and cannot follow a renumbered target"
+      ]
+    },
+    {
+      "from": 34,
+      "count": 3,
+      "tests": [
+        "web:parity.chain",
+        "native blocker choices use the saved options and cannot follow a renumbered target",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    }
+  ]
+}

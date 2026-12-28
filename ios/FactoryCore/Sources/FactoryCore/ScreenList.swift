@@ -18,7 +18,7 @@ public struct FilterForm: Decodable, Sendable {
         public let key, label: String
         public let emptyLabel: String?
         public let multiple: Bool
-        public let options: [Option]
+        public fileprivate(set) var options: [Option]
         public let selected, reset: [String]
         private enum CodingKeys: CodingKey {
             case key, label, emptyLabel, multiple, options, optionPages, selected, selectedPages, reset
@@ -41,7 +41,7 @@ public struct FilterForm: Decodable, Sendable {
 
     public let title: String?
     public let text, searchLabel: String
-    public let fields: [Field]
+    public private(set) var fields: [Field]
     public let maxLength: Int?
     public init(title: String?, text: String, searchLabel: String, fields: [Field], maxLength: Int? = nil) {
         self.title = title
@@ -49,6 +49,13 @@ public struct FilterForm: Decodable, Sendable {
         self.searchLabel = searchLabel
         self.fields = fields
         self.maxLength = maxLength
+    }
+
+    mutating func prioritizeProjects(_ recent: [String]) {
+        guard let i = fields.firstIndex(where: { $0.key == "projects" }) else { return }
+        let rank = Dictionary(recent.enumerated().map { ($0.element, $0.offset) },
+                              uniquingKeysWith: min)
+        fields[i].options.sort { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
     }
 
     public var values: [String: [String]] { Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0.selected) }) }
@@ -118,6 +125,10 @@ extension Screen {
             if let anchor, !screen.sections.contains(where: { $0.rows.contains { $0.id == anchor } }) {
                 self.anchor = nil
             }
+        }
+
+        public mutating func toggleSelectionMode() {
+            if selecting { finish() } else { selecting = true }
         }
 
         public mutating func toggle(_ id: String, in ids: [String]) {

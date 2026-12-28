@@ -37,6 +37,9 @@ final class RecoveryTests: XCTestCase {
                         category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, defaults in
             guard try await fixture("native-read").statusCode == 204 else { return }
             let item = try await self.element("Recent work", window, scene)
+            var red: CGFloat = 0
+            XCTAssertTrue(controller.view.tintColor.getRed(&red, green: nil, blue: nil, alpha: nil))
+            XCTAssertEqual(red, 18.0 / 255, accuracy: 0.001, "Restore the server palette before the first useful screen")
             XCTAssertTrue(item.accessibilityActivate())
             let ticket = try await self.element("APP-8", window, scene)
             XCTAssertTrue(ticket.accessibilityActivate())
@@ -275,6 +278,7 @@ final class RecoveryTests: XCTestCase {
             }
             // UIKit can load the tab controller's view during setup. Construct it
             // only after the installed session is available to its first probe.
+            if native { defaults.set("ocean", forKey: "factoryPalette") }
             let controller = FactoryController(defaults: defaults, dataStore: store, network: nil, liveDirectory: directory)
             defer { controller.disconnect() }
             controller.openLink(URL(string: "factory://" + link)!)

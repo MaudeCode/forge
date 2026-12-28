@@ -1,0 +1,122 @@
+{
+  "surface": "/controls",
+  "owner": "hosted/controlsPage",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "toggle.automation",
+    "toggle.queue",
+    "toggle.upstream",
+    "toggle.repair",
+    "toggle.triage",
+    "toggle.pause",
+    "toggle.resume",
+    "toggle.schedule",
+    "toggle.next-check",
+    "toggle.denied",
+    "toggle.rollback",
+    "issues.connection",
+    "issues.details",
+    "issues.copy",
+    "issues.retry",
+    "issues.dismiss",
+    "issues.persistent-error",
+    "issues.expiring-success",
+    "account.version",
+    "account.light",
+    "account.dark",
+    "account.system",
+    "account.palette",
+    "account.save-preference",
+    "account.dirty-leave",
+    "account.sign-out",
+    "controls.page-head.Copy page link",
+    "controls.page-head.Appearance",
+    "controls.page-head.Sign out",
+    "controls.page-head.Disconnect",
+    "shared.side-foot.Appearance",
+    "shared.side-foot.Sign out",
+    "shared.side-foot.Disconnect",
+    "issues.issue.Retry saved request",
+    "issues.issue.Choose how to run it",
+    "issues.issue.Investigate and fix in T3",
+    "issues.issue.Dismiss :key",
+    "issues.issue.Copy issue",
+    "shared.top.Pause automation",
+    "shared.top.Resume automation",
+    "shared.top.Start a run",
+    "shared.side-run.Pause automation",
+    "shared.side-run.Resume automation",
+    "shared.side-run.Start a run",
+    "shared.factory-control-row.Pause automation",
+    "shared.factory-control-row.Resume automation",
+    "shared.factory-control-row.Start a run"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 11,
+      "tests": [
+        "Server projection and FactoryCore decode · controls",
+        "Server projection and FactoryCore decode · choices",
+        "native Controls rejects a stale switch before changing automation",
+        "HostedTests/SettingsTests/testRefusedAutomationPauseKeepsTheActiveSwitch",
+        "HostedTests/Tour/testPresentation · controls (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 11,
+      "count": 7,
+      "tests": [
+        "Server projection and FactoryCore decode · home",
+        "web:toast.run",
+        "web:disconnected Controls resumes in place",
+        "HostedTests/SettingsTests/testRefusedAutomationPauseKeepsTheActiveSwitch",
+        "FactoryCoreTests/LiveStoreTests/testMissingStartRequiresExplicitRetryWithTheSameID"
+      ]
+    },
+    {
+      "from": 18,
+      "count": 8,
+      "tests": [
+        "Server projection and FactoryCore decode · controls",
+        "HostedTests/Tour/testPresentation · controls (390, 669 and 951 pt)",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress",
+        "HostedTests/RecoveryTests/testPairingAndLogoutForgetThePrivatePage"
+      ]
+    },
+    {
+      "from": 26,
+      "count": 7,
+      "tests": [
+        "web:parity.controls",
+        "Server projection and FactoryCore decode · controls",
+        "HostedTests/Tour/testPresentation · controls (390, 669 and 951 pt)",
+        "HostedTests/RecoveryTests/testPairingAndLogoutForgetThePrivatePage",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 33,
+      "count": 5,
+      "tests": [
+        "web:parity.issues",
+        "FactoryCoreTests/LiveStoreTests/testMissingStartRequiresExplicitRetryWithTheSameID",
+        "FactoryCoreTests/LiveStoreTests/testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts",
+        "native blocker choices use the saved options and cannot follow a renumbered target"
+      ]
+    },
+    {
+      "from": 38,
+      "count": 9,
+      "tests": [
+        "web:parity.controls",
+        "Server projection and FactoryCore decode · controls",
+        "HostedTests/SettingsTests/testRefusedAutomationPauseKeepsTheActiveSwitch",
+        "HostedTests/Tour/testPresentation · controls (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

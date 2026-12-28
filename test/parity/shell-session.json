@@ -1,0 +1,114 @@
+{
+  "surface": "shell/session",
+  "owner": "package/session",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "signIn.oidc",
+    "signIn.system-sheet",
+    "signIn.verifier",
+    "signIn.one-use-code",
+    "signIn.expired",
+    "signIn.cookie",
+    "signIn.pairing",
+    "signIn.invalid-fragment",
+    "signIn.denied",
+    "return.validated-local-path",
+    "return.query-preserved",
+    "return.reject-api",
+    "return.reject-callback",
+    "return.reauthenticate",
+    "logout.clear-private-state",
+    "logout.disconnect",
+    "logout.isolate-host-and-account",
+    "signIn.passkey",
+    "signIn.cancelled",
+    "logout.discard-or-stay"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 2,
+      "tests": [
+        "FactoryUITests/RailNavigationTests/testSystemSignInThenBackRetracesRelatedTicketToQueue"
+      ]
+    },
+    {
+      "from": 2,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/SessionTests/testHandoffBindsOneCodeToThePresentingAttempt",
+        "only the app that began a native sign-in can claim its session, once and in time"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 3,
+      "tests": [
+        "HostedTests/RecoveryTests/testPairingAndLogoutForgetThePrivatePage",
+        "FactoryCoreTests/SessionTests/testPairingAcceptsOnlyACodeOrTheConfiguredHostsLink",
+        "FactoryCoreTests/SessionTests/testInstalledSessionIsScopedToTheConfiguredHost"
+      ]
+    },
+    {
+      "from": 8,
+      "count": 1,
+      "tests": [
+        "a callback that does not complete its own sign-in is denied",
+        "an invalid identity token or a missing group is denied"
+      ]
+    },
+    {
+      "from": 9,
+      "count": 4,
+      "tests": [
+        "FactoryCoreTests/SessionTests/testOnlyDashboardReturnsReachTheSystemBrowser"
+      ]
+    },
+    {
+      "from": 13,
+      "count": 3,
+      "tests": [
+        "HostedTests/RecoveryTests/testInstalledCookieOpensTheRunUntilRevoked",
+        "HostedTests/RecoveryTests/testPairingAndLogoutForgetThePrivatePage"
+      ]
+    },
+    {
+      "from": 16,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testOnlyInstalledSessionRestoresReadOnlyCountAndLogoutErasesIt",
+        "FactoryCoreTests/SessionTests/testInstalledSessionIsScopedToTheConfiguredHost"
+      ]
+    },
+    {
+      "from": 17,
+      "count": 1,
+      "tests": [
+        "FactoryUITests/RailNavigationTests/testSystemSignInThenBackRetracesRelatedTicketToQueue",
+        "FactoryCoreTests/SessionTests/testHandoffBindsOneCodeToThePresentingAttempt",
+        "only the app that began a native sign-in can claim its session, once and in time"
+      ]
+    },
+    {
+      "from": 18,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testNotificationPresentationPreservesSessionOutcomes",
+        "FactoryCoreTests/SessionTests/testHandoffBindsOneCodeToThePresentingAttempt",
+        "a callback that does not complete its own sign-in is denied",
+        "FactoryUITests/RailNavigationTests · cancel system consent before handoff (supplemental)"
+      ]
+    },
+    {
+      "from": 19,
+      "count": 1,
+      "tests": [
+        "HostedTests/Tour/testPresentation · Stop, Queue, session ticket, token and logout cancellation",
+        "HostedTests/Tour/testPresentation · Queue, Epic, ticket, report, token, sign-out and invalid start link",
+        "HostedTests/RecoveryTests/testPairingAndLogoutForgetThePrivatePage"
+      ]
+    }
+  ]
+}

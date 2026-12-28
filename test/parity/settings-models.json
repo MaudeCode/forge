@@ -1,0 +1,113 @@
+{
+  "surface": "/settings/models",
+  "owner": "hosted/models",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "catalog.refresh",
+    "catalog.failed",
+    "catalog.stale",
+    "ensureCatalog.cold",
+    "ensureCatalog.cached",
+    "addModel.instance",
+    "addModel.slug",
+    "addModel.options",
+    "addModel.automatic",
+    "addModel.manual",
+    "addModel.ceiling",
+    "addModel.unavailable",
+    "moveModel.priority",
+    "moveModel.retained-selection",
+    "moveModel.next",
+    "moveModel.busy",
+    "removeModel.selected",
+    "removeModel.last-denied",
+    "alias./models",
+    "models.page-head.Copy page link",
+    "models.page-head.Refresh catalog",
+    "models.page-head.Add model",
+    "models.detail-head.Enable automatic runs",
+    "models.detail-head.Disable automatic runs",
+    "models.detail-head.Remove model",
+    "models.detail-head.!Keep at least one model",
+    "models.sortable-row.Edit",
+    "models.sortable-row.Move up",
+    "models.sortable-row.Move down",
+    "models.sortable-row.Enable automatic runs",
+    "models.sortable-row.Disable automatic runs",
+    "models.sortable-row.Remove model",
+    "models.sortable-row.!Keep at least one model",
+    "lastModel.page-head.Copy page link",
+    "lastModel.page-head.Refresh catalog",
+    "lastModel.page-head.Add model",
+    "lastModel.detail-head.Enable automatic runs",
+    "lastModel.detail-head.Disable automatic runs",
+    "lastModel.detail-head.Remove model",
+    "lastModel.detail-head.!Keep at least one model",
+    "lastModel.sortable-row.Edit",
+    "lastModel.sortable-row.Move up",
+    "lastModel.sortable-row.Move down",
+    "lastModel.sortable-row.Enable automatic runs",
+    "lastModel.sortable-row.Disable automatic runs",
+    "lastModel.sortable-row.Remove model",
+    "lastModel.sortable-row.!Keep at least one model"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 5,
+      "tests": [
+        "Server projection and FactoryCore decode · models",
+        "Server projection and FactoryCore decode · settings",
+        "native capacity accepts new model options and refuses a superseded weekly reset",
+        "web:capacity.run",
+        "HostedTests/Tour/testPresentation · models (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 7,
+      "tests": [
+        "Server projection and FactoryCore decode · models",
+        "Server projection and FactoryCore decode · settings",
+        "native capacity accepts new model options and refuses a superseded weekly reset",
+        "HostedTests/Tour/testPresentation · models (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 12,
+      "count": 7,
+      "tests": [
+        "Server projection and FactoryCore decode · models",
+        "native capacity accepts new model options and refuses a superseded weekly reset",
+        "web:capacity.manualModelStatus",
+        "web:capacity.modelRemoval",
+        "HostedTests/Tour/testPresentation · models (390, 669 and 951 pt)",
+        "the iPhone app opens exactly the addresses the router has a page for"
+      ]
+    },
+    {
+      "from": 19,
+      "count": 14,
+      "tests": [
+        "web:parity.models",
+        "Server projection and FactoryCore decode · models",
+        "Server projection and FactoryCore decode · settings",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/Tour/testPresentation · models (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 33,
+      "count": 14,
+      "tests": [
+        "web:parity.lastModel",
+        "Server projection and FactoryCore decode · models",
+        "Server projection and FactoryCore decode · settings",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/Tour/testPresentation · models (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

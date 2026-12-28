@@ -81,11 +81,12 @@ private struct DashboardRail<Content: View>: View {
     var body: some View {
         GeometryReader { area in
             let side = area.size.width >= 620 && area.size.height >= 410
-            let labels = side && area.size.width >= 900 && !compact
+            let canExpand = side && area.size.width >= 800
+            let labels = canExpand && !compact
             HStack(spacing: 0) {
                 if side {
                     VStack(alignment: .leading, spacing: 6) {
-                        if area.size.width >= 900 {
+                        if canExpand {
                             let label = compact ? "Expand sidebar" : "Collapse sidebar"
                             Button(label, systemImage: "sidebar.left") { compact.toggle() }
                                 .labelStyle(.iconOnly).frame(width: 44, height: 44).help(label)
@@ -109,8 +110,9 @@ private struct DashboardRail<Content: View>: View {
     }
 
     private func destinations(_ items: [Screen.Entry], labels: Bool) -> some View {
-        ForEach(items, id: \.route) { item in
+        ForEach(Array(items.enumerated()), id: \.element.route) { index, item in
             let active = item.route == selected
+            let shortcut = KeyEquivalent(Character(String(index + 1)))
             let count = live.tabCounts[item.route] ?? 0
             Button { navigate(item.route) } label: {
                 HStack {
@@ -131,12 +133,14 @@ private struct DashboardRail<Content: View>: View {
             .buttonStyle(.plain)
             .foregroundStyle(active ? Color.accentColor : Color.primary)
             .help(item.text)
+            .keyboardShortcut(shortcut, modifiers: .command)
             .accessibilityLabel(item.text)
             .accessibilityValue(count > 0 ? String(count) : "")
             .accessibilityAddTraits(active ? .isSelected : [])
             .contextMenu {
                 Button("Open " + item.text, systemImage: "arrow.right") { navigate(item.route) }
                 Button("Open in browser", systemImage: "safari") { link(item.route, false) }
+                    .keyboardShortcut(shortcut, modifiers: [.command, .shift])
                 Button("Copy link", systemImage: "link") { link(item.route, true) }
                 if item.route == "/controls" {
                     ForEach(more, id: \.route) { extra in
@@ -219,6 +223,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var live: LiveStore?
     private var starts = [Screen.Entry]()
     private weak var startSheet: UIViewController?
+    private var accents = [String: [String: String]]()
     private var nativeTabs = [Screen.Entry]()
     private var history = [String]()
     private var nativePath: String?
@@ -226,7 +231,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var dashboardEntries = [Screen.Entry]()
     private var nativeBadges: [String: Int]?
     private var screenEntry, detailEntry, ticketEntry, listEntry, queueEntry, storageEntry, controlsEntry, settingsEntry: Screen.Entry?
-    private var savedQueue = Screen.ListState(), savedList = Screen.ListState(), savedStorage = Screen.ListState()
+    private var savedViews = [String: Screen.ListState]()
     private var detailHost: UIHostingController<ScreenView>?
     private var detailWidth: NSLayoutConstraint?
     private var fullRun: String?
@@ -350,6 +355,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                    status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
                     nativeMode = status.mode
                     nativeTabs = status.tabs
+                    if !nativeTabs.isEmpty {
+                        accents = status.accents
+                        applyAccent()
+                    }
                     dashboardEntries = status.dashboard.filter {
                         $0.valid && (["/", "/activity", "/sources", "/controls"].contains($0.route) || Screen.Entry.extensionRoute($0.route))
                     }
@@ -380,9 +389,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func clearLiveState() {
         nativeBadges = nil
-        savedList = Screen.ListState()
-        savedStorage = Screen.ListState()
-        savedQueue = Screen.ListState()
+        savedViews.removeAll()
         removeDetail()
         screenSheet?.dismiss(animated: false)
         startSheet?.dismiss(animated: false)
@@ -661,7 +668,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func settingsView(_ live: LiveStore, address: String?) -> SettingsView {
         return SettingsView(draft: live.settings, tokens: live.tokens, live: live,
-                    address: address, close: nativePath == nil ? nil : { [weak self] in self?.back() }, copyLink: { [weak self] path in
+                    address: address, close: nativePath == nil ? nil : { [weak self] in self?.back() }, browser: { [weak self] path in
+                        guard let self, self.live === live, let url = self.dashboard.localPage(path) else { return }
+                        UIApplication.shared.open(url)
+                    }, copyLink: { [weak self] path in
                         guard let self, self.live === live else { return }
                         self.follow(path, copy: true)
                     }) { [weak self] path in
@@ -719,8 +729,15 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry, settingsEntry].compactMap { $0 }
             let rail = DashboardRail(tabs: nativeTabs, selected: currentTab, more: more, live: live, navigate: { [weak self] route in
                 guard let self, self.live === live else { return }
+                let destination = live.tabAddress(route, dashboard: self.dashboard)
+                if self.nativePath == destination {
+                    // Retapping a tab leaves its query in place and resets only
+                    // the reading position, including a paged list's offset.
+                    self.savedViews[route]?.anchor = nil
+                    self.savedViews[route]?.offset = 0
+                }
                 self.history.removeAll()
-                self.showNative(live.tabAddress(route, dashboard: self.dashboard), replacing: true)
+                self.showNative(destination, replacing: true)
             }, link: { [weak self] route, copy in
                 guard let self, self.live === live, let url = self.dashboard.localPage(route) else { return }
                 if copy { UIPasteboard.general.url = url } else { UIApplication.shared.open(url) }
@@ -784,7 +801,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func follow(_ path: String, copy: Bool) {
         if nativePath != nil, !copy {
-            if dashboard.localPage(path) != nil || Screen.Entry.extensionRoute(path) { showNative(path) }
+            if dashboard.localPage(path) != nil || Screen.Entry.extensionRoute(path) {
+                let replace = nativePath == "/sources" && path.hasPrefix("/sources?view=")
+                showNative(path, replacing: replace)
+            }
             return
         }
         guard let url = dashboard.localPage(path) ?? (copy ? Screen.webURL(path) : nil) else { return }
@@ -851,12 +871,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }, follow: { [weak self] path, copy in
             guard let self, self.live === live else { return }
             self.follow(path, copy: copy)
-        }, close: close, inline: run != nil, address: address, live: live, saved: entry.route == "/cleanup" ? savedStorage : entry.route == "/queue" ? savedQueue : savedList, save: { [weak self] state, apply in
+        }, close: close, inline: run != nil, address: address, live: live, saved: savedViews[entry.route] ?? Screen.ListState(), save: { [weak self] state, apply in
             guard let self, self.live === live, let query = state.address else { return }
+            self.savedViews[entry.route] = state
+            if self.nativePath != nil || entry.route != "/queue" { self.savedViews[entry.route]?.finish() }
             if self.nativePath != nil {
-                if entry.route == "/queue" { self.savedQueue = state }
-                if entry.route == "/runs" { self.savedList = state }
-                if entry.route == "/cleanup" { self.savedStorage = state }
                 if apply, self.nativePath?.split(separator: "?").first.map(String.init) == entry.route, self.nativePath?.contains("ticket=") != true {
                     let path = entry.route + (query.isEmpty ? "" : "?" + query)
                     self.nativePath = path
@@ -864,24 +883,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 }
                 return
             }
-            if entry.route == "/cleanup" {
-                self.savedStorage = state
-                self.savedStorage.finish()
-                if apply { self.command("applyList", path: query) }
-                return
-            }
-            if entry.route == "/sources" {
-                if apply { self.command("applyList", path: query) }
-                return
-            }
-            if entry.route == "/queue" {
-                self.savedQueue = state
-                if apply { self.command("applyList", path: query) }
-                return
-            }
-            self.savedList = state
-            self.savedList.finish()
-            if apply, self.web.url?.path == "/runs", (self.web.url?.query ?? "") != query {
+            if apply, entry.route != "/runs" || (self.web.url?.path == "/runs" && (self.web.url?.query ?? "") != query) {
                 self.command("applyList", path: query)
             }
         }, browser: { [weak self] path in
@@ -954,6 +956,20 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
     }
 
+    private func applyAccent() {
+        func color(_ hex: String?) -> UIColor? {
+            guard let hex, hex.first == "#", hex.count == 7, let rgb = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+        let palette = accents[defaults.string(forKey: "factoryPalette") ?? "factory"]
+        guard let light = color(palette?["light"]), let dark = color(palette?["dark"]) else {
+            view.tintColor = nil
+            return
+        }
+        view.tintColor = UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+    }
+
     private func configureDashboard(_ screen: inout ScreenView, entry: Screen.Entry, live: LiveStore) {
         screen.dashboardRoute = entry.route
         screen.reviewStart = { [weak self] values in
@@ -987,7 +1003,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 if key == "appearance" {
                     self.defaults.set(value, forKey: FactoryScene.appearanceKey)
                     self.view.window?.overrideUserInterfaceStyle = FactoryScene.style(for: value)
-                } else if key == "palette" { self.defaults.set(value, forKey: "factoryPalette") }
+                } else if key == "palette" {
+                    self.defaults.set(value, forKey: "factoryPalette")
+                    self.applyAccent()
+                }
                 else if key == "signOut" {
                     self.perform(live) {
                         try await live.signOut()

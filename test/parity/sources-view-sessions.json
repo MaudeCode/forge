@@ -1,0 +1,40 @@
+{
+  "surface": "/sources?view=sessions",
+  "owner": "hosted/sessionSource",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "open.queue",
+    "open.count",
+    "open.unread",
+    "open.error",
+    "open.stale",
+    "handoff.page-head.Copy page link",
+    "handoff.next.Open in Queue",
+    "handoff.next.Open in new tab",
+    "handoff.next.Copy link"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 5,
+      "tests": [
+        "Server projection and FactoryCore decode · sources",
+        "native Sources keeps session origin and watch edits separate from live switches",
+        "HostedTests/SettingsTests/testSessionSummaryOpensQueueWithOriginFromAccessibleMenu",
+        "HostedTests/Tour/testPresentation · sessions (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 4,
+      "tests": [
+        "Server projection and FactoryCore decode · catalog",
+        "web:parity.handoff",
+        "HostedTests/SettingsTests/testSessionSummaryOpensQueueWithOriginFromAccessibleMenu",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "surface": "shell/data",
+  "owner": "package/liveState",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "refresh.bootstrap",
+    "refresh.lazy-sections",
+    "refresh.stream",
+    "refresh.delta",
+    "refresh.gap",
+    "refresh.polling",
+    "refresh.retry",
+    "refresh.foreground",
+    "refresh.offline",
+    "refresh.stale-read-only",
+    "restore.account-cache",
+    "restore.sign-out",
+    "restore.history-cursor",
+    "restore.cancellation",
+    "restore.ignore-late-response"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 4,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testLiveBurstCoalescesReadsAndDoesNotCachePrivateFields",
+        "FactoryCoreTests/LiveStoreTests/testMetadataOnlyDeltaKeepsRowsUntilReplacement",
+        "native revisions count only delivered state and heartbeat repeats the last revision"
+      ]
+    },
+    {
+      "from": 4,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testGapAndMissedLastDeltaRequireFreshSnapshot"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 5,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testFailedPollBacksOffAndRevocationEndsRecovery",
+        "FactoryCoreTests/LiveStoreTests/testLinkReplacementDuringOutageDiscardsOldSnapshot",
+        "HostedTests/RecoveryTests/testRunsSummaryFallsBackToTheCachedWaitingCount"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testOnlyInstalledSessionRestoresReadOnlyCountAndLogoutErasesIt"
+      ]
+    },
+    {
+      "from": 12,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testHistoryKeepsSuccessfulRowsAndUsesNewestChangeAsInclusiveCursor",
+        "FactoryCoreTests/LiveStoreTests/testJobsDeltaUpdatesHistoryBeforeTheCursorWithoutAnotherRead"
+      ]
+    },
+    {
+      "from": 13,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testDetailChangeKeepsTheStreamButRejectsThePriorResponse"
+      ]
+    }
+  ]
+}

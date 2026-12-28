@@ -1,0 +1,146 @@
+{
+  "surface": "/queue?origin=reports",
+  "owner": "hosted/promotedReports",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "list.promoted",
+    "list.source-link",
+    "list.missing-provenance",
+    "list.excluded",
+    "run.single",
+    "run.selected",
+    "run.disabled",
+    "run.pending",
+    "run.refused",
+    "run.recover",
+    "reports.page-head.Copy page link",
+    "reports.page-head.Pause queued runs",
+    "reports.page-head.Resume queued runs",
+    "reports.page-head.Start options",
+    "reports.page-head.Select tickets",
+    "reports.page-head.Done selecting tickets",
+    "bulk.page-head.Copy page link",
+    "bulk.page-head.Pause queued runs",
+    "bulk.page-head.Resume queued runs",
+    "bulk.page-head.Start options",
+    "bulk.page-head.Select tickets",
+    "bulk.page-head.Done selecting tickets",
+    "reports.next.Open ticket",
+    "reports.next.Copy ticket key",
+    "reports.next.Open in new tab",
+    "reports.next.Copy link",
+    "reports.next.Run :key now",
+    "reports.next.!Run :key now",
+    "reports.next.Open the report :key",
+    "reports.next.Select :key",
+    "reports.swipe:next.Run :key now",
+    "reports.swipe:next.!Run :key now",
+    "reports.swipe:next.Open the report :key",
+    "bulk.next.Open ticket",
+    "bulk.next.Copy ticket key",
+    "bulk.next.Open in new tab",
+    "bulk.next.Copy link",
+    "bulk.next.Run :key now",
+    "bulk.next.!Run :key now",
+    "bulk.next.Open the report :key",
+    "bulk.next.Deselect :key",
+    "bulk.swipe:next.suppressed",
+    "bulk.selection-bar.Clear selection",
+    "bulk.selection-bar.Run selected tickets",
+    "bulk.selection-bar.!Run selected tickets",
+    "bulk.selection-bar.Select visible report tickets",
+    "list.held"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 4,
+      "tests": [
+        "native promoted reports honor journal exclusions and keep direct reports without fabricating provenance",
+        "Server projection and FactoryCore decode · origins",
+        "web:triage.ready",
+        "HostedTests/Tour/testPresentation · reports (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 4,
+      "count": 6,
+      "tests": [
+        "native promoted reports honor journal exclusions and keep direct reports without fabricating provenance",
+        "Server projection and FactoryCore decode · origins",
+        "web:triage.ready",
+        "FactoryCoreTests/LiveStoreTests/testUnansweredOriginChainLeavesLaterTicketsUnsentAndRecoverable",
+        "FactoryCoreTests/LiveStoreTests/testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 6,
+      "tests": [
+        "web:parity.reports",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 16,
+      "count": 6,
+      "tests": [
+        "web:parity.bulk",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 22,
+      "count": 11,
+      "tests": [
+        "web:parity.reports",
+        "Server projection and FactoryCore decode · origins",
+        "native promoted reports honor journal exclusions and keep direct reports without fabricating provenance",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/Tour/testPresentation · reports (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 33,
+      "count": 9,
+      "tests": [
+        "web:parity.bulk",
+        "Server projection and FactoryCore decode · origins",
+        "native promoted reports honor journal exclusions and keep direct reports without fabricating provenance",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/Tour/testPresentation · reports (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 42,
+      "count": 4,
+      "tests": [
+        "web:parity.bulk",
+        "Server projection and FactoryCore decode · origins",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 46,
+      "count": 1,
+      "tests": [
+        "Server projection and FactoryCore decode · held",
+        "web:triage.ready",
+        "HostedTests/Tour/testPresentation · reports (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

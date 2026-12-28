@@ -218,10 +218,17 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
     { id: "reports", text: "Reports", address: "origin=reports", count: ctx.status.queueCounts?.reports },
   ];
   if (inbox) views.push({ id: "inbox", text: "Inbox", address: "origin=inbox", count: ctx.status.queueCounts?.inbox });
-  if (inboxView) return { ...base, views, ...inboxScreen(ctx, params, true) };
+  const options = command("startOptions", "Start options", "slider.horizontal.3");
+  const selectionMode = { ...command("selectionMode", "Select tickets", "checkmark.circle"),
+    alternate: { text: "Done selecting tickets", symbol: "checkmark" } };
+  if (inboxView) {
+    const reports = inboxScreen(ctx, params, true);
+    return { ...base, views, ...reports, form,
+      panel: { ...reports.panel, buttons: [toggle], menu: [...reports.panel.menu, toggle, options] } };
+  }
   const normal = { ...base, views, sections, state: sections.some(s => s.rows.length) ? "ready" : "empty",
     message: !up ? "The queue has not been read yet." : !next.length && !manual.length ? "No ready tickets match." : undefined,
-    panel: { text: "Queue", buttons: [toggle], menu: [command("filter", "Filter queue", "line.3.horizontal.decrease")] },
+    panel: { text: "Queue", buttons: [toggle], menu: [command("filter", "Filter queue", "line.3.horizontal.decrease"), toggle, options, selectionMode] },
     head: { id: "summary", text: [active ? "Queue on" : "Queue held", schedule?.offAt && "Holds " + schedule.offAt,
       schedule?.onAt && "Starts " + schedule.onAt].filter(Boolean).join(" · "),
       detail: ctx.plans.length + " queued · " + (next.length + manual.length) + " ready · " + held.length + " held" },
@@ -361,13 +368,18 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
     message: ctx.status.epicsError ? "Epic list unavailable. Pull to refresh." : !sections.length ? "No matching Epics." : undefined };
 }
 
+export function sessionLink(sources: readonly { at: string; threadId: string }[]) {
+  const latest = sources.toSorted((a, b) => b.at.localeCompare(a.at))[0];
+  return latest ? [{ ...command("thread", "Open session", "bubble.left"), subjectId: latest.threadId }] : [];
+}
+
 function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: ReturnType<typeof originRows>[number][],
   pending: Set<string>, selection: object[], inbox: boolean) {
   const sessions = source === "sessions";
   const removal = "Only the session list changes. Removed entries stay off the list even if reported again.";
   const rows = tickets.map(t => {
     const { key } = t, event = t.event?.data;
-    const latest = t.sources.toSorted((a,b) => b.at.localeCompare(a.at))[0];
+
     const job = ctx.data.jobs.find(j => j.taskId === t.id && isOpen(j));
     const hold = ctx.waiting.find(h => h.key === key);
     const busy = pending.has(key) || ctx.active(t);
@@ -381,7 +393,7 @@ function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: Retur
     const sourceReport = inbox && event?.ticketId && relatedReport(ctx.status, event.ticketId, "/queue");
     const menu = [open, ...run,
       ...sourceReport ? sourceReport.menu.filter(c => c.intent === "operate") : [],
-      ...latest ? [{ ...command("thread", "Open session", "bubble.left"), subjectId: latest.threadId }] : [],
+      ...sessionLink(t.sources),
       ...report ? [{ ...command("external", "Open report", "doc.text"), target: "report", swipe: true }] : [],
       ...job ? [{ ...command("run", "Open run", "arrow.right"), subjectId: job.id }] : [],
       ...sessions ? [change("Remove", "minus.circle", {
