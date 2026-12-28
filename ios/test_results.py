@@ -53,7 +53,7 @@ if __name__ == "__main__":
     parser.add_argument("--filter")
     args = parser.parse_args()
     selected = {"FactoryCoreTests/" + key for key in inventory("FactoryCoreTests")}
-    command = ["swift", "test", "--package-path", str(root / "ios/FactoryCore")]
+    command = ["swift", "test", "--disable-index-store", "--package-path", str(root / "ios/FactoryCore")]
     if args.filter:
         if args.filter not in selected:
             sys.exit("No matching package test")
@@ -61,8 +61,12 @@ if __name__ == "__main__":
         command += ["--filter", args.filter.split("/", 1)[1]]
     print("Selected:", *sorted(selected), flush=True)
     start = monotonic()
-    run = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    print(run.stdout)
-    cases = re.findall(r"Test Case '-\[FactoryCoreTests\.(\w+) (\w+)\]' (\w+) \(([^)]+)\)", run.stdout)
+    cases = []
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as run:
+        for line in run.stdout:
+            print(line, end="", flush=True)
+            match = re.search(r"Test Case '-\[FactoryCoreTests\.(\w+) (\w+)\]' (\w+) \(([^)]+)\)", line)
+            if match:
+                cases.append(match.groups())
     report(selected, [(f"FactoryCoreTests/{suite}/{method}", result, duration)
                       for suite, method, result, duration in cases], run.returncode, monotonic() - start)

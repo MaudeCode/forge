@@ -68,7 +68,8 @@ def affected(paths):
         else:
             if path == manifest:
                 selected.add("FactoryUITests")
-            elif path.startswith(("ios/Factory/", "design/")) or path == "ios/Fixture.swift":
+            elif path.startswith(("ios/Factory/", "design/", "web/")) or path in {
+                    "ios/Fixture.swift", "test/browser/ticket.html", "test/browser/ticket.js", "test/browser/search.js"}:
                 selected.update(["HostedTests", "FactoryUITests"])
             else:
                 return set(folders)

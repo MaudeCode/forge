@@ -20,14 +20,14 @@ Run the narrowest check that covers the change while working, then `npm run chec
 
 | Suite | Runs | Reached by |
 | --- | --- | --- |
-| `core` | `npm run check` and `npm test` | Everything but the other suites' workflows, the release-freeze workflow and the hook |
+| `core` | `npm run check` and `npm test` | Server, web and shared inputs, including the Swift dashboard URL contract and release inputs |
 | `browser` | The fixtures, one job for each runner and browser | `web/`, `test/browser/` and the rail bridge |
 | `ios` | [Swift package, hosted and system tests](ios-client.md#tests) | `ios/`, `design/`, the dashboard and shared fixtures, HTTP contracts and test routing |
 
-- The shared router uses both the old and new suite rules when those change. For pull requests and merge groups, iOS narrows the comparison to individual test targets for direct test edits. App views and the shared fixture select both simulator targets. Package sources, build inputs, changes to routing itself, shared contracts and uncertain selections run every tier. Relevant main pushes, manual verification and changed TestFlight candidates without native proof run the full selection.
+- The shared router uses both the old and new suite rules when those change. For pull requests and merge groups, iOS narrows the comparison to individual test targets for direct test edits. An app view, design file, web asset, ticket page fixture, browser search helper or shared Swift fixture selects both simulator targets without the package. Edits confined to Swift app views, hosted or system tests, the Swift fixture or the simulator preparation helper skip the Node suite. A mixed diff retains the union. Package sources, build inputs, changes to routing itself, shared contracts and uncertain selections run every tier. Relevant main pushes, manual verification and changed TestFlight candidates without native proof run the full selection.
 - Linux checks the UI budget against the comparison commit before either Mac job starts. The Swift package and simulator jobs can then run in parallel. Preview with `python3 ios/test_plan.py --base origin/main` and check the guard with `python3 ios/test_tooling.py`.
 - Default local runs on Apple silicon and GitHub arm64 Macs compile only the native simulator slice. An explicit `FACTORY_SIMULATOR` leaves architecture selection to Xcode. Only on disposable GitHub Macs, [simslim](https://github.com/mobai-app/simslim/releases/tag/v0.18.0) starts the latest available iPhone Duo with fewer background services. The workflow verifies the download against a pinned SHA-256 before running it. The profile keeps web, account, store and accessibility services used by the journeys. If the download is unavailable or preparation fails, Xcode handles startup. A checksum mismatch fails the job. Local runs still use Simlock.
-- Compare total job duration and executed cases across runs. The Duo preparation and build timings overlap. The runner reports when XCTest starts and the duration of each case.
+- Compare total job duration and executed cases across runs. The Duo preparation and build timings overlap. The runner reports build time, XCTest and result parsing durations, and individual case times. A clean build with a single Factory test manifest runs it directly. Incremental builds keep Xcode’s scheme selection.
 - A path no rule names runs every suite, as do `ci.yml`, the package files and `.node-version`. When a suite starts reading a new directory, add the directory to that suite's rule.
 - `node_modules/.bin/maudecode-ci suites --base origin/main --merge-base --explain` shows what a branch would run and why.
 - A new push cancels the pull request's older run. Runs on `main` queue, and each compares with the last commit that passed there.
@@ -35,11 +35,19 @@ Run the narrowest check that covers the change while working, then `npm run chec
 
 `git config core.hooksPath .githooks` turns on the pre-push hook, which runs `npm run check` for a branch that reaches `core` and the journey budget for `ios`. Every worktree of the clone shares the setting.
 
+### Failure feedback
+
+Each failed PR job reports independently so agents can start on the first failure. The other jobs continue. CI Gate still requires every selected suite to pass.
+
+- The PR unit job prints the first failing test in execution order and aborts its remaining test workers. Local and main runs keep the complete report.
+- A failing PR browser job finishes its active pages and stops taking new cases. The other browser and runner combinations continue.
+- When both simulator targets are selected on a PR, the runner checks the hosted result bundle before launching system journeys. A failed, skipped or missing hosted case ends the job with the affected selectors. Both phases share one build and one simulator. Local and full verification runs keep the combined invocation.
+
 ## Source checks
 
 `npm run check` reuses TypeScript dependency information in `build/check.tsbuildinfo`. Both source checks still run every time.
 
-- `scripts/check-hygiene.ts`, which refuses a test that races its result against a timer (await the operation while the work it must not wait for stays held) or sleeps for a fixed time, anywhere under `test/`. A file that must poll on a real timer is listed there with its reason. It flags rail action assertions that wait only for Back, which can appear before the selected run loads. It also rejects loopback probes that release a port before handing it to the server. Listen on port zero or hand over the bound listener as in `test/web-listener.ts`. It also refuses browser JavaScript that does not parse or that imports a file that is not there.
+- `scripts/check-hygiene.ts`, which refuses a test that races its result against a timer (await the operation while the work it must not wait for stays held) or sleeps for a fixed time, anywhere under `test/`. A file that must poll on a real timer is listed there with its reason. It flags rail action assertions that wait only for Back, which can appear before the selected run loads. It also rejects loopback probes that release a port before handing it to the server. Listen on port zero or hand over the bound listener as in `test/web-listener.ts`. It parses browser ES modules in V8 without linking or running them, checks their imports and uses Node’s syntax diagnostics for invalid files. Direct runs without VM module support use `node --check` for every file.
 - `scripts/vendor-web.ts --check`, which refuses `web/vendor/` files, or an `icons.js` version in `web/ui/primitives.js`, that differ from what the installed packages give.
 
 Tests use fixtures and temporary state. They cover quota policy, provider routing, ownership, manual dispatch, monitoring, reopened tickets, merge approval, the journal, web authentication, the web app's live stream, and the Inbox triage sandbox. They do not require production credentials or prove compatibility with a live T3 build.
@@ -67,7 +75,7 @@ Keep the [native parity register](ios-client.md#dashboard-parity) current with e
 - `test/browser/runs-regressions.mjs` runs each fixture's own checks at 1280, 390 and 669 px wide, or at the sizes its table names.
 - `test/browser/duo-regressions.mjs` drives the fixtures with real touch and keyboard input at the foldable widths, including native Enter handling.
 
-Both serve the repository root themselves on a free loopback port. `FIXTURE_ORIGIN` and `FACTORY_FIXTURE_URL` point the first and the second at another server instead, `PLAYWRIGHT_MODULE` names another Playwright installation, `FIXTURE_BROWSER` runs only `chromium` or `webkit`, and `FIXTURE_TEST` runs only the cases whose name contains it, such as `FIXTURE_TEST=queue.reorder npm run test:browser`. Add a new check to the runner's table: exporting it from the fixture does not run it.
+Both run Chromium and WebKit concurrently and share static file reads within each fixture server. Each case still gets a fresh browser context. Both serve the repository root themselves on a free loopback port. `FIXTURE_ORIGIN` and `FACTORY_FIXTURE_URL` point the first and the second at another server instead, `PLAYWRIGHT_MODULE` names another Playwright installation, `FIXTURE_BROWSER` runs only `chromium` or `webkit`, and `FIXTURE_TEST` runs only the cases whose name contains it, such as `FIXTURE_TEST=queue.reorder npm run test:browser`. Add a new check to the runner's table: exporting it from the fixture does not run it.
 
 A fixture never sleeps for a fixed time. `test/browser/search.js` has the two waits. `settle()` returns once no view is loading, no response is being read, no history move is under way and three frames in a row changed nothing. `until()` waits for a named state, such as a request a fixture holds or a product timer. Both fail after thirty seconds and say what they waited for. Notices stay on screen in a fixture, because their real timer would run out during a slow step; `toast.js` checks their lifetime. A fixture's module awaits its first page, because the runners start a check once the module has loaded.
 
