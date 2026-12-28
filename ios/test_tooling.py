@@ -2,9 +2,10 @@
 import contextlib
 import io
 import unittest
+from unittest.mock import patch
 
 from test_plan import affected, budget, folders
-from test_results import report
+from test_results import report, xcode_rows
 
 
 class JourneyBudget(unittest.TestCase):
@@ -39,6 +40,15 @@ class Selection(unittest.TestCase):
         self.assertEqual(affected(["ios/Fixture.swift"]), {"HostedTests", "FactoryUITests"})
         for paths in [[], ["ios/test_plan.py"], ["ios/FactoryCore/Sources/Page.swift"], ["unknown"]]:
             self.assertEqual(affected(paths), set(folders))
+
+    def test_ci_keeps_xctest_failure_details_when_the_bundle_is_discarded(self):
+        payload = b'''{"testNodes":[{"nodeType":"Test Case","nodeIdentifier":"Links/testRestore()",
+            "result":"Failed","durationInSeconds":1,"children":[{"nodeType":"Failure Message",
+            "name":"Expected restored query","sourceLocation":{"filePath":"Links.swift","lineNumber":42}}]}]}'''
+        with patch("test_results.subprocess.check_output", return_value=payload), contextlib.redirect_stdout(io.StringIO()) as log:
+            list(xcode_rows("Tests.xcresult"))
+        self.assertIn("Expected restored query", log.getvalue())
+        self.assertIn("Links.swift:42", log.getvalue())
 
     def test_success_requires_the_selected_tests_to_have_passed(self):
         passed = ("A/testOne", "Passed", "1s")

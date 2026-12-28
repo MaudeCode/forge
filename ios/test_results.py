@@ -37,6 +37,10 @@ def xcode_rows(bundle):
         if node["nodeType"] == "Test Case":
             key = node["nodeIdentifier"].removesuffix("()")
             yield f"{target}/{key}", node["result"], str(node["durationInSeconds"]) + "s"
+        if node["nodeType"] == "Failure Message":
+            # Quiet xcodebuild names only the failed method. CI discards the bundle.
+            location = node.get("sourceLocation") or {}
+            print(f"{location.get('filePath', 'XCTest')}:{location.get('lineNumber', '?')}: {node['name']}")
         for child in node.get("children", []):
             yield from visit(child, target)
 
