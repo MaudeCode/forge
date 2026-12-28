@@ -83,6 +83,36 @@ public final class LiveStore: ObservableObject {
         connection = connected ? .polling : .stale
     }
 
+    @Published public private(set) var tabCounts = [String: Int]()
+
+    public func updateCounts(_ counts: [String: Int]) {
+        if counts != tabCounts { tabCounts = counts }
+    }
+
+    // The store belongs to the installed session. Never use an address
+    // from a different account, or restore a transient panel as a list.
+    public func rememberList(_ url: URL, dashboard: Dashboard) {
+        guard connection != .signedOut, ["/queue", "/runs", "/cleanup", "/sources"].contains(url.path),
+              let path = dashboard.returnPath(url), path.utf16.count <= 4096,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              !(parts.queryItems ?? []).contains(where: { ["ticket", "epic", "open"].contains($0.name) }),
+              cache.tabAddresses?[url.path] != path else { return }
+        var next = cache
+        let picked = (parts.queryItems ?? []).filter { $0.name == "projects" }.compactMap(\.value)
+        if !picked.isEmpty {
+            var seen = Set<String>()
+            next.recentProjects = Array((picked + (next.recentProjects ?? [])).filter { seen.insert($0).inserted }.prefix(100))
+        }
+        next.tabAddresses = (next.tabAddresses ?? [:]).merging([url.path: path]) { _, current in current }
+        guard (try? next.save(file)) != nil else { return }
+        cache = next
+    }
+
+    public func tabAddress(_ route: String, dashboard: Dashboard) -> String {
+        guard let address = cache.tabAddresses?[route], dashboard.localPage(address)?.path == route else { return route }
+        return address
+    }
+
     public func rememberWaiting(_ count: Int) {
         guard connection != .signedOut, count >= 0, cache.waiting != count else { return }
         cache.waiting = count
@@ -91,6 +121,20 @@ public final class LiveStore: ObservableObject {
 
     private var journalKind: String?
     public private(set) var dismissedIssues = Set<String>()
+
+    public func requestInput(overview: Bool) -> [String: String] {
+        let requests = starts
+        var input = [
+            "receipts": requests.map { $0.id.uuidString.lowercased() }.joined(separator: ","),
+            "pending": requests.filter { !$0.dismissible || $0.state == .uncertain }.map(\.subjectID).joined(separator: ","),
+        ]
+        if overview {
+            input["dismissed"] = dismissedIssues.sorted().suffix(100).joined(separator: ",")
+            input["failures"] = requests.filter(\.needsAttention).map { $0.id.uuidString.lowercased() }.joined(separator: ",")
+            input["queued"] = requests.filter { !$0.dismissible }.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
+        }
+        return input
+    }
 
     public func dismissIssue(_ id: String) { dismissedIssues.insert(id) }
 
@@ -105,7 +149,8 @@ public final class LiveStore: ObservableObject {
         try Task.checkCancellation()
         guard connection != .signedOut else { throw LiveError.revoked }
         // A legacy or incompatible projection returns to the mounted dashboard.
-        guard let page = try? Screen.decode(data, route: entry.route) else { throw LiveError.missing }
+        guard var page = try? Screen.decode(data, route: entry.route) else { throw LiveError.missing }
+        if let recent = cache.recentProjects { page.filters?.prioritizeProjects(recent) }
         if entry.route == "/activity" { journalKind = page.form?.initial["kind"] }
         return page
     }
@@ -121,6 +166,84 @@ public final class LiveStore: ObservableObject {
 
     public func operate(_ values: [String: String]) async throws {
         try await change(.operate(JSONEncoder().encode(values)))
+    }
+
+    public func ticketAction(_ command: Screen.Command) async throws {
+        guard let id = command.subjectId, id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,64}/#) != nil else { throw LiveError.invalid }
+        switch command.intent {
+        case "dismissSession": try await change(.dismissSession(id))
+        case "pinEpic", "unpinEpic": try await change(.pin(id, command.intent == "pinEpic"))
+        case "dismissPlan":
+            guard let plans = command.values?["plans"]?.split(separator: ","), !plans.isEmpty,
+                  plans.allSatisfy({ $0.wholeMatch(of: #/[a-zA-Z0-9_-]{1,64}/#) != nil }) else { throw LiveError.invalid }
+            for plan in plans { try await change(.dismissPlan(String(plan), id)) }
+        default: throw LiveError.invalid
+        }
+    }
+
+    public func sessionLink(_ id: String, job: Bool) async throws -> URL {
+        guard connection != .signedOut else { throw LiveError.revoked }
+        var thread = id
+        if job {
+            let data = try await transport.send(.report(id))
+            let report = try JSONDecoder().decode(LiveValue.self, from: data)
+            guard report["job"]?["id"]?.text == id, let value = report["job"]?["threadId"]?.text else { throw LiveError.missing }
+            thread = value
+        }
+        let data = try await transport.send(.thread(thread))
+        guard connection != .signedOut, let url = URL(string: String(decoding: data, as: UTF8.self)),
+              url.scheme == "t3code", url.host == "threads", url.user == nil, url.password == nil,
+              url.port == nil, url.fragment == nil, url.query == nil,
+              url.lastPathComponent == thread else { throw LiveError.invalid }
+        return url
+    }
+
+    public func signOut() async throws {
+        _ = try await transport.send(.signOut)
+        logout()
+    }
+
+    public var cleanups: [LiveOperation] { operations.values.filter { $0.route == "/cleanup" } }
+
+    public func dismissCleanups() throws {
+        var next = cache
+        for item in cleanups where item.settled { next.operations[item.id] = nil }
+        try next.save(file)
+        cache = next
+    }
+
+    // Only the confirmed, foreground batch holds deletion authority. The
+    // receipt file carries IDs, never a replayable command or a private path.
+    @Published public private(set) var queuedCleanup = 0
+    private var cleanupQueue: [Screen.Cleanup.Item] = []
+
+    public func stopCleanup() {
+        cleanupQueue.removeAll()
+        queuedCleanup = 0
+    }
+
+    public func submitCleanup(_ review: Screen.Cleanup) async throws {
+        guard canWrite, cleanupQueue.isEmpty, !cleanups.contains(where: { !$0.settled }) else { throw LiveError.readOnly }
+        cleanupQueue = review.targets
+        queuedCleanup = cleanupQueue.count
+        try await sendCleanup()
+    }
+
+    private func sendCleanup() async throws {
+        guard canWrite, let target = cleanupQueue.first else { throw LiveError.readOnly }
+        cleanupQueue.removeFirst()
+        queuedCleanup = cleanupQueue.count
+        let id = UUID()
+        var body: [String: Any] = ["type": target.type, "reason": "Reviewed in Storage"]
+        if let proof = target.reviewId {
+            body["reviewId"] = proof
+            body["confirmation"] = target.path
+        } else if let fingerprint = target.fingerprint {
+            body["targets"] = [["projectId": target.projectId, "path": target.path, "fingerprint": fingerprint]]
+        } else { throw LiveError.invalid }
+        let operation = LiveOperation(id: id, subjectID: id.uuidString, ticketKeyRevision: nil, route: "/cleanup")
+        do { try await sendConfirmed(operation, body: JSONSerialization.data(withJSONObject: body)) }
+        catch { stopCleanup(); throw error }
     }
 
     private func change(_ request: LiveRequest) async throws {
@@ -143,6 +266,7 @@ public final class LiveStore: ObservableObject {
     }
 
     public func suspend() {
+        stopCleanup()
         leaveAfterDelivery = false
         authorized.removeAll()
         preparing = nil
@@ -160,6 +284,7 @@ public final class LiveStore: ObservableObject {
         tokens.logout()
         settings.logout()
         connection = .signedOut
+        tabCounts = [:]
         cache = LiveCache()
         state = LiveState()
         report = nil
@@ -338,7 +463,7 @@ public final class LiveStore: ObservableObject {
         cache = next
         defer { if canWrite { reconcile() } }
         do {
-            let receipt = try await transport.send(.action(id, body))
+            let receipt = try await transport.send(operation.route == "/cleanup" ? .cleanup(id, body) : .action(id, body))
             try record(receipt, id)
         } catch LiveError.rejected(let reason) {
             if operations[id] != nil {
@@ -366,7 +491,7 @@ public final class LiveStore: ObservableObject {
 
     public func reconcile() {
         // An authenticated legacy page can also resume saved receipts without starting a second stream.
-        guard connection != .signedOut, operations.values.contains(where: { !$0.settled }) else { return }
+        guard connection != .signedOut, !cleanupQueue.isEmpty || operations.values.contains(where: { !$0.settled }) else { return }
         recheck = true
         guard reconciliation == nil else { return }
         let token = generation
@@ -396,7 +521,14 @@ public final class LiveStore: ObservableObject {
                         } else { retry = true }
                     }
                 }
+                if !self.cleanupQueue.isEmpty, self.cleanups.contains(where: { $0.state == .uncertain }) {
+                    self.stopCleanup()
+                }
                 if self.recheck { continue }
+                if self.canWrite, !self.cleanupQueue.isEmpty, self.cleanups.allSatisfy(\.settled) {
+                    do { try await self.sendCleanup() } catch { self.stopCleanup() }
+                    continue
+                }
                 if self.canWrite, !self.starts.contains(where: { $0.state == .pending || $0.state == .running }),
                    let next = self.starts.first(where: { $0.state == .queued && self.authorized.contains($0.id) }) {
                     self.preparing = next.id

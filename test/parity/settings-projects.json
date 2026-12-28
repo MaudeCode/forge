@@ -1,0 +1,211 @@
+{
+  "surface": "/settings/projects",
+  "owner": "hosted/projects",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "addProject.empty",
+    "addProject.select",
+    "addProject.rename",
+    "addProject.enable",
+    "addProject.repository",
+    "addProject.branch",
+    "moveProject.drag",
+    "moveProject.keyboard",
+    "removeProject.confirmed",
+    "removeProject.last-denied",
+    "removeProject.in-use-denied",
+    "ensureSources.load",
+    "ensureSources.unavailable",
+    "linkRuntime.project",
+    "linkRuntime.path-mismatch",
+    "linkRuntime.adopt",
+    "linkTracker.workspace",
+    "linkTracker.reset-project",
+    "linkTracker.prefix",
+    "linkTracker.ready-columns",
+    "linkTracker.done-columns",
+    "scheduling.rank",
+    "scheduling.add-label",
+    "scheduling.remove-label",
+    "scheduling.reorder",
+    "scheduling.limits",
+    "scheduling.legacy",
+    "scheduling.full",
+    "scheduling.running",
+    "scheduling.remove",
+    "releases.discovery",
+    "releases.watch-links",
+    "alias./projects",
+    "releases.row.Open repository",
+    "releases.row.Manage watched releases",
+    "releases.row.Copy link",
+    "projects.sortable-row.Remove label from rank",
+    "projects.label-limit.Remove the app limit",
+    "projects.page-head.Copy page link",
+    "projects.page-head.Add project",
+    "projects.detail-head.Open on GitHub",
+    "projects.detail-head.Open in Ledger",
+    "projects.detail-head.Open in Kanvil",
+    "projects.detail-head.Enable automatic work",
+    "projects.detail-head.Disable automatic work",
+    "projects.detail-head.Remove project",
+    "projects.detail-head.!Remove project",
+    "projects.detail-head.!Runs are still open for this project",
+    "projects.sortable-row.Edit",
+    "projects.sortable-row.Move up",
+    "projects.sortable-row.Move down",
+    "projects.sortable-row.Open on GitHub",
+    "projects.sortable-row.Open in Ledger",
+    "projects.sortable-row.Open in Kanvil",
+    "projects.sortable-row.Enable automatic work",
+    "projects.sortable-row.Disable automatic work",
+    "projects.sortable-row.Remove project",
+    "projects.sortable-row.!Remove project",
+    "projects.sortable-row.!Runs are still open for this project",
+    "releases.page-head.Copy page link",
+    "releases.page-head.Add project",
+    "releases.detail-head.Open on GitHub",
+    "releases.detail-head.Open in Ledger",
+    "releases.detail-head.Open in Kanvil",
+    "releases.detail-head.Enable automatic work",
+    "releases.detail-head.Disable automatic work",
+    "releases.detail-head.Remove project",
+    "releases.detail-head.!Remove project",
+    "releases.detail-head.!Runs are still open for this project",
+    "releases.sortable-row.Edit",
+    "releases.sortable-row.Move up",
+    "releases.sortable-row.Move down",
+    "releases.sortable-row.Open on GitHub",
+    "releases.sortable-row.Open in Ledger",
+    "releases.sortable-row.Open in Kanvil",
+    "releases.sortable-row.Enable automatic work",
+    "releases.sortable-row.Disable automatic work",
+    "releases.sortable-row.Remove project",
+    "releases.sortable-row.!Remove project",
+    "releases.sortable-row.!Runs are still open for this project",
+    "lastProject.page-head.Copy page link",
+    "lastProject.page-head.Add project",
+    "lastProject.detail-head.Open on GitHub",
+    "lastProject.detail-head.Open in Ledger",
+    "lastProject.detail-head.Open in Kanvil",
+    "lastProject.detail-head.Enable automatic work",
+    "lastProject.detail-head.Disable automatic work",
+    "lastProject.detail-head.Remove project",
+    "lastProject.detail-head.!Remove project",
+    "lastProject.detail-head.!Runs are still open for this project",
+    "lastProject.sortable-row.Edit",
+    "lastProject.sortable-row.Move up",
+    "lastProject.sortable-row.Move down",
+    "lastProject.sortable-row.Open on GitHub",
+    "lastProject.sortable-row.Open in Ledger",
+    "lastProject.sortable-row.Open in Kanvil",
+    "lastProject.sortable-row.Enable automatic work",
+    "lastProject.sortable-row.Disable automatic work",
+    "lastProject.sortable-row.Remove project",
+    "lastProject.sortable-row.!Remove project",
+    "lastProject.sortable-row.!Runs are still open for this project"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 11,
+      "tests": [
+        "Server projection and FactoryCore decode · projects",
+        "Server projection and FactoryCore decode · settings",
+        "native project edits invalidate workspace mappings and keep label limits with their project",
+        "web:projects.run",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 11,
+      "count": 5,
+      "tests": [
+        "Server projection and FactoryCore decode · projects",
+        "native project edits invalidate workspace mappings and keep label limits with their project",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)",
+        "web:accessibility sync project path"
+      ]
+    },
+    {
+      "from": 16,
+      "count": 5,
+      "tests": [
+        "Server projection and FactoryCore decode · projects",
+        "native project edits invalidate workspace mappings and keep label limits with their project",
+        "web:workspace project selection",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 21,
+      "count": 9,
+      "tests": [
+        "Server projection and FactoryCore decode · projects",
+        "native project edits invalidate workspace mappings and keep label limits with their project",
+        "web:capacity.labelModes",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 30,
+      "count": 6,
+      "tests": [
+        "native Sources keeps session origin and watch edits separate from live switches",
+        "web:parity.releases",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "the iPhone app opens exactly the addresses the router has a page for",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 36,
+      "count": 2,
+      "tests": [
+        "Server projection and FactoryCore decode · projects",
+        "native project edits invalidate workspace mappings and keep label limits with their project",
+        "web:parity.projects",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 38,
+      "count": 21,
+      "tests": [
+        "web:parity.projects",
+        "Server projection and FactoryCore decode · projects",
+        "Server projection and FactoryCore decode · settings",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 59,
+      "count": 21,
+      "tests": [
+        "web:parity.releases",
+        "Server projection and FactoryCore decode · projects",
+        "Server projection and FactoryCore decode · settings",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 80,
+      "count": 21,
+      "tests": [
+        "web:parity.lastProject",
+        "Server projection and FactoryCore decode · projects",
+        "Server projection and FactoryCore decode · settings",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

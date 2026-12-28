@@ -1,6 +1,6 @@
 # iOS client
 
-The iPhone app in `ios/`: a native shell around the deployed website, and how its releases reach TestFlight. The pages themselves are in [Web architecture](web-architecture.md).
+The iPhone app in `ios/` renders server-defined screens in SwiftUI. The existing [web dashboard](web-architecture.md) remains available to browsers, older apps and older servers. TestFlight publication is independent of the server release.
 
 ## Dashboard parity
 
@@ -20,11 +20,87 @@ Run `node scripts/check-dashboard.mjs` for counts. A surface with no evidence st
 
 For **verified**, use a record with `stage` set to `verified` and `receipt` pointing to the owning test run's committed JSON under `test/parity/`. A receipt names the exact `surface`, `owner`, `build`, dashboard `revision`, `result` of `passed`, and the `passed` array of contract keys. Include each `operation.state`, `alias.address`, `rail.command` and `scenario.row.action` proved by the tests. Shared menus use `shared` as the scenario, swipe rows use `swipe:` before the row name, and a suppressed swipe uses `suppressed` as its action. Reconcile stale evidence after each dashboard revision.
 
-Before FORGE-417 enables the native default, run both parity checks and `node scripts/check-dashboard.mjs --cutover`. Change `migration.default` to `native` with the cutover so ordinary CI enforces the same gate. Missing receipts, preview-only surfaces, unproved states and incompatible builds block it. Keep the combined phone review in FORGE-417. Use package tests for state and policy, hosted tests for rendering and gestures, and system journeys only for cold relaunch, system UI, WebKit gestures, the Duo hinge and bounded smoke checks.
+The server and the register read the same default. Run both parity checks and `node scripts/check-dashboard.mjs --cutover` before activating a new surface. A missing receipt, a preview, an unproved state or an incompatible build blocks cutover. Keep model and policy checks in FactoryCore, rendering and gesture checks in HostedTests and system journeys within the registered budget.
+
+The [receipts](../test/parity) group related contract keys by their test owners. Each group starts at zero-based `from` and covers `count` consecutive entries of `passed`. The names refer to XCTest selectors, server test titles, named browser fixtures and the integrated simulator checks. The same handler can cover multiple menu labels, availability states and input methods. The browser fixtures check the original registrations. Server fixtures check the offered values, permissions and outcomes. FactoryCore checks the typed projection and the hosted views check presentation, navigation and actions. These complementary checks establish coverage at the owning layer. Multiple registration keys can share the same assertion.
+
+The simulator uses a synthetic identity. Sign-in coverage ends at the system authentication sheet and the single-use exchange. It does not assert a physical passkey or biometric verdict. The web client owns its existing local pin import. Native clients read shared pins without importing web storage. Ticket comments and attachments stay behind the validated tracker link. Inbox reports cannot be selected for ticket dispatch. Queue moves use optimistic concurrency with the server order as the authority and a drop marker while dragging.
+
+### Compatibility and rollback matrix
+
+The app sends `X-Forge-Dashboard: 1` with its existing session probe and requests. The response can supply the five native tabs in router order. The header advertises presentation support only. It cannot grant access or select an action. The installed session cookie stays in the same website data store and the app still checks the configured origin. On compatible sessions, the tab controller mounts SwiftUI directly, without creating a web view for the dashboard.
+
+| Client and server | Observed boundary | Recovery |
+| --- | --- | --- |
+| Browser or thin app, current server | An ordinary auth read has no standalone tabs. Existing page addresses and handlers still work. | Continue with the web dashboard. |
+| Older native app, current server | Missing or unknown dashboard header keeps legacy navigation. A v1 read without an optional capability can still render the smaller form. | Keep the previous presentation for each unsupported surface. |
+| Current app, older or partially upgraded server | No complete tab offer. An unsupported schema returns `version` and a missing required capability returns `capability`. | Reopen the requested address in the legacy shell. Never submit from a fallback. |
+| Current app, compatible server | The session offers tabs and entries. Each screen read negotiates its own installed capabilities. | Pull to refresh or return to the app for the current projection. |
+| New composition on the same app | The package fixture changes order, row copy, a filter, an Open action, a provider field and a destination, then restores the original response. | The next read uses the restored definition and removes the extra option. |
+| Interrupted request, stale offer or revoked access | Store the request ID before sending. A changed target or catalog rejects the old review. A lost response is looked up by ID. | Do not resubmit on launch. Sign-out removes cached state, drafts and receipts for that session. |
+| Rollback during a visit | A disabled screen, unknown required control, invalid document or missing screen returns control to the existing dashboard. | Preserve the page and query. Reconcile pending operations without replay. |
+
+For an isolated pre-activation test, include `shell/native`, `shell/session`, `/`, `/queue`, `/runs`, `/sources`, `/controls`, `/activity`, `/cleanup`, `/settings`, `/ticket`, `/runs/:id`, `/start` and `/start/new` in the server preview list. The summary is optional. Remove `shell/native` to keep the partial previews on the legacy rail. Disable the screen itself to exercise rollback on refresh.
+
+A new read-only destination can use `/screens/<slug>` in a native link and a matching session dashboard entry. A slug starts with a lower-case letter and contains at most 63 lower-case letters, digits or hyphens. Its document still comes from the authenticated screen endpoint. This ID never extends the set of web URLs, callback paths or commands. New controls or intents require a client that understands them.
+
+On upgrade, use the existing cookie and last safe address. Native tab filters and pending request IDs belong to the installed session. The app does not import web local storage. A previous browser tab keeps its own views and operations. Never start a web dashboard just to retrieve them.
+
+The legacy client and the standalone shell use separate navigation owners. The legacy shell needs its WebKit bridge. On the standalone shell, the SwiftUI rail reserves its own space beside wide pages or below compact pages, so a fold never leaves the physical tab bar over the detail pane.
+
+The migration starts at `988acd9`. On the pre-activation base `a41ed2d3`, the merge history includes FORGE-390 through FORGE-398 (#469–477 in merge order), FORGE-400 (#481), FORGE-399 (#483), FORGE-401 (#484), FORGE-407 (#485), FORGE-403 (#486), FORGE-411 (#487) and FORGE-406 (#488). The final member is FORGE-417. The combined changes cover ticket, run and storage inspection, settings and tokens, Queue and Epics, source watches and repair, and Now and Inbox. The intervening changes cover Epic completion delivery and test routing, startup and failure reporting.
+
+### Verification costs
+
+The comparison uses Debug arm64 products on the same Apple silicon host with Xcode 27.3 and a fresh Simlock Duo on iOS 27.3 for each run. Warm runs reuse build products. The baseline runner combines build and execution. It has five system journeys and no separate package or hosted tier.
+
+| Measurement | Cold | Warm |
+| --- | ---: | ---: |
+| Baseline runner, five journeys | 126.21 s | 129.02 s |
+| FactoryCore build | 6.85 s | 0.21 s |
+| FactoryCore runner, 38 cases including build | 8.41 s | 1.34 s |
+| Simulator build | 45.07 s | 3.97 s |
+| Hosted methods, 25 cases | 47.35 s | 96.25 s |
+| System methods, three journeys | 48.04 s | 50.98 s |
+| Simulator runner including lease, build and results | 184.67 s | 200.79 s |
+
+The Debug simulator executable and debug library together measured 1,009,392 bytes at the baseline and 8,938,880 bytes in the integrated preview. This excludes test plug-ins and assets and does not predict the signed download size. The hosted fixture measured from mounting a controller with an installed session until the first accessible waiting run appeared. The 390, 669 and 951 point windows took 0.88, 2.28 and 1.10 seconds respectively. These are separate mounts in one process.
+
+These are local observations of the pre-activation implementation. A faster incremental build did not make the warm simulator run faster. Lease admission and simulator startup are included in the runner totals. The system journey ceiling fell from five to three. An unknown path or a shared contract selects every tier. For this mixed change the affected and full test sets are identical. Compare the selected names with the result bundles, since compilation alone cannot establish execution.
+
+In a 390 × 844 hosted window, the same 1,000 synthetic jobs took 5.50 s to show the first waiting run using the `988acd9` Runs page in the compatibility shell and 0.42 s using the native projection. The first marker was the first rendered key on the web and the corresponding accessible key in SwiftUI. Host RSS was 431,734,784 and 485,064,704 bytes respectively. The web screen ran first in the same process. RSS includes shared test allocations and excludes separate WebKit processes, so these samples cannot establish a change in total app memory.
+
+For a repeat connection with 5,000 synthetic session rows and 100 metadata changes, the baseline produced 317,865 bytes in the first event and 327,757 bytes over all 101 frames. The native stream produced 317,871 and 328,457 bytes respectively, including sequence numbers. A separate full JSON snapshot of that state costs 317,844 bytes. The native stream consumes the initial event directly. Across the cold and warm runs the baseline test command used 620,068,864 and 295,567,360 bytes maximum RSS. The integrated test command used 522,027,008 and 323,354,624 bytes. These measure the runner, excluding a separate measurement of the app.
+
+PR CI routes to core, browser and iOS in parallel. The iOS inventory and budget precede the package and simulator jobs, which run independently. The gate waits for the slowest selected path. A server release checks only core and browser before tagging. The independent TestFlight workflow checks packaged input changes and prior receipts on Linux, runs missing iOS verification, then signs and publishes on the configured Xcode runner. Retry keeps the same candidate and checks the previous receipt. Neither server publication nor these fixture checks require live signing.
+
+### Combined build walkthrough
+
+Use an isolated server and test account. Only confirm operations against disposable fixture data. Check every destructive command by cancelling first. The [gesture register](../test/browser/gestures.mjs) lists each row variant, disabled state and swipe subset. Long press the specific targets below, compare the available commands with their visible controls, and verify the same commands through accessibility actions. Check that a swipe reveals choices without executing one and that selecting rows suppresses swipe actions.
+
+| Area | Exercise |
+| --- | --- |
+| Sign-in and upgrade | Open a saved filtered tab from a cold launch, deliver a different ticket link while running, then interrupt and retry. Cancel and repeat system sign-in with a passkey. Pair by code, expire the session and sign out. Check the destination, saved filters and outstanding request IDs across upgrade and rollback. |
+| Navigation and controls | Long press each tab for browser and copy actions. Check the additional destinations under Controls. Open the Runs summary, refresh its definition and cancel a confirmation. Check Back, badges, sidebar collapse, split resizing, rotation and folding while a ticket is open. |
+| Lists and Start | Use the filter shortcut, keyboard, composed search, removable chips, selection, cancel and reset. Long press a pending request for retry, chain choices, investigation or dismissal. Open a linked ticket without starting it, change provider and limits, review the hold answer and cancel. Reconnect after a lost reply and check that only the original ID is queried. |
+| Queue and Epics | Long press a ready ticket, held ticket, queued run, chain and Epic. Check start, answer, investigate, provider, overrides, ordering, cancel and pin choices. Drag a plan and repeat via accessible moves. Open an Epic, inspect outside members, select Start after and return from a related ticket. Verify a stale order is refused. |
+| Session tickets and promoted reports | Long press a row for its source thread or report, run and remove actions where allowed. Select several, review the captured choices and check partial failures. An Inbox report must never offer a normal ticket launch. |
+| Tickets, runs and Log | Long press related tickets, the Epic, earlier runs, PR links, the run header and journal entries. Check open, copy, tracker, thread, cleanup and eligible stop actions. Verify the ticket → run → report path and return to the filtered parent. Check a missing report, paging, timing and a cancelled stop. |
+| Now, Controls and Inbox | Long press capacity, waiting work, an issue and a report. Check the next-run override, copy, dismissal, open and triage choices. Test pause refusal, appearance, palette and sign-out confirmation. Review duplicate, spam and promote actions against the displayed target. |
+| Settings | Long press a project, model, priority rank, label limit and release. Check links, edit, reorder, enable, disable and guarded removal. Switch tabs with unsaved edits, exercise a schedule and quota window, then discard. Verify save conflict recovery. |
+| Sources and repair | Long press an inbox, discovery run, session source, watched release and workflow. Check handoff to Queue, latest and reviewed links, manual review, watch edits, CI repair history and a changed release target. |
+| Notifications and tokens | Verify every delivery topic including Epic completion. Long press the notification header for test delivery and an existing token for edit, regenerate and revoke. Check permission changes, cancellation and one-time disclosure. |
+| Storage | Long press a worktree, nested thread, selection and progress row. Check details, copy path, inspection, cancellation, review, explicit force confirmation, retry, stop and dismissal. Change ownership after review and check that deletion is denied. |
+
+Repeat the compact and expanded paths with large text, VoiceOver, light and dark appearance and Reduce Motion. Check first useful content, touch targets, edge swipes, keyboard dismissal, bottom safe area, drag feedback and haptics. Record simulator observations separately from any hardware-only observations.
+
+**TestFlight notes for a separately authorized release.** Try native navigation from Now through Queue, tickets and run history. Check saved filters after relaunch, follow an Epic or report link, and change a draft in Settings. Reconnect after going offline and check pending requests before retrying. Older servers continue to use the web dashboard.
 
 ## Native screen contract
 
-The installed app still opens the dashboard. A test or simulator server can opt in with `FORGE_NATIVE_PREVIEW=shell/session,/runs,/runs/:id,/start`. Each entry enables only that exact surface. Remove any entry to roll it back independently or unset the variable to disable all previews. No request can enable a surface. The [v1 fixture](../test/fixtures/native-screen-v1.json) and `test/web.test.ts` prove the server contract for FORGE-393. They grant no installed build or cutover evidence.
+The default is native for clients advertising dashboard version 1. The session probe returns navigation and light and dark palette accents. Every destination still negotiates its own schema and required controls. The server keeps older clients on the legacy shell. A normal browser request is unchanged.
+
+For emergency rollback, set `FORGE_NATIVE_ROLLBACK=1` on the server. This disables native discovery and takes precedence over any preview list. The next incompatible screen read returns to the dashboard at the current address. Remove the override to restore discovery. During staged testing, an explicit `FORGE_NATIVE_PREVIEW` list replaces the default. Only listed surfaces are available and an empty list disables them all. The preview examples below describe this override and the older mixed shell. See the [v1 fixture](../test/fixtures/native-screen-v1.json) and `test/web.test.ts` for negotiation and rejection examples.
 
 Send JSON to `POST /api/native/screen` with the usual Forge session and Origin. The read requires `versions` (integers the client understands), `capabilities` (installed names) and a stable `route`. The optional `input` object depends on that route.
 
@@ -134,6 +210,8 @@ Set `FORGE_NATIVE_PREVIEW=shell/session,/start/new,/start` on a fixture server. 
 
 Enable `shell/session,/settings` in `FORGE_NATIVE_PREVIEW` to offer the gear in Controls. The installed editor requests `/settings` with `controls` and `settings.v1`. Removing the preview leaves web Settings available. The tabs and their groups come from the server. Add a setting by registering a supported field, its bounds or choices and its writer together. For example, Discovery's cooldown uses the range control without a client property for that setting.
 
+If a settings read requests rollback or requires an unsupported control, the standalone app opens the same address and query in the dashboard. A stale edit, failed save or network error keeps the draft in the native editor.
+
 The editor retains one in-memory draft per signed-in session. Close can keep it for a return visit. Refresh replays the ordered edits against the original base. Save posts the same envelope under `native` to `/api/config`. Only registered writers can modify a copy of the current configuration. Existing validation and the on-disk base check still run. Immediate repair and upstream switches use the existing switch route and never join the edits. Discard reloads, logout clears the draft, and a failed read or save leaves the unsaved values available.
 
 Projects, label ranks and models share the row menu and move handles. Refresh reads the existing T3 and tracker catalogs. Missing choices leave the saved value in place. Limits display the scheduler’s readings and bind weekly reset choices to the offered timestamp. Notification choices and the test request use Cowtail. A run link opens the authenticated run page without answering or starting anything.
@@ -166,7 +244,7 @@ Shared HTTPS dashboard links and `factory://` links open the same page on cold l
 
 For HTTPS links, enable Associated Domains on the Forge bundle ID and use a provisioning profile that includes it. The app requests `applinks:$(FACTORY_HOST)`. Serve the Apple app site association JSON at `https://<forge-host>/.well-known/apple-app-site-association` with a 200 and `application/json`. For a private dashboard, public DNS can point to a static responder for that one file while internal DNS points to Forge. Use the signed app's application identifier in `applinks.details[].appIDs`. Match the supported dashboard paths in `components` and exclude fragments. Verify the file through Apple's CDN and tap a run URL from Notes on an installed device.
 
-The native tab bar reads its destinations, their SF Symbols and their counts from the deployed web router: `TABS`, `MORE_PAGES` and `tabBadge` in `web/lib/router.js`. Now counts what needs you, Runs the runs that wait, and Controls each background problem. A server from before these exports shows a generic icon and no counts. All tabs share one web view and Forge session. Native Back follows ticket history, including related tickets. The iOS system sign-in sheet opens Forge’s OIDC flow so Pocket ID can use passkeys on the phone. After the usual group check, the server returns a single-use code to the app. The native transport redeems it with the app’s private verifier. It checks that the returned address matches the requested dashboard path and query before putting the regular HttpOnly cookie in WebKit.
+The native tab bar reads its destinations, their SF Symbols and their counts from the deployed web router: `TABS`, `MORE_PAGES` and `tabBadge` in `web/lib/router.js`. Now counts what needs you, Runs the runs that wait, and Controls each background problem. A server from before these exports shows a generic icon and no counts. Standalone tabs share one Forge session. Legacy tabs share one web view. Native Back follows ticket history, including related tickets. The iOS system sign-in sheet opens Forge’s OIDC flow so Pocket ID can use passkeys on the phone. After the usual group check, the server returns a single-use code to the app. The native transport redeems it with the app’s private verifier. It checks that the returned address matches the requested dashboard path and query before putting the regular HttpOnly cookie in WebKit.
 
 #### Session preview
 
@@ -182,7 +260,7 @@ For `shell/session`, FactoryCore’s `SessionTests` and `LinkTests` cover callba
 
 Set `FORGE_NATIVE_PREVIEW=shell/session,/run-summary,/runs/:id` on a fixture server. The session advertises a `detail` entry. A client with `navigation` and the run detail capabilities can follow a summary row to the same address as a tap on the Runs list. Only an explicitly selected run opens the SwiftUI preview. Clients with list actions can also review Stop on an active detail head. The dashboard remains underneath the native previews and owns implicit selection, addresses, Back and Epic panels. Ticket and Start previews are independent. Older clients ignore the entry.
 
-WebKit owns the address, tab preferences, Back history and the single event stream. The rail reports the selected run and its share of the available width. A change to that run refreshes the native projection. Resizing, folding and badge changes keep the current read. With at least 600 points available to the page, drag the divider or use its arrow keys. Double-click or press Return to reset. Runs remembers its width separately from the existing ticket and Epic width. When the Duo moves tabs to the bottom, the same commands move to the navigation bar so the tabs cannot cover them.
+In the legacy shell, WebKit owns the address, tab preferences, Back history and the single event stream. The rail reports the selected run and its share of the available width. A change to that run refreshes the native projection. Resizing, folding and badge changes keep the current read. With at least 600 points available to the page, drag the divider or use its arrow keys. Double-click or press Return to reset. Runs remembers its width separately from the existing ticket and Epic width. When the Duo moves tabs to the bottom, the same commands move to the navigation bar so the tabs cannot cover them.
 
 **Show full run** returns to the complete dashboard at the same address. A panel, modal or unsaved settings bar takes precedence over the preview. Pull down or tap Refresh to read again. Removing `/runs/:id` restores the web detail on the next read, as does an incompatible descriptor. Removing `shell/session` disables discovery on the next launch. No preference migration, new stream or repeat submission is needed.
 
@@ -216,7 +294,7 @@ Once the site's scripts are running, the web client owns recovery. When the phon
 
 ### Native live state
 
-FactoryCore's `LiveStore` belongs to one configured origin and installed session. WebKit remains the dashboard renderer. While it owns the subscription, the shell saves the Runs badge from its authenticated rail and checks outstanding operation IDs on return. An unreachable page shows the last known waiting count as read-only. With no saved count it shows network advice.
+FactoryCore's `LiveStore` belongs to one configured origin and installed session. The legacy shell uses WebKit for the dashboard. The standalone shell uses one native subscription across tabs. While it owns the subscription, the shell saves the Runs badge from its authenticated rail and checks outstanding operation IDs on return. An unreachable page shows the last known waiting count as read-only. With no saved count it shows network advice.
 
 For a native consumer, call `select` with the current set of sections (`epics`, `upNext`, `sessionTickets`), whether to read history and any selected run report ID. Changing the report alone keeps a live subscription. Call `suspend` on background, `foreground` on return or Retry and `logout` when the session ends.
 
@@ -274,10 +352,10 @@ TestFlight setup uses the existing Forge bundle ID and a matching App Store Conn
 
 Enable the preview routes individually with `FORGE_NATIVE_PREVIEW`. The native session offers Now (`/`), Log (`/activity`) and Controls (`/controls`) from the rail. The installed capabilities are `now`, `journal` and `controlsPage`. Older Controls clients still receive the destination list. Keep Queue and Start enabled for plan review and allowance overrides. A missing preview leaves the corresponding browser page available.
 
-Now uses the same groups as the web app. Its response updates the rows and tab badges together, including failed and queued requests for this session. Open an Epic to keep the underlying page, or use its menu to pin or cancel it. Provider menus lead to limits and models. A held provider offers a reviewed override. Controls shows the current schedule and check, switches, issues, appearance, sign-out and upkeep links. A refused switch returns to the saved state. Error messages stay until dismissed or retried. Log remembers the accepted kind for the session and links only to known runs.
+Now uses the same groups as the web app. Its response updates the rows and tab badges together, including failed and queued requests for this session. Outside Now and Controls, the rail reads the Controls counts on the first live snapshot and when the server’s declared inputs or local request state change. Switching destinations keeps the existing subscription. Open an Epic to keep the underlying page, or use its menu to pin or cancel it. Provider menus lead to limits and models. A held provider offers a reviewed override. Controls shows the current schedule and check, switches, issues, appearance, sign-out and upkeep links. A refused switch returns to the saved state. Error messages stay until dismissed or retried. Log remembers the accepted kind for the session and links only to known runs.
 
 ### Inbox decisions
 
 With `triage` and `inbox`, Sources offers Inbox and Queue adds the Inbox origin. Other Sources views still use the browser. Only current open reports and confirmed links offer decisions. The same report row supplies Now, Sources, Queue, ticket details and promoted work. History never authorizes an action. The native route reconstructs the reviewed choice against current state, then hands it to the existing triage command. A replaced duplicate, an obsolete override or a withdrawn offer requires a refresh. The scheduler still checks the tracker version and match, and runs the promotion review. An Inbox override runs triage for that report only.
 
-The preview keeps the legacy default. FORGE-406 owns both parts. See the native Now, Controls, Log and Inbox cases in `test/web.test.ts`, the Log revisit in `LiveStoreTests`, the Epic in `ScreenViewTests` and the refused switch and report confirmation in `SettingsTests`. The activity fallback and confirmed match rollback remain covered in `test/triage-promotion.test.ts` and `test/triage-match-checks.test.ts`.
+FORGE-406 owns both parts of the dashboard and Inbox projection. See the native Now, Controls, Log and Inbox cases in `test/web.test.ts`, the Log revisit in `LiveStoreTests`, the Epic in `ScreenViewTests` and the refused switch and report confirmation in `SettingsTests`. The activity fallback and confirmed match rollback remain covered in `test/triage-promotion.test.ts` and `test/triage-match-checks.test.ts`.

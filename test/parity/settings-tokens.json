@@ -1,0 +1,92 @@
+{
+  "surface": "/settings/tokens",
+  "owner": "hosted/tokens",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "list.empty",
+    "list.configured",
+    "list.error",
+    "list.retry",
+    "list.permissions",
+    "create.invalid",
+    "create.denied",
+    "create.empty-permissions",
+    "create.one-time-copy",
+    "create.clear-on-dismiss",
+    "edit.rename",
+    "edit.permissions",
+    "edit.cancel",
+    "regenerate.confirm",
+    "regenerate.stale",
+    "regenerate.cancel",
+    "regenerate.transient-secret",
+    "revoke.confirm",
+    "revoke.cancel",
+    "revoke.refused",
+    "tokens.page-head.Copy page link",
+    "tokens.page-head.Create token",
+    "tokens.release.Edit fixture",
+    "tokens.release.Regenerate fixture",
+    "tokens.release.Revoke fixture"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 5,
+      "tests": [
+        "HostedTests/Tour/testPresentation · tokens (390, 669 and 951 pt)",
+        "FactoryCoreTests/LiveStoreTests/testDisclosureIsNotRestoredByListReadsAndEndsOnLogout",
+        "web:settings.tokens"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 5,
+      "tests": [
+        "the token API returns field errors for names and permissions",
+        "the token API is the owner's: it returns a secret once and never a hash, and refuses API tokens",
+        "FactoryCoreTests/LiveStoreTests/testDisclosureIsNotRestoredByListReadsAndEndsOnLogout",
+        "web:settings.tokens"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 3,
+      "tests": [
+        "owner changes to a token apply on its next request",
+        "web:settings.tokens",
+        "HostedTests/SettingsTests/testTokenMenuCancellationLeavesTheReviewedItemIntact"
+      ]
+    },
+    {
+      "from": 13,
+      "count": 4,
+      "tests": [
+        "native rotation cannot replace a token that changed after review",
+        "HostedTests/SettingsTests/testTokenMenuCancellationLeavesTheReviewedItemIntact",
+        "the token API is the owner's: it returns a secret once and never a hash, and refuses API tokens"
+      ]
+    },
+    {
+      "from": 17,
+      "count": 3,
+      "tests": [
+        "native rotation cannot replace a token that changed after review",
+        "web:settings.tokens",
+        "HostedTests/SettingsTests/testTokenMenuCancellationLeavesTheReviewedItemIntact",
+        "HostedTests/Tour/testPresentation · Stop, Queue, session ticket, token and logout cancellation"
+      ]
+    },
+    {
+      "from": 20,
+      "count": 5,
+      "tests": [
+        "web:parity.tokens",
+        "HostedTests/SettingsTests/testTokenMenuCancellationLeavesTheReviewedItemIntact",
+        "HostedTests/Tour/testPresentation · tokens (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

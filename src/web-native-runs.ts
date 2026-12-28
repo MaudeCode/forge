@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DIFFICULTIES, isOpen, providerName, providerOf, STOPS, stopOf, waitingReason } from "../web/lib/format.js";
-import { nativeJobs } from "./web-native-offers.ts";
+import { eventActions, nativeJobs } from "./web-native-offers.ts";
 
 type Job = z.infer<typeof nativeJobs>["jobs"][number];
 export function historyRows(value: unknown) {
@@ -94,7 +94,7 @@ export function inspectRun(id: string, live: Job | undefined, read?: (id: string
   for (let i = 0; i < events.length; i += 100) sections.push({
     id: "events-" + i, heading: { text: "Timeline" },
     rows: events.slice(i, i + 100).map((event, n) => ({ id: "event-" + (i + n), kind: "timeline",
-      text: event.text, detail: event.kind, metadata: event.time })),
+      text: event.text, detail: event.kind, metadata: event.time, ...eventActions(job.id) })),
   });
   return { job, sections };
 }

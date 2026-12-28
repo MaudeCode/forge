@@ -1,0 +1,156 @@
+{
+  "surface": "shell/lists",
+  "owner": "hosted/lists",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "filter.query",
+    "draft.apply",
+    "draft.cancel",
+    "draft.reset",
+    "draft.clear-search",
+    "filter.project",
+    "filter.labels-and",
+    "filter.exclude",
+    "persist.tab-address",
+    "persist.query",
+    "persist.pages",
+    "persist.transient-selection",
+    "persist.prune-removed-ids",
+    "select.individual",
+    "select.visible",
+    "select.clear",
+    "menu.long-press",
+    "menu.disabled",
+    "menu.nested-link",
+    "menu.copy",
+    "menu.denial",
+    "menu.new-tab",
+    "select.disabled",
+    "filter.ime",
+    "filter.provider",
+    "filter.priority",
+    "filter.difficulty",
+    "filter.labels-or",
+    "filter.missing",
+    "filter.sessions",
+    "filter.epic-members",
+    "draft.remove-chip",
+    "draft.sort",
+    "draft.explicit-url-over-saved",
+    "persist.folds",
+    "persist.positions",
+    "persist.reload",
+    "select.done",
+    "menu.right-click",
+    "menu.keyboard",
+    "menu.escape",
+    "menu.toolbar-alias",
+    "menu.swipe-reveal",
+    "menu.selection-suppressed",
+    "shared.section.Expand section",
+    "shared.section.Collapse section",
+    "shared.view-bar.Filter runs",
+    "draft.recent-projects"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 5,
+      "tests": [
+        "HostedTests/ScreenViewTests/testClearingFilterSearchRestoresEmptyDraft",
+        "HostedTests/ScreenViewTests/testResetMakesNewlyOfferedTagsSelectable",
+        "FactoryCoreTests/ScreenTests/testFilterAddressPreservesRepeatedValuesAndComposedSearchWithoutChangingTheDraft"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/ScreenTests/testFilterPagesPreserveChoicesAndSelections",
+        "native filter catalogs keep every project and tag within the array bounds",
+        "web:select.runProjects"
+      ]
+    },
+    {
+      "from": 8,
+      "count": 2,
+      "tests": [
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress",
+        "FactoryUITests/RailNavigationTests/testColdLaunchReopensTheLastPageWithItsQuery"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 6,
+      "tests": [
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews"
+      ]
+    },
+    {
+      "from": 16,
+      "count": 7,
+      "tests": [
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "web:row context menu keeps the ticket's guards and focus"
+      ]
+    },
+    {
+      "from": 23,
+      "count": 8,
+      "tests": [
+        "Server projection and FactoryCore decode · details",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · extra",
+        "web:collapsed search and IME",
+        "FactoryCoreTests/ScreenTests/testFilterAddressPreservesRepeatedValuesAndComposedSearchWithoutChangingTheDraft",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 31,
+      "count": 7,
+      "tests": [
+        "HostedTests/ScreenViewTests/testResetMakesNewlyOfferedTagsSelectable",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "FactoryCoreTests/LinkTests/testRestoreSkipsComposerWithoutDiscardingItsParent",
+        "web:queue.keptViews",
+        "web:queue.foldLists",
+        "web:select.run",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 38,
+      "count": 6,
+      "tests": [
+        "web:row context menu keeps the ticket's guards and focus",
+        "web:parity.selected",
+        "web:parity.bulk",
+        "web:a left swipe reveals the existing move action without dispatching",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "Server projection and FactoryCore decode · queue"
+      ]
+    },
+    {
+      "from": 44,
+      "count": 3,
+      "tests": [
+        "web:parity.runList",
+        "web:queue.foldLists",
+        "HostedTests/ScreenViewTests/testResetMakesNewlyOfferedTagsSelectable",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 47,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testAcceptedProjectFilterLeadsTheNextCatalogButDraftsDoNotChangeIt",
+        "web:native project choices keep their order while drafting and lead with the last applied pick"
+      ]
+    }
+  ]
+}

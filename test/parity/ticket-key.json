@@ -1,0 +1,283 @@
+{
+  "surface": "?ticket=:key",
+  "owner": "hosted/ticket",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "open.direct",
+    "open.stacked",
+    "open.related",
+    "open.blocks",
+    "open.blocked-by",
+    "open.epic",
+    "open.tracker",
+    "open.source-report",
+    "open.split",
+    "open.resized",
+    "open.close",
+    "open.return-position",
+    "ticket.facets",
+    "ticket.position",
+    "ticket.readiness",
+    "ticket.hold",
+    "ticket.description",
+    "ticket.acceptance",
+    "ticket.markdown",
+    "ticket.evidence",
+    "ticket.restricted",
+    "ticket.missing",
+    "ticket.stale",
+    "ticket.retry",
+    "runs.current",
+    "runs.earlier",
+    "runs.empty",
+    "runs.thread",
+    "runs.start",
+    "runs.answer",
+    "runs.investigate",
+    "runs.dismiss",
+    "runs.planned",
+    "runs.session-remove",
+    "runs.triage-only",
+    "ticket.related.Open ticket",
+    "ticket.related.Open report",
+    "ticket.related.Open Epic",
+    "ticket.related.Pin Epic",
+    "ticket.related.Unpin Epic",
+    "ticket.related.Open in new tab",
+    "ticket.related.Copy link",
+    "ticket.panel-bar.Open in tracker",
+    "ticket.panel-bar.Run now",
+    "ticket.panel-bar.!Run now",
+    "ticket.panel-bar.Open in T3 Code",
+    "ticket.panel-bar.Investigate and fix in T3",
+    "ticket.panel-bar.Dismiss :key from plan",
+    "ticket.panel-bar.Run :key now",
+    "ticket.panel-bar.!Run :key now",
+    "ticket.panel-bar.Open the session that reported :key in T3 Code",
+    "ticket.panel-bar.Remove :key from Session tickets",
+    "ticket.panel-bar.Copy link",
+    "origins.related.Open ticket",
+    "origins.related.Open report",
+    "origins.related.Open Epic",
+    "origins.related.Pin Epic",
+    "origins.related.Unpin Epic",
+    "origins.related.Open in new tab",
+    "origins.related.Copy link",
+    "origins.panel-bar.Open in tracker",
+    "origins.panel-bar.Run now",
+    "origins.panel-bar.!Run now",
+    "origins.panel-bar.Open in T3 Code",
+    "origins.panel-bar.Investigate and fix in T3",
+    "origins.panel-bar.Dismiss :key from plan",
+    "origins.panel-bar.Run :key now",
+    "origins.panel-bar.!Run :key now",
+    "origins.panel-bar.Open the session that reported :key in T3 Code",
+    "origins.panel-bar.Remove :key from Session tickets",
+    "origins.panel-bar.Copy link",
+    "decision.related.Open ticket",
+    "decision.related.Open report",
+    "decision.related.Open Epic",
+    "decision.related.Pin Epic",
+    "decision.related.Unpin Epic",
+    "decision.related.Open in new tab",
+    "decision.related.Copy link",
+    "decision.panel-bar.Open in tracker",
+    "decision.panel-bar.Confirm duplicate",
+    "decision.panel-bar.Triage again",
+    "decision.panel-bar.Not a duplicate",
+    "decision.panel-bar.Copy link",
+    "history.related.Open ticket",
+    "history.related.Open report",
+    "history.related.Open Epic",
+    "history.related.Pin Epic",
+    "history.related.Unpin Epic",
+    "history.related.Open in new tab",
+    "history.related.Copy link",
+    "history.panel-bar.Open in tracker",
+    "history.panel-bar.Run now",
+    "history.panel-bar.!Run now",
+    "history.panel-bar.Open in T3 Code",
+    "history.panel-bar.Investigate and fix in T3",
+    "history.panel-bar.Dismiss :key from plan",
+    "history.panel-bar.Run :key now",
+    "history.panel-bar.!Run :key now",
+    "history.panel-bar.Open the session that reported :key in T3 Code",
+    "history.panel-bar.Remove :key from Session tickets",
+    "history.panel-bar.Copy link",
+    "history.page-head.Copy page link",
+    "history.earlier.Open run",
+    "history.earlier.Open ticket :key",
+    "history.earlier.PR",
+    "history.earlier.Open :key in T3 Code",
+    "history.earlier.Stop run :key",
+    "history.earlier.Open ci.yml run 812 in T3 Code",
+    "history.earlier.Copy ticket key",
+    "history.earlier.Open in new tab",
+    "history.earlier.Copy link",
+    "history.run-actions.Open in T3 Code",
+    "history.run-actions.PR",
+    "history.run-actions.Ticket",
+    "history.run-actions.Cleanup review",
+    "history.run-actions.Stop run",
+    "history.event.Copy entry",
+    "history.event.Open run",
+    "history.event.Open in new tab",
+    "history.event.Copy link",
+    "ticket.attachments",
+    "ticket.comments"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 12,
+      "tests": [
+        "Server projection and FactoryCore decode · tickets",
+        "Server projection and FactoryCore decode · epics",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress",
+        "HostedTests/RecoveryTests/testRelatedTicketsReturnThroughTheSamePanel",
+        "web:native Queue restores the filtered list after opening a ticket"
+      ]
+    },
+    {
+      "from": 12,
+      "count": 12,
+      "tests": [
+        "native ticket panel keeps only this ticket's history and maps unreadable records",
+        "Server projection and FactoryCore decode · tickets",
+        "web:ticket.run",
+        "web:accessibility ticket fields and Markdown",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)",
+        "HostedTests/ScreenViewTests/testExpandedPageRecoversFromFailedReadToEmptyState"
+      ]
+    },
+    {
+      "from": 24,
+      "count": 11,
+      "tests": [
+        "Server projection and FactoryCore decode · tickets",
+        "native ticket panel keeps only this ticket's history and maps unreadable records",
+        "native Inbox shares the reviewed duplicate and rejects a replacement target",
+        "web:parity.origins",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)",
+        "HostedTests/RecoveryTests/testStartLinkRequiresReviewAndDecliningKeepsTheDraft"
+      ]
+    },
+    {
+      "from": 35,
+      "count": 7,
+      "tests": [
+        "web:parity.ticket",
+        "Server projection and FactoryCore decode · tickets",
+        "Server projection and FactoryCore decode · epics",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 42,
+      "count": 11,
+      "tests": [
+        "web:parity.ticket",
+        "Server projection and FactoryCore decode · tickets",
+        "native Inbox shares the reviewed duplicate and rejects a replacement target",
+        "HostedTests/SettingsTests/testInboxDecisionOpensItsConfirmationBeforeSubmitting",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 53,
+      "count": 7,
+      "tests": [
+        "web:parity.origins",
+        "Server projection and FactoryCore decode · tickets",
+        "Server projection and FactoryCore decode · epics",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 60,
+      "count": 11,
+      "tests": [
+        "web:parity.origins",
+        "Server projection and FactoryCore decode · tickets",
+        "native Inbox shares the reviewed duplicate and rejects a replacement target",
+        "HostedTests/SettingsTests/testInboxDecisionOpensItsConfirmationBeforeSubmitting",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 71,
+      "count": 7,
+      "tests": [
+        "web:parity.decision",
+        "Server projection and FactoryCore decode · tickets",
+        "Server projection and FactoryCore decode · epics",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 78,
+      "count": 5,
+      "tests": [
+        "web:parity.decision",
+        "Server projection and FactoryCore decode · tickets",
+        "native Inbox shares the reviewed duplicate and rejects a replacement target",
+        "HostedTests/SettingsTests/testInboxDecisionOpensItsConfirmationBeforeSubmitting",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 83,
+      "count": 7,
+      "tests": [
+        "web:parity.history",
+        "Server projection and FactoryCore decode · tickets",
+        "Server projection and FactoryCore decode · epics",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 90,
+      "count": 11,
+      "tests": [
+        "web:parity.history",
+        "Server projection and FactoryCore decode · tickets",
+        "native Inbox shares the reviewed duplicate and rejects a replacement target",
+        "HostedTests/SettingsTests/testInboxDecisionOpensItsConfirmationBeforeSubmitting",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 101,
+      "count": 19,
+      "tests": [
+        "Server projection and FactoryCore decode · workflow",
+        "Server projection and FactoryCore decode · details",
+        "web:parity.history",
+        "native ticket panel keeps only this ticket's history and maps unreadable records",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · detail (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 120,
+      "count": 2,
+      "tests": [
+        "Server projection and FactoryCore decode · epics",
+        "web:ticket.run",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

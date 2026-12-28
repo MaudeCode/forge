@@ -1,0 +1,60 @@
+{
+  "surface": "/settings/repair",
+  "owner": "hosted/repair",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "configure.immediate-switch",
+    "configure.prompt",
+    "configure.cooldown",
+    "configure.poll",
+    "configure.project-workflows",
+    "configure.removed",
+    "inspect.branch",
+    "inspect.finished",
+    "inspect.following",
+    "inspect.suppressed",
+    "inspect.last-repair",
+    "inspect.history",
+    "repair.page-head.Copy page link",
+    "repair.page-head.Resume CI repairs",
+    "repair.page-head.Pause CI repairs",
+    "repair.release.Open workflow",
+    "repair.release.Open workflow run",
+    "repair.release.Open last repair",
+    "repair.release.Copy link",
+    "configure.absent"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 12,
+      "tests": [
+        "native repair refreshes one project and workflow while keeping staged choices",
+        "web:settings.runRepair",
+        "FactoryCoreTests/LiveStoreTests/testReturningToRepairRefreshesStatusWithoutReplacingUnsentChoices",
+        "HostedTests/Tour/testPresentation · repair (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 12,
+      "count": 7,
+      "tests": [
+        "native repair refreshes one project and workflow while keeping staged choices",
+        "Server projection and FactoryCore decode · controls",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "web:parity.repair"
+      ]
+    },
+    {
+      "from": 19,
+      "count": 1,
+      "tests": [
+        "Server projection and FactoryCore decode · disabled",
+        "HostedTests/Tour/testPresentation · repair (390, 669 and 951 pt)",
+        "web:settings.runRepair"
+      ]
+    }
+  ]
+}

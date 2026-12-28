@@ -1,0 +1,67 @@
+{
+  "surface": "shell/links",
+  "owner": "ui/cold-relaunch/navigation",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "open.cold",
+    "open.warm",
+    "open.factory",
+    "open.https",
+    "open.explicit-over-restored",
+    "open.skip-composer",
+    "open.last-page-with-query",
+    "open.offline-latest-link",
+    "launch.foreground-retry",
+    "launch.system-canvas",
+    "launch.saved-palette"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 3,
+      "tests": [
+        "FactoryUITests/RailNavigationTests/testRunLinksReachTheRequestedPageOnLaunchAndWhileRunning"
+      ]
+    },
+    {
+      "from": 3,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/LinkTests/testOpenPreservesEncodedFiltersOnlyOnDashboardPages"
+      ]
+    },
+    {
+      "from": 4,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/LinkTests/testRestoreSkipsComposerWithoutDiscardingItsParent"
+      ]
+    },
+    {
+      "from": 6,
+      "count": 1,
+      "tests": [
+        "FactoryUITests/RailNavigationTests/testColdLaunchReopensTheLastPageWithItsQuery"
+      ]
+    },
+    {
+      "from": 7,
+      "count": 2,
+      "tests": [
+        "HostedTests/RecoveryTests/testRetryFollowsANewLinkWhileOffline",
+        "FactoryCoreTests/LiveStoreTests/testLinkReplacementDuringOutageDiscardsOldSnapshot"
+      ]
+    },
+    {
+      "from": 9,
+      "count": 2,
+      "tests": [
+        "web:Duo rail starts with the stored light canvas before app.js",
+        "FactoryUITests/RailNavigationTests/testColdLaunchReopensTheLastPageWithItsQuery",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    }
+  ]
+}

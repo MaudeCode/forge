@@ -1,0 +1,36 @@
+{
+  "surface": "/start",
+  "owner": "hosted/start.v1",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "compose.prefilled",
+    "compose.no-auto-submit",
+    "compose.override-confirm",
+    "compose.decline",
+    "compose.parsed",
+    "compose.pasted",
+    "compose.repeated-ticket",
+    "compose.invalid",
+    "compose.signed-out"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 4,
+      "tests": [
+        "HostedTests/RecoveryTests/testStartLinkRequiresReviewAndDecliningKeepsTheDraft"
+      ]
+    },
+    {
+      "from": 4,
+      "count": 5,
+      "tests": [
+        "native composer keeps link entry inert and separates an empty start from a named one",
+        "launch pages serve only the app shell, and nothing behind them answers without a session",
+        "web:start.run"
+      ]
+    }
+  ]
+}

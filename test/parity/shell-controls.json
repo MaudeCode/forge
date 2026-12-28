@@ -1,0 +1,173 @@
+{
+  "surface": "shell/controls",
+  "owner": "hosted/controls",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "summary.discover",
+    "summary.open",
+    "summary.filter",
+    "summary.confirm",
+    "summary.cancel",
+    "summary.refresh",
+    "summary.independent-rollback",
+    "render.page",
+    "render.section",
+    "render.row",
+    "render.text",
+    "render.link",
+    "render.disabled",
+    "recover.lazy-load-error",
+    "recover.reload",
+    "recover.missing-required-control",
+    "recover.malformed-size",
+    "recover.unsafe-link",
+    "recover.ignore-optional-control",
+    "edit.search",
+    "edit.segment",
+    "edit.picker",
+    "edit.chips",
+    "edit.stepper",
+    "edit.unlimited",
+    "edit.date-time",
+    "edit.dialog",
+    "edit.switch",
+    "edit.keyboard",
+    "edit.focus",
+    "render.markdown",
+    "render.facts",
+    "render.timeline",
+    "render.meter",
+    "render.badge",
+    "render.icon",
+    "edit.toggle",
+    "edit.slots",
+    "edit.range",
+    "render.unknown-symbol"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 7,
+      "tests": [
+        "native summary negotiates a confirmed read and rolls back independently",
+        "HostedTests/ScreenViewTests/testCompactPageRefreshesIntoANewDefinition",
+        "HostedTests/RecoveryTests/testRunsSummaryFallsBackToTheCachedWaitingCount"
+      ]
+    },
+    {
+      "from": 7,
+      "count": 6,
+      "tests": [
+        "HostedTests/ScreenViewTests/testCompactPageRefreshesIntoANewDefinition",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 13,
+      "count": 2,
+      "tests": [
+        "HostedTests/ScreenViewTests/testExpandedPageRecoversFromFailedReadToEmptyState"
+      ]
+    },
+    {
+      "from": 15,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/ScreenTests/testRequiredIncompatibleControlsAndMalformedDocumentsFallBack"
+      ]
+    },
+    {
+      "from": 17,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/ScreenTests/testBadLinksLeaveSafeRowsNavigable"
+      ]
+    },
+    {
+      "from": 18,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/ScreenTests/testSubmissionExcludesHiddenUnsupportedAndUnavailableValues",
+        "HostedTests/ScreenViewTests/testCompactPageRefreshesIntoANewDefinition"
+      ]
+    },
+    {
+      "from": 21,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/ScreenTests/testOnlyListedAvailableChoicesCanBeApplied",
+        "HostedTests/RecoveryTests/testStartLinkRequiresReviewAndDecliningKeepsTheDraft"
+      ]
+    },
+    {
+      "from": 23,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/ScreenTests/testBoundedNumbersAndUnavailableRequiredFieldsBlockApply"
+      ]
+    },
+    {
+      "from": 25,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/ScreenTests/testDateTimeAcceptsServerMillisecondsAndWholeSeconds"
+      ]
+    },
+    {
+      "from": 26,
+      "count": 1,
+      "tests": [
+        "HostedTests/SettingsTests/testInboxDecisionOpensItsConfirmationBeforeSubmitting"
+      ]
+    },
+    {
+      "from": 27,
+      "count": 1,
+      "tests": [
+        "HostedTests/SettingsTests/testRefusedAutomationPauseKeepsTheActiveSwitch"
+      ]
+    },
+    {
+      "from": 28,
+      "count": 2,
+      "tests": [
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/ScreenViewTests/testClearingFilterSearchRestoresEmptyDraft"
+      ]
+    },
+    {
+      "from": 30,
+      "count": 6,
+      "tests": [
+        "HostedTests/Tour/testPresentation · ticket (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · now (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · detail (390, 669 and 951 pt)",
+        "Server projection and FactoryCore decode · details",
+        "Server projection and FactoryCore decode · home",
+        "web:accessibility ticket fields and Markdown",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 36,
+      "count": 3,
+      "tests": [
+        "HostedTests/Tour/testPresentation · limits (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)",
+        "Server projection and FactoryCore decode · timers",
+        "FactoryCoreTests/ScreenTests/testBoundedNumbersAndUnavailableRequiredFieldsBlockApply",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture"
+      ]
+    },
+    {
+      "from": 39,
+      "count": 1,
+      "tests": [
+        "HostedTests/Tour/testPresentation · Expanded sidebar, split width reset and fallback symbol",
+        "HostedTests/ScreenViewTests/testCompactPageRefreshesIntoANewDefinition"
+      ]
+    }
+  ]
+}

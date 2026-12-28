@@ -1,0 +1,145 @@
+{
+  "surface": "/runs",
+  "owner": "hosted/runs",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "list.open",
+    "list.waiting",
+    "list.filter",
+    "list.sort",
+    "list.paging",
+    "list.cursor",
+    "list.live-deduplicate",
+    "list.complete",
+    "list.restore",
+    "open.detail",
+    "open.split",
+    "open.pr",
+    "open.selected",
+    "rail.filter",
+    "list.all",
+    "list.dismissed",
+    "list.untitled",
+    "list.empty",
+    "open.ticket",
+    "open.session",
+    "rail./start/new",
+    "runList.page-head.Copy page link",
+    "runList.page-head.Filter runs",
+    "runList.next.Open run",
+    "runList.next.Open ticket :key",
+    "runList.next.PR",
+    "runList.next.Open :key in T3 Code",
+    "runList.next.Stop run :key",
+    "runList.next.Copy ticket key",
+    "runList.next.Open in new tab",
+    "runList.next.Copy link",
+    "runList.swipe:next.Open ticket :key",
+    "runList.swipe:next.PR",
+    "runList.swipe:next.Open :key in T3 Code",
+    "runList.swipe:next.Stop run :key",
+    "runList.next.Open ci.yml run 812 in T3 Code",
+    "runList.swipe:next.Open ci.yml run 812 in T3 Code"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 5,
+      "tests": [
+        "native filters and pages use validated inputs and the server's run order",
+        "native list menus keep the nested PR address and filter before selecting matches",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testHistoryKeepsSuccessfulRowsAndUsesNewestChangeAsInclusiveCursor",
+        "FactoryCoreTests/LiveStoreTests/testJobsDeltaUpdatesHistoryBeforeTheCursorWithoutAnotherRead",
+        "native run inspection merges archived and live jobs and keeps partial timing without a stop"
+      ]
+    },
+    {
+      "from": 8,
+      "count": 3,
+      "tests": [
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 11,
+      "count": 2,
+      "tests": [
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "native list menus keep the nested PR address and filter before selecting matches"
+      ]
+    },
+    {
+      "from": 13,
+      "count": 1,
+      "tests": [
+        "HostedTests/ScreenViewTests/testResetMakesNewlyOfferedTagsSelectable",
+        "web:parity.navigation.runs"
+      ]
+    },
+    {
+      "from": 14,
+      "count": 6,
+      "tests": [
+        "Server projection and FactoryCore decode · runs",
+        "Server projection and FactoryCore decode · details",
+        "HostedTests/Tour/testPresentation · runs (390, 669 and 951 pt)",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 20,
+      "count": 1,
+      "tests": [
+        "web:parity.runList",
+        "HostedTests/Tour/testPresentation · runs (390, 669 and 951 pt)",
+        "FactoryUITests/RailNavigationTests/testSystemSignInThenBackRetracesRelatedTicketToQueue"
+      ]
+    },
+    {
+      "from": 21,
+      "count": 2,
+      "tests": [
+        "web:parity.runList",
+        "HostedTests/ScreenViewTests/testResetMakesNewlyOfferedTagsSelectable",
+        "native list menus keep the nested PR address and filter before selecting matches"
+      ]
+    },
+    {
+      "from": 23,
+      "count": 8,
+      "tests": [
+        "web:parity.runList",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "Server projection and FactoryCore decode · runs",
+        "native list menus keep the nested PR address and filter before selecting matches"
+      ]
+    },
+    {
+      "from": 31,
+      "count": 4,
+      "tests": [
+        "Server projection and FactoryCore decode · runs",
+        "web:parity.runList",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 35,
+      "count": 2,
+      "tests": [
+        "Server projection and FactoryCore decode · workflow",
+        "web:parity.runList",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    }
+  ]
+}

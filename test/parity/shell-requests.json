@@ -1,0 +1,63 @@
+{
+  "surface": "shell/requests",
+  "owner": "package/start.v1",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "retry.denied",
+    "dismissOperation.failed",
+    "dismissOperation.uncertain",
+    "dismissOperation.choice-handled",
+    "restore.queued",
+    "restore.interrupted",
+    "restore.no-replay",
+    "restore.running",
+    "restore.poll",
+    "dismissOperation.refused",
+    "restore.uncertain",
+    "restore.revision-mismatch",
+    "retry.not-received",
+    "retry.same-id",
+    "dismissOperation.pending-denied"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 4,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testReopenedRequestChoicesNeverTransferPermissionToAnotherRequest"
+      ]
+    },
+    {
+      "from": 4,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testUnansweredOriginChainLeavesLaterTicketsUnsentAndRecoverable",
+        "FactoryCoreTests/LiveStoreTests/testMissingStartRequiresExplicitRetryWithTheSameID"
+      ]
+    },
+    {
+      "from": 7,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testLostResponseReconcilesOnlyByIDAcrossRelaunchAndRenumbering",
+        "native blocker choices use the saved options and cannot follow a renumbered target"
+      ]
+    },
+    {
+      "from": 12,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testMissingStartRequiresExplicitRetryWithTheSameID"
+      ]
+    }
+  ]
+}

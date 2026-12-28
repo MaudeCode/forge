@@ -1,0 +1,60 @@
+{
+  "surface": "/activity",
+  "owner": "hosted/journal",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "filter.all",
+    "filter.cleanup",
+    "filter.saved-kind",
+    "entry.known-run",
+    "entry.unknown-run",
+    "filter.runs",
+    "filter.decision",
+    "filter.triage",
+    "filter.empty",
+    "entry.copy",
+    "activity.event.Copy entry",
+    "activity.event.Open run",
+    "activity.event.Open in new tab",
+    "activity.event.Copy link",
+    "activity.page-head.Copy page link"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testLogReopensWithLastAcceptedKind",
+        "native Log filters by kind and only offers known runs"
+      ]
+    },
+    {
+      "from": 3,
+      "count": 2,
+      "tests": [
+        "native Log filters by kind and only offers known runs"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 5,
+      "tests": [
+        "Server projection and FactoryCore decode · runs",
+        "FactoryCoreTests/LiveStoreTests/testLogReopensWithLastAcceptedKind",
+        "HostedTests/Tour/testPresentation · activity (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 5,
+      "tests": [
+        "web:parity.activity",
+        "Server projection and FactoryCore decode · runs",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/Tour/testPresentation · activity (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

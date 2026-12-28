@@ -1,0 +1,363 @@
+{
+  "surface": "/queue",
+  "owner": "hosted/queue",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "next.counts",
+    "next.pause",
+    "next.scheduled",
+    "next.ready",
+    "next.manual-only",
+    "next.held-only",
+    "next.folds",
+    "next.predicted",
+    "next.filtered",
+    "next.empty",
+    "next.pending",
+    "next.answer",
+    "next.investigate",
+    "start.single",
+    "start.bulk",
+    "start.override",
+    "start.denied",
+    "orderPlans.drag",
+    "orderPlans.keyboard",
+    "orderPlans.move-top",
+    "orderPlans.conflict-rollback",
+    "planProvider.queued",
+    "planProvider.chain",
+    "planProvider.active-epic",
+    "planProvider.future-only",
+    "planOverrides.change",
+    "planOverrides.preserve-running",
+    "cancelPlan.queued",
+    "cancelPlan.chain",
+    "cancelPlan.epic",
+    "cancelPlan.confirm",
+    "cancelPlan.decline",
+    "dismissPlanTicket.blocked",
+    "dismissPlanTicket.excluded",
+    "alias./runs?state=next",
+    "rail.filter",
+    "rail.select",
+    "rail.done",
+    "queue.page-head.Copy page link",
+    "queue.page-head.Pause queued runs",
+    "queue.page-head.Resume queued runs",
+    "queue.page-head.Start options",
+    "queue.page-head.Select tickets",
+    "queue.page-head.Done selecting tickets",
+    "conflict.page-head.Copy page link",
+    "conflict.page-head.Pause queued runs",
+    "conflict.page-head.Resume queued runs",
+    "conflict.page-head.Start options",
+    "conflict.page-head.Select tickets",
+    "conflict.page-head.Done selecting tickets",
+    "holds.page-head.Copy page link",
+    "holds.page-head.Pause queued runs",
+    "holds.page-head.Resume queued runs",
+    "holds.page-head.Start options",
+    "holds.page-head.Select tickets",
+    "holds.page-head.Done selecting tickets",
+    "queue.next.Open ticket",
+    "queue.next.Copy ticket key",
+    "queue.next.Open in new tab",
+    "queue.next.Copy link",
+    "queue.next.Run :key now",
+    "queue.swipe:next.Run :key now",
+    "queue.held.Open ticket",
+    "queue.held.Copy ticket key",
+    "queue.held.Open in new tab",
+    "queue.held.Copy link",
+    "conflict.next.Open ticket",
+    "conflict.next.Copy ticket key",
+    "conflict.next.Open in new tab",
+    "conflict.next.Copy link",
+    "conflict.next.Run :key now",
+    "conflict.swipe:next.Run :key now",
+    "conflict.held.Open ticket",
+    "conflict.held.Copy ticket key",
+    "conflict.held.Open in new tab",
+    "conflict.held.Copy link",
+    "holds.next.Open ticket",
+    "holds.next.Copy ticket key",
+    "holds.next.Open in new tab",
+    "holds.next.Copy link",
+    "holds.next.Run :key now",
+    "holds.swipe:next.Run :key now",
+    "holds.held.Open ticket",
+    "holds.held.Copy ticket key",
+    "holds.held.Open in new tab",
+    "holds.held.Copy link",
+    "conflict.held.Investigate and fix in T3",
+    "conflict.held.Dismiss :key from plan",
+    "holds.held.Investigate and fix in T3",
+    "holds.held.Dismiss :key from plan",
+    "holds.held.Run :key now",
+    "queue.next.Open Epic",
+    "queue.next.Pin Epic",
+    "queue.next.Unpin Epic",
+    "queue.next.Show tickets",
+    "queue.next.Hide tickets",
+    "queue.next.Change provider for Epic Moving",
+    "queue.next.Move Epic Moving to the top",
+    "queue.next.Cancel Epic",
+    "queue.swipe:next.Change provider for Epic Moving",
+    "queue.swipe:next.Move Epic Moving to the top",
+    "queue.swipe:next.Cancel Epic",
+    "queue.chain-row.Open ticket",
+    "queue.chain-row.Copy ticket key",
+    "queue.chain-row.Open in new tab",
+    "queue.chain-row.Copy link",
+    "queue.chain-row.Start :key now: every limit overridden",
+    "queue.chain-row.Investigate and fix in T3",
+    "queue.chain-row.Dismiss :key from plan",
+    "queue.queued-run.Open ticket",
+    "queue.queued-run.Start :key now: every limit overridden",
+    "queue.queued-run.Change provider for :key",
+    "queue.queued-run.Move :key to the top",
+    "queue.queued-run.Cancel queued run",
+    "queue.queued-run.Change provider for chain to :key",
+    "queue.queued-run.Move chain to :key to the top",
+    "queue.queued-run.Cancel chain",
+    "queue.queued-run.Open in new tab",
+    "queue.queued-run.Copy link",
+    "queue.swipe:queued-item.Change provider for :key",
+    "queue.swipe:queued-item.Move :key to the top",
+    "queue.swipe:queued-item.Cancel queued run",
+    "queue.swipe:queued-item.Change provider for chain to :key",
+    "queue.swipe:queued-item.Move chain to :key to the top",
+    "queue.swipe:queued-item.Cancel chain",
+    "next.include-epic",
+    "dismissPlanTicket.multiple-plans",
+    "orderPlans.optimistic"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 13,
+      "tests": [
+        "Server projection and FactoryCore decode · choices",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "native queue keeps held-only results actionable and a pending chain out of review",
+        "web:queue.foldLists",
+        "web:queue.manualOnly",
+        "HostedTests/Tour/testPresentation · queue (390, 669 and 951 pt)",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 13,
+      "count": 4,
+      "tests": [
+        "Server projection and FactoryCore decode · choices",
+        "Server projection and FactoryCore decode · queue",
+        "native queue keeps held-only results actionable and a pending chain out of review",
+        "FactoryCoreTests/LiveStoreTests/testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts"
+      ]
+    },
+    {
+      "from": 17,
+      "count": 4,
+      "tests": [
+        "Server projection and FactoryCore decode · queue",
+        "native queue refuses a move against a replaced plan without sending a command",
+        "web:queue.reorder",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 21,
+      "count": 6,
+      "tests": [
+        "Server projection and FactoryCore decode · queue",
+        "a plan's overrides, provider, order and dismissals reach the scheduler only when well formed",
+        "web:queue.runsControls",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 27,
+      "count": 5,
+      "tests": [
+        "Server projection and FactoryCore decode · queue",
+        "web:queue.run",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "HostedTests/RecoveryTests/testStartLinkRequiresReviewAndDecliningKeepsTheDraft",
+        "HostedTests/Tour/testPresentation · Stop, Queue, session ticket, token and logout cancellation"
+      ]
+    },
+    {
+      "from": 32,
+      "count": 2,
+      "tests": [
+        "web:queue.holds",
+        "a plan's overrides, provider, order and dismissals reach the scheduler only when well formed",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 34,
+      "count": 4,
+      "tests": [
+        "upgraded tabs keep filters and aliases but never reopen a saved Start request",
+        "web:queue.keptViews",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews"
+      ]
+    },
+    {
+      "from": 38,
+      "count": 6,
+      "tests": [
+        "web:parity.queue",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 44,
+      "count": 6,
+      "tests": [
+        "web:parity.conflict",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 50,
+      "count": 6,
+      "tests": [
+        "web:parity.holds",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 56,
+      "count": 10,
+      "tests": [
+        "web:parity.queue",
+        "Server projection and FactoryCore decode · queue",
+        "native queue keeps held-only results actionable and a pending chain out of review",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 66,
+      "count": 10,
+      "tests": [
+        "web:parity.conflict",
+        "Server projection and FactoryCore decode · queue",
+        "native queue keeps held-only results actionable and a pending chain out of review",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 76,
+      "count": 10,
+      "tests": [
+        "web:parity.holds",
+        "Server projection and FactoryCore decode · queue",
+        "native queue keeps held-only results actionable and a pending chain out of review",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 86,
+      "count": 2,
+      "tests": [
+        "web:parity.conflict",
+        "native queue keeps held-only results actionable and a pending chain out of review",
+        "native investigation requires held work and explicitly includes all limits",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 88,
+      "count": 3,
+      "tests": [
+        "web:parity.holds",
+        "native queue keeps held-only results actionable and a pending chain out of review",
+        "native investigation requires held work and explicitly includes all limits",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 91,
+      "count": 11,
+      "tests": [
+        "web:parity.queue",
+        "Server projection and FactoryCore decode · queue",
+        "Server projection and FactoryCore decode · epics",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 102,
+      "count": 7,
+      "tests": [
+        "web:parity.queue",
+        "native Epic opens just the named tree and explains a blocked outside member",
+        "native investigation requires held work and explicitly includes all limits",
+        "Server projection and FactoryCore decode · groups",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 109,
+      "count": 16,
+      "tests": [
+        "web:parity.queue",
+        "Server projection and FactoryCore decode · queue",
+        "native queue refuses a move against a replaced plan without sending a command",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 125,
+      "count": 1,
+      "tests": [
+        "Server projection and FactoryCore decode · extra",
+        "web:queue.epicMembers",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 126,
+      "count": 1,
+      "tests": [
+        "Server projection and FactoryCore decode · tickets2",
+        "web:now.blockedTicket",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 127,
+      "count": 1,
+      "tests": [
+        "web:queue.reorder",
+        "native queue refuses a move against a replaced plan without sending a command",
+        "Server projection and FactoryCore decode · queue",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    }
+  ]
+}

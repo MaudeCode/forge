@@ -8,6 +8,8 @@ struct SettingsView: View {
     var tokens: TokenAccess?
     var live: LiveStore?
     var address: String?
+    var close: (() -> Void)?
+    var browser: (String) -> Void = { _ in }
     var copyLink: (String) -> Void = { _ in }
     let open: (String) -> Void
     @State private var expanded: Set<String> = []
@@ -46,7 +48,7 @@ struct SettingsView: View {
             .disabled(draft.busy || submitting)
             .scrollDismissesKeyboard(.interactively)
             .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
-                Button("Keep draft and close") { dismiss() }
+                Button("Keep draft and close") { leave() }
                 Button("Keep editing", role: .cancel) {}
             }
             .confirmationDialog("Discard unsaved changes?", isPresented: $discarding, titleVisibility: .visible) {
@@ -72,20 +74,35 @@ struct SettingsView: View {
         Text(draft.changes == 0 ? "Settings" : "Settings · \(draft.changes)")
             .font(.headline.monospacedDigit()).accessibilityAddTraits(.isHeader)
             .accessibilityValue(draft.changes == 0 ? "" : "\(draft.changes) unsaved")
+            .contextMenu { titleActions }
+            .accessibilityActions { titleActions }
+    }
+
+    @ViewBuilder private var titleActions: some View {
+        if !draft.busy && !submitting { editActions }
+        if let tab = draft.page?.tabs.first(where: { $0.id == draft.tab }), let path = tab.paths?.first {
+            Button("Copy page link", systemImage: "link") { copyLink(path) }
+        }
+    }
+
+    private func leave() { if let close { close() } else { dismiss() } }
+
+    @ViewBuilder private var editActions: some View {
+        if draft.changes > 0 {
+            Button("Discard changes", systemImage: "arrow.uturn.backward") { discarding = true }
+                .frame(minWidth: 44, minHeight: 44).help("Discard changes")
+            Button("Save changes", systemImage: "checkmark") { run(.save) }
+                .frame(minWidth: 44, minHeight: 44).help("Save changes").keyboardShortcut("s")
+        }
     }
 
     private var header: some View {
         HStack(spacing: 0) {
-            if draft.changes > 0 {
-                Button("Discard changes", systemImage: "arrow.uturn.backward") { discarding = true }
-                    .frame(minWidth: 44, minHeight: 44).help("Discard changes")
-                Button("Save changes", systemImage: "checkmark") { run(.save) }
-                    .frame(minWidth: 44, minHeight: 44).help("Save changes").keyboardShortcut("s")
-            }
+            editActions
             Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
                 .frame(minWidth: 44, minHeight: 44).help("Refresh settings")
             Button("Close settings", systemImage: "xmark") {
-                if draft.changes > 0 { leaving = true } else { dismiss() }
+                if draft.changes > 0 { leaving = true } else { leave() }
             }.frame(minWidth: 44, minHeight: 44).help("Close settings")
         }.labelStyle(.iconOnly).disabled(draft.busy || submitting)
     }
@@ -231,6 +248,7 @@ struct SettingsView: View {
         case "choose": selected[draft.tab] = key
         case "testNotification": run(.testNotification)
         case "external": open(key)
+        case "openNew": browser(key)
         case "copyLink": copyLink(key)
         case "section": draft.tab = key
         case "edit": expanded.insert(key)

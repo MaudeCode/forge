@@ -1,0 +1,83 @@
+{
+  "surface": "/settings",
+  "owner": "hosted/settings",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "edit.cross-tab",
+    "edit.draft",
+    "save.retain-draft",
+    "save.change-count",
+    "revert.leave-guard",
+    "shared.save-bar.Discard changes",
+    "shared.save-bar.Save changes",
+    "save.validated",
+    "save.normalized",
+    "save.conflict",
+    "edit.default-projects",
+    "edit.catalog-missing",
+    "edit.immediate-toggle",
+    "edit.conditional",
+    "edit.unknown-field",
+    "save.keyboard",
+    "revert.discard",
+    "revert.reload",
+    "save.field-error"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testSettingsKeepUnsentChangesAcrossRemovedFieldsAndSaveFailure",
+        "FactoryCoreTests/LiveStoreTests/testReturningToRepairRefreshesStatusWithoutReplacingUnsentChoices"
+      ]
+    },
+    {
+      "from": 3,
+      "count": 4,
+      "tests": [
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "web:parity.dirty"
+      ]
+    },
+    {
+      "from": 7,
+      "count": 3,
+      "tests": [
+        "native settings bind edits to the offered fields and original configuration",
+        "FactoryCoreTests/LiveStoreTests/testSettingsKeepUnsentChangesAcrossRemovedFieldsAndSaveFailure"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 5,
+      "tests": [
+        "HostedTests/Tour/testPresentation · settings (390, 669 and 951 pt)",
+        "HostedTests/Tour/testPresentation · projects (390, 669 and 951 pt)",
+        "FactoryCoreTests/ScreenTests/testSubmissionExcludesHiddenUnsupportedAndUnavailableValues",
+        "native Sources keeps session origin and watch edits separate from live switches",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture"
+      ]
+    },
+    {
+      "from": 15,
+      "count": 3,
+      "tests": [
+        "web:settings.run",
+        "HostedTests/SettingsTests/testCompactEditingExposesSaveAndProtectsDeparture",
+        "HostedTests/SettingsTests/testExpandedRetryReachesEmptySection"
+      ]
+    },
+    {
+      "from": 18,
+      "count": 1,
+      "tests": [
+        "Server projection and FactoryCore decode · catalog",
+        "FactoryCoreTests/ScreenTests/testBoundedNumbersAndUnavailableRequiredFieldsBlockApply",
+        "native settings bind edits to the offered fields and original configuration"
+      ]
+    }
+  ]
+}

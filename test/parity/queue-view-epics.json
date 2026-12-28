@@ -1,0 +1,213 @@
+{
+  "surface": "/queue?view=epics",
+  "owner": "hosted/epics",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "group.pinned",
+    "group.running",
+    "group.queued",
+    "group.ready",
+    "group.blocked",
+    "group.finished",
+    "group.cancelled",
+    "group.project-order",
+    "group.folds",
+    "group.filter",
+    "group.open-once",
+    "pinEpic.pin",
+    "pinEpic.unpin",
+    "pinEpic.shared",
+    "pinEpic.denied",
+    "importEpicPins.legacy",
+    "importEpicPins.retry",
+    "importEpicPins.remove-after-success",
+    "members.expand",
+    "members.collapse",
+    "members.done",
+    "members.outside",
+    "members.excluded",
+    "members.restricted",
+    "members.waiting",
+    "members.dismissed",
+    "members.launch-blocked",
+    "alias./runs?state=epics",
+    "epics.page-head.Copy page link",
+    "epics.page-head.Pause queued runs",
+    "epics.page-head.Resume queued runs",
+    "epics.page-head.Start options",
+    "epics.page-head.Select tickets",
+    "epics.page-head.Done selecting tickets",
+    "epics.chain-row.Open ticket",
+    "epics.chain-row.Copy ticket key",
+    "epics.chain-row.Open in new tab",
+    "epics.chain-row.Copy link",
+    "epics.chain-row.Start :key now: every limit overridden",
+    "epics.chain-row.Investigate and fix in T3",
+    "epics.chain-row.Dismiss :key from plan",
+    "epics.next.Open Epic",
+    "epics.next.Pin Epic",
+    "epics.next.Unpin Epic",
+    "epics.next.Show tickets",
+    "epics.next.Hide tickets",
+    "epics.next.Open in new tab",
+    "epics.next.Copy link",
+    "epics.next.Run Epic",
+    "epics.next.!Run Epic",
+    "epics.next.Cancel Epic",
+    "epics.swipe:next.Run Epic",
+    "epics.swipe:next.!Run Epic",
+    "epics.swipe:next.Cancel Epic",
+    "expanded.page-head.Copy page link",
+    "expanded.page-head.Pause queued runs",
+    "expanded.page-head.Resume queued runs",
+    "expanded.page-head.Start options",
+    "expanded.page-head.Select tickets",
+    "expanded.page-head.Done selecting tickets",
+    "expanded.chain-row.Open ticket",
+    "expanded.chain-row.Copy ticket key",
+    "expanded.chain-row.Open in new tab",
+    "expanded.chain-row.Copy link",
+    "expanded.chain-row.Start :key now: every limit overridden",
+    "expanded.chain-row.Investigate and fix in T3",
+    "expanded.chain-row.Dismiss :key from plan",
+    "expanded.next.Open Epic",
+    "expanded.next.Pin Epic",
+    "expanded.next.Unpin Epic",
+    "expanded.next.Show tickets",
+    "expanded.next.Hide tickets",
+    "expanded.next.Open in new tab",
+    "expanded.next.Copy link",
+    "expanded.next.Run Epic",
+    "expanded.next.!Run Epic",
+    "expanded.next.Cancel Epic",
+    "expanded.swipe:next.Run Epic",
+    "expanded.swipe:next.!Run Epic",
+    "expanded.swipe:next.Cancel Epic"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 11,
+      "tests": [
+        "Server projection and FactoryCore decode · groups",
+        "Server projection and FactoryCore decode · epics",
+        "native Epic opens just the named tree and explains a blocked outside member",
+        "web:queue.epicGroups",
+        "web:queue.epicProjects",
+        "HostedTests/Tour/testPresentation · epics (390, 669 and 951 pt)",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 11,
+      "count": 4,
+      "tests": [
+        "Server projection and FactoryCore decode · epics",
+        "Epic pins reach another paired device and survive stale browser imports",
+        "web:Epic pins follow the sort and shared status",
+        "HostedTests/Tour/testPresentation · epics (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 15,
+      "count": 3,
+      "tests": [
+        "Epic pins reach another paired device and survive stale browser imports",
+        "web:Epic pins follow the sort and shared status"
+      ]
+    },
+    {
+      "from": 18,
+      "count": 9,
+      "tests": [
+        "Server projection and FactoryCore decode · groups",
+        "native Epic opens just the named tree and explains a blocked outside member",
+        "web:queue.epicMembers",
+        "HostedTests/Tour/testPresentation · epic (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 27,
+      "count": 1,
+      "tests": [
+        "upgraded tabs keep filters and aliases but never reopen a saved Start request",
+        "web:queue.epics",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 28,
+      "count": 6,
+      "tests": [
+        "web:parity.epics",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 34,
+      "count": 7,
+      "tests": [
+        "web:parity.epics",
+        "native Epic opens just the named tree and explains a blocked outside member",
+        "native investigation requires held work and explicitly includes all limits",
+        "Server projection and FactoryCore decode · groups",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 41,
+      "count": 13,
+      "tests": [
+        "web:parity.epics",
+        "native Epic opens just the named tree and explains a blocked outside member",
+        "Server projection and FactoryCore decode · groups",
+        "Server projection and FactoryCore decode · epics",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 54,
+      "count": 6,
+      "tests": [
+        "web:parity.expanded",
+        "Server projection and FactoryCore decode · origins",
+        "Server projection and FactoryCore decode · inboxmenu",
+        "FactoryCoreTests/ScreenTests/testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "HostedTests/ScreenViewTests/testCompactQueueShowsEveryOriginWithoutHorizontalScrolling"
+      ]
+    },
+    {
+      "from": 60,
+      "count": 7,
+      "tests": [
+        "web:parity.expanded",
+        "native Epic opens just the named tree and explains a blocked outside member",
+        "native investigation requires held work and explicitly includes all limits",
+        "Server projection and FactoryCore decode · groups",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 67,
+      "count": 13,
+      "tests": [
+        "web:parity.expanded",
+        "native Epic opens just the named tree and explains a blocked outside member",
+        "Server projection and FactoryCore decode · groups",
+        "Server projection and FactoryCore decode · epics",
+        "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    }
+  ]
+}

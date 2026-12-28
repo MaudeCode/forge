@@ -74,9 +74,10 @@ public final class SessionTransport: NSObject, URLSessionTaskDelegate {
         public let nativeHandoff: Bool?
         public let signedIn: Bool?
         public let screen, detail, list, queue, controls, ticket, storage, settings: Screen.Entry?
-        public let starts, dashboard: [Screen.Entry]
+        public let accents: [String: [String: String]]
+        public let starts, dashboard, tabs: [Screen.Entry]
 
-        private enum CodingKeys: CodingKey { case mode, nativeHandoff, signedIn, screen, detail, list, queue, controls, ticket, storage, settings, starts, dashboard }
+        private enum CodingKeys: CodingKey { case mode, nativeHandoff, signedIn, screen, detail, list, queue, controls, ticket, storage, settings, starts, dashboard, tabs, accents }
 
         public init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,6 +85,11 @@ public final class SessionTransport: NSObject, URLSessionTaskDelegate {
             nativeHandoff = try fields.decodeIfPresent(Bool.self, forKey: .nativeHandoff)
             signedIn = try fields.decodeIfPresent(Bool.self, forKey: .signedIn)
             // Optional discovery must never prevent authentication or dashboard recovery.
+            accents = (try? fields.decode([String: [String: String]].self, forKey: .accents)) ?? [:]
+            let offered = (try? fields.decode([Screen.Entry].self, forKey: .tabs)) ?? []
+            let routes = Set(offered.map(\.route))
+            tabs = routes == ["/", "/queue", "/runs", "/sources", "/controls"] &&
+                offered.count == routes.count && offered.allSatisfy(\.valid) ? offered : []
             dashboard = (try? fields.decode([Screen.Entry].self, forKey: .dashboard)) ?? []
             starts = (try? fields.decode([Screen.Entry].self, forKey: .starts)) ?? []
             settings = try? fields.decode(Screen.Entry.self, forKey: .settings)
@@ -107,6 +113,7 @@ public final class SessionTransport: NSObject, URLSessionTaskDelegate {
         var url = dashboard.origin.appendingPathComponent(path)
         if !query.isEmpty { url.append(queryItems: query) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("1", forHTTPHeaderField: "X-Forge-Dashboard")
         request.setValue("session", forHTTPHeaderField: "X-Forge-Native")
         request.setValue(dashboard.origin.absoluteString, forHTTPHeaderField: "Origin")
         for (name, value) in HTTPCookie.requestHeaderFields(with: cookies.filter(dashboard.isSession)) {

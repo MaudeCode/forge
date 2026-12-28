@@ -7,7 +7,7 @@ import { filterFields, groups, nativeJobs, previewEnabled, startOffer, stopOffer
 import { historyRows, inspectRun } from "./web-native-runs.ts";
 import { relatedReport } from "./web-native-inbox.ts";
 import { dashboardScreen } from "./web-native-dashboard.ts";
-import { queueScreen } from "./web-native-queue.ts";
+import { queueScreen, sessionLink } from "./web-native-queue.ts";
 import { composeScreen, startContext } from "./web-native-start.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
 
@@ -67,6 +67,14 @@ const filters = summaryFilters.extend({
 const text = z.string().min(1).max(1024);
 const tabRoute = route.refine(path => match(path).path === path);
 const tabs = z.array(z.tuple([tabRoute, text, z.string(), z.string().regex(/^[\w.]{1,80}$/)]));
+// A partial preview still needs its legacy navigation. Offer a standalone
+// shell only when the entire set of destinations can be negotiated.
+export function dashboardTabs() {
+  if (!previewEnabled("shell/native") ||
+      ![...Object.keys(requirements), settings.route].every(path => path === summary.route || previewEnabled(path))) return;
+  return tabs.parse(TABS).map(([route, text, , symbol]) => ({ route, text, symbol }));
+}
+
 const actions = {
   open: { text: "Open run", symbol: "arrow.right" },
   openNew: { text: "Open in new tab", symbol: "plus.square" },
@@ -275,7 +283,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
         dialog: { title: "Dismiss " + id + " from active plans?", message: "Plans skip this ticket. The tracker stays unchanged.", confirm: "Dismiss" } });
     }
     const sources = state.sessionTickets?.rows?.find(row => row.taskId === ticket.id)?.sources;
-    if (sources?.length) menu.push({ intent: "dismissSession", text: "Remove from Session tickets", subjectId: ticket.id, symbol: "minus.circle" });
+    if (sources?.length) menu.push(...sessionLink(sources), { intent: "dismissSession", text: "Remove from Session tickets", subjectId: ticket.id, symbol: "minus.circle" });
     menu.push(pageLink);
     const sections: object[] = [];
     function section(name: string, text: string, rows: object[], tab = "ticket") {
@@ -464,7 +472,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
       actions.menu.unshift({ intent: "cleanup", text: "Cleanup review", symbol: "externaldrive", subjectId: job.id });
       return versioned({ ...common, layout: "detail", input, state: "ready",
         requires: [...common.requires, "inspection"], invalidateOn: ["jobs", "journal", "recent"],
-        panel: { ...common.panel, text: detail.text, menu: [pageLink] },
+        panel: { ...common.panel, text: detail.text, menu: [pageLink, ...actions.menu.filter(c => "intent" in c && c.intent === "stopJob")] },
         head: { ...describe(job), metadata: project?.name ?? job.projectId, ...actions }, sections: inspected.sections });
     }
     return versioned({

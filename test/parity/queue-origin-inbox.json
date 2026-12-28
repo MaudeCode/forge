@@ -1,0 +1,94 @@
+{
+  "surface": "/queue?origin=inbox",
+  "owner": "hosted/inbox",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "run.waiting",
+    "run.triaging",
+    "run.no-ticket-launch",
+    "run.blocked-by-match",
+    "run.checking",
+    "run.override",
+    "inbox.next.Open ticket",
+    "inbox.next.Copy ticket key",
+    "inbox.next.Open in new tab",
+    "inbox.next.Copy link",
+    "inbox.next.Run :key now",
+    "inbox.next.!Run :key now",
+    "inbox.swipe:next.Run :key now",
+    "inbox.page-head.Copy page link",
+    "inbox.page-head.Pause queued runs",
+    "inbox.page-head.Resume queued runs",
+    "inbox.page-head.Start options",
+    "inbox.page-head.Select tickets",
+    "inbox.page-head.Done selecting tickets"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 3,
+      "tests": [
+        "native Inbox keeps active reports visible without a queue projection and never dispatches them",
+        "HostedTests/SettingsTests/testInboxDecisionOpensItsConfirmationBeforeSubmitting"
+      ]
+    },
+    {
+      "from": 3,
+      "count": 1,
+      "tests": [
+        "native Inbox shares the reviewed duplicate and rejects a replacement target",
+        "native Inbox undo selects only the confirmed report, never the original"
+      ]
+    },
+    {
+      "from": 4,
+      "count": 2,
+      "tests": [
+        "Server projection and FactoryCore decode · inbox",
+        "native Inbox keeps active reports visible without a queue projection and never dispatches them",
+        "HostedTests/SettingsTests/testInboxDecisionOpensItsConfirmationBeforeSubmitting"
+      ]
+    },
+    {
+      "from": 6,
+      "count": 4,
+      "tests": [
+        "web:parity.inbox",
+        "Server projection and FactoryCore decode · inbox",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 10,
+      "count": 3,
+      "tests": [
+        "Server projection and FactoryCore decode · inbox",
+        "web:parity.inbox",
+        "native Inbox keeps active reports visible without a queue projection and never dispatches them"
+      ]
+    },
+    {
+      "from": 13,
+      "count": 4,
+      "tests": [
+        "Server projection and FactoryCore decode · inboxmenu",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection",
+        "web:parity.inbox",
+        "HostedTests/Tour/testPresentation · inbox (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 17,
+      "count": 2,
+      "tests": [
+        "Server projection and FactoryCore decode · inboxmenu",
+        "native Inbox keeps active reports visible without a queue projection and never dispatches them",
+        "web:parity.inbox",
+        "HostedTests/Tour/testPresentation · Stop, Queue, session ticket, token and logout cancellation",
+        "HostedTests/Tour/testPresentation · inbox (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

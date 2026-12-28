@@ -13,6 +13,7 @@ import { queueChange } from "./web-native-queue.ts";
 import { startContext } from "./web-native-start.ts";
 import { settingsDraft } from "./web-native-settings.ts";
 import { nativeScreen, screenRequest } from "./web-native.ts";
+import { withDashboardVersion } from "./web-native-offers.ts";
 import { createNativeActions } from "./web-native-actions.ts";
 import { createStaticHandler } from "./web-static.ts";
 import { createWebStream, ON_DEMAND, sectionSet, shown, type WebStreamOptions } from "./web-stream.ts";
@@ -231,7 +232,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
       });
   }
   let settingsBusy = false;
-  const server = createServer(async (req, res) => {
+  const server = createServer((req, res) => withDashboardVersion(req.headers["x-forge-dashboard"], async () => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -539,7 +540,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         },
       );
     }
-  });
+  }));
   server.requestTimeout = 0; // event streams stay open; headersTimeout still bounds slow clients
   server.on("close", stream.close);
   server.headersTimeout = 15_000;

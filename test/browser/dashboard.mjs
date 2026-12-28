@@ -1,3 +1,5 @@
+import { nativeDefault } from "../../src/web-native-offers.ts";
+
 // FORGE-390. IDs survive copy changes. Each operation expands to one contract
 // per state. The owner names the affected native tests, not a shipped feature.
 const surface = (member, fixture, capability, operations, tier = "hosted") => ({
@@ -167,11 +169,55 @@ export const aliases = {
 export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"], "/runs": ["filter", "/start/new"],
   "/runs/:id": ["thread", "filter"], "/sources": ["filter"], "/cleanup": ["filter"] };
 
-// Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
+// The installed surface names are separate from the server's request vocabulary.
+// A new surface must be exercised on the client before it can join the list.
+const installed = "forge-dashboard-v1";
 export const migration = {
-  reviewed: "a12a45e400484e24a646c57055d73dcf77badb2a2617e72fb4ba69c5c6964fc7",
-  default: "legacy",
-  installed: null,
-  builds: {},
-  evidence: {},
+  reviewed: "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  default: nativeDefault ? "native" : "legacy",
+  installed,
+  builds: { [installed]: { capabilities: [
+    "session", "navigation", "rail", "liveState", "controls", "lists", "actions", "start.v1",
+    "now", "controlsPage", "journal", "ticket", "runs", "runDetail", "storage",
+    "queue", "epics", "epicDetail", "sessionTickets", "promotedReports", "inbox",
+    "triage", "discovery", "sessionSource", "upstream", "settings", "projects", "models",
+    "capacity", "notifications", "sourceSettings", "repair", "tokens",
+  ] } },
+  evidence: {
+    "shell/session": { stage: "verified", receipt: "test/parity/shell-session.json" },
+    "shell/links": { stage: "verified", receipt: "test/parity/shell-links.json" },
+    "shell/rail": { stage: "verified", receipt: "test/parity/shell-rail.json" },
+    "shell/data": { stage: "verified", receipt: "test/parity/shell-data.json" },
+    "shell/controls": { stage: "verified", receipt: "test/parity/shell-controls.json" },
+    "shell/lists": { stage: "verified", receipt: "test/parity/shell-lists.json" },
+    "/": { stage: "verified", receipt: "test/parity/now.json" },
+    "/controls": { stage: "verified", receipt: "test/parity/controls.json" },
+    "/activity": { stage: "verified", receipt: "test/parity/activity.json" },
+    "/start": { stage: "verified", receipt: "test/parity/start.json" },
+    "/start/new": { stage: "verified", receipt: "test/parity/start-new.json" },
+    "shell/actions": { stage: "verified", receipt: "test/parity/shell-actions.json" },
+    "shell/requests": { stage: "verified", receipt: "test/parity/shell-requests.json" },
+    "?ticket=:key": { stage: "verified", receipt: "test/parity/ticket-key.json" },
+    "/runs": { stage: "verified", receipt: "test/parity/runs.json" },
+    "/runs/:id": { stage: "verified", receipt: "test/parity/runs-id.json" },
+    "/queue": { stage: "verified", receipt: "test/parity/queue.json" },
+    "/queue?view=epics": { stage: "verified", receipt: "test/parity/queue-view-epics.json" },
+    "?epic=:id": { stage: "verified", receipt: "test/parity/epic-id.json" },
+    "/queue?origin=sessions": { stage: "verified", receipt: "test/parity/queue-origin-sessions.json" },
+    "/queue?origin=reports": { stage: "verified", receipt: "test/parity/queue-origin-reports.json" },
+    "/queue?origin=inbox": { stage: "verified", receipt: "test/parity/queue-origin-inbox.json" },
+    "/sources": { stage: "verified", receipt: "test/parity/sources.json" },
+    "/sources?view=discovery": { stage: "verified", receipt: "test/parity/sources-view-discovery.json" },
+    "/sources?view=sessions": { stage: "verified", receipt: "test/parity/sources-view-sessions.json" },
+    "/sources?view=upstream": { stage: "verified", receipt: "test/parity/sources-view-upstream.json" },
+    "/settings": { stage: "verified", receipt: "test/parity/settings.json" },
+    "/settings/projects": { stage: "verified", receipt: "test/parity/settings-projects.json" },
+    "/settings/models": { stage: "verified", receipt: "test/parity/settings-models.json" },
+    "/settings/limits": { stage: "verified", receipt: "test/parity/settings-limits.json" },
+    "/settings/notifications": { stage: "verified", receipt: "test/parity/settings-notifications.json" },
+    "/settings/sources": { stage: "verified", receipt: "test/parity/settings-sources.json" },
+    "/settings/repair": { stage: "verified", receipt: "test/parity/settings-repair.json" },
+    "/settings/tokens": { stage: "verified", receipt: "test/parity/settings-tokens.json" },
+    "/cleanup": { stage: "verified", receipt: "test/parity/cleanup.json" },
+  },
 };

@@ -1,0 +1,74 @@
+{
+  "surface": "shell/actions",
+  "owner": "package/actions",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "submit.confirm",
+    "submit.typed-parameters",
+    "submit.cancel",
+    "submit.denied",
+    "submit.stale-target",
+    "submit.stale-catalog",
+    "submit.hold",
+    "submit.revoked",
+    "submit.expired",
+    "submit.duplicate",
+    "submit.recover"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testStopReviewKeepsOneRequestIDAndSavesOnlyTheConfirmedReceipt",
+        "native action confirms only the displayed run and never replays a stop"
+      ]
+    },
+    {
+      "from": 2,
+      "count": 1,
+      "tests": [
+        "HostedTests/RecoveryTests/testStartLinkRequiresReviewAndDecliningKeepsTheDraft"
+      ]
+    },
+    {
+      "from": 3,
+      "count": 2,
+      "tests": [
+        "native action rejects a changed thread, a finished run and a rolled-back surface"
+      ]
+    },
+    {
+      "from": 5,
+      "count": 2,
+      "tests": [
+        "native action rechecks the catalog, hold, ticket numbering and chosen parameters"
+      ]
+    },
+    {
+      "from": 7,
+      "count": 1,
+      "tests": [
+        "native action cannot cross sessions or survive group revocation"
+      ]
+    },
+    {
+      "from": 8,
+      "count": 1,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testExpiredConfirmationAllowsFreshDecisionForSameSubject",
+        "native action requires the original live session and an unexpired confirmation"
+      ]
+    },
+    {
+      "from": 9,
+      "count": 2,
+      "tests": [
+        "native action recovers a lost start reply and deduplicates an in-flight delivery",
+        "FactoryCoreTests/LiveStoreTests/testLostResponseReconcilesOnlyByIDAcrossRelaunchAndRenumbering"
+      ]
+    }
+  ]
+}

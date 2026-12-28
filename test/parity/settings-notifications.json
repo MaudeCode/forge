@@ -1,0 +1,97 @@
+{
+  "surface": "/settings/notifications",
+  "owner": "hosted/notifications",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "delivery.needsYou",
+    "delivery.failed",
+    "delivery.providerAuth",
+    "delivery.quotaHold",
+    "delivery.noPr",
+    "delivery.finished",
+    "delivery.epicCompleted",
+    "delivery.intake",
+    "delivery.intakeProblems",
+    "delivery.intakePromoted",
+    "delivery.intakeHeld",
+    "delivery.intakeNeedsYou",
+    "configure.absent",
+    "configure.disabled",
+    "configure.event-level",
+    "configure.unknown-event",
+    "configure.defaults",
+    "testNotification.sent",
+    "testNotification.off",
+    "testNotification.denied",
+    "notifications.page-head.Copy page link",
+    "notifications.header.Send a test notification",
+    "configure.quiet",
+    "configure.repeat",
+    "testNotification.failed",
+    "testNotification.expired",
+    "testNotification.authenticated-return"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 12,
+      "tests": [
+        "Server projection and FactoryCore decode · notifications",
+        "native notifications edit a new server event without sending a test on save",
+        "Epic completion and chain completion use independent delivery settings",
+        "web:capacity.notificationChoices",
+        "HostedTests/Tour/testPresentation · notifications (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 12,
+      "count": 5,
+      "tests": [
+        "web:capacity.notificationsOff",
+        "Server projection and FactoryCore decode · notifications",
+        "native notifications edit a new server event without sending a test on save",
+        "HostedTests/Tour/testPresentation · notifications (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 17,
+      "count": 3,
+      "tests": [
+        "native notifications edit a new server event without sending a test on save",
+        "web:capacity.notificationTest",
+        "HostedTests/Tour/testPresentation · notifications (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 20,
+      "count": 2,
+      "tests": [
+        "Server projection and FactoryCore decode · notifications",
+        "web:parity.notifications",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "HostedTests/Tour/testPresentation · notifications (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 22,
+      "count": 2,
+      "tests": [
+        "Server projection and FactoryCore decode · disabled",
+        "Server projection and FactoryCore decode · notifications",
+        "web:capacity.notificationChoices",
+        "HostedTests/Tour/testPresentation · notifications (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 24,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testNotificationPresentationPreservesSessionOutcomes",
+        "native notifications edit a new server event without sending a test on save",
+        "FactoryCoreTests/SessionTests/testOnlyDashboardReturnsReachTheSystemBrowser"
+      ]
+    }
+  ]
+}

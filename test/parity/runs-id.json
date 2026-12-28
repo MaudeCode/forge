@@ -1,0 +1,126 @@
+{
+  "surface": "/runs/:id",
+  "owner": "hosted/runDetail",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "inspect.timing",
+    "inspect.partial-error",
+    "inspect.missing",
+    "stopJob.confirm",
+    "stopJob.refused",
+    "stopJob.finished-denied",
+    "inspect.waiting",
+    "inspect.owner",
+    "inspect.model",
+    "inspect.provider",
+    "inspect.project",
+    "inspect.timeline",
+    "inspect.journal",
+    "inspect.activity",
+    "inspect.ci",
+    "inspect.review",
+    "inspect.human-input",
+    "inspect.cleanup",
+    "inspect.stale",
+    "stopJob.busy",
+    "rail.thread",
+    "rail.filter",
+    "runs.run-actions.Open in T3 Code",
+    "runs.run-actions.PR",
+    "runs.run-actions.Ticket",
+    "runs.run-actions.Cleanup review",
+    "runs.run-actions.Stop run",
+    "runs.page-head.Copy page link",
+    "runs.page-head.Stop run",
+    "runs.event.Copy entry",
+    "runs.event.Open run",
+    "runs.event.Open in new tab",
+    "runs.event.Copy link",
+    "stopJob.open",
+    "stopJob.cancel"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 3,
+      "tests": [
+        "native run inspection merges archived and live jobs and keeps partial timing without a stop",
+        "FactoryCoreTests/LiveStoreTests/testDetailChangeKeepsTheStreamButRejectsThePriorResponse"
+      ]
+    },
+    {
+      "from": 3,
+      "count": 3,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testStopReviewKeepsOneRequestIDAndSavesOnlyTheConfirmedReceipt",
+        "native action confirms only the displayed run and never replays a stop",
+        "native action rejects a changed thread, a finished run and a rolled-back surface"
+      ]
+    },
+    {
+      "from": 6,
+      "count": 12,
+      "tests": [
+        "Server projection and FactoryCore decode · details",
+        "HostedTests/Tour/testPresentation · detail (390, 669 and 951 pt)",
+        "native run inspection merges archived and live jobs and keeps partial timing without a stop"
+      ]
+    },
+    {
+      "from": 18,
+      "count": 2,
+      "tests": [
+        "FactoryCoreTests/LiveStoreTests/testDetailChangeKeepsTheStreamButRejectsThePriorResponse",
+        "native action rejects a changed thread, a finished run and a rolled-back surface"
+      ]
+    },
+    {
+      "from": 20,
+      "count": 2,
+      "tests": [
+        "web:parity.navigation.runs",
+        "Server projection and FactoryCore decode · details",
+        "HostedTests/RecoveryTests/testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress"
+      ]
+    },
+    {
+      "from": 22,
+      "count": 5,
+      "tests": [
+        "web:parity.runs",
+        "Server projection and FactoryCore decode · details",
+        "FactoryCoreTests/LiveStoreTests/testStopReviewKeepsOneRequestIDAndSavesOnlyTheConfirmedReceipt"
+      ]
+    },
+    {
+      "from": 27,
+      "count": 6,
+      "tests": [
+        "Server projection and FactoryCore decode · workflow",
+        "web:parity.runs",
+        "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 33,
+      "count": 1,
+      "tests": [
+        "Server projection and FactoryCore decode · workflow",
+        "FactoryCoreTests/LiveStoreTests/testStopReviewKeepsOneRequestIDAndSavesOnlyTheConfirmedReceipt"
+      ]
+    },
+    {
+      "from": 34,
+      "count": 1,
+      "tests": [
+        "Server projection and FactoryCore decode · workflow",
+        "HostedTests/Tour/testPresentation · detail (390, 669 and 951 pt)",
+        "FactoryCoreTests/LiveStoreTests/testStopReviewKeepsOneRequestIDAndSavesOnlyTheConfirmedReceipt",
+        "native action confirms only the displayed run and never replays a stop",
+        "HostedTests/Tour/testPresentation · Stop, Queue, session ticket, token and logout cancellation"
+      ]
+    }
+  ]
+}

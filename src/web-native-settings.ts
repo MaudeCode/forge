@@ -37,7 +37,7 @@ class Registry {
   actions = new Map<string, () => void>();
   controls = new Map<string, { field: Field; write: (value: string) => void }>();
 
-  tab(id: string, text: string, paths?: string[]) {
+  tab(id: string, text: string, paths = ["/settings/" + id]) {
     const tab: Tab = { id, text, groups: [], paths };
     this.tabs.push(tab);
     return (id: string, text: string, detail?: string) => {
@@ -190,7 +190,7 @@ type Context = { capabilities: string[]; runtime: string; watchIds: Map<Watch, s
   providers: z.infer<typeof modelSchema>["providers"]; now: number; sources?: z.infer<typeof sourceSchema>; status: z.infer<typeof statusSchema>; original: Map<Project, string> };
 
 function projects(r: Registry, c: Config, { sources, status, original }: Context) {
-  const group = r.tab("projects", "Projects"), tracker = sources?.tracker;
+  const group = r.tab("projects", "Projects", ["/settings", "/settings/projects"]), tracker = sources?.tracker;
   const add = group("setup", "Setup", sources ? undefined : "Catalog unavailable. Saved mappings are unchanged.");
   add.actions.push(r.action("addProject", "Add project", "plus", () => c.projects.push({
     name: "New project", enabled: false, trackerProjectId: "", runtimeProjectId: "", key: "", repoPath: "",
@@ -471,9 +471,16 @@ function sourceSettings(r: Registry, section: Section, c: Config, { status, runt
   });
 }
 
+export const sourceViews = {
+  triage: { id: "triage", text: "Inbox", address: "/sources" },
+  discovery: { id: "discovery", text: "Discovery", address: "/sources?view=discovery" },
+  upstream: { id: "upstream", text: "Upstream", address: "/sources?view=upstream" },
+  sessions: { id: "sessions", text: "Sessions", address: "/sources?view=sessions" },
+};
+
 function sourceTabs(r: Registry, c: Config, ctx: Context) {
   const { status, now, runtime } = ctx;
-  const inboxes = c.triage || status.triageStreams.length;
+  const inboxes = c.triage || status.triageStreams.length || status.triageReports.length;
   if (inboxes) {
     const owed = status.triageReports.filter(report => report.data.stage === "owner").length;
     const triage = r.tab("triage", "Inbox triage · " + owed, ["/sources", "/triage"]);
@@ -481,7 +488,7 @@ function sourceTabs(r: Registry, c: Config, ctx: Context) {
       { ...link("Open inbox triage", "/sources"), symbol: "tray" }, { ...link("Promoted reports", "/queue?origin=reports"), symbol: "checklist" },
     ];
   }
-  const discovery = r.tab("discovery", "Discovery", ["/sources?view=discovery", ...inboxes ? [] : ["/sources", "/triage"]]);
+  const discovery = r.tab("discovery", "Discovery", [sourceViews.discovery.address, ...inboxes ? [] : ["/sources", "/triage"]]);
   const runs = recentRuns(status, "discovery");
   for (const [i, p] of c.projects.entries()) {
     const d = status.discovery.find(d => d.projectId === p.trackerProjectId);
@@ -494,14 +501,14 @@ function sourceTabs(r: Registry, c: Config, ctx: Context) {
       switchTab("Discovery settings", "sources")];
   }
   const sessions = status.sessionTickets, count = sessions?.rows?.length ?? sessions?.total ?? 0;
-  const sessionTab = r.tab("sessions", runtime + " sessions · " + count, ["/sources?view=sessions"]);
+  const sessionTab = r.tab("sessions", runtime + " sessions · " + count, [sourceViews.sessions.address]);
   const session = sessionTab("session.summary", count + (count === 1 ? " ticket" : " tickets") + " not started",
     lines(sessions?.error?.message, sessions?.at ? "Reported by " + runtime + " sessions" : "Sessions have not been read yet."));
   if (sessions?.at) session.dates = [option(sessions.at, "Sessions read")];
   session.menu = session.actions = [{ ...link("Open in Queue", "/queue?origin=sessions"), symbol: "checklist" }];
 
   const due = status.upstreams.filter(row => row.pending).length;
-  const section = r.tab("upstream", "Upstream releases · " + due, ["/sources?view=upstream", "/upstream"]);
+  const section = r.tab("upstream", "Upstream releases · " + due, [sourceViews.upstream.address, "/upstream"]);
   const upstream = c.upstream;
   if (!upstream) {
     section("unconfigured", "Watched releases", "Configure an upstream prompt file to enable reviews.");
@@ -709,6 +716,20 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
       apply();
     }
     registry = describe(config, ctx);
+  }
+  // Link actions reuse the exact destination of the corresponding row. Keep
+  // immediate buttons and their long-press aliases on the same draft.
+  for (const group of registry.tabs.flatMap(tab => tab.groups)) {
+    const menu = [...group.menu];
+    for (const item of group.actions) {
+      if (!menu.some(c => c.intent === item.intent && c.target === item.target)) menu.push(item);
+    }
+    const destination = menu.find(c => c.intent === "external" && c.available !== false)?.target;
+    if (destination) {
+      if (destination.startsWith("/")) menu.push({ intent: "openNew", target: destination, text: "Open in browser", symbol: "safari" });
+      if (!menu.some(c => c.intent === "copyLink")) menu.push(copy(destination));
+    }
+    group.menu = menu;
   }
   const screen = versioned({ version: 1, route: settings.route, presentation: "native",
     requires: [...requires, ...client.capabilities.filter(c => c === "sources.v1" || c === "repair.v1")],

@@ -4,10 +4,13 @@ import { decisionSentence, nowSections, milestoneFeeds, modelStatus, providerOf,
 import { APPEARANCES, THEMES } from "../web/lib/theme.js";
 import { MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
 import { currentReports, inboxChange, inboxMutation, inboxScreen, reportRow } from "./web-native-inbox.ts";
-import { allowance, statusSchema } from "./web-native-settings.ts";
+import { allowance, sourceViews, statusSchema } from "./web-native-settings.ts";
 import { memberRow, personalQueue } from "./web-native-queue.ts";
 import { limits, receiptRows, type Context } from "./web-native-start.ts";
-import { command, pagedSection, section, previewEnabled, versioned } from "./web-native-offers.ts";
+import { command, eventActions, pagedSection, section, previewEnabled, versioned } from "./web-native-offers.ts";
+
+export const dashboardAccents = Object.fromEntries(THEMES.map(({ id, light, dark }) =>
+  [id, { light: light.accent, dark: dark.accent }]));
 
 type Job = Context["data"]["jobs"][number];
 const refresh = command("refresh", "Refresh", "arrow.clockwise");
@@ -29,8 +32,7 @@ function log(ctx: Context, kind: string, archive: Job[]) {
     : kind === "cleanup" ? e.kind.startsWith("cleanup.") : e.kind === kind)).map(e => {
     const run = e.jobId && known.has(e.jobId) ? e.jobId : undefined;
     return { id: String(e.id), text: e.text.slice(0, 4096), kind: "timeline", metadata: e.time,
-      link: run ? { ...link("/runs/:id"), input: { id: run } } : undefined,
-      menu: [...run ? [command("open", "Open run", "arrow.right")] : [], copy("Copy entry")] };
+      ...eventActions(run) };
   });
   return { panel: panel("Log"), state: rows.length ? "ready" : "empty", invalidateOn: ["journal", "jobs"],
     message: rows.length ? undefined : "Nothing recorded yet.", sections: [section("events", "Log", rows)],
@@ -125,7 +127,10 @@ export function dashboardScreen(ctx: Context, route: string, raw: unknown, versi
     if (params.has("view") && params.get("view") !== "triage") return;
     if (input.reserve === "true") params.set("reserve", "yes");
     else params.delete("reserve");
-    return { ...inboxScreen(ctx, params, false, switchRows(ctx, route).find(r => r.id === "triage")),
+    const inbox = ctx.config.triage || ctx.status.triageStreams?.length || currentReports(ctx.status).length ||
+      ctx.status.triageMatches?.length || ctx.status.triageResults?.length;
+    const views = Object.values(sourceViews).filter(view => view.id !== "triage" || inbox);
+    return { views, ...inboxScreen(ctx, params, false, switchRows(ctx, route).find(r => r.id === "triage")),
       form: { id: "triage", trigger: "submit", buttons: [], fields: [{ id: "reserve", text: "Override triage pause and reserve",
         control: "toggle", value: input.reserve ?? "false" }] },
       invalidateOn: ["triageReports", "triageMatches", "triageResults", "triageStreams", "triageDecision"] };

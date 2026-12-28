@@ -92,7 +92,7 @@ async function webFixture(t: TestContext) {
           f.finish = resolve;
         });
       if (args[0] === "epic") return args[1] === "epic-404" ? { code: 1, data: { notFound: true } } : args[1] === "epic-500" ? { code: 1, data: { message: "Private diagnostics" } } : { code: 0, data: { id: args[1], title: "Fixture Epic" } };
-      if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { id: "t8", key: args[1], title: "Fixture ticket", ...f.ticket } };
+      if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { id: "t8", key: args[1], title: "Fixture ticket", status: "todo", ...f.ticket } };
       return { code: 0, data: { ok: true } };
     },
   });
@@ -186,6 +186,8 @@ test("native settings bind edits to the offered fields and original configuratio
   const page = await read();
   assert.equal(page.presentation, "native");
   assert.equal(page.tabs.length, 7);
+  assert.ok(page.tabs.find((tab: { id: string }) => tab.id === "projects").paths.includes("/settings"), "Bare Settings must open Projects");
+  for (const tab of page.tabs) assert.ok(tab.paths?.includes("/settings/" + tab.id), "Missing destination for " + tab.id);
   assert.ok(!JSON.stringify(page).includes(config.runtime.credentialFile));
   const edit = (values: object) => ({ base: page.base, edits: [{ values }] });
   const draft = edit({ "discovery.emptyCooldownHours": "48" });
@@ -239,6 +241,8 @@ test("native Sources keeps session origin and watch edits separate from live swi
   const { base, tabs } = await read();
   const session = tabs.find((tab: any) => tab.id === "sessions");
   assert.equal(session?.groups[0].menu[0].target, "/queue?origin=sessions");
+  assert.deepEqual(session.groups[0].menu.map((c: any) => c.intent), ["external", "openNew", "copyLink"]);
+  assert.ok(session.groups[0].menu.every((c: any) => c.target === "/queue?origin=sessions"));
   assert.match(session.text, /1/);
   const add = { values: {}, action: "addWatch" };
   const edit = { values: { "watch.0.name": "Example", "watch.0.repo": "Up/Example", "watch.0.firstBase": "v1",
@@ -591,6 +595,30 @@ test("native v1 projects a signed-in Runs page without exposing dashboard state"
   assert.deepEqual(page.pagination, { offset: 0, limit: 1, total: 2, next: 1 });
   assert.equal(page.navigation.find((tab: { route: string }) => tab.route === "/runs").badge, 1);
   assert.doesNotMatch(JSON.stringify(page), /private|config|enabled/);
+});
+
+test("native dashboard discovery requires a complete server and a compatible session probe", async t => {
+  const { f } = await nativeFixture(t, undefined);
+  setEnv(t, "FORGE_NATIVE_ROLLBACK", undefined);
+  const discover = async (version: string) => (await f.request("/api/auth", {
+    headers: { Cookie: f.cookie, "X-Forge-Native": "session", "X-Forge-Dashboard": version },
+  })).json();
+  const current = await discover("1");
+  assert.deepEqual(current.tabs?.map((item: { route: string }) => item.route), ["/", "/queue", "/runs", "/sources", "/controls"]);
+  assert.equal((await discover("0")).tabs, undefined);
+  assert.equal((await (await f.request("/api/auth", { headers: { Cookie: f.cookie } })).json()).tabs, undefined);
+  const read = async (version: string) => (await f.request("/api/native/screen", {
+    method: "POST", headers: { Cookie: f.cookie, "X-Forge-Dashboard": version }, body: JSON.stringify(native.request),
+  })).json();
+  const [supported, older] = await Promise.all([read("1"), read("0")]);
+  assert.equal(supported.presentation, "native");
+  assert.equal(older.presentation, "legacy");
+  process.env.FORGE_NATIVE_ROLLBACK = "1";
+  assert.equal((await discover("1")).tabs, undefined);
+  assert.equal((await read("1")).reason, "disabled");
+  delete process.env.FORGE_NATIVE_ROLLBACK;
+  process.env.FORGE_NATIVE_PREVIEW = "shell/session,shell/native,/,/queue,/runs,/sources,/controls";
+  assert.equal((await discover("1")).tabs, undefined);
 });
 
 test("native surfaces stay off unless the server and installed controls agree", async t => {
@@ -953,7 +981,7 @@ test("a ticket read returns the allowlisted detail, and a failed or malformed on
   f.sessionTickets = { rows: [{ taskId: "other", sources: [] }, { taskId: "t8", sources, title: "Stale title" }] };
   const read = await request("/api/tickets/app-8", { headers: { Cookie: cookie } });
   assert.equal(read.status, 200);
-  assert.deepEqual(await read.json(), { id: "t8", key: "APP-8", title: "Fixture ticket", sessionSources: sources }, "only the matching session sources accompany the scheduler detail");
+  assert.deepEqual(await read.json(), { id: "t8", key: "APP-8", title: "Fixture ticket", status: "todo", sessionSources: sources }, "only the matching session sources accompany the scheduler detail");
   assert.deepEqual(calls.at(-1)?.args, ["ticket", "APP-8"], "the key is normalised before it reaches the scheduler");
   assert.equal((await request("/api/tickets/APP-404", { headers: { Cookie: cookie } })).status, 404, "an unknown ticket or project is not found");
   const failed = await request("/api/tickets/APP-500", { headers: { Cookie: cookie } });
@@ -1345,7 +1373,11 @@ test("native ticket panel keeps only this ticket's history and maps unreadable r
   f.ticket = { projectId: "app", status: "todo", automationReady: true, description, acceptanceCriteria: "Keep it",
     blockedBy: [{ key: "APP-7", title: "First", done: true }], url: "javascript:bad" };
   f.history = [{ ...native.jobs[0], taskId: "t8", state: "complete" }, native.jobs[1]];
+  f.sessionTickets = { rows: [{ taskId: "t8", sources: [
+    { threadId: "latest", at: "2026-01-02" }, { threadId: "earlier", at: "2026-01-01" },
+  ] }] };
   const page = await read("APP-8");
+  assert.equal(page.panel.menu.find((m: any) => m.intent === "thread")?.subjectId, "latest");
   assert.equal(page.presentation, "native");
   const rows = (id: string) => page.sections.find((s: any) => s.id === id).rows;
   assert.equal(rows("description").map((r: any) => r.text).join(""), description);
@@ -1381,6 +1413,13 @@ test("native run inspection merges archived and live jobs and keeps partial timi
   const rows = page.sections.flatMap((section: any) => section.rows);
   for (const value of ["8m", "Review unavailable", "Core", "Checks finished", "Human requests"])
     assert.ok(rows.some((row: any) => JSON.stringify(row).includes(value)), value);
+  const event = rows.find((row: any) => row.text === "Checks finished");
+  assert.equal(event.link?.input.id, "past", "Timeline actions belong to the inspected run");
+  assert.ok(event.menu.some((c: any) => c.intent === "copyText"));
+  assert.equal(page.panel.menu.some((c: any) => c.intent === "stopJob"), false);
+  const active = await read(native.row.id);
+  assert.deepEqual(active.panel.menu.find((c: any) => c.intent === "stopJob"),
+    active.head.menu.find((c: any) => c.intent === "stopJob"));
   assert.equal((await read("unknown")).state, "error", "a different job's report must not fill the detail");
 });
 
@@ -1433,6 +1472,8 @@ test("native queue keeps held-only results actionable and a pending chain out of
   const row = page.sections.find((s: any) => s.id === "held").rows[0];
   assert.match(row.detail, /Owned branch/);
   const answerable = page.sections.find((s: any) => s.id === "held").rows[1];
+  assert.ok(page.panel.menu.some((c: any) => c.intent === "queueChange" && c.values.action === "pause"),
+    "Queue heading must share the reviewed pause command");
   const menu = answerable.menu.map((c: any) => [c.intent, c.target].join(":"));
   assert.equal(new Set(menu).size, menu.length, "Swift must decode both Investigate and Answer and start");
   const inspect = row.menu.find((c: any) => c.text === "Investigate");
@@ -1449,7 +1490,10 @@ test("native queue refuses a move against a replaced plan without sending a comm
   f.queue = { plans: [plan("1"), plan("2")] };
   const page = await read();
   assert.equal(page.presentation, "native");
-  const move = page.sections.find((s: any) => s.id === "mine").rows[1].menu.find((c: any) => c.text === "Move up");
+  const menu = page.sections.find((s: any) => s.id === "mine").rows[1].menu;
+  assert.deepEqual(menu.filter((c: any) => c.swipe).map((c: any) => c.text),
+    ["Move to the top", "Change provider", "Cancel queued run"]);
+  const move = menu.find((c: any) => c.text === "Move up");
   f.queue = { plans: [plan("3"), plan("2")] };
   assert.equal((await write(move.values)).status, 409);
   assert.deepEqual(f.calls, []);
@@ -1591,6 +1635,15 @@ test("native Controls rejects a stale switch before changing automation", async 
   assert.deepEqual(f.calls.map(c => c.args), [["pause"]]);
 });
 
+test("native Sources offers discovery first without an inbox and retains pending triage", async t => {
+  const { f, read } = await dashboardFixture(t);
+  const links = async () => (await read("/sources")).views?.map((v: { address: string }) => v.address);
+  const sources = ["/sources?view=discovery", "/sources?view=upstream", "/sources?view=sessions"];
+  assert.deepEqual(await links(), sources);
+  f.queue = { triageReports: [{ data: { stage: "working", outcome: "waiting", ticket: "IN-1", ticketId: "r1", inboxId: "in", project: "App" }, text: "IN-1 waiting" }] };
+  assert.deepEqual(await links(), ["/sources", ...sources]);
+});
+
 test("native Inbox shares the reviewed duplicate and rejects a replacement target", async t => {
   const { f, read, change } = await dashboardFixture(t);
   const confirmation = { version: 3, targetId: "original" };
@@ -1602,6 +1655,7 @@ test("native Inbox shares the reviewed duplicate and rejects a replacement targe
     .find((r: any) => r.key === "IN-8")?.menu.filter((c: any) => c.intent === "operate");
   const offered = actions(await read("/sources"));
   const close = offered?.find((c: any) => c.text === "Confirm duplicate");
+  assert.equal(close?.swipe, true);
   assert.match(close?.dialog?.message ?? "", /feedback.*APP-5/);
   for (const page of [await read("/"), await read("/ticket", { id: "IN-8" })]) {
     assert.deepEqual(actions(page).map((c: any) => c.text), offered.map((c: any) => c.text));
@@ -1641,6 +1695,7 @@ test("native Inbox keeps active reports visible without a queue projection and n
   }
   data.outcome = "waiting";
   const run = rows(await queue())[0].buttons[0];
+  assert.equal(run.swipe, true, "Queue Inbox must expose the same confirmed triage action on swipe");
   assert.match(run.dialog.message, /daily limit/);
   assert.equal((await change(run.values)).status, 200);
   assert.deepEqual(f.calls.map(c => c.args), [["triage-run", "r4"]]);

@@ -1,11 +1,21 @@
 import FactoryCore
 import SwiftUI
 
+extension LiveState {
+    func values(for fields: [String]?, input: [String: String]? = nil) -> [LiveValue?] {
+        let sections = fields?.map { status[$0] } ?? [.object(status)]
+        return sections + [config, version.map(LiveValue.string), input.map { .object($0.mapValues(LiveValue.string)) }]
+    }
+}
+
 struct ScreenView: View {
     let title: String
     let load: ([String: String]) async throws -> Screen
     let follow: (String, Bool) -> Void
     let close: () -> Void
+    var standalone = false
+    var back = false
+    var compose, summary: (() -> Void)?
     var inline = false
     var address: String?
     var start: LiveStore?
@@ -22,7 +32,7 @@ struct ScreenView: View {
     var snapshot: LiveState?
     private var observedValues: [LiveValue?] {
         guard let snapshot, let fields = page?.invalidateOn else { return catalog }
-        return fields.map { snapshot.status[$0] } + [snapshot.config, snapshot.version.map(LiveValue.string)]
+        return snapshot.values(for: fields)
     }
     var live: LiveStore?
     var revision = 0
@@ -225,21 +235,19 @@ struct ScreenView: View {
                         if investigate { input["investigate"] = link }
                     }
                 }
-                if overview {
-                    input["dismissed"] = live?.dismissedIssues.sorted().suffix(100).joined(separator: ",")
-                    input["failures"] = operations.filter(\.needsAttention).map { $0.id.uuidString.lowercased() }.joined(separator: ",")
-                    input["queued"] = operations.filter { !$0.dismissible }.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
-                }
-                if store != nil {
-                    input["receipts"] = operations.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
-                    input["pending"] = operations.filter { !$0.dismissible || $0.state == .uncertain }
-                        .map(\.subjectID).joined(separator: ",")
+                if let store {
+                    input.merge(store.requestInput(overview: overview)) { _, new in new }
                     if requested { input["review"] = "yes" }
                     if !queue { applied = [:] }
                 }
                 let result = try await load(input)
                 try Task.checkCancellation()
                 guard store != nil || input == applied else { return }
+                if standalone, result.route == "/sources", let first = result.views?.first,
+                   first.id == "discovery", first.address == "/sources?view=discovery" {
+                    follow(first.address, false)
+                    return
+                }
                 if queue {
                     if result.form?.id == "start" {
                         queueDraft = ["hold": result.hold ?? "", "numbering": result.numbering ?? ""]
@@ -365,13 +373,18 @@ struct ScreenView: View {
     private var showingEpic: Bool { queue && queryValue("epic", in: applied["address"]) != nil }
 
     private func destinations(_ views: [Screen.Destination]) -> some View {
-        let current = queryValue("origin", in: list.address) ?? queryValue("view", in: list.address) ?? "next"
+        let sources = page?.route == "/sources"
+        let current = sources ? "triage" : queryValue("origin", in: list.address) ?? queryValue("view", in: list.address) ?? "next"
         let count = typeSize.isAccessibilitySize ? 1 : typeSize > .xLarge ? 2
             : views.count > 4 && horizontalSize != .regular ? 3 : max(1, views.count)
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: count), spacing: 4) {
             ForEach(views) { view in
                 let active = current == view.id
                 Button {
+                    if sources {
+                        if !active { follow(view.address, false) }
+                        return
+                    }
                     applied = ["address": view.address]
                     list = Screen.ListState()
                     reload()
@@ -629,19 +642,31 @@ struct ScreenView: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run") : editingQueue || showingEpic ? "Back" : "Close"
-            Button(exit, systemImage: inline ? "safari" : editingQueue || showingEpic ? "chevron.backward" : "xmark") {
-                if editingQueue {
-                    applied = ["address": applied["address"] ?? ""]
-                    reload()
-                } else if showingEpic {
-                    list = queueParent ?? Screen.ListState()
-                    queueParent = nil
-                    applied = ["address": list.address ?? "view=epics"]
-                    reload()
-                } else { close() }
-            }.help(exit)
-                .keyboardShortcut(.cancelAction)
+            if let compose {
+                Button("Start a run", systemImage: "play.fill", action: compose).help("Start a run")
+            }
+            if let summary {
+                Button("Run summary", systemImage: "chart.bar", action: summary).help("Run summary")
+            }
+            if standalone && !editingQueue && !showingEpic {
+                if back {
+                    Button("Back", systemImage: "chevron.backward", action: close).help("Back").keyboardShortcut(.cancelAction)
+                }
+            } else {
+                let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run") : editingQueue || showingEpic ? "Back" : "Close"
+                Button(exit, systemImage: inline ? "safari" : editingQueue || showingEpic ? "chevron.backward" : "xmark") {
+                    if editingQueue {
+                        applied = ["address": applied["address"] ?? ""]
+                        reload()
+                    } else if showingEpic {
+                        list = queueParent ?? Screen.ListState()
+                        queueParent = nil
+                        applied = ["address": list.address ?? "view=epics"]
+                        reload()
+                    } else { close() }
+                }.help(exit)
+                    .keyboardShortcut(.cancelAction)
+            }
             buttons(page?.panel.buttons, path: pagePath)
             if let menu = page?.panel.menu, !menu.isEmpty {
                 if page?.route == "/cleanup" {
@@ -689,7 +714,7 @@ struct ScreenView: View {
                 (command.intent == "unused" || (command.intent == "selected" ? !list.selected.isEmpty : item != nil))
         case "expand" where queue: return command.values != nil
         case "stopQueue", "dismissCleanup", "expand", "rescan": return page.route == "/cleanup" && inspection == nil
-        case "thread": return (page.route == "/cleanup" || queue) && command.subjectId != nil
+        case "thread": return (page.route == "/cleanup" || page.route == "/ticket" || queue) && command.subjectId != nil
         case "run": return command.subjectId.flatMap(Screen.Link.runPath) != nil
         case "ticketPanel": return command.subjectId.flatMap(Screen.Link.ticketPath) != nil
         case "cleanup": return command.subjectId == item?.id && item.flatMap { Screen.Link.runPath($0.id) } != nil
@@ -712,11 +737,13 @@ struct ScreenView: View {
         case "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic":
             return page.route == "/ticket" && command.subjectId != nil && live?.canWrite == true
         case "session": return item != nil || command.subjectId != nil
+        case "selectionMode": return !ids.isEmpty && inspection == nil
+        case "startOptions": return queue && page.form?.id == "options"
         case "select": return inspection == nil && item.map { ids.contains($0.id) } ?? false
         case "selectAll": return inspection == nil && !ids.isEmpty
         case "done": return list.selecting
         case "clear", "copySelected": return !list.selected.isEmpty
-        case "stopJob": return command.available == true && live?.canWrite == true && command.subjectId == item?.id
+        case "stopJob": return command.available == true && live?.canWrite == true && command.subjectId == (item ?? page.head)?.id
         default: return false
         }
     }
@@ -880,6 +907,8 @@ struct ScreenView: View {
             case "external":
                 if let url = item?.links?.first(where: { $0.id == command.target })?.url { browser(url.absoluteString) }
             case "copyKey": if let key = item?.key ?? command.values?["key"] { UIPasteboard.general.string = key }
+            case "selectionMode": list.toggleSelectionMode()
+            case "startOptions": optionsOpen.toggle()
             case "select": if let item { list.toggle(item.id, in: ids) }
             case "selectAll": list.toggleAll(ids)
             case "clear": list.clear()
@@ -904,11 +933,26 @@ struct ScreenView: View {
     @ViewBuilder
     private func target<Content: View>(_ view: Content, _ menu: [Screen.Command]?, path: String? = nil,
                                        item: Screen.Row? = nil, section: String? = nil) -> some View {
-        if let menu, !menu.isEmpty {
-            view.screenMenu(menu) { commands, voice in
-                buttons(commands, path: path, item: item, section: section, menu: true, voice: voice)
+        let commands = menu ?? []
+        let address = standalone && section == nil && (item == nil || item?.link != nil) ? path : nil
+        if !commands.isEmpty || address != nil {
+            view.screenMenu(commands, includeLinks: address != nil) { offered, voice in
+                if voice { linkActions(address, excluding: commands) }
+                buttons(offered, path: path, item: item, section: section, menu: true, voice: voice)
+                if !voice { linkActions(address, excluding: commands) }
             }
         } else { view }
+    }
+
+    @ViewBuilder private func linkActions(_ address: String?, excluding commands: [Screen.Command]) -> some View {
+        if let address, !Screen.Entry.extensionRoute(address) {
+            if !commands.contains(where: { $0.intent == "copyLink" }) {
+                Button("Copy link", systemImage: "link") { follow(address, true) }
+            }
+            if !commands.contains(where: { $0.intent == "openNew" || ($0.intent == "open" && $0.available == false) }) {
+                Button("Open in browser", systemImage: "safari") { browser(address) }
+            }
+        }
     }
 
     private func buttons(_ commands: [Screen.Command]?, path: String? = nil, item: Screen.Row? = nil,
@@ -933,6 +977,7 @@ struct ScreenView: View {
         switch command.intent {
         case "check" where checkingRow != nil && checkingRow == item?.id: return command.alternate
         case "collapse" where list.folded.contains(section ?? ""): return command.alternate
+        case "selectionMode" where list.selecting: return command.alternate
         case "select" where list.selected.contains(item?.id ?? ""): return command.alternate
         case "selectAll" where list.selected.count == page?.selection?.ids.count: return command.alternate
         default: return nil
@@ -1065,27 +1110,74 @@ struct StartScreen: View {
     var queue = false
     @Environment(\.scenePhase) private var phase
 
-    var body: some View {
+    var companion: ScreenView?
+    @State private var fraction: CGFloat = 0.45
+    @GestureState private var drag: CGFloat = 0
+
+    @ViewBuilder
+    private func layout(_ detail: ScreenView) -> some View {
+        if let companion {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let split = width >= 580
+                HStack(spacing: 0) {
+                    if split {
+                        let available = width - 32
+                        let lower = min(260 / available, 0.5)
+                        let position = min(1 - lower, max(lower, fraction + drag / available))
+                        rendered(companion, queue: companion.queue)
+                            .frame(width: available * position)
+                        Button("Resize panes", systemImage: "line.3.horizontal") { fraction = 0.45 }
+                            .labelStyle(.iconOnly).rotationEffect(.degrees(90))
+                            .frame(width: 32).frame(maxHeight: .infinity)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground))
+                            .contentShape(Rectangle())
+                            .help("Reset pane widths")
+                            .accessibilityValue(Double(position).formatted(.percent.precision(.fractionLength(0))))
+                            .accessibilityAdjustableAction { direction in
+                                fraction = min(1 - lower, max(lower, fraction + (direction == .increment ? 0.05 : -0.05)))
+                            }
+                            .simultaneousGesture(DragGesture(coordinateSpace: .global)
+                                .updating($drag) { value, state, _ in state = value.translation.width }
+                                .onEnded { value in
+                                    fraction = min(1 - lower, max(lower, fraction + value.translation.width / available))
+                                })
+                    }
+                    detail
+                }
+            }
+        } else { detail }
+    }
+
+    private func rendered(_ screen: ScreenView, queue: Bool) -> ScreenView {
         var view = screen
         view.queue = queue
         view.operations = screen.dashboardRoute == nil || ["/", "/controls"].contains(screen.dashboardRoute ?? "") ? live.starts : []
         let sections = ["models", "upNext", "plans", "ticketKeyRevision"] +
             (queue ? ["jobs", "epics", "pinnedEpics", "sessionTickets", "triageResults", "triageReports", "triageMatches", "triageDecision", "epicDetailsRevision"] : [])
         let overview = screen.dashboardRoute != nil
-        if overview { view.snapshot = live.state }
+        if overview || screen.standalone { view.snapshot = live.state }
         else { view.catalog = sections.map { live.state.status[$0] } + (queue ? [live.state.config] : []) }
+        if screen.standalone && screen.address?.hasPrefix("/cleanup") == true {
+            view.revision = live.queuedCleanup + live.cleanups.reduce(0) { $0 + ($1.dismissible ? 2 : 1) }
+        }
         return view
-            .onAppear { live.select(.init(sections: queue || overview ? [.upNext, .epics, .sessionTickets] : [.upNext])) }
-            .onChange(of: phase) { _, next in if next == .active { live.foreground() } }
+    }
+
+    var body: some View {
+        let overview = screen.dashboardRoute != nil
+        layout(rendered(screen, queue: queue))
+            .onAppear { if !screen.standalone { live.select(.init(sections: queue || overview ? [.upNext, .epics, .sessionTickets] : [.upNext])) } }
+            .onChange(of: phase) { _, next in if !screen.standalone && next == .active { live.foreground() } }
             .onChange(of: live.connection) { _, next in if next == .signedOut { screen.close() } }
-            .onDisappear { live.leaveStart() }
+            .onDisappear { if !screen.standalone { live.leaveStart() } }
     }
 }
 
 extension View {
-    @ViewBuilder func screenMenu<Actions: View>(_ menu: [Screen.Command],
+    @ViewBuilder func screenMenu<Actions: View>(_ menu: [Screen.Command], includeLinks: Bool = false,
         @ViewBuilder buttons: @escaping ([Screen.Command], Bool) -> Actions) -> some View {
-        if menu.isEmpty { self }
+        if menu.isEmpty && !includeLinks { self }
         else {
             contentShape(Rectangle())
                 .contextMenu { buttons(menu, false) }

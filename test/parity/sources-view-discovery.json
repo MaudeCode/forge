@@ -1,0 +1,43 @@
+{
+  "surface": "/sources?view=discovery",
+  "owner": "hosted/discovery",
+  "build": "forge-dashboard-v1",
+  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "result": "passed",
+  "passed": [
+    "inspect.included",
+    "inspect.excluded",
+    "inspect.cooldown",
+    "inspect.never",
+    "inspect.latest-run",
+    "inspect.project",
+    "inspect.settings",
+    "discovery.page-head.Copy page link",
+    "discovery.next.Latest discovery run",
+    "discovery.next.Open project",
+    "discovery.next.Discovery settings",
+    "discovery.next.Open in new tab",
+    "discovery.next.Copy link"
+  ],
+  "groups": [
+    {
+      "from": 0,
+      "count": 7,
+      "tests": [
+        "Server projection and FactoryCore decode · sources",
+        "web:sources.run",
+        "HostedTests/Tour/testPresentation · discovery (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 7,
+      "count": 6,
+      "tests": [
+        "Server projection and FactoryCore decode · sources",
+        "HostedTests/SettingsTests/testExpandedRepairMenuCopiesTheWorkflowLink",
+        "web:parity.discovery",
+        "HostedTests/Tour/testPresentation · discovery (390, 669 and 951 pt)"
+      ]
+    }
+  ]
+}

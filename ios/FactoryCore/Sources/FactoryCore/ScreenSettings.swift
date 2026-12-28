@@ -55,6 +55,8 @@ public final class SettingsDraft: ObservableObject {
     private var signedOut = false
     private var refreshPending = false
     private var statusRead: UUID?
+    private let incompatible = PassthroughSubject<Void, Never>()
+    public var requiresDashboard: AnyPublisher<Void, Never> { incompatible.eraseToAnyPublisher() }
     @Published public private(set) var page: Screen.Settings?
     @Published public private(set) var busy = false
     @Published public private(set) var message: String?
@@ -163,10 +165,23 @@ public final class SettingsDraft: ObservableObject {
                 journal = []
             }
             let load = saving ? Request(input: .init(base: nil, edits: [])) : request
-            let data = try await transport.send(.screen(JSONEncoder().encode(load)))
-            guard !signedOut, statusRead == token else { return }
+            let next: Screen.Settings
+            do {
+                let data = try await transport.send(.screen(JSONEncoder().encode(load)))
+                guard !signedOut, statusRead == token else { return }
+                // The server also uses "unavailable" to reject a stale journal.
+                // Keep that draft in the editor so it can be retried or discarded.
+                if load.input.base != nil, let response = try? JSONDecoder().decode([String: String].self, from: data),
+                   response["presentation"] == "legacy", response["reason"] == "unavailable" {
+                    throw LiveError.unavailable
+                }
+                next = try Screen.Settings.decode(data)
+            } catch LiveError.invalid, LiveError.missing {
+                guard !signedOut, statusRead == token, !Task.isCancelled else { return }
+                incompatible.send()
+                throw LiveError.missing
+            }
             let local = preserveInput ? pending : [:]
-            let next = try Screen.Settings.decode(data)
             guard (journal.isEmpty && local.isEmpty) || (page?.base == next.base &&
                 (action != nil || Set(changed.keys).union(local.keys).allSatisfy({ key in next.fields.contains { $0.id == key && $0.supported } })))
                 else { throw LiveError.invalid }
