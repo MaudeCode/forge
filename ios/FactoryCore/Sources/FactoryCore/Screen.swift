@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "queue.v1"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
@@ -41,7 +41,7 @@ public struct Screen: Decodable, Sendable {
             }
             return verb == nil && confirmation == nil && (destructive != true || dialog != nil) &&
                 ["open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",
-                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "choose", "chain", "investigate",
+                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "review", "editPlan", "queueChange", "runSelected", "choose", "chain", "investigate",
                  "stopQueue", "dismissCleanup", "expand", "check", "delete", "force", "retry", "selected", "unused", "rescan", "run", "thread",
                  "ticketPanel", "cleanup", "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic"].contains(intent)
         }
@@ -67,6 +67,7 @@ public struct Screen: Decodable, Sendable {
         }
     }
     public struct WebLink: Decodable, Sendable, Identifiable {
+        public let key: String?
         public let id, text, href: String
         public let symbol: String?
         public let menu: [Command]
@@ -82,6 +83,7 @@ public struct Screen: Decodable, Sendable {
     public struct Row: Decodable, Sendable, Identifiable {
         public struct Status: Decodable, Sendable { public let text, tone: String }
         public let id, text: String
+        public let drag: [String: String]?
         public let kind, detail, metadata, symbol, tone: String?
         public let value, total: Int?
         public let required: Bool?
@@ -186,8 +188,9 @@ public struct Screen: Decodable, Sendable {
                   }) else { throw LiveError.invalid }
         }
         if let decision = page.decision {
-            guard ["/start", "/start/new"].contains(route), page.requires.contains("start.v1"),
-                  page.state == "ready", page.form?.id == "start", page.numbering != nil,
+            guard (["/start", "/start/new"].contains(route) && page.form?.id == "start" ||
+                   route == "/queue" && page.requires.contains("queue.v1")), page.requires.contains("start.v1"),
+                  page.state == "ready", page.numbering != nil,
                   !decision.title.isEmpty, !decision.message.isEmpty, !decision.confirm.isEmpty,
                   (1...25).contains(decision.items.count),
                   Set(decision.items.map(\.subjectId)).count == decision.items.count,

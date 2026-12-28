@@ -11,7 +11,7 @@ const envelope = z.strictObject({
   confirmation: confirmation.optional(),
 });
 const submission = z.discriminatedUnion("intent", [
-  envelope.extend({ route: z.enum(["/start", "/start/new"]), intent: z.literal("compose"), parameters: composeParameters }),
+  envelope.extend({ route: z.enum(["/start", "/start/new", "/queue"]), intent: z.literal("compose"), parameters: composeParameters }),
   envelope.extend({ route: z.literal("/start"), intent: z.literal("startRun"), parameters: z.strictObject({ model: modelId }) }),
   envelope.extend({ route: z.enum(["/runs", "/runs/:id", "/ticket"]), intent: z.literal("stopJob"), parameters: z.strictObject({}) }),
 ]);
@@ -29,6 +29,8 @@ export function createNativeActions(readState: WebStreamOptions["readState"], no
     const job = request.intent === "stopJob" ? jobs?.find(job => job.id === subjectId) : undefined;
     const context = request.intent === "compose" && startContext(state, dataDir);
     const composed = context && request.intent === "compose" ? composeItem(context, request.parameters) : undefined;
+    if (request.intent === "compose" && request.route !== "/queue" && request.parameters.plan)
+      return { status: 400, data: { message: "Review this ticket in Queue." } } as const;
     const action = job ? stopOffer(job) : start?.action ?? composed?.action;
     const conflict = (reason: string, message: string) => ({ status: 409, data: { reason, message, recovery: "refresh" } } as const);
     if (!previewEnabled(route) || !action?.available || action.subjectId !== subjectId)

@@ -106,7 +106,15 @@ A command with `verb` set to `submit` uses the same exchange wherever the server
 
 The synthetic HTTP and OIDC cases in `test/web.test.ts` and `test/oidc.test.ts` exercise the server side of `shell/actions`. Installed capability evidence stays empty until the client proves the exchange. Browser dispatch, hold answers, cleanup reviews and duplicate confirmations keep their own inputs and tokens.
 
-### Native Start preview
+### Native Queue preview
+
+Set `FORGE_NATIVE_PREVIEW=shell/session,/queue` on an isolated server. Open **Manage queue** on the Queue toolbar. A client must advertise `queue.v1`, list actions and Start. Removing the route returns the operator to the mounted dashboard. The page reads the same queue, predictions, holds, project filters and active plans. Start options share the session draft. Ticket selections and folds stay with their filter address.
+
+Drag a handle to the destination row or use the row’s Move actions. The server checks the observed plan order when accepting the request and the scheduler checks it again when applying it. A conflict refreshes the list. An older scheduler cannot perform a checked move. The web and CLI partial-order command retains its existing semantics. Plan changes apply to future launches. Dismiss skips a ticket in that plan. Cancel leaves running tickets alone.
+
+**FORGE-403 parity evidence.** For `/queue`, `test/chain.test.ts` owns scheduler ordering and `test/web.test.ts` owns held-only results, pending starts and stale moves. FactoryCore’s `ScreenTests` owns validated ticket targets and `LiveStoreTests` owns request recovery. Hosted `ScreenViewTests` checks the grip and accessible menu alongside the shared compact, expanded, loading, error and empty states. Installed evidence and cutover remain separate.
+
+## Native Start preview
 
 Set `FORGE_NATIVE_PREVIEW=shell/session,/start/new,/start` on a fixture server. The session advertises enabled routes in `starts`. The rail opens the same SwiftUI form for the global button, the toolbar and a direct link. Closing returns through the dashboard’s Back action. Removing either route restores that address to the dashboard. The original ticket-ID projection remains available to older clients.
 

@@ -81,3 +81,22 @@ export function groups<T>(items: T[]) {
   for (let i = 0; i < items.length; i += 100) pages.push(items.slice(i, i + 100));
   return pages;
 }
+
+export function filterFields(params: URLSearchParams) {
+  const fields: object[] = [];
+  let paged = false, tooLarge = false;
+  function field(key: string, label: string, values: readonly (readonly string[])[], fallback?: string) {
+    const choices = new Map(values.map(([id, title]) => [id, title]));
+    const requested = [...new Set(params.getAll(key).filter(Boolean))];
+    const selected = fallback ? [choices.has(requested[0]) ? requested[0] : fallback] : requested;
+    for (const id of selected) if (!choices.has(id)) choices.set(id, id + " (missing)");
+    const [options = [], ...optionPages] = groups([...choices].map(([id, title]) => ({ id, title })));
+    const [initial = [], ...selectedPages] = groups(selected);
+    paged ||= optionPages.length > 0 || selectedPages.length > 0;
+    tooLarge ||= optionPages.length > 100 || selectedPages.length > 100;
+    fields.push({ key, label, multiple: !fallback, selected: initial, reset: fallback ? [fallback] : [], options,
+      ...(optionPages.length && { optionPages }), ...(selectedPages.length && { selectedPages }) });
+    return selected;
+  }
+  return { field, fields, get paged() { return paged; }, get tooLarge() { return tooLarge; } };
+}

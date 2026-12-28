@@ -73,10 +73,10 @@ public final class SessionTransport: NSObject, URLSessionTaskDelegate {
         public let mode: String
         public let nativeHandoff: Bool?
         public let signedIn: Bool?
-        public let screen, detail, list, controls, ticket, storage, settings: Screen.Entry?
+        public let screen, detail, list, queue, controls, ticket, storage, settings: Screen.Entry?
         public let starts: [Screen.Entry]
 
-        private enum CodingKeys: CodingKey { case mode, nativeHandoff, signedIn, screen, detail, list, controls, ticket, storage, settings, starts }
+        private enum CodingKeys: CodingKey { case mode, nativeHandoff, signedIn, screen, detail, list, queue, controls, ticket, storage, settings, starts }
 
         public init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -87,6 +87,7 @@ public final class SessionTransport: NSObject, URLSessionTaskDelegate {
             starts = (try? fields.decode([Screen.Entry].self, forKey: .starts)) ?? []
             settings = try? fields.decode(Screen.Entry.self, forKey: .settings)
             controls = try? fields.decode(Screen.Entry.self, forKey: .controls)
+            queue = try? fields.decode(Screen.Entry.self, forKey: .queue)
             list = try? fields.decode(Screen.Entry.self, forKey: .list)
             storage = try? fields.decode(Screen.Entry.self, forKey: .storage)
             ticket = try? fields.decode(Screen.Entry.self, forKey: .ticket)

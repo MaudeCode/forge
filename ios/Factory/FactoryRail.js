@@ -120,6 +120,10 @@
       if ([...tabs, ...more].some(item => item.path === path)) (router.visitTab ?? router.navigate)(path);
     },
     applyList(query) {
+      if (location.pathname === "/queue") {
+        router.navigate("/queue" + (query ? "?" + query : ""), true);
+        return;
+      }
       const path = location.pathname;
       if (!["/runs", "/cleanup"].includes(path)) return;
       const command = pageActions().find(action => action.editFilters && !action.disabled);

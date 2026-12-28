@@ -4,7 +4,7 @@ enum LiveRequest: Equatable, Sendable {
     case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
     case tokens(TokenAccess.Action, String?, String?, Data?)
     case saveSettings(Data), repair(Bool), testNotification
-    case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data)
+    case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data), queue(Data)
 
     func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
         var request: URLRequest
@@ -49,6 +49,8 @@ enum LiveRequest: Equatable, Sendable {
             request = transport.request("api/cowtail/test", cookies: [cookie], body: Data("{}".utf8))
         case .repair(let enabled):
             request = transport.request("api/repair/enabled", cookies: [cookie], body: try JSONEncoder().encode(["enabled": enabled]))
+        case .queue(let body):
+            request = transport.request("api/native/queue", cookies: [cookie], body: body)
         case .screen(let body):
             request = transport.request("api/native/screen", cookies: [cookie], body: body)
         case .action(let id, let body):

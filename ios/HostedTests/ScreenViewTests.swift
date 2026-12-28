@@ -247,3 +247,27 @@ extension ScreenViewTests {
         }
     }
 }
+
+extension ScreenViewTests {
+    func testQueueHandleLeavesTheRowMenuAndTicketTargetIntact() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Queue"},
+         "sections":[{"id":"mine","rows":[{"id":"plan:a","text":"APP-1",
+           "drag":{"plan":"a","revision":"first"},"link":{"route":"/ticket","presentation":"legacy","input":{"id":"APP-1"}},
+           "menu":[{"intent":"open","text":"Open ticket"},{"intent":"queueChange","text":"Move down"}]}]}]}
+        """.utf8), route: "/queue")
+        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
+            var visited: String?
+            let view = ScreenView(title: "Queue", load: { _ in page }, follow: { path, _ in visited = path }, close: {})
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let row = try await element("APP-1", window, scene)
+            XCTAssertEqual(row.accessibilityCustomActions?.map(\.name), ["Open ticket", "Move down"])
+            let grip = try await element("Reorder APP-1", window, scene)
+            XCTAssertLessThanOrEqual(grip.accessibilityFrame.maxX, row.accessibilityFrame.minX)
+            XCTAssertTrue(row.accessibilityActivate())
+            XCTAssertEqual(visited, "/queue?ticket=APP-1")
+        }
+    }
+}

@@ -16,7 +16,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/reconcile.ts` | Reconciliation of runtime runs with jobs and completion reports, phase marks, stops and dismissal | `test/reconcile.test.ts`, `test/monitor.test.ts`, `test/job-dismiss.test.ts` |
 | `src/provider-auth.ts` | Provider sign-in holds, grouped notifications and bounded recovery | `test/reconcile.test.ts`, `test/cowtail.test.ts` |
 | `src/inventory.ts` | Personal activity and idle deadlines, ticket eligibility, dependency checks and the Up next queue | `test/quiet-pass.test.ts`, `test/run-filters.test.ts`, `test/activity.test.ts`, `test/dependency-priority.test.ts` |
-| `src/plans.ts` | Blocker chains, Epic plans, queued starts, ordering and overrides. The scheduler passes its dispatch functions to `createPlanRunner` so plan starts use the same admission checks | `test/chain.test.ts`, `test/backend-concurrency.test.ts`, `test/dispatch.test.ts` |
+| `src/plans.ts` | Blocker chains, Epic plans, queued starts, checked and legacy ordering and overrides. The scheduler passes its dispatch functions to `createPlanRunner` so plan starts use the same admission checks | `test/chain.test.ts`, `test/backend-concurrency.test.ts`, `test/dispatch.test.ts` |
 | `src/status.ts` | On-demand status fields, cached snapshots and triage projections | `test/web-live.test.ts`, `test/chain.test.ts`, `test/reopened.test.ts` |
 | `src/completion.ts` | Completion reports and the evidence required to close a job or clean up its workspace | `test/no-change.test.ts`, `test/completion-report.test.ts`, `test/workspace-cleanup*.test.ts` |
 | `src/log.ts` | Event logging, quiet decisions and error redaction | `test/journal.test.ts`, `test/quiet-pass.test.ts` |
@@ -50,9 +50,10 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/web-native-storage.ts` | [Native Storage](ios-client.md#worktree-inspection), inventory, check and review descriptors | `test/web.test.ts`, `test/cleanup-management.test.ts` |
 | `src/web-native-runs.ts` | Incremental run history, report and timeline projections | `test/web.test.ts` |
 | `src/web-native-settings.ts`, `ios/FactoryCore/Sources/FactoryCore/ScreenSettings.swift`, `ios/Factory/SettingsView.swift` | [Native settings](ios-client.md#native-settings-preview), field registry, authenticated projections and session draft | `test/web.test.ts`, `ios/FactoryCore/Tests/FactoryCoreTests/LiveStoreTests.swift`, `ios/HostedTests/SettingsTests.swift` |
+| `src/web-native-queue.ts` | [Native Queue](ios-client.md#native-queue-preview), ticket and plan rows, reviewed starts and checked plan edits | `test/web.test.ts`, `test/chain.test.ts`, `ios/HostedTests/ScreenViewTests.swift` |
 | `src/web-native-start.ts` | [Native Start](ios-client.md#native-start-preview), reviewed scope, holds, captured blocker choices and per-request results | `test/web.test.ts`, `test/hold-answer.test.ts` |
 | `src/web-native-actions.ts`, `src/web-native-offers.ts` | [Native action offers](ios-client.md#confirming-a-native-action), target revisions, typed input and session-bound confirmation before the HTTP operation is saved | `test/web.test.ts`, `test/oidc.test.ts` |
-| `src/web-auth.ts`, `src/oidc.ts` | Host and origin checks, pairing, session, lists, Controls, summary, Start, Storage, ticket and run detail discovery, OIDC, native sign-in and API tokens | `test/oidc.test.ts`, `test/web.test.ts`, `test/web-sign-in.test.ts` |
+| `src/web-auth.ts`, `src/oidc.ts` | Host and origin checks, pairing, session, lists, Controls, summary, Queue, Start, Storage, ticket and run detail discovery, OIDC, native sign-in and API tokens | `test/oidc.test.ts`, `test/web.test.ts`, `test/web-sign-in.test.ts` |
 | `src/web-stream.ts` | Live snapshots, filtered deltas, shared watch, heartbeats and native subscription revisions, session checks and backpressure | `test/web-live.test.ts`, `test/web.test.ts` |
 | `src/web-static.ts` | Static assets, cache headers, ETags and stylesheet versioning | `test/web.test.ts` |
 | `src/mcp.ts` | Shared Forge tools and their stdio and Streamable HTTP transports | `test/mcp.test.ts` |

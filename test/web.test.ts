@@ -71,7 +71,7 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { streams: [] as object[], catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { queue: {} as object, streams: [] as object[], catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
@@ -81,7 +81,7 @@ async function webFixture(t: TestContext) {
     report: () => f.report,
     history: after => after === undefined ? f.history : { jobs: f.history, cursor: "2026-01-02T00:00:00Z" },
     ticketKeyRevision: () => f.ticketKeyRevision,
-    readState: () => ({ config: f.settings ?? { enabled: false, projects: [{ key: "APP" }] }, status: { streams: f.streams, jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
+    readState: () => ({ config: f.settings ?? { enabled: false, projects: [{ key: "APP" }] }, status: { ...f.queue, streams: f.streams, jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
@@ -511,7 +511,10 @@ test("native surfaces stay off unless the server and installed controls agree", 
   for (const request of [{}, detail]) assert.deepEqual(await result(request), { presentation: "legacy", reason: "disabled" });
   process.env.FORGE_NATIVE_PREVIEW = "/runs";
   assert.equal((await result({ versions: [0] })).reason, "version");
-  assert.equal((await result({ route: "/queue" })).reason, "unavailable");
+  assert.equal((await result({ route: "/unknown" })).reason, "unavailable");
+  assert.equal((await result({ route: "/queue" })).reason, "disabled");
+  process.env.FORGE_NATIVE_PREVIEW = "/runs,/queue";
+  assert.equal((await result({ route: "/queue" })).reason, "capability");
   const without = (key: string) => native.request.capabilities.filter((name: string) => name !== key);
   assert.equal((await result({ capabilities: without("segment") })).reason, "capability");
   const partial = await result({ capabilities: without("search") });
@@ -1318,4 +1321,44 @@ test("native storage separates a fresh check from a review and rejects a replace
   item.head = "replacement";
   assert.equal((await read({ ...review, inspectionId: randomUUID() })).cleanup, undefined);
   assert.deepEqual(f.calls.map(c => [c.args[0], (c.input as any).type]), [["cleanup", "inspect"], ["cleanup", "inspect"]]);
+});
+
+async function queueFixture(t: TestContext) {
+  const { f, screen } = await nativeFixture(t, "shell/session,/queue");
+  f.models = [{ id: "small", name: "Small" }];
+  f.upNext = { tickets: [] };
+  const read = async (input: object = {}) => (await screen({ route: "/queue", input,
+    capabilities: ["rail", "controls", "screen.v1", "listActions", "start.v1", "queue.v1"] })).json();
+  const write = (input: object) => f.request("/api/native/queue", {
+    method: "POST", headers: { Cookie: f.cookie }, body: JSON.stringify(input),
+  });
+  return { f, read, write };
+}
+
+test("native queue keeps held-only results actionable and a pending chain out of review", async t => {
+  const { f, read } = await queueFixture(t);
+  const hold = { key: "APP-7", reason: "Owned branch", conflict: "artifacts" };
+  f.upNext = { tickets: [], held: [hold] };
+  const page = await read();
+  assert.equal(page.state, "ready");
+  const row = page.sections.find((s: any) => s.id === "held").rows[0];
+  assert.match(row.detail, /Owned branch/);
+  const inspect = row.menu.find((c: any) => c.text === "Investigate");
+  assert.equal((await read(inspect.values)).decision.items[0].parameters.choice, "investigate");
+  const pending = await read({ ...inspect.values, pending: "APP-7" });
+  assert.equal(pending.decision, undefined);
+  assert.match(pending.message, /pending/i);
+});
+
+test("native queue refuses a move against a replaced plan without sending a command", async t => {
+  const { f, read, write } = await queueFixture(t);
+  const plan = (id: string) => ({ id, queued: true, state: "active", model: "auto", overrideLimits: [], tickets: [],
+    target: { id, key: "APP-" + id, title: "Build", blockedBy: [] } });
+  f.queue = { plans: [plan("1"), plan("2")] };
+  const page = await read();
+  assert.equal(page.presentation, "native");
+  const move = page.sections.find((s: any) => s.id === "mine").rows[1].menu.find((c: any) => c.text === "Move up");
+  f.queue = { plans: [plan("3"), plan("2")] };
+  assert.equal((await write(move.values)).status, 409);
+  assert.deepEqual(f.calls, []);
 });

@@ -136,8 +136,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var live: LiveStore?
     private var starts = [Screen.Entry]()
     private weak var startSheet: UIViewController?
-    private var screenEntry, detailEntry, ticketEntry, listEntry, storageEntry, controlsEntry, settingsEntry: Screen.Entry?
-    private var savedList = Screen.ListState(), savedStorage = Screen.ListState()
+    private var screenEntry, detailEntry, ticketEntry, listEntry, queueEntry, storageEntry, controlsEntry, settingsEntry: Screen.Entry?
+    private var savedQueue = Screen.ListState(), savedList = Screen.ListState(), savedStorage = Screen.ListState()
     private var detailHost: UIHostingController<ScreenView>?
     private var detailWidth: NSLayoutConstraint?
     private var fullRun: String?
@@ -264,6 +264,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                     screenEntry = status.screen
                     listEntry = status.list
                     settingsEntry = status.settings
+                    queueEntry = status.queue
                     controlsEntry = status.controls
                     detailEntry = status.detail
                     ticketEntry = status.ticket
@@ -288,6 +289,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private func clearLiveState() {
         savedList = Screen.ListState()
         savedStorage = Screen.ListState()
+        savedQueue = Screen.ListState()
         removeDetail()
         screenSheet?.dismiss(animated: false)
         startSheet?.dismiss(animated: false)
@@ -473,6 +475,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if rail.storage == true, let entry = storageEntry, entry.route == "/cleanup", entry.valid, live != nil {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
         }
+        if rail.tab == "/queue", let entry = queueEntry, entry.valid, entry.route == "/queue", live != nil {
+            items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
+        }
         if rail.tab == "/controls", !rail.back, let entry = controlsEntry, entry.valid, live != nil {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
         }
@@ -581,6 +586,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                    let nav = self.selectedViewController as? UINavigationController {
                     if entry.route == "/runs" { self.listEntry = nil }
                     else if entry.route == "/cleanup" { self.storageEntry = nil }
+                    else if entry.route == "/queue" { self.queueEntry = nil }
                     else if entry.route == "/controls" { self.controlsEntry = nil }
                     else { self.screenEntry = nil }
                     self.updateToolbar(rail, in: nav)
@@ -595,11 +601,16 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 self.screenSheet?.dismiss(animated: true)
                 self.command("openPage", path: path)
             }
-        }, close: close, inline: run != nil, address: address, live: live, saved: entry.route == "/cleanup" ? savedStorage : savedList, save: { [weak self] state, apply in
+        }, close: close, inline: run != nil, address: address, live: live, saved: entry.route == "/cleanup" ? savedStorage : entry.route == "/queue" ? savedQueue : savedList, save: { [weak self] state, apply in
             guard let self, self.live === live, let query = state.address else { return }
             if entry.route == "/cleanup" {
                 self.savedStorage = state
                 self.savedStorage.finish()
+                if apply { self.command("applyList", path: query) }
+                return
+            }
+            if entry.route == "/queue" {
+                self.savedQueue = state
                 if apply { self.command("applyList", path: query) }
                 return
             }
@@ -648,9 +659,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private func openScreen(_ entry: Screen.Entry) {
         guard presentedViewController == nil, unavailableView == nil, rail?.signedIn == true,
               isFactory(web.url), let live else { return }
-        let address = ["/runs", "/cleanup"].contains(entry.route) ? web.url.flatMap(dashboard.returnPath) : nil
+        let address = ["/runs", "/cleanup", "/queue"].contains(entry.route) ? web.url.flatMap(dashboard.returnPath) : nil
         let screen = screenView(entry, live: live, address: address)
-        let sheet = UIHostingController(rootView: screen)
+        let sheet: UIViewController = entry.route == "/queue"
+            ? UIHostingController(rootView: StartScreen(live: live, screen: screen, queue: true))
+            : UIHostingController(rootView: screen)
         screenSheet = sheet
         present(sheet, animated: true)
     }

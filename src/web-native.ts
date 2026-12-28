@@ -3,8 +3,9 @@ import { z } from "zod";
 import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
 import { storage, storageScreen, type StorageRead } from "./web-native-storage.ts";
-import { groups, nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
+import { filterFields, groups, nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
 import { historyRows, inspectRun } from "./web-native-runs.ts";
+import { queueScreen } from "./web-native-queue.ts";
 import { composeScreen, startContext } from "./web-native-start.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
 
@@ -14,9 +15,11 @@ export const summary = { route: "/run-summary", text: "Run summary", symbol: "ch
 export const destinations = { route: "/controls", text: "Destinations", symbol: "list.bullet" } as const;
 export const ticketPanel = { route: "/ticket", text: "Ticket" } as const;
 export const detail = { route: "/runs/:id", text: "Run" } as const;
+export const queueEntry = { route: "/queue", text: "Manage queue", symbol: "list.number" } as const;
 export const composer = ["/start/new", "/start"].map(route => ({ route, text: "Start a run", symbol: "play.fill" }));
 const startRequirements = ["rail", "controls", "screen.v1", "start.v1"];
 const requirements = {
+  "/queue": [...startRequirements, "listActions", "queue.v1"],
   "/start/new": startRequirements,
   [destinations.route]: ["rail", "controls", "listActions"],
   [summary.route]: ["controls", "screen.v1"],
@@ -119,21 +122,7 @@ function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop
 
 function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, input: z.infer<typeof listInput>) {
   const params = new URLSearchParams(input.address);
-  const fields: object[] = [];
-  let paged = false, tooLarge = false;
-  function field(key: string, label: string, values: readonly (readonly string[])[], fallback?: string) {
-    const choices = new Map(values.map(([id, title]) => [id, title]));
-    const requested = [...new Set(params.getAll(key).filter(Boolean))];
-    const selected = fallback ? [choices.has(requested[0]) ? requested[0] : fallback] : requested;
-    for (const id of selected) if (!choices.has(id)) choices.set(id, id + " (missing)");
-    const [options = [], ...optionPages] = groups([...choices].map(([id, title]) => ({ id, title })));
-    const [initial = [], ...selectedPages] = groups(selected);
-    paged ||= optionPages.length > 0 || selectedPages.length > 0;
-    tooLarge ||= optionPages.length > 100 || selectedPages.length > 100;
-    fields.push({ key, label, multiple: !fallback, selected: initial, reset: fallback ? [fallback] : [], options,
-      ...(optionPages.length && { optionPages }), ...(selectedPages.length && { selectedPages }) });
-    return selected;
-  }
+  const facets = filterFields(params), { fields, field } = facets;
   const [state] = field("state", "State", [["open", "Open"], ["waiting", "Needs you"], ["complete", "Finished"],
     ["dismissed", "Settled"], ["all", "All"]], "open");
   const [order] = field("order", "Start order", [["newest", ORDERS.newest[0]], ["oldest", ORDERS.oldest[0]]], "newest");
@@ -156,7 +145,7 @@ function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, i
   const limit = 25, offset = Math.min(Math.floor(input.offset / limit), Math.max(0, Math.ceil(list.length / limit) - 1)) * limit;
   const matches = groups(list.map(job => job.id));
   return {
-    paged, tooLarge: tooLarge || matches.length > 100,
+    paged: facets.paged, tooLarge: facets.tooLarge || matches.length > 100,
     rows: list.slice(offset, offset + limit),
     filters: { fields, text: query, searchLabel: "Search runs", maxLength },
     selection: { matches, menu: [
@@ -200,7 +189,16 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
   }
   const blocked = fallback(client.route);
   if (blocked) return blocked;
-  const surface = client.route as Exclude<Surface, "/start/new">;
+  if (client.route === "/queue") {
+    const context = startContext(readState(), dataDir);
+    if (!context) return legacy("unavailable");
+    const page = queueScreen(context, client.input);
+    if (!page) return legacy("unavailable");
+    const document = versioned({ version: 1, presentation: "native", route: "/queue", requires: requirements["/queue"],
+      layout: "list", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision"], ...page });
+    return Buffer.byteLength(JSON.stringify(document)) <= 512 * 1024 ? document : legacy("unavailable");
+  }
+  const surface = client.route as Exclude<Surface, "/start/new" | "/queue">;
   const pageLink = { intent: "copyLink", text: "Copy page link", symbol: "link" };
   if (surface === storage.route) return storageScreen(client.input, requirements[surface], reads.storage);
   if (surface === ticketPanel.route) {

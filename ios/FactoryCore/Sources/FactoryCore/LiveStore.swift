@@ -104,6 +104,16 @@ public final class LiveStore: ObservableObject {
         _ = try? await transport.send(.cancelCheck(id))
     }
 
+    public func changeQueue(_ values: [String: String]) async throws {
+        guard canWrite else { throw LiveError.readOnly }
+        do {
+            _ = try await transport.send(.queue(JSONEncoder().encode(values)))
+        } catch LiveError.revoked {
+            logout()
+            throw LiveError.revoked
+        }
+    }
+
     private func cancelReads() {
         selectionVersion += 1
         reads?.cancel()
