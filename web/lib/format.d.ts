@@ -1,7 +1,7 @@
 // The paths entry points directly at the JS implementation, bypassing this sibling
 // declaration. Keep literal values, code unions and already typed helpers there.
 export {
-  PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, OVERRIDES, TICKET_STATUSES,
+  STATES, PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, OVERRIDES, TICKET_STATUSES,
   STREAM_REASONS, QUOTA_HOLDS, HOLD_REASONS, CLEANUP_CODES, optionValues, isHoldCode,
   githubRepoPattern, ticketKeyPattern, boundedTicketKeyPattern,
   cleanupOutcomePresentation, cleanupTextCode, firstCleanupCode,
@@ -78,6 +78,8 @@ export function projectsByUse<T extends { trackerProjectId: string }>(
   projects: readonly T[], used?: Record<string, number>, rows?: readonly { projectId: string }[]
 ): T[];
 type Run = RunRow & { id: string; state: string; createdAt: string; historyOnly?: boolean; providerDriver?: string };
+export function stateLabel(state: string): string;
+export function toneOf(state: string): string;
 export function runsList<T extends Run>(history: readonly T[] | null, jobs: readonly T[], options?: {
   state?: string; filters?: RunFilters; query?: string; order?: string;
 }): { all: T[]; counts: Record<string, number>; list: T[] };

@@ -1,0 +1,28 @@
+{
+  "request": {
+    "versions": [1],
+    "capabilities": ["rail", "lists", "controls", "runs", "runDetail", "segment", "search"],
+    "route": "/runs",
+    "input": { "limit": 1 }
+  },
+  "jobs": [
+    { "id": "run-2", "label": "APP-2", "state": "running", "createdAt": "2026-01-02T00:00:00Z" },
+    { "id": "run-1", "label": "APP-1", "title": "Check the build", "state": "waiting", "createdAt": "2026-01-01T00:00:00Z" }
+  ],
+  "row": {
+    "id": "run-1", "text": "APP-1", "detail": "Check the build",
+    "status": { "text": "Needs you", "tone": "attention" },
+    "link": {
+      "route": "/runs/:id", "input": { "id": "run-1" }, "presentation": "native",
+      "menu": [
+        { "intent": "openNew", "text": "Open in new tab", "symbol": "plus.square" },
+        { "intent": "copyLink", "text": "Copy link", "symbol": "link" }
+      ]
+    },
+    "menu": [
+      { "intent": "open", "text": "Open run", "symbol": "arrow.right" },
+      { "intent": "copyLink", "text": "Copy link", "symbol": "link" }
+    ],
+    "buttons": []
+  }
+}

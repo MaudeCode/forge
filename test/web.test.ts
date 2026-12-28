@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
@@ -9,6 +9,8 @@ import { request as httpRequest, IncomingMessage, ServerResponse } from "node:ht
 import { Socket } from "node:net";
 import { createWebStream } from "../src/web-stream.ts";
 import { createFactoryWeb, webConfigSchema } from "../src/web.ts";
+import { TABS } from "../web/lib/router.js";
+import { setEnv } from "./test-env.ts";
 import { serveControl, type ControlCommand } from "../src/control.ts";
 
 for (const failure of ["snapshot", "heartbeat", "response"]) test(`event stream stops watching and sending after a ${failure} failure`, t => {
@@ -41,14 +43,14 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { jobs: [] as object[], time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
     secret,
     dataDir: dir,
     ticketKeyRevision: () => f.ticketKeyRevision,
-    readState: () => ({ config: { enabled: false }, status: { jobs: [], sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
+    readState: () => ({ config: { enabled: false }, status: { jobs: f.jobs, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
@@ -121,6 +123,92 @@ async function signedIn(t: TestContext) {
   const signed = await f.request("/api/session", { method: "POST", body: JSON.stringify({ code }) });
   return Object.assign(f, { cookie: signed.headers.get("set-cookie")!.split(";")[0] });
 }
+
+const native = JSON.parse(readFileSync(new URL("fixtures/native-screen-v1.json", import.meta.url), "utf8"));
+async function nativeFixture(t: TestContext, preview: string | undefined) {
+  setEnv(t, "FORGE_NATIVE_PREVIEW", preview);
+  const f = await signedIn(t);
+  f.jobs = structuredClone(native.jobs);
+  const screen = (changes: object = {}, cookie = f.cookie) => f.request("/api/native/screen", {
+    method: "POST", headers: { Cookie: cookie }, body: JSON.stringify({ ...native.request, ...changes }),
+  });
+  return { f, screen };
+}
+
+test("native v1 projects a signed-in Runs page without exposing dashboard state", async t => {
+  const { f, screen } = await nativeFixture(t, "/runs,/runs/:id");
+  assert.equal((await screen({}, "")).status, 401);
+  Object.assign(f.jobs[1], { reason: "private diagnostics", thread: { url: "https://private.example" } });
+  const response = await screen();
+  assert.equal(response.status, 200);
+  const page = await response.json();
+  assert.equal(page.version, 1);
+  assert.equal(page.route, "/runs");
+  assert.deepEqual(page.sections[0].rows, [native.row]);
+  assert.deepEqual(page.pagination, { offset: 0, limit: 1, total: 2, next: 1 });
+  assert.equal(page.navigation.find((tab: { route: string }) => tab.route === "/runs").badge, 1);
+  assert.doesNotMatch(JSON.stringify(page), /private|config|enabled/);
+});
+
+test("native surfaces stay off unless the server and installed controls agree", async t => {
+  const { screen } = await nativeFixture(t, undefined);
+  const result = async (changes = {}) => (await screen(changes)).json();
+  const detail = { route: "/runs/:id", input: { id: native.row.id } };
+  for (const request of [{}, detail]) assert.deepEqual(await result(request), { presentation: "legacy", reason: "disabled" });
+  process.env.FORGE_NATIVE_PREVIEW = "/runs";
+  assert.equal((await result({ versions: [0] })).reason, "version");
+  assert.equal((await result({ route: "/queue" })).reason, "unavailable");
+  const without = (key: string) => native.request.capabilities.filter((name: string) => name !== key);
+  assert.equal((await result({ capabilities: without("segment") })).reason, "capability");
+  const partial = await result({ capabilities: without("search") });
+  assert.deepEqual(partial.form.fields.map((field: { id: string }) => field.id), ["state"]);
+  assert.equal(partial.sections[0].rows[0].link.presentation, "legacy");
+  assert.equal((await result(detail)).reason, "disabled");
+  process.env.FORGE_NATIVE_PREVIEW = "/runs/:id";
+  assert.equal((await result()).reason, "disabled");
+  const run = await result(detail);
+  assert.equal(run.layout, "detail");
+  assert.equal(run.head.text, native.row.text);
+  assert.equal(run.head.menu[0].intent, "copyLink");
+  assert.equal((await result({ ...detail, input: { id: "gone" } })).state, "error");
+});
+
+test("native filters and pages use validated inputs and the server's run order", async t => {
+  const { screen } = await nativeFixture(t, "/runs");
+  for (const input of [{ limit: 0 }, { offset: "1" }, { state: "bogus" }, { query: "x".repeat(121) }, { script: "run" }])
+    assert.equal((await screen({ input })).status, 400);
+  assert.equal((await screen({ route: "https://example.test" })).status, 400);
+  const read = async (input: object) => (await screen({ input })).json();
+  const page = await read({ offset: 1, limit: 1 });
+  assert.equal(page.sections[0].rows[0].id, "run-2");
+  assert.equal(page.pagination.next, null);
+  assert.equal(page.form.fields[0].value, "open");
+  assert.equal((await read({ state: "waiting", query: "APP-2" })).state, "empty");
+  const match = await read({ query: "build" });
+  assert.equal(match.pagination.total, 1);
+  assert.equal(match.sections[0].rows[0].id, native.row.id);
+});
+
+test("native revisions follow server-only changes and reject malformed projections", async t => {
+  const { f, screen } = await nativeFixture(t, "/runs");
+  const read = async () => (await screen()).json();
+  const original = await read();
+  assert.equal(original.presentation, "native");
+  assert.equal((await read()).revision, original.revision);
+  const tab = TABS.find(([path]) => path === "/runs");
+  assert.ok(Array.isArray(tab));
+  const saved = [...tab];
+  t.after(() => { tab.splice(0, tab.length, ...saved); });
+  tab[1] = "Recent runs";
+  const changed = await read();
+  assert.equal(changed.panel.text, "Recent runs");
+  assert.notEqual(changed.revision, original.revision);
+  tab[0] = "https://example.test";
+  assert.deepEqual(await read(), { presentation: "legacy", reason: "unavailable" });
+  tab[0] = saved[0];
+  Object.assign(f.jobs[1], { id: "../invalid" });
+  assert.deepEqual(await read(), { presentation: "legacy", reason: "unavailable" });
+});
 
 test("launch pages serve only the app shell, and nothing behind them answers without a session", async (t) => {
   const { calls, request } = await webFixture(t);

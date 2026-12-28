@@ -46,6 +46,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/timeline.ts`, `src/time-report.ts` | A run's local activity, hosted CI, merge queue and hosted review intervals, and the time report built from them | `test/timeline.test.ts`, `test/time-report.test.ts` |
 | `src/cowtail.ts` | Phone notifications from journal events | `test/cowtail.test.ts` |
 | `src/web.ts` | HTTP server, JSON routes, typed scheduler commands and CLI fallback | `test/web.test.ts`, `test/web-live.test.ts`, `test/cleanup-api.test.ts` |
+| `src/web-native.ts` | [Native screen negotiation](ios-client.md#native-screen-contract), read-only projections and per-surface fallback | `test/web.test.ts`, [v1 fixture](../test/fixtures/native-screen-v1.json) |
 | `src/web-auth.ts`, `src/oidc.ts` | Host and origin checks, pairing, sessions, OIDC, native sign-in and API tokens | `test/oidc.test.ts`, `test/web.test.ts`, `test/web-sign-in.test.ts` |
 | `src/web-stream.ts` | Live state snapshots, per-page deltas, shared store watch and event stream heartbeats | `test/web-live.test.ts`, `test/web.test.ts` |
 | `src/web-static.ts` | Static assets, cache headers, ETags and stylesheet versioning | `test/web.test.ts` |
