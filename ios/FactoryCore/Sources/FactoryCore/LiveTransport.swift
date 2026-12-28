@@ -1,0 +1,96 @@
+import Foundation
+
+enum LiveRequest: Equatable, Sendable {
+    case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
+    case operation(UUID), action(UUID, Data)
+
+    func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
+        var request: URLRequest
+        switch self {
+        case .snapshot(let sections), .events(let sections):
+            let streaming = self == .events(sections)
+            var query = [URLQueryItem(name: "with", value: sections.map(\.rawValue).sorted().joined(separator: ","))]
+            if streaming && sections.contains(.sessionTickets) { query.append(.init(name: "sessionMeta", value: "1")) }
+            request = transport.request(streaming ? "api/events" : "api/state", cookies: [cookie], query: query)
+            if streaming { request.timeoutInterval = 60 }
+        case .history(let cursor):
+            let query = cursor.map { [URLQueryItem(name: "after", value: $0)] } ?? []
+            request = transport.request("api/history", cookies: [cookie], query: query)
+        case .report(let id):
+            guard id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,64}/#) != nil else { throw LiveError.invalid }
+            request = transport.request("api/jobs/\(id)/report", cookies: [cookie])
+        case .operation(let id):
+            request = transport.request("api/operations/\(id.uuidString.lowercased())", cookies: [cookie])
+        case .action(let id, let body):
+            request = transport.request("api/native/action", cookies: [cookie], body: body)
+            request.setValue(id.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
+        }
+        request.setValue("liveState", forHTTPHeaderField: "X-Forge-Native")
+        return request
+    }
+}
+
+protocol LiveTransport: Sendable {
+    func send(_ request: LiveRequest) async throws -> Data
+    func events(_ sections: Set<LiveSection>, receive: @MainActor @Sendable (LiveFrame) throws -> Void) async throws
+}
+
+struct LiveHTTP: LiveTransport {
+    let transport: SessionTransport
+    let cookie: HTTPCookie
+
+    static func validate(_ response: URLResponse, for request: URLRequest, data: Data? = nil) throws {
+        guard let http = response as? HTTPURLResponse, http.url == request.url else { throw LiveError.invalid }
+        switch http.statusCode {
+        case 200, 202: return
+        case 401, 403: throw LiveError.revoked
+        case 404: throw LiveError.missing
+        case 400, 409:
+            // Only pre-admission errors release the subject. An idempotency-key collision
+            // also returns 409 but requires looking up the original operation.
+            if request.httpMethod == "POST", request.url?.path == "/api/native/action", let data,
+               let response = try? JSONDecoder().decode(LiveValue.self, from: data) {
+                if http.statusCode == 400, response["message"]?.text != nil {
+                    throw LiveError.rejected(response["reason"]?.text ?? "invalid-input")
+                }
+                if response["recovery"]?.text == "refresh", let reason = response["reason"]?.text {
+                    throw LiveError.rejected(reason)
+                }
+            }
+            throw LiveError.unavailable
+        default: throw LiveError.unavailable
+        }
+    }
+
+    func send(_ route: LiveRequest) async throws -> Data {
+        let request = try route.request(using: transport, cookie: cookie)
+        let session = transport.session()
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request, delegate: transport)
+        try Self.validate(response, for: request, data: data)
+        return data
+    }
+
+    func events(_ sections: Set<LiveSection>, receive: @MainActor @Sendable (LiveFrame) throws -> Void) async throws {
+        let request = try LiveRequest.events(sections).request(using: transport, cookie: cookie)
+        let session = transport.session()
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request, delegate: transport)
+        try Self.validate(response, for: request)
+        guard response.mimeType == "text/event-stream" else { throw LiveError.invalid }
+        // Pull one frame at a time. Never enqueue an unbounded task or discard an intermediate delta.
+        var stream = LiveStream(), buffer = Data()
+        for try await byte in bytes {
+            if byte == 13 { continue }
+            if byte == 10 && buffer.last == 10 {
+                try Task.checkCancellation()
+                if let frame = try stream.parse(String(decoding: buffer, as: UTF8.self)) { try await receive(frame) }
+                buffer.removeAll(keepingCapacity: true)
+            } else {
+                guard buffer.count < 16 * 1024 * 1024 else { throw LiveError.invalid }
+                buffer.append(byte)
+            }
+        }
+        throw LiveError.unavailable
+    }
+}

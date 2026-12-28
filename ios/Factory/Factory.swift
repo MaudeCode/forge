@@ -53,7 +53,11 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        (window?.rootViewController as? FactoryController)?.retryUnavailable()
+        (window?.rootViewController as? FactoryController)?.resume()
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        (window?.rootViewController as? FactoryController)?.suspend()
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
@@ -116,6 +120,8 @@ private final class FactoryWebView: WKWebView {
 final class FactoryController: UITabBarController, UITabBarControllerDelegate, WKNavigationDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     private let host = Bundle.main.object(forInfoDictionaryKey: "FactoryHost") as! String
     private lazy var transport = SessionTransport(dashboard: dashboard)
+    private var live: LiveStore?
+    private let liveDirectory: URL
     private var checking = true
     private var nativeMode: String?
     private var loginScreen: UIHostingController<SignIn>?
@@ -141,10 +147,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private let dataStore: WKWebsiteDataStore
     private let network: NWPathMonitor?
 
-    init(defaults: UserDefaults, dataStore: WKWebsiteDataStore, network: NWPathMonitor?) {
+    init(defaults: UserDefaults, dataStore: WKWebsiteDataStore, network: NWPathMonitor?,
+         liveDirectory: URL = URL.applicationSupportDirectory.appending(path: "Live")) {
         self.defaults = defaults
         self.dataStore = dataStore
         self.network = network
+        self.liveDirectory = liveDirectory
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -218,6 +226,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             do {
                 // WebKit can crash resolving cookies(for:) on cold launch. Filter the installed jar by exact host instead.
                 let cookies = await dataStore.httpCookieStore.allCookies()
+                try Task.checkCancellation()
+                let installed = cookies.filter(dashboard.isSession)
+                if installed.count == 1 {
+                    live = try? LiveStore(dashboard: dashboard, cookie: installed[0], directory: liveDirectory)
+                } else { live = nil }
                 let status = try await transport.status(cookies)
                 try Task.checkCancellation()
                 checking = false
@@ -234,14 +247,21 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 launchURL = nil
             } catch {
                 guard !Task.isCancelled else { return }
+                if case SessionError.rejected = error { clearLiveState() }
                 unavailable(launchURL ?? lastPage ?? origin)
             }
         }
     }
 
+    private func clearLiveState() {
+        live?.logout()
+        live = nil
+    }
+
     private func endSession(automatic: Bool = false) async {
         // A settled 401 or completed logout ends this document. Its history, pending work and
         // local storage must not become the next account's starting state.
+        clearLiveState()
         filterSheet?.dismiss(animated: false)
         if web.url != nil || web.isLoading {
             web.navigationDelegate = nil
@@ -305,7 +325,15 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         defaults.set(url.absoluteString, forKey: FactoryScene.lastPageKey)
     }
 
+    func resume() {
+        if unavailableView != nil { retryUnavailable() }
+        else if rail?.signedIn == true { live?.reconcile() }
+    }
+
+    func suspend() { live?.suspend() }
+
     func disconnect() {
+        suspend()
         signInTask?.cancel()
         authentication?.cancel()
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "factoryRail")
@@ -451,6 +479,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if let filterSheet, !next.signedIn || next.actions?.contains(where: { $0.path == filterPath && $0.nativeFilters == true }) != true {
             filterSheet.dismiss(animated: true)
         }
+        if next.signedOut == true { clearLiveState() }
         if next.signedOut == true, nativeMode != nil {
             guard signInTask == nil else { return }
             signInTask = Task { @MainActor in
@@ -464,6 +493,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             return
         }
         guard rail != next else { return }
+        if rail == nil { live?.reconcile() }
+        if let count = next.tabs.first(where: { $0.path == "/runs" })?.badge {
+            live?.rememberWaiting(count)
+        }
         if rail?.tabs != next.tabs {
             // A changed count updates its tab in place. Rebuilding the tabs would move the web view.
             if rail?.tabs.elementsEqual(next.tabs, by: { $0.isSameTab(as: $1) }) != true {
@@ -538,6 +571,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             try Task.checkCancellation()
             await dataStore.httpCookieStore.setCookie(cookie)
             try Task.checkCancellation()
+            live = try? LiveStore(dashboard: dashboard, cookie: cookie, directory: liveDirectory)
             defaults.removeObject(forKey: manualKey)
             if loginScreen != nil {
                 loginScreen = nil
@@ -615,7 +649,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         var config = retrying ? UIContentUnavailableConfiguration.loading() : .empty()
         if !retrying { config.image = UIImage(systemName: "network.slash") }
         config.text = retrying ? "Reconnecting" : "Forge is unreachable"
-        config.secondaryText = message ?? "Connect to your home network or Tailscale, then retry."
+        config.secondaryText = live?.lastKnownStatus ?? message ?? "Connect to your home network or Tailscale, then retry."
         config.button.title = "Retry connection"
         config.button.image = UIImage(systemName: "arrow.clockwise")
         config.buttonProperties.primaryAction = UIAction(title: "Retry connection") { [weak self] _ in self?.retryUnavailable() }
@@ -631,6 +665,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         let config = unavailableScreen(message: message)
         if let unavailableView { unavailableView.configuration = config; return }
         let screen = UIContentUnavailableView(configuration: config)
+        screen.accessibilityViewIsModal = true
         screen.backgroundColor = .systemBackground
         screen.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(screen)

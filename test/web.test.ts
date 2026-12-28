@@ -13,12 +13,33 @@ import { TABS } from "../web/lib/router.js";
 import { setEnv } from "./test-env.ts";
 import { serveControl, type ControlCommand } from "../src/control.ts";
 
-for (const failure of ["snapshot", "heartbeat", "response"]) test(`event stream stops watching and sending after a ${failure} failure`, t => {
+test("native revisions count only delivered state and heartbeat repeats the last revision", t => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const req = new IncomingMessage(new Socket()), res = new ServerResponse(req);
+  req.headers["x-forge-native"] = "liveState";
+  let status = { jobs: [] as string[], epics: [] as string[] };
+  const stream = createWebStream({ readState: () => ({ status }) });
+  const frames: string[] = [];
+  t.mock.method(res, "write", (frame: string) => { frames.push(frame); return true; });
+  t.after(() => { req.emit("close"); });
+  stream.subscribe(req, res, new Set(), false);
+  status = { ...status, epics: ["unrequested"] };
+  stream.notify();
+  t.mock.timers.tick(150);
+  status = { ...status, jobs: ["first"] };
+  stream.notify();
+  t.mock.timers.tick(25_000);
+  assert.deepEqual(frames.map(frame => frame.match(/^id: (\d+)$/m)?.[1]), ["1", "2", "2"]);
+});
+
+for (const failure of ["snapshot", "heartbeat", "response", "backpressure", "revocation"]) test(`event stream stops watching and sending after a ${failure} failure`, async t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const req = new IncomingMessage(new Socket()), res = new ServerResponse(req);
+  if (failure === "backpressure" || failure === "revocation") req.headers["x-forge-native"] = "liveState";
   let watching = false, writes = 0;
   const stream = createWebStream({
     readState: () => ({}),
+    signedIn: async () => failure !== "revocation",
     watch: () => { watching = true; return () => { watching = false; }; },
   });
   t.mock.method(res, "write", (frame: string) => {
@@ -28,6 +49,13 @@ for (const failure of ["snapshot", "heartbeat", "response"]) test(`event stream 
   });
   stream.subscribe(req, res, new Set(), false);
   if (failure === "response") assert.doesNotThrow(() => res.emit("error", new Error("socket error")));
+  if (failure === "backpressure") Object.defineProperty(res, "writableNeedDrain", { value: true });
+  if (failure === "backpressure" || failure === "revocation") {
+    const closed = Promise.withResolvers<void>();
+    t.mock.method(res, "destroy", () => { closed.resolve(); return res; });
+    t.mock.timers.tick(25_000);
+    await closed.promise;
+  }
   if (failure === "heartbeat") assert.doesNotThrow(() => t.mock.timers.tick(25_000));
   assert.equal(watching, false);
   t.mock.timers.tick(25_000);

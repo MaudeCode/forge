@@ -30,7 +30,7 @@ export function shown<T extends { status?: object }>(state: T, held: Set<string>
   return state.status ? { ...state, status: narrow(state.status as Record<string, unknown>, held) } : state;
 }
 
-export function createWebStream(options: WebStreamOptions) {
+export function createWebStream(options: WebStreamOptions & { signedIn?: (req: IncomingMessage) => boolean | Promise<boolean> }) {
   // Subscribers share a baseline, including joiners; the next publish brings all clients forward.
   // Each stream holds the on-demand sections its page asked for; the rest of the status goes to every page.
   const streams = new Map<(data?: string) => void, Set<string>>();
@@ -90,11 +90,27 @@ export function createWebStream(options: WebStreamOptions) {
       pushTimer = undefined;
       previous = undefined;
     };
+    const native = req.headers["x-forge-native"] === "liveState";
+    let revision = 0;
+    const disconnect = () => { closeStream(); res.destroy(); };
     const write = (frame: string) => {
+      // Don't queue deltas behind a stalled transport. Rejoining starts with a complete snapshot.
+      if (native && res.writableNeedDrain) return disconnect();
       try { res.write(frame); } catch { closeStream(); }
     };
-    const push = (data?: string) => { if (data) write(`event: state\ndata: ${data}\n\n`); };
-    const heartbeat = setInterval(() => write("event: heartbeat\ndata: {}\n\n"), 25_000);
+    // Number delivered states, not publishes. Different subscriptions can skip different sections.
+    const id = () => native ? `id: ${revision}\n` : "";
+    const push = (data?: string) => {
+      if (!data) return;
+      revision++;
+      write(`event: state\n${id()}data: ${data}\n\n`);
+    };
+    const heartbeat = setInterval(async () => {
+      try {
+        if (native && options.signedIn && !await options.signedIn(req)) return disconnect();
+        if (streams.has(push)) write(`event: heartbeat\n${id()}data: {}\n\n`);
+      } catch { disconnect(); }
+    }, 25_000);
     req.once("close", closeStream);
     res.on("error", closeStream);
     if (held.has("sessionTickets") && sessionMeta) metaStreams.add(held);

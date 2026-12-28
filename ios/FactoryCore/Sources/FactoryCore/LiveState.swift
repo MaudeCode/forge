@@ -1,0 +1,152 @@
+import Foundation
+
+public enum LiveSection: String, CaseIterable, Sendable {
+    case epics, upNext, sessionTickets
+}
+
+public enum LiveError: Error, Equatable {
+    case gap, invalid, unavailable, revoked, missing, readOnly
+    case rejected(String)
+}
+
+// Section contents evolve independently of the installed binary. Keep unknown fields inert
+// and preserve explicit null (a removed section) separately from an absent delta key.
+public enum LiveValue: Decodable, Sendable, Equatable {
+    case string(String), number(Double), bool(Bool), array([Self]), object([String: Self]), null
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .null }
+        else if let text = try? value.decode(String.self) { self = .string(text) }
+        else if let flag = try? value.decode(Bool.self) { self = .bool(flag) }
+        else if let number = try? value.decode(Double.self) { self = .number(number) }
+        else if let rows = try? value.decode([Self].self) { self = .array(rows) }
+        else { self = .object(try value.decode([String: Self].self)) }
+    }
+
+    public subscript(key: String) -> Self? {
+        if case .object(let fields) = self { return fields[key] }
+        return nil
+    }
+
+    public var text: String? {
+        if case .string(let value) = self { return value }
+        return nil
+    }
+}
+
+struct LiveFrame: Decodable, Sendable {
+    let delta: Bool?
+    let status: [String: LiveValue]
+    let sessionMeta: [String: LiveValue]?
+    let config: LiveValue?
+    let version, now, runtimeName, runtimeShortName: String?
+}
+
+public struct LiveState: Sendable {
+    public private(set) var status = [String: LiveValue]()
+    public private(set) var config: LiveValue?
+    public private(set) var version, now, runtimeName, runtimeShortName: String?
+    public var ticketKeyRevision: String? { status["ticketKeyRevision"]?.text }
+
+    mutating func apply(_ frame: LiveFrame) throws {
+        if frame.delta != true { self = LiveState() }
+        if var metadata = frame.sessionMeta {
+            guard case .array(let rows) = status["sessionTickets"]?["rows"],
+                  metadata["total"] == .number(Double(rows.count)) else { throw LiveError.gap }
+            metadata["rows"] = .array(rows)
+            status["sessionTickets"] = .object(metadata)
+        }
+        status.merge(frame.status) { _, incoming in incoming }
+        config = frame.config ?? config
+        version = frame.version ?? version
+        now = frame.now ?? now
+        runtimeName = frame.runtimeName ?? runtimeName
+        runtimeShortName = frame.runtimeShortName ?? runtimeShortName
+    }
+}
+
+// Each connection has its own sequence. A heartbeat also detects a missing final delta
+// when no further changes are published. Pre-sequence servers fall back to state reads.
+struct LiveStream {
+    private var revision = 0
+
+    mutating func parse(_ event: String) throws -> LiveFrame? {
+        var kind = "", id: Int?, data = ""
+        for line in event.split(separator: "\n") {
+            if line.hasPrefix("event: ") { kind = String(line.dropFirst(7)) }
+            if line.hasPrefix("id: ") { id = Int(line.dropFirst(4)) }
+            if line.hasPrefix("data: ") { data += line.dropFirst(6) }
+        }
+        guard let id, id > 0 else { throw LiveError.gap }
+        if kind == "heartbeat" {
+            guard id <= revision else { throw LiveError.gap }
+            return nil
+        }
+        guard kind == "state" else { throw LiveError.invalid }
+        if id <= revision { return nil }
+        guard id == revision + 1 else { throw LiveError.gap }
+        let frame = try JSONDecoder().decode(LiveFrame.self, from: Data(data.utf8))
+        guard (frame.delta == true) == (revision > 0) else { throw LiveError.gap }
+        revision = id
+        return frame
+    }
+}
+
+public struct LiveRun: Decodable, Sendable, Identifiable {
+    public let id, state, createdAt: String
+    public let completedAt, dismissedAt, label, title, ticketKey, taskId: String?
+    var terminal: Bool { state == "complete" || state == "dismissed" }
+
+    init?(_ job: LiveValue) {
+        guard let id = job["id"]?.text, let state = job["state"]?.text,
+              let createdAt = job["createdAt"]?.text else { return nil }
+        self.id = id
+        self.state = state
+        self.createdAt = createdAt
+        completedAt = job["completedAt"]?.text
+        dismissedAt = job["dismissedAt"]?.text
+        label = job["label"]?.text
+        title = job["title"]?.text
+        ticketKey = job["ticketKey"]?.text
+        taskId = job["taskId"]?.text
+    }
+}
+
+struct RunHistory {
+    private(set) var rows = [LiveRun]()
+    private(set) var cursor: String?
+
+    mutating func merge(_ data: Data) throws {
+        struct Page: Decodable { let jobs: [LiveRun]; let cursor: String }
+        if cursor == nil {
+            rows = try JSONDecoder().decode([LiveRun].self, from: data)
+            let dates = ISO8601DateFormatter()
+            dates.formatOptions.insert(.withFractionalSeconds)
+            let plain = ISO8601DateFormatter()
+            cursor = rows.flatMap { [$0.createdAt, $0.completedAt, $0.dismissedAt] }
+                .compactMap { $0 }.compactMap { dates.date(from: $0) ?? plain.date(from: $0) }
+                .max().map(dates.string)
+        } else {
+            let page = try JSONDecoder().decode(Page.self, from: data)
+            merge(page.jobs)
+            cursor = page.cursor
+        }
+    }
+
+    // Waiting and running can alternate without changing any cursor timestamp.
+    // Preserve archived rows and never let an older stream snapshot reopen a completed run.
+    mutating func mergeLive(_ section: LiveValue?) {
+        if case .array(let jobs) = section { merge(jobs.compactMap(LiveRun.init)) }
+    }
+
+    private mutating func merge(_ jobs: [LiveRun]) {
+        guard !jobs.isEmpty else { return }
+        var byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for job in jobs {
+            if byID[job.id]?.terminal == true && !job.terminal { continue }
+            byID[job.id] = job
+        }
+        rows = byID.values.sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
+    }
+}
