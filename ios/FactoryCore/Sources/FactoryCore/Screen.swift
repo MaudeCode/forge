@@ -41,7 +41,7 @@ public struct Screen: Decodable, Sendable {
             }
             return verb == nil && confirmation == nil && (destructive != true || dialog != nil) &&
                 ["open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",
-                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "review", "editPlan", "queueChange", "runSelected", "choose", "chain", "investigate",
+                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "review", "editPlan", "queueChange", "runSelected", "removeSelected", "choose", "chain", "investigate",
                  "stopQueue", "dismissCleanup", "expand", "check", "delete", "force", "retry", "selected", "unused", "rescan", "run", "thread",
                  "ticketPanel", "cleanup", "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic"].contains(intent)
         }
@@ -106,6 +106,16 @@ public struct Screen: Decodable, Sendable {
         public let heading: Heading?
         public let when: Condition?
         public let rows: [Row]
+
+        private enum CodingKeys: CodingKey { case id, heading, when, rows, rowPages }
+
+        public init(from decoder: Decoder) throws {
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            id = try data.decode(String.self, forKey: .id)
+            heading = try data.decodeIfPresent(Heading.self, forKey: .heading)
+            when = try data.decodeIfPresent(Condition.self, forKey: .when)
+            rows = try data.combined(.rows, .rowPages)
+        }
     }
 
     // Only a Start preview can produce a batch. Its entries carry choices, never URLs or tokens.

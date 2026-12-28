@@ -1,5 +1,13 @@
 import Foundation
 
+extension KeyedDecodingContainer {
+    func combined<T: Decodable>(_ key: Key, _ pages: Key) throws -> [T] {
+        let first = try decode([T].self, forKey: key)
+        let rest = try decodeIfPresent([[T]].self, forKey: pages) ?? []
+        return first + rest.flatMap { $0 }
+    }
+}
+
 // The rail bridge and the native projection use the same draft. Keep each
 // value separate, including labels containing commas, plus signs and spaces.
 public struct FilterForm: Decodable, Sendable {
@@ -18,17 +26,12 @@ public struct FilterForm: Decodable, Sendable {
 
         public init(from decoder: Decoder) throws {
             let data = try decoder.container(keyedBy: CodingKeys.self)
-            func combined<T: Decodable>(_ key: CodingKeys, _ pages: CodingKeys) throws -> [T] {
-                let first = try data.decode([T].self, forKey: key)
-                let rest = try data.decodeIfPresent([[T]].self, forKey: pages) ?? []
-                return first + rest.flatMap { $0 }
-            }
             key = try data.decode(String.self, forKey: .key)
             label = try data.decode(String.self, forKey: .label)
             emptyLabel = try data.decodeIfPresent(String.self, forKey: .emptyLabel)
             multiple = try data.decode(Bool.self, forKey: .multiple)
-            options = try combined(.options, .optionPages)
-            selected = try combined(.selected, .selectedPages)
+            options = try data.combined(.options, .optionPages)
+            selected = try data.combined(.selected, .selectedPages)
             reset = try data.decode([String].self, forKey: .reset)
         }
 
@@ -126,6 +129,11 @@ extension Screen {
         public mutating func toggleAll(_ ids: [String]) {
             selecting = true
             selected = selected == Set(ids) ? [] : Set(ids)
+        }
+
+        public mutating func recover(_ failures: Set<String>, in ids: [String]) {
+            selected.formUnion(failures.intersection(ids))
+            if !selected.isEmpty { selecting = true }
         }
 
         public mutating func clear() { selected.removeAll() }

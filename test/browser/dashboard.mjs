@@ -93,12 +93,12 @@ export const surfaces = {
     open: "direct ticket-over-epic return tracker canonical-state plan notes discussion missing restricted retry",
     start: "eligible resume now after-plan stale pending predecessor-cancelled blocked provider overrides cancel",
   }),
-  "/queue?origin=sessions": surface(405, "test/browser/session-tickets.js", "sessionTickets", {
+  "/queue?origin=sessions": surface(403, "test/browser/session-tickets.js", "sessionTickets", {
     list: "count sort provenance latest-thread consumed stale unread unavailable held excluded",
     run: "single selected captured-provider overrides partial-success restore-selection unanswered-chain",
     dismissSessionTicket: "single bulk confirm cancel partial-failure",
   }),
-  "/queue?origin=reports": surface(405, "test/browser/triage.js", "promotedReports", {
+  "/queue?origin=reports": surface(403, "test/browser/triage.js", "promotedReports", {
     list: "promoted source-link missing-provenance held excluded", run: "single selected disabled pending refused recover",
   }),
   "/queue?origin=inbox": surface(410, "test/browser/triage.js", "inbox", {
@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "923543aa8a228061be4d4ffceaf53d0c244e2e9bc477763daac0156c2a1a165a",
+  reviewed: "d5d8b2099f482b02bc19940deb010296a415511277d0098d241034b51468f504",
   default: "legacy",
   installed: null,
   builds: {},

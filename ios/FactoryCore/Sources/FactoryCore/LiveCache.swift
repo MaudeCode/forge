@@ -14,6 +14,9 @@ public struct LiveOperation: Codable, Identifiable, Equatable, Sendable {
     var item: Screen.Decision.Item?
     var route: String?
     var order: Int?
+    var batch: UUID?
+    public internal(set) var origin: String?
+    public var needsAttention: Bool { state == .failed || state == .uncertain || (code ?? 0) != 0 || reason == "blocked-ticket-plan-required" }
     var absent: Bool?
     public var retryable: Bool { state == .queued || (state == .uncertain && absent == true) }
     public var dismissible: Bool { settled || state == .uncertain }

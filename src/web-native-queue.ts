@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
+import { ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
 import { planTickets, type Plan, type PlanTicket } from "./store.ts";
 import { dispatchProviderSchema } from "./config.ts";
 import { filterFields, groups, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
-import { composeScreen, limits, memberAccess, receiptRows, startFields, type Context } from "./web-native-start.ts";
+import { origin, originRows, composeScreen, limits, memberAccess, receiptRows, startFields, type Context } from "./web-native-start.ts";
 
 const id = z.string().regex(/^\w[\w-]{0,63}$/);
 const inputSchema = z.strictObject({
@@ -16,7 +16,7 @@ const inputSchema = z.strictObject({
   edit: id, field: z.enum(["provider", "overrides"]),
 }).partial().prefault({});
 const mutation = z.strictObject({
-  action: z.enum(["pin", "unpin", "pause", "resume", "move", "cancel", "dismiss", "provider", "overrides"]),
+  action: z.enum(["remove", "pin", "unpin", "pause", "resume", "move", "cancel", "dismiss", "provider", "overrides"]),
   revision: z.string().length(64), plan: id.optional(), target: id.optional(),
   model: modelId.optional(), provider: z.string().optional(), limits: z.string().optional(),
 });
@@ -35,6 +35,11 @@ export function queueChange(ctx: Context, raw: unknown) {
     if (revision === stamp([enabled(ctx)]) && enabled(ctx) === (action === "pause"))
       return { type: "queue-switch", enabled: action === "resume" } as const;
     return;
+  }
+  if (action === "remove" && target) {
+    const row = originRows(ctx, "sessions").find(t => t.id === target);
+    if (!row || revision !== stamp([row.id, row.key, ctx.revision])) return;
+    return { type: "session-dismiss", taskId: row.id } as const;
   }
   if ((action === "pin" || action === "unpin") && target) {
     const pinned = ctx.status.pinnedEpics?.includes(target) ?? false;
@@ -66,7 +71,7 @@ export function queueChange(ctx: Context, raw: unknown) {
   }
   if (action === "overrides" && selection !== undefined) {
     const overrideLimits = limits.filter(key => selection.split(",").includes(key));
-    if (overrideLimits.join(",") === selection || new Set(selection.split(",")).size === overrideLimits.length)
+    if (!selection || selection.split(",").length === overrideLimits.length)
       return { type: "plan-override" as const, planId, overrideLimits };
   }
 }
@@ -77,10 +82,10 @@ const copyKey = command("copyKey", "Copy ticket key", "doc.on.doc");
 const open = command("open", "Open ticket", "arrow.right");
 const select = { ...command("select", "Select", "checkmark.circle"), alternate: { text: "Deselect", symbol: "minus.circle" } };
 const fold = { ...command("collapse", "Collapse", "chevron.up"), alternate: { text: "Expand", symbol: "chevron.down" } };
-const section = (id: string, text: string, rows: object[]) =>
-  ({ id, heading: { text: text + " · " + rows.length, menu: [fold] }, rows });
+const section = (id: string, text: string, rows: object[], count = rows.length) =>
+  ({ id, heading: { text: text + " · " + count, menu: [fold] }, rows });
 const review = (key: string, text: string, plan?: string, investigate = false) =>
-  command("review", text, investigate ? "magnifyingglass" : "play.fill",
+  command(investigate ? "investigate" : "review", text, investigate ? "magnifyingglass" : "play.fill",
     { ...investigate ? { investigate: key } : { tickets: key }, ...plan && { plan }, review: "yes" });
 const ticketLink = (ticket: string) => ({ route: "/ticket", presentation: "legacy", input: { id: ticket } });
 const change = (text: string, symbol: string, values: Record<string, string>, message?: string) =>
@@ -144,7 +149,7 @@ function personalQueue(ctx: Context, pending: Set<string>) {
 export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: string) => Promise<unknown>) {
   const input = inputSchema.parse(raw ?? {}), params = new URLSearchParams(input.address);
   const pending = new Set(input.pending?.split(","));
-  const receipts = receiptRows(ctx, z.array(z.uuid()).max(100).parse(input.receipts?.split(",") ?? []));
+  const receipts = receiptRows(ctx, z.array(z.uuid()).max(100).parse(input.receipts ? input.receipts.split(",") : []));
   const requests = { id: "requests", heading: { text: "Requests" }, rows: receipts };
   const numbering = ctx.revision ?? "";
   const base = { numbering, panel: { text: "Queue", buttons: [command("refresh", "Refresh", "arrow.clockwise")] } };
@@ -161,17 +166,24 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
   const epicId = id.safeParse(params.get("epic")).data;
   const epicView = params.get("view") === "epics" || !!epicId;
   const up = ctx.data.upNext, all = [...ctx.rows, ...ctx.waiting];
-  const candidates = epicView ? epicItems(ctx).flatMap(row => row.tickets) : all;
+  if (params.get("origin") === "inbox" && !epicView) return;
+  const source = epicView ? undefined : origin.safeParse(params.get("origin")).data;
+  const origins = source ? originRows(ctx, source) : [];
+  const candidates = source ? origins : epicView ? epicItems(ctx).flatMap(row => row.tickets) : all;
   const names = new Map(ctx.config.projects.map(p => [p.trackerProjectId, p.name ?? p.key]));
   const projects = [...new Set(candidates.map(t => t.projectId).filter((p): p is string => !!p))];
   const tags = [...new Set(candidates.flatMap(t => t.labels ?? []))].sort().map(tag => [tag, tag]);
-  const defaultOrder = epicView ? "project" : "queue";
-  const [sort] = field("order", "Order", ([defaultOrder,"priority","newest","oldest"] as const).map(k => [k, ORDERS[k][0]]), defaultOrder);
+  const defaultOrder = source ? "newest" : epicView ? "project" : "queue";
+  const orders: (keyof typeof ORDERS)[] = ["priority","newest","oldest"];
+  if (!source) orders.unshift(defaultOrder);
+  const [sort] = field("order", "Order", orders.map(k => [k, ORDERS[k][0]]), defaultOrder);
   const filters = {
     projects: field("projects", "Project", projects.map(p => [p, names.get(p) ?? p])),
     tags: field("tags", "Tags", tags), tagsNot: field("tagsNot", "Without tags", tags),
     tagMode: field("tagMode", "Match tags", [["or","Any"],["and","All"]], "or")[0] === "and" ? "and" as const : "or" as const,
     difficulties: field("difficulties", "Difficulty", DIFFICULTIES), priorities: field("priorities", "Priority", PRIORITIES),
+    sessions: source === "sessions" ? field("sessions", "Session",
+      origins.flatMap(t => t.sources.map(s => [s.threadId, s.title || "Session"]))) : [],
     epicTickets: epicView ? [] : field("epicTickets", "Epic tickets", [["show","Include Epic members"]]),
   };
   const query = params.get("q") ?? "";
@@ -190,7 +202,7 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
   });
   const mine = personalQueue(ctx, pending);
   const next = rows(up?.tickets ?? []), manual = rows(up?.manual?.tickets ?? []), held = rows(ctx.waiting);
-  const sections = [{ ...section("mine", "Your queue", mine), heading: { text: "Your queue · " + ctx.plans.length, menu: [fold] } }, requests, section("next", "Up next", next),
+  const sections = [section("mine", "Your queue", mine, ctx.plans.length), requests, section("next", "Up next", next),
     section("manual", "Manual only", manual), section("held", "Held back", held)];
   const active = enabled(ctx), schedule = ctx.config.schedule;
   const toggle = change(active ? "Pause queue" : "Resume queue", active ? "pause" : "play",
@@ -199,6 +211,8 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
     fields: startFields(ctx, input.model ?? "auto", input.provider ?? "auto", input.limits ?? limits.join(",")) };
   const views = [
     { id: "next", text: "Up next", address: "", count: ctx.status.queueCounts?.next },
+    { id: "sessions", text: "Sessions", address: "origin=sessions", count: ctx.status.queueCounts?.sessions },
+    { id: "reports", text: "Reports", address: "origin=reports", count: ctx.status.queueCounts?.reports },
     { id: "epics", text: "Epics", address: "view=epics", count: ctx.status.queueCounts?.epics },
   ];
   const normal = { ...base, views, sections, state: sections.some(s => s.rows.length) ? "ready" : "empty",
@@ -213,15 +227,26 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
       command("runSelected", "Run selected", "play.fill"), command("done", "Done", "checkmark"),
     ] },
   };
-  const page = epicView ? { ...normal,
+  const sourceRows = origins.filter(t => matchesRunFilters(t, filters, query))
+    .toSorted((a,b) => Number(pending.has(b.key)) - Number(pending.has(a.key)) || orderBy(sort)(a,b));
+  const view = source ? { ...normal, ...originPage(ctx, source, sourceRows, pending, normal.selection.menu) } : epicView ? { ...normal,
     ...await epicPage(ctx, input, params, pending, filters, query, sort, epicId, readEpic),
   } : normal;
+  const visible = view.sections.some(s => s.id === "requests") || !receipts.length
+    ? view.sections : [requests, ...view.sections];
+  const page = { ...view, sections: visible.map(section => {
+    const [rows = [], ...rowPages] = groups<object>(section.rows);
+    return { ...section, rows, ...rowPages.length && { rowPages } };
+  }) };
   if (!input.review && !input.restore) return page;
   const { address, offset, edit, expanded, field: editing, ...draft } = input;
+  if (draft.epic && draft.afterPlanId && draft.afterPlanId !== "none" && !ctx.plans.some(p => p.id === draft.afterPlanId && p.epic))
+    return { ...page, message: "The selected plan is no longer active. Choose when to start again." };
   if (draft.afterPlanId === "none" || !draft.epic) delete draft.afterPlanId;
   if (draft.epic && (draft.epic !== epicId && draft.afterPlanId || draft.tickets || draft.plan || draft.source)) return page;
   if (!draft.epic && !draft.source && !draft.restore && !draft.investigate && !draft.tickets?.trim()) return page;
-  if (!draft.plan && !draft.source && draft.tickets && draft.tickets.split(",").some(key => !all.some(t => t.key === key)))
+  if (source && !draft.source && !draft.restore && !draft.investigate) Object.assign(draft, { origin: source });
+  if (!draft.plan && !draft.source && draft.tickets && draft.tickets.split(",").some(key => !(source ? sourceRows : all).some(t => t.key === key)))
     return { ...page, message: "A ticket left the queue. Refresh the selection." };
   const reviewPage = composeScreen(ctx, draft, false);
   if ("hold" in reviewPage && reviewPage.hold && !("decision" in reviewPage))
@@ -256,7 +281,7 @@ function epicItems(ctx: Context) {
 async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params: URLSearchParams, pending: Set<string>,
   filters: NonNullable<Parameters<typeof matchesRunFilters>[1]>, query: string, sort: string, selected: string | undefined,
   readEpic: (id: string) => Promise<unknown>) {
-  const expanded = new Set(input.expanded?.split(",") ?? params.getAll("open").slice(0, 1));
+  const expanded = new Set(params.has("open") ? params.getAll("open").slice(0, 1) : input.expanded?.split(","));
   const projects = ctx.config.projects.map(p => p.trackerProjectId);
   const catalog = epicItems(ctx);
   const items = catalog.flatMap(e => {
@@ -312,8 +337,10 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
     const menu = item?.row.menu ?? [];
     const canStart = !data.archived && menu.some(c => c.intent === "review");
     const fields: object[] = startFields(ctx, input.model ?? "auto", input.provider ?? "auto", input.limits ?? limits.join(","));
-    if (choices.length) fields.unshift({ id: "afterPlanId", control: "picker", text: "Start after", value: input.afterPlanId ?? "none",
-      required: true, options: [{ value: "none", text: "No wait" }, ...choices.map(p => ({ value: p.id, text: p.epic!.title }))] });
+    const stale = input.afterPlanId && input.afterPlanId !== "none" && !choices.some(p => p.id === input.afterPlanId);
+    if (choices.length || stale) fields.unshift({ id: "afterPlanId", control: "picker", text: "Start after", value: input.afterPlanId ?? "none",
+      required: true, options: [{ value: "none", text: "No wait" }, ...choices.map(p => ({ value: p.id, text: p.epic!.title })),
+        ...stale ? [{ value: input.afterPlanId, text: "Plan no longer active", available: false }] : []] });
     return { state: "ready", filters: undefined, selection: undefined, message: undefined,
       panel: { text: data.title, menu: menu.filter(c => canStart || c.intent !== "review") },
       head: { id: selected, text: [data.status, data.priority, data.assignee, data.archived && "Archived"].filter(Boolean).join(" · ") || data.title,
@@ -332,4 +359,41 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
   }));
   return { sections, state: sections.length ? "ready" : "empty", selection: undefined,
     message: ctx.status.epicsError ? "Epic list unavailable. Pull to refresh." : !sections.length ? "No matching Epics." : undefined };
+}
+
+function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: ReturnType<typeof originRows>[number][],
+  pending: Set<string>, selection: object[]) {
+  const sessions = source === "sessions";
+  const removal = "Only the session list changes. Removed entries stay off the list even if reported again.";
+  const rows = tickets.map(t => {
+    const { key } = t, event = t.event?.data;
+    const latest = t.sources.toSorted((a,b) => b.at.localeCompare(a.at))[0];
+    const job = ctx.data.jobs.find(j => j.taskId === t.id && isOpen(j));
+    const hold = ctx.waiting.find(h => h.key === key);
+    const busy = pending.has(key) || ctx.active(t);
+    const reason = pending.has(key) ? "Request pending" : job ? stateLabel(job.state) : busy ? "Already queued"
+      : t.unavailable ?? hold?.holdReason ?? hold?.reason ?? (t.automationReady === false ? "Automation off" : undefined);
+    const run = !busy && !t.unavailable ? [review(key, "Run")] : [];
+    const report = event?.ticketId && event.inboxId && ctx.config.tracker &&
+      trackerTicket(ctx.config, { projectId: event.inboxId, taskId: event.ticketId });
+    const links = report ? [{ id: "report", text: "Open report", href: report, symbol: "doc.text",
+      menu: [command("openNew", "Open report", "safari"), command("copyLink", "Copy link", "link")] }] : [];
+    const menu = [open, ...run,
+      ...latest ? [{ ...command("thread", "Open session", "bubble.left"), subjectId: latest.threadId }] : [],
+      ...report ? [{ ...command("external", "Open report", "doc.text"), target: "report" }] : [],
+      ...job ? [{ ...command("run", "Open run", "arrow.right"), subjectId: job.id }] : [],
+      ...sessions ? [change("Remove", "minus.circle", {
+        action: "remove", target: t.id, revision: stamp([t.id, key, ctx.revision]),
+      }, key + " · " + removal)] : [], select, copyKey];
+    return { id: key, key, text: key + " · " + t.title, link: ticketLink(key), menu, buttons: run, links,
+      metadata: [ctx.config.projects.find(p => p.trackerProjectId === t.projectId)?.name ?? t.projectId, t.priority, t.difficulty].filter(Boolean).join(" · "),
+      detail: [reason, t.refreshError && "Tracker read failed", ...new Set(t.sources.map(s => s.title || "Session")),
+        event?.ticket && "From " + event.ticket, t.createdAt].filter(Boolean).join(" · ").slice(0,4096) };
+  });
+  const menu = [...selection];
+  if (sessions) menu.splice(2, 0, { ...command("removeSelected", "Remove selected", "minus.circle"), destructive: true,
+    dialog: { title: "Remove selected tickets?", message: removal, confirm: "Remove" } });
+  return { state: rows.length ? "ready" : "empty", sections: [section(source, sessions ? "Sessions" : "Reports", rows)],
+    message: (sessions && ctx.status.sessionTickets?.error?.message) || (rows.length ? undefined : "No matching tickets."),
+    selection: { matches: groups(rows.map(row => row.id)), menu } };
 }

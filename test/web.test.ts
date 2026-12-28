@@ -1327,7 +1327,7 @@ async function queueFixture(t: TestContext) {
   const { f, screen } = await nativeFixture(t, "shell/session,/queue");
   f.models = [{ id: "small", name: "Small" }];
   f.upNext = { tickets: [] };
-  const read = async (input: object = {}) => (await screen({ route: "/queue", input,
+  const read = async (input: object = {}) => (await screen({ route: "/queue", input: { address: "", offset: "0", pending: "", receipts: "", expanded: "", ...input },
     capabilities: ["rail", "controls", "screen.v1", "listActions", "start.v1", "queue.v1"] })).json();
   const write = (input: object) => f.request("/api/native/queue", {
     method: "POST", headers: { Cookie: f.cookie }, body: JSON.stringify(input),
@@ -1338,11 +1338,14 @@ async function queueFixture(t: TestContext) {
 test("native queue keeps held-only results actionable and a pending chain out of review", async t => {
   const { f, read } = await queueFixture(t);
   const hold = { key: "APP-7", reason: "Owned branch", conflict: "artifacts" };
-  f.upNext = { tickets: [], held: [hold] };
+  f.upNext = { tickets: [], held: [hold], onHold: [{ key: "APP-8", reason: "Waiting", holdReason: "Which branch?" }] };
   const page = await read();
   assert.equal(page.state, "ready");
   const row = page.sections.find((s: any) => s.id === "held").rows[0];
   assert.match(row.detail, /Owned branch/);
+  const answerable = page.sections.find((s: any) => s.id === "held").rows[1];
+  const menu = answerable.menu.map((c: any) => [c.intent, c.target].join(":"));
+  assert.equal(new Set(menu).size, menu.length, "Swift must decode both Investigate and Answer and start");
   const inspect = row.menu.find((c: any) => c.text === "Investigate");
   assert.equal((await read(inspect.values)).decision.items[0].parameters.choice, "investigate");
   const pending = await read({ ...inspect.values, pending: "APP-7" });
@@ -1398,4 +1401,50 @@ test("native Epic review binds Start after to a live predecessor and never falls
   f.queue = { epics, plans: [] };
   assert.equal((await submit(prompt.confirmation)).status, 409);
   assert.equal(f.calls.some(c => c.args[0] === "dispatch"), false);
+});
+
+test("native session selection excludes unavailable and hidden work and rechecks consumption", async t => {
+  const { f, read } = await queueFixture(t);
+  const source = { threadId: "thread", title: "Meeting", messageId: "private", at: "2026-01-01" };
+  const row = (n: number) => ({ key: "APP-" + n, taskId: "t" + n, projectId: "app", title: "Task", sources: [source] });
+  f.sessionTickets = { rows: [row(1), { ...row(2), unavailable: "Project not configured" }, { ...row(3), epicId: "hidden" }] };
+  const input = { address: "origin=sessions" };
+  const page = await read(input);
+  const list = page.sections.find((s: any) => s.id === "sessions");
+  assert.deepEqual(list?.rows.map((r: any) => r.key), ["APP-1", "APP-2"]);
+  assert.match(list.rows[1].detail, /Project not configured/);
+  assert.equal(list.rows[1].menu.some((c: any) => c.text === "Run"), false);
+  assert.doesNotMatch(JSON.stringify(page), /private|APP-3/);
+  const review = await read({ ...input, tickets: "APP-1,APP-2", review: "yes" });
+  assert.deepEqual(review.decision.items.map((i: any) => i.subjectId), ["APP-1"]);
+  assert.match(review.decision.message, /APP-2.*Project not configured/);
+  f.sessionTickets = { rows: [row(4)] };
+  const response = await f.request("/api/native/action", { method: "POST",
+    headers: { Cookie: f.cookie, "Idempotency-Key": randomUUID() },
+    body: JSON.stringify({ route: "/queue", intent: "compose", ...review.decision.items[0] }) });
+  assert.equal(response.status, 409);
+  assert.deepEqual(f.calls, []);
+});
+
+test("native promoted reports honor journal exclusions and keep direct reports without fabricating provenance", async t => {
+  const { f, read } = await queueFixture(t);
+  const row = (n: number) => ({ id: "t" + n, key: "APP-" + n, projectId: "app", title: "Report", automationReady: true,
+    labels: ["from-user-report"], after: [] });
+  f.upNext = { tickets: [row(1), row(2)] };
+  f.queue = { triageResults: [{ promotedTicket: { taskId: "t1", listed: false }, data: { ticket: "PRIVATE-1" } }] };
+  const page = await read({ address: "origin=reports" });
+  assert.deepEqual(page.selection.matches, [["APP-2"]]);
+  assert.doesNotMatch(JSON.stringify(page), /PRIVATE-1|Open report|APP-1|Remove/);
+});
+
+test("native Queue keeps the last ticket actionable beyond the descriptor array limit", async t => {
+  const { f, read } = await queueFixture(t);
+  f.upNext = { tickets: Array.from({ length: 101 }, (_, i) => ({ key: "APP-" + (i+1), id: "task-" + i,
+    title: "Work", projectId: "app", automationReady: true, after: [] })) };
+  const page = await read();
+  const next = page.sections.find((s: any) => s.id === "next");
+  assert.equal(next.rows.length, 100);
+  assert.equal(next.rowPages[0][0].link.input.id, "APP-101");
+  const review = await read(next.rowPages[0][0].buttons[0].values);
+  assert.deepEqual(review.decision.items.map((i: any) => i.subjectId), ["APP-101"]);
 });

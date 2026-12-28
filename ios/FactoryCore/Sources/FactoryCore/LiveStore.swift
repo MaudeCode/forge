@@ -335,6 +335,11 @@ public final class LiveStore: ObservableObject {
     private func record(_ data: Data, _ id: UUID) throws {
         guard var operation = operations[id], !operation.settled else { return }
         try operation.accept(data)
+        // A blocker choice suspends only the remainder of its origin batch.
+        // The saved IDs remain available to explicit Retry, including after relaunch.
+        if operation.settled, operation.reason == "blocked-ticket-plan-required", let batch = operation.batch {
+            authorized.subtract(starts.filter { $0.batch == batch && $0.state == .queued }.map(\.id))
+        }
         cache.operations[id] = operation
         try cache.save(file)
     }
@@ -424,6 +429,7 @@ extension LiveStore {
         var next = cache
         var order = starts.last?.order ?? 0
         var ids = Set<UUID>()
+        let batch = UUID()
         for item in decision.items {
             guard !next.operations.values.contains(where: { !$0.settled && $0.subjectID == item.subjectId })
                 else { throw LiveError.invalid }
@@ -434,7 +440,8 @@ extension LiveStore {
             let id = UUID()
             order += 1
             next.operations[id] = LiveOperation(id: id, subjectID: item.subjectId, ticketKeyRevision: state.ticketKeyRevision,
-                                                state: .queued, item: item, route: page.route, order: order)
+                                                state: .queued, item: item, route: page.route, order: order,
+                                                batch: item.parameters["origin"] == nil ? nil : batch, origin: item.parameters["origin"])
             ids.insert(id)
         }
         if page.route == "/start/new" {

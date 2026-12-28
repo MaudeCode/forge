@@ -154,7 +154,7 @@
       if (job?.id === id && job.threadId && authenticated.value) location.assign(threadLink(job));
     },
     openThread(id) {
-      if (authenticated.value && id && location.pathname === "/cleanup")
+      if (authenticated.value && id && ["/cleanup", "/queue"].includes(location.pathname))
         location.assign("/api/threads/" + encodeURIComponent(id) + "/open");
     },
     submitCleanup(targets) {
@@ -182,8 +182,14 @@
     openPage(path) {
       const url = new URL(path, location.origin);
       if (url.origin !== location.origin || router.match(path).path !== url.pathname) return;
-      if (url.pathname === "/queue" && url.searchParams.has("ticket") && location.pathname !== "/start")
-        router.openTicket(url.searchParams.get("ticket"));
+      if (url.pathname === "/queue" && url.searchParams.has("ticket") && location.pathname !== "/start") {
+          const ticket = url.searchParams.get("ticket");
+          if (url.searchParams.has("epic")) {
+            url.searchParams.delete("ticket");
+            router.navigate(url.pathname + url.search, true, true);
+          }
+          router.openTicket(ticket);
+        }
       else if (url.pathname === "/queue" && url.searchParams.has("epic")) {
         const here = new URL(location.href);
         here.searchParams.delete("ticket");

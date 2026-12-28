@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ticketLink, safeLink, planLaunchBlock, OVERRIDES, PROVIDERS, boundedTicketKeyPattern, openTickets, operationText, parseTicketInput,
+import { reportRows, ticketLink, safeLink, planLaunchBlock, OVERRIDES, PROVIDERS, boundedTicketKeyPattern, openTickets, operationText, parseTicketInput,
   queueTickets, ticketKey, ticketRefusal } from "../web/lib/format.js";
 import { holdAnswerSchema } from "./hold-answer.ts";
 import { readOperation } from "./operations.ts";
@@ -62,12 +62,29 @@ export function startContext(state: ReturnType<WebStreamOptions["readState"]>, d
   return { data, keys, rows, waiting, revision, active, running, receipt, plans, status, config: state.config as Config };
 }
 export type Context = NonNullable<ReturnType<typeof startContext>>;
+export const origin = z.enum(["sessions", "reports"]);
+const reportRow = z.object({
+  key, id: z.string(), title: z.string(), projectId: z.string(), priority: z.string().optional(),
+  difficulty: z.string().nullish(), labels: z.array(z.string()).optional(), epicId: z.string().nullish(),
+  createdAt: z.string().optional(), automationReady: z.boolean().optional(), unavailable: z.string().nullish(),
+  event: z.object({ data: z.object({ ticket: key.optional(), ticketId: z.string().optional(), inboxId: z.string().optional() }) }).optional(),
+});
+
+export function originRows(ctx: Context, name: z.infer<typeof origin>) {
+  if (name === "sessions") return (ctx.status.sessionTickets?.rows ?? []).flatMap(t =>
+    t.sources?.length ? [{ ...t, id: t.taskId, event: undefined }] : []);
+  return reportRows(ctx.rows, ctx.status.triageResults ?? [], ctx.active).flatMap(row => {
+    const t = reportRow.safeParse(row).data;
+    return t ? [{ ...t, difficulty: t.difficulty ?? undefined, sources: [], refreshError: undefined }] : [];
+  });
+}
+
 const choice = z.enum(["first", "all", "investigate"]);
 const options = {
   model: modelId, provider: z.string().max(64), limits: z.string().max(128),
 };
 export const composeParameters = z.strictObject({
-  ...options, epic: z.string().regex(/^[\w-]{1,64}$/).optional(), afterPlanId: z.string().regex(/^[\w-]{1,64}$/).optional(),
+  ...options, origin: origin.optional(), epic: z.string().regex(/^[\w-]{1,64}$/).optional(), afterPlanId: z.string().regex(/^[\w-]{1,64}$/).optional(),
   plan: z.string().regex(/^[\w-]{1,64}$/).optional(), ticket: z.union([key, z.literal("")]), answer: z.string().max(4000).optional(),
   choice: choice.optional(), source: z.uuid().optional(),
 });
@@ -104,6 +121,9 @@ export function composeItem(context: Context, parameters: Parameters) {
   if (parameters.afterPlanId && !parameters.epic) return;
   if (ticket && !context.keys.includes(ticket.split("-")[0]!)) return;
   const { row, hold, subject, answerable } = target(context, ticket);
+  const original = parameters.origin && originRows(context, parameters.origin).filter(t => t.key === ticket);
+  if (original && (original.length !== 1 || original[0].unavailable || context.active(original[0]) ||
+      parameters.plan || parameters.epic || row && original[0].id !== row.id)) return;
   const prior = source ? context.receipt(source) : undefined;
   const investigating = choice === "investigate";
   const chain = choice === "first" || choice === "all" ? choice : undefined;
@@ -157,7 +177,7 @@ export function composeItem(context: Context, parameters: Parameters) {
       prior?.tree?.map(t => t.key + (t.runnable ? "" : " (not included)")).join(", ")].join(" ")
     : answering ? "Save the answer as a ticket comment, clear the hold and start work." : "";
   const action = versioned({ subjectId: ticket || "next", available: true, denial: undefined, title, consequence, parameters },
-    [context.revision, row, hold, parameters.plan, member, preset, prior?.tree, prior?.refusal, dispatch]);
+    [context.revision, row, hold, original?.[0].id, parameters.plan, member, preset, prior?.tree, prior?.refusal, dispatch]);
   return { action, dispatch, name: preset?.name ?? driver?.name ?? "Auto" };
 }
 
@@ -165,7 +185,7 @@ const draft = z.strictObject({
   project: z.string().max(32), tickets: z.string().max(2048), ...options,
   answer: z.string().max(4000), hold: z.string().max(64), link: z.string().max(128),
   review: z.literal("yes"), source: z.uuid(), choice, investigate: key,
-  epic: composeParameters.shape.epic, afterPlanId: composeParameters.shape.afterPlanId,
+  origin: origin.optional(), epic: composeParameters.shape.epic, afterPlanId: composeParameters.shape.afterPlanId,
   plan: composeParameters.shape.plan, restore: z.uuid(), pending: z.string().max(4096), receipts: z.string().max(3700), numbering: z.string().max(256),
 }).partial();
 const auto = { value: "auto", text: "Auto" };
@@ -198,7 +218,8 @@ export function receiptRows(context: Context, ids: string[]) {
         { intent: "copyKey", text: "Copy ticket key", symbol: "doc.on.doc", values: { key: t.key } },
       ] }] : [];
     });
-    return [{ id, links, menu: buttons, text: input?.ticket ?? "Next eligible ticket",
+    const epic = z.object({ epic: z.string() }).safeParse(op.input).data;
+    return [{ id, links, menu: buttons, text: epic ? context.status.epics?.find(e => e.id === epic.epic)?.title ?? "Epic" : input?.ticket || "Next eligible ticket",
       detail: [operationText(op), ...entries ?? []].join("\n").slice(0, 4096), buttons }];
   });
 }
@@ -303,12 +324,13 @@ export function composeScreen(context: Context, raw: unknown, linked: boolean) {
     const action = input.investigate ? "investigate" : input.choice;
     const chosen = prior?.input ? captured(prior.input) : { model: preset, provider, limits: selection };
     const parameters = composeParameters.parse({
-      ticket, ...chosen, epic: input.epic, afterPlanId: input.afterPlanId, plan: input.plan, limits: input.plan || action === "investigate" ? limits.join(",") : chosen.limits,
+      ticket, ...chosen, origin: input.origin, epic: input.epic, afterPlanId: input.afterPlanId, plan: input.plan, limits: input.plan || action === "investigate" ? limits.join(",") : chosen.limits,
       choice: action, source: input.source, answer: holding ? answer : undefined,
     });
     const offer = composeItem(context, parameters);
     if (!offer || pending.has(offer.action.subjectId) || (names.length > 1 && target(context, ticket).hold)) {
-      const reason = pending.has(ticket || "next") ? "pending" : target(context, ticket).hold?.reason ?? "active or unavailable";
+      const denied = input.origin && originRows(context, input.origin).find(t => t.key === ticket)?.unavailable;
+      const reason = pending.has(ticket || "next") ? "pending" : denied ?? target(context, ticket).hold?.reason ?? "active or unavailable";
       excluded.push(`${ticket || "Next eligible"} excluded · ${reason.slice(0, 64)}`);
       continue;
     }
