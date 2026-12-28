@@ -56,9 +56,12 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `web/lib/config-draft.js` | Saved and editable settings, change counts, model options and project edits | `test/web-ui.test.ts` |
 | `web/lib/operations.js` | Persisted dispatch and cleanup requests, sequential sending and recovery | `test/web-ui.test.ts` |
 | `web/lib/connection.js` | Sign-in, the event stream, reconnects and fallback reads | `test/web-reconnect.test.ts`, `test/web-sign-in.test.ts` |
-| `web/lib/actions.js` | API mutations and the shared busy and error handling for actions | `test/web-ui.test.ts` |
-| `web/` | Browser interface. `web/lib/format.js` also holds the vocabulary `src/` shares with it: providers, difficulties, priorities, ticket statuses, limits, stream reasons, quota holds, hold and cleanup reason codes, close reasons, Cowtail urgencies and the ticket-key patterns. Add a value there, not in a second list | `test/web-ui.test.ts`, `test/theme-contrast.test.ts`, `test/browser/runs-regressions.mjs` |
+| `web/lib/actions.js` | API mutations and the shared busy and error handling for actions | `test/web-ui.test.ts`, `test/dashboard-parity.test.ts` |
+| `web/` | Browser interface. `web/lib/format.js` also holds the vocabulary `src/` shares with it: providers, difficulties, priorities, ticket statuses, limits, stream reasons, quota holds, hold and cleanup reason codes, close reasons, Cowtail urgencies and the ticket-key patterns. Add a value there, not in a second list | `test/web-ui.test.ts`, `test/theme-contrast.test.ts`, `test/dashboard-parity.test.ts`, `test/browser/runs-regressions.mjs` |
 | `web/components/` | Lists, filters, start controls, provider meters and details shared across pages. These compose `web/ui/` controls and use `web/lib/` without importing views | `test/browser/runs-regressions.mjs`, `test/browser/duo-regressions.mjs` |
+| `test/browser/dashboard.mjs`, `test/browser/gestures.mjs` | [Dashboard parity](ios-client.md#dashboard-parity), workflow owners, synthetic states and native evidence | `test/dashboard-parity.test.ts`, `test/browser/runs-regressions.mjs` |
+| `scripts/check-dashboard.mjs` | Registration coverage, installed capabilities and native cutover | `test/dashboard-parity.test.ts` |
+| `test/browser/parity.js`, `test/browser/parity.mjs` | Exercise live tabs, rail, menus, links and swipes with synthetic sessions | `test/browser/runs-regressions.mjs` |
 | `ios/` | iPhone app | [iOS client](ios-client.md) |
 | `prompts/` | Prompts that ship with the code: inbox triage, CI repair and reconcile runs | `test/prompts.test.ts` |
 | `scripts/`, `deploy/` | macOS installation, the source checks, vendoring, and the optional proxy launcher | `test/check-hygiene.test.ts`, `test/vendor-web.test.ts`, `test/deploy.test.ts`, `test/launchd.test.ts`, `test/names.test.ts` |

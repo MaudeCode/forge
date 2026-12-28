@@ -2,6 +2,26 @@
 
 The iPhone app in `ios/`: a native shell around the deployed website, and how its releases reach TestFlight. The pages themselves are in [Web architecture](web-architecture.md).
 
+## Dashboard parity
+
+[The register](../test/browser/dashboard.mjs) starts from the dashboard at `988acd9`. Each address or shell scope names its Epic member, legacy fixture, required installed capability and planned native test owner. Under each operation, each word is a separate state to prove. For example, the queue's `orderPlans.conflict-rollback` belongs to FORGE-403. Query-only entries are panels above the current page. Aliases inherit the destination's owner. The current review includes independent Epic completion delivery added after the baseline.
+
+[The gesture register](../test/browser/gestures.mjs) pairs a synthetic state with a fixture and the actions offered by its rows. FORGE-399 supplies long press, keyboard access, link copy and new-tab behavior. The member for the page supplies its commands. A toolbar invokes the matching visible control with the same availability. An exclamation mark records a disabled action. A swipe reveals the named controls without executing them. An empty swipe list means selection suppressed the gesture. A nested link owns its own address even when the rest of the menu belongs to its row.
+
+### Changing the dashboard
+
+1. Update operations, states, aliases and owner fixtures with the change. Exercise new conditional menus and gestures through the existing synthetic page setups. A new server composition can use only capabilities in the installed build. A new capability needs client support first.
+2. Run `node --test test/dashboard-parity.test.ts` and `FIXTURE_TEST=parity. npm run test:browser`. The first reads the live router and action store. The second follows rendered tabs, registers native rail commands, opens actual context menus including links within rows, and swipes touch rows in isolated browser sessions.
+3. The first check prints a new revision when the website, HTTP dashboard modules or rail bridge change. Review the diff against the register, including controls outside the shared action store. Record the reviewed revision in `migration.reviewed` and explain the coverage change or why existing proof still applies in the PR. CI checks it even for a change that introduces no new registration.
+
+### Evidence and cutover
+
+Run `node scripts/check-dashboard.mjs` for counts. A surface with no evidence stays **legacy**. For **preview**, record the installed build ID in `migration.installed`, its capability array under `migration.builds[id].capabilities`, and a record with `stage` set to `preview` and that `build` under `migration.evidence[surface]`. Menus need the lists capability and rail commands need the rail capability as well.
+
+For **verified**, use a record with `stage` set to `verified` and `receipt` pointing to the owning test run's committed JSON under `test/parity/`. A receipt names the exact `surface`, `owner`, `build`, dashboard `revision`, `result` of `passed`, and the `passed` array of contract keys. Include each `operation.state`, `alias.address`, `rail.command` and `scenario.row.action` proved by the tests. Shared menus use `shared` as the scenario, swipe rows use `swipe:` before the row name, and a suppressed swipe uses `suppressed` as its action. Reconcile stale evidence after each dashboard revision.
+
+Before FORGE-417 enables the native default, run both parity checks and `node scripts/check-dashboard.mjs --cutover`. Change `migration.default` to `native` with the cutover so ordinary CI enforces the same gate. Missing receipts, preview-only surfaces, unproved states and incompatible builds block it. Keep the combined phone review in FORGE-417. Use package tests for state and policy, hosted tests for rendering and gestures, and system journeys only for cold relaunch, system UI, WebKit gestures, the Duo hinge and bounded smoke checks.
+
 ## iPhone Duo app
 
 Open `ios/Factory.xcodeproj` with Xcode 27.1 or later. Set `FACTORY_HOST` in a private build configuration to Forge’s HTTPS hostname. Use `DEVELOPMENT_TEAM` from the signing account for device archives. Debug builds also accept a localhost fixture port.
