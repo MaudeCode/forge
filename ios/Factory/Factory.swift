@@ -92,6 +92,7 @@ private struct RailState: Decodable, Equatable {
         let revision: Int
     }
     let detail: Detail?
+    let start, prefill: String?
     let signedIn: Bool
     let signedOut: Bool?
     let tabs: [Destination]
@@ -129,6 +130,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private lazy var transport = SessionTransport(dashboard: dashboard)
     private var live: LiveStore?
     private var screenEntry, detailEntry: Screen.Entry?
+    private var starts = [Screen.Entry]()
+    private weak var startSheet: UIViewController?
     private var detailHost: UIHostingController<ScreenView>?
     private var detailWidth: NSLayoutConstraint?
     private var fullRun: String?
@@ -190,6 +193,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             authentication?.cancel()
             filterSheet?.dismiss(animated: false)
             screenSheet?.dismiss(animated: false)
+            startSheet?.dismiss(animated: false)
             if unavailableView != nil {
                 retryURL = destination
                 retryUnavailable()
@@ -253,6 +257,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                     nativeMode = status.mode
                     screenEntry = status.screen
                     detailEntry = status.detail
+                    starts = status.starts.filter { $0.valid && ["/start", "/start/new"].contains($0.route) }
                     if !signedIn {
                         let expired = cookies.contains(where: dashboard.isSession)
                         await endSession(automatic: !expired && !defaults.bool(forKey: manualKey))
@@ -272,6 +277,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private func clearLiveState() {
         removeDetail()
         screenSheet?.dismiss(animated: false)
+        startSheet?.dismiss(animated: false)
         live?.logout()
         live = nil
     }
@@ -623,6 +629,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if let filterSheet, !next.signedIn || next.actions?.contains(where: { $0.path == filterPath && $0.nativeFilters == true }) != true {
             filterSheet.dismiss(animated: true)
         }
+        if !next.signedIn || rail?.start != next.start || rail?.prefill != next.prefill { startSheet?.dismiss(animated: false) }
         if !next.signedIn || next.tab != "/runs" { screenSheet?.dismiss(animated: false) }
         if next.signedOut == true { clearLiveState() }
         if next.signedOut == true, nativeMode != nil {
@@ -639,6 +646,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
         guard rail != next else { return }
         if rail == nil { live?.reconcile() }
+        if live != nil, starts.contains(where: { $0.route == "/start/new" }) {
+            command("enableStart", path: "/start/new")
+        }
         if let count = next.tabs.first(where: { $0.path == "/runs" })?.badge {
             live?.rememberWaiting(count)
         }
@@ -656,6 +666,34 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         let index = next.tabs.firstIndex { $0.path == next.tab } ?? 0
         if selectedIndex != index { selectedIndex = index }
         attach(next)
+        if let entry = starts.first(where: { $0.route == next.start }), startSheet == nil,
+           presentedViewController == nil, let live, isFactory(web.url), web.url?.path == entry.route {
+            openStart(entry, live: live, prefill: next.prefill)
+        }
+    }
+
+    private func openStart(_ entry: Screen.Entry, live: LiveStore, prefill: String?) {
+        let screen = ScreenView(title: entry.text, load: { [weak self] input in
+            do { return try await live.screen(entry, input: input) }
+            catch LiveError.revoked {
+                if let self, self.live === live, !Task.isCancelled { await self.endSession() }
+                throw LiveError.revoked
+            } catch LiveError.missing {
+                // Keep the dashboard at this exact address on server rollback.
+                if let self, self.live === live, !Task.isCancelled {
+                    self.starts.removeAll { $0.route == entry.route }
+                    if entry.route == "/start/new" { self.command("enableStart") }
+                    self.startSheet?.dismiss(animated: true)
+                }
+                throw CancellationError()
+            }
+        }, follow: { _, _ in }, close: { [weak self] in
+            self?.command("back")
+        }, start: live, link: entry.route == "/start" ? prefill ?? "" : nil)
+        let sheet = UIHostingController(rootView: StartScreen(live: live, screen: screen))
+        sheet.isModalInPresentation = true
+        startSheet = sheet
+        present(sheet, animated: true)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

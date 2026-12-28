@@ -70,6 +70,8 @@
       const counts = { needsCount: dashboard?.value.needs.length, waitingCount: waitingCount?.value, issueCount: issueCount?.value };
       const payload = { signedIn: authenticated.value === true, signedOut: authenticated.value === false, more,
         tabs: tabs.map(tab => ({ ...tab, badge: router.tabBadge?.(tab.path, counts) ?? 0 })),
+        start: path === "/start/new" || path === "/start" ? path : undefined,
+        prefill: path === "/start" ? router.route.value.param : undefined,
         detail: detailState(runDetail && router.route.value.param, split, ticket || epic),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
@@ -83,7 +85,15 @@
       lastPayload = serialized;
     });
   }
+  let nativeStart = false;
+  document.addEventListener("click", event => {
+    if (!nativeStart || !authenticated.value || !event.target.closest?.(".start-btn")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    router.navigate("/start/new");
+  }, true);
   window.factoryRail = {
+    enableStart(path) { nativeStart = path === "/start/new"; },
     coverDetail(id) {
       if (covered) covered.inert = false;
       covered = id && observed?.dataset.run === id ? observed : null;

@@ -9,8 +9,8 @@ import { runtimeMilestones } from "./runtimes.ts";
 import { cookie, equalSecret, oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
 import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
-import { previewEnabled } from "./web-native-actions.ts";
-import { detail, summary } from "./web-native.ts";
+import { previewEnabled } from "./web-native-offers.ts";
+import { composer, detail, summary } from "./web-native.ts";
 
 const privateAddress = (host: string) =>
   /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) &&
@@ -192,7 +192,8 @@ export function createWebAuth(options: WebAuthOptions) {
         nativeHandoff: Boolean(options.oidc),
         ...(req.headers["x-forge-native"] === "session" && previewEnabled("shell/session")
           ? { signedIn: await signedIn(req), screen: previewEnabled(summary.route) ? summary : undefined,
-            detail: previewEnabled(detail.route) ? detail : undefined } : {}),
+            detail: previewEnabled(detail.route) ? detail : undefined,
+            starts: composer.filter(entry => previewEnabled(entry.route)) } : {}),
       });
     if (options.oidc && path === "/auth/login" && req.method === "GET")
       return await options.oidc.login(req, res);

@@ -44,6 +44,9 @@ public final class LiveStore: ObservableObject {
     private(set) var reconciliation: Task<Void, Never>?
     private var dirtyHistory = false, dirtyReport = false
     private var recheck = false
+    private var leaveAfterDelivery = false
+    @Published private var preparing: UUID?
+    @Published private var authorized = Set<UUID>()
 
     public convenience init(dashboard: Dashboard, cookie: HTTPCookie, directory: URL) throws {
         guard dashboard.isSession(cookie), !cookie.value.isEmpty, (cookie.expiresDate ?? .distantFuture) > Date()
@@ -97,6 +100,9 @@ public final class LiveStore: ObservableObject {
     }
 
     public func suspend() {
+        leaveAfterDelivery = false
+        authorized.removeAll()
+        preparing = nil
         generation += 1
         subscription?.cancel()
         subscription = nil
@@ -117,7 +123,15 @@ public final class LiveStore: ObservableObject {
         try? FileManager.default.removeItem(at: file)
     }
 
+    // Let the store finish a confirmed batch even when the operator closes the sheet.
+    // Backgrounding and logout still suspend immediately.
+    public func leaveStart() {
+        if reconciliation != nil { leaveAfterDelivery = true }
+        else { suspend() }
+    }
+
     public func select(_ next: Selection) {
+        leaveAfterDelivery = false
         guard connection != .signedOut, next != selection || subscription == nil else { return }
         let keepStream = connection == .live && selection.sections == next.sections
         if selection.report != next.report { report = nil }
@@ -234,8 +248,13 @@ public final class LiveStore: ObservableObject {
         guard let subject = action["subjectId"]?.text, action["confirmation"]?["token"]?.text != nil,
               operations[id] == nil, !operations.values.contains(where: { !$0.settled && $0.subjectID == subject })
             else { throw LiveError.invalid }
+        try await sendConfirmed(LiveOperation(id: id, subjectID: subject, ticketKeyRevision: ticketKeyRevision), body: body)
+    }
+
+    private func sendConfirmed(_ operation: LiveOperation, body: Data) async throws {
+        let id = operation.id
         var next = cache
-        next.operations[id] = LiveOperation(id: id, subjectID: subject, ticketKeyRevision: ticketKeyRevision)
+        next.operations[id] = operation
         try next.save(file)
         cache = next
         defer { if canWrite { reconcile() } }
@@ -268,12 +287,18 @@ public final class LiveStore: ObservableObject {
         guard reconciliation == nil else { return }
         let token = generation
         reconciliation = Task { [weak self] in
-            defer { if self?.generation == token { self?.reconciliation = nil } }
+            defer {
+                if let self, self.generation == token {
+                    self.reconciliation = nil
+                    if self.leaveAfterDelivery { self.suspend() }
+                }
+            }
             var delay = 1
             while !Task.isCancelled, let self, self.generation == token {
                 self.recheck = false
                 var retry = false
-                for operation in self.operations.values where !operation.settled {
+                // Never look up an unsent ID or resend a pending, running or uncertain one.
+                for operation in self.operations.values where !operation.settled && operation.state != .queued {
                     do {
                         let data = try await self.transport.send(.operation(operation.id))
                         guard self.generation == token else { return }
@@ -288,11 +313,126 @@ public final class LiveStore: ObservableObject {
                     }
                 }
                 if self.recheck { continue }
+                if self.canWrite, !self.starts.contains(where: { $0.state == .pending || $0.state == .running }),
+                   let next = self.starts.first(where: { $0.state == .queued && self.authorized.contains($0.id) }) {
+                    self.preparing = next.id
+                    self.authorized.remove(next.id)
+                    await self.deliver(next, generation: token)
+                    if self.generation == token { self.preparing = nil }
+                    continue
+                }
                 guard retry || self.operations.values.contains(where: { $0.state == .running || $0.state == .pending })
                     else { return }
                 do { try await self.wait(.seconds(delay)) } catch { return }
                 delay = min(30, delay * 2)
             }
+        }
+    }
+}
+
+// Start shares the receipt file and reconciler with other native actions. Only a
+// fresh tap grants permission to send. A restored queue has no such permission.
+extension LiveStore {
+    public var starts: [LiveOperation] {
+        operations.values.filter { $0.order != nil }.sorted { $0.order! < $1.order! }
+    }
+
+    public func canRetry(_ operation: LiveOperation) -> Bool {
+        operation.retryable && !authorized.contains(operation.id) && preparing != operation.id
+    }
+
+    public var startDraft: [String: String] { cache.startDraft ?? [:] }
+
+    public func rememberStart(_ values: [String: String]) {
+        guard connection != .signedOut else { return }
+        let draft = values.filter { ["project", "tickets", "model", "provider", "limits", "hold", "answer", "numbering"].contains($0.key) }
+        guard draft != cache.startDraft else { return }
+        cache.startDraft = draft
+        try? cache.save(file)
+    }
+
+    public func dismissStart(_ id: UUID) throws {
+        guard let operation = operations[id], operation.order != nil, operation.dismissible else { throw LiveError.invalid }
+        var next = cache
+        next.operations[id] = nil
+        try next.save(file)
+        cache = next
+    }
+
+    public func enqueue(_ page: Screen) throws {
+        guard let decision = page.decision, canWrite, page.numbering == (state.ticketKeyRevision ?? ""),
+              starts.count + decision.items.count <= 100 else { throw LiveError.readOnly }
+        var next = cache
+        var order = starts.last?.order ?? 0
+        var ids = Set<UUID>()
+        for item in decision.items {
+            guard !next.operations.values.contains(where: { !$0.settled && $0.subjectID == item.subjectId })
+                else { throw LiveError.invalid }
+            if let source = item.parameters["source"], let id = UUID(uuidString: source) {
+                guard next.operations[id]?.settled == true else { throw LiveError.invalid }
+                next.operations[id] = nil
+            }
+            let id = UUID()
+            order += 1
+            next.operations[id] = LiveOperation(id: id, subjectID: item.subjectId, ticketKeyRevision: state.ticketKeyRevision,
+                                                state: .queued, item: item, route: page.route, order: order)
+            ids.insert(id)
+        }
+        if page.route == "/start/new" {
+            next.startDraft?["tickets"] = ""
+            next.startDraft?["answer"] = nil
+            next.startDraft?["hold"] = nil
+        }
+        try next.save(file)
+        cache = next
+        authorized.formUnion(ids)
+        reconcile()
+    }
+
+    public func retryStart(_ id: UUID) throws {
+        guard canWrite, var operation = operations[id], canRetry(operation), operation.item != nil else { throw LiveError.invalid }
+        guard operation.ticketKeyRevision == state.ticketKeyRevision else {
+            if operation.state == .queued {
+                cache.operations[id]?.reject("ticket-keys-changed")
+                try cache.save(file)
+            }
+            throw LiveError.readOnly
+        }
+        operation.absent = nil
+        operation.state = .queued
+        var next = cache
+        next.operations[id] = operation
+        try next.save(file)
+        cache = next
+        authorized.insert(id)
+        reconcile()
+    }
+
+    private func deliver(_ operation: LiveOperation, generation token: Int) async {
+        let id = operation.id
+        guard let item = operation.item, let route = operation.route else { return }
+        var body: [String: Any] = ["route": route, "intent": "compose", "subjectId": item.subjectId,
+                                   "revision": item.revision, "parameters": item.parameters]
+        do {
+            guard operation.ticketKeyRevision == state.ticketKeyRevision else { throw LiveError.rejected("ticket-keys-changed") }
+            let prompt = try await transport.send(.action(id, JSONSerialization.data(withJSONObject: body)))
+            guard token == generation, canWrite, operations[id]?.state == .queued else { return }
+            guard operation.ticketKeyRevision == state.ticketKeyRevision else { throw LiveError.rejected("ticket-keys-changed") }
+            guard let fields = try JSONSerialization.jsonObject(with: prompt) as? [String: Any],
+                  let confirmation = fields["confirmation"] as? [String: String], confirmation["token"] != nil,
+                  confirmation["expiresAt"] != nil else { throw LiveError.invalid }
+            body["confirmation"] = confirmation
+            var pending = operation
+            pending.state = .pending
+            try await sendConfirmed(pending, body: JSONSerialization.data(withJSONObject: body))
+        } catch {
+            guard token == generation else { return }
+            if case LiveError.revoked = error { logout(); return }
+            if case LiveError.rejected(let reason) = error {
+                cache.operations[id]?.reject(reason)
+                try? cache.save(file)
+            }
+            // A failed prompt is still unsent. A lost confirmation can only be checked by ID.
         }
     }
 }

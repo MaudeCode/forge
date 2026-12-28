@@ -262,6 +262,93 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertEqual(peer.requests, [.events([]), .history(nil)])
     }
 
+    private func reviewed(_ tickets: [String]) throws -> Screen {
+        let items = tickets.map { ticket in
+            #"{"subjectId":"\#(ticket)","revision":"\#(String(repeating: "e", count: 64))","parameters":{"ticket":"\#(ticket)","limits":"idle","model":"small","provider":"auto"}}"#
+        }
+        return try Screen.decode(Data("""
+        {"version":1,"presentation":"native","route":"/start/new","requires":["start.v1"],"revision":"page",
+         "numbering":"one","layout":"list","state":"ready","panel":{"text":"Start"},"sections":[],
+         "form":{"id":"start","trigger":"submit","fields":[],"buttons":[{"intent":"apply","text":"Review"}]},
+         "decision":{"title":"Start?","confirm":"Start","message":"Override idle","items":[\(items.joined(separator: ","))]}}
+        """.utf8), route: "/start/new")
+    }
+
+    func testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts() async throws {
+        let peer = Peer(), file = try directory().appending(path: "saved")
+        let store = try LiveStore(file: file, transport: peer)
+        defer { store.suspend() }
+        try store.apply(JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"ticketKeyRevision":"one"}}"#.utf8)), source: .live)
+        let page = try reviewed(["APP-8", "APP-9"])
+        try store.enqueue(page)
+        XCTAssertThrowsError(try store.enqueue(page))
+        let first = try XCTUnwrap(store.starts.first?.id), second = try XCTUnwrap(store.starts.last?.id)
+        var trace = [String]()
+        peer.read = { request in
+            switch request {
+            case .action(let id, let body):
+                let action = try JSONDecoder().decode(LiveValue.self, from: body)
+                let key = id == first ? "APP-8" : "APP-9"
+                XCTAssertEqual(action["parameters"]?["ticket"]?.text, key)
+                XCTAssertEqual(action["parameters"]?["limits"]?.text, "idle")
+                if action["confirmation"] == nil {
+                    return Data(#"{"confirmation":{"token":"private","expiresAt":"2026-12-01T01:02:03Z"}}"#.utf8)
+                }
+                XCTAssertEqual(try LiveCache.read(file).operations[id]?.state, .pending)
+                trace.append(key)
+                if id == first { return Data(#"{"id":"\#(id)","state":"running"}"#.utf8) }
+                return Data(#"{"id":"\#(id)","state":"done","result":{"code":0,"data":{"reason":"dispatched"}}}"#.utf8)
+            case .operation(let id) where id == first:
+                trace.append("refused")
+                return Data(#"{"id":"\#(id)","state":"done","result":{"code":1,"data":{"reason":"refused"}}}"#.utf8)
+            default: throw LiveError.invalid
+            }
+        }
+        store.rememberStart(["model": "other"])
+        store.leaveStart()
+        await store.reconciliation?.value
+        XCTAssertEqual(trace, ["APP-8", "refused", "APP-9"])
+        let restored = try LiveStore(file: file, transport: peer)
+        XCTAssertEqual(restored.starts.map(\.id), [first, second])
+        XCTAssertEqual(restored.starts.map(\.reason), ["refused", "dispatched"])
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("private"))
+        try restored.dismissStart(first)
+        XCTAssertEqual(restored.starts.map(\.id), [second])
+    }
+
+    func testMissingStartRequiresExplicitRetryWithTheSameID() async throws {
+        let peer = Peer(), file = try directory().appending(path: "saved")
+        let store = try LiveStore(file: file, transport: peer)
+        defer { store.suspend() }
+        let snapshot = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"ticketKeyRevision":"one"}}"#.utf8))
+        try store.apply(snapshot, source: .live)
+        try store.enqueue(reviewed(["APP-1"]))
+        let original = try XCTUnwrap(store.starts.first?.id)
+        XCTAssertThrowsError(try store.dismissStart(original))
+        var sent = [UUID]()
+        peer.read = { request in
+            if case .operation(original) = request { throw LiveError.missing }
+            guard case .action(let id, let body) = request else { throw LiveError.invalid }
+            if try JSONDecoder().decode(LiveValue.self, from: body)["confirmation"] == nil {
+                return Data(#"{"confirmation":{"token":"private","expiresAt":"2026-12-01T01:02:03Z"}}"#.utf8)
+            }
+            sent.append(id)
+            if sent.count == 1 { throw LiveError.unavailable }
+            return Data(#"{"id":"\#(id)","state":"done","result":{"code":0,"data":{"reason":"dispatched"}}}"#.utf8)
+        }
+        await store.reconciliation?.value
+        let restored = try LiveStore(file: file, transport: peer)
+        defer { restored.suspend() }
+        try restored.apply(snapshot, source: .live)
+        await restored.reconciliation?.value
+        XCTAssertEqual(sent, [original])
+        try restored.retryStart(original)
+        await restored.reconciliation?.value
+        XCTAssertEqual(sent, [original, original])
+        XCTAssertEqual(restored.starts.first?.reason, "dispatched")
+    }
+
+
     func testLostResponseReconcilesOnlyByIDAcrossRelaunchAndRenumbering() async throws {
         let peer = Peer(), file = try directory().appending(path: "saved")
         let first = try LiveStore(file: file, transport: peer)

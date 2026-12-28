@@ -75,7 +75,9 @@ extension XCTestCase {
     func cancelAlert(in window: UIWindow, scene: UIWindowScene) async throws {
         let button = try await element("Cancel", window, scene)
         XCTAssertTrue(button.accessibilityTraits.contains(.button))
-        let alert = try XCTUnwrap(window.rootViewController?.presentedViewController as? UIAlertController)
+        let root = try XCTUnwrap(window.rootViewController)
+        let presenter = root.presentedViewController is UIAlertController ? root : root.presentedViewController
+        let alert = try XCTUnwrap(presenter?.presentedViewController as? UIAlertController)
         let cancel = try XCTUnwrap(alert.actions.first {
             $0.style == .cancel && $0.isEnabled && $0.title == button.accessibilityLabel
         })
@@ -97,7 +99,7 @@ extension XCTestCase {
         // alert binding. Only return to the next action after that render.
         var detached = false
         let _: Bool = try await rendered("confirmation dismissed", scene: scene) {
-            guard delivered, window.rootViewController?.presentedViewController == nil,
+            guard delivered, presenter?.presentedViewController == nil,
                   alert.viewIfLoaded?.window == nil, alert.transitionCoordinator == nil else { return nil }
             defer { detached = true }
             return detached ? true : nil

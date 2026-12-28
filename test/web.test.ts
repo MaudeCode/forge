@@ -78,7 +78,7 @@ async function webFixture(t: TestContext) {
     secret,
     dataDir: dir,
     ticketKeyRevision: () => f.ticketKeyRevision,
-    readState: () => ({ config: { enabled: false }, status: { jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
+    readState: () => ({ config: { enabled: false, projects: [{ key: "APP" }] }, status: { jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
@@ -194,6 +194,119 @@ async function actionFixture(t: TestContext, start = false) {
   const recover = () => f.request("/api/operations/" + id, { headers: { Cookie: f.cookie } });
   return { f, job, ticket, action, prompt, read, submit, recover, id };
 }
+
+async function composerFixture(t: TestContext) {
+  const { f, screen } = await nativeFixture(t, "shell/session,/start,/start/new");
+  f.ticketKeyRevision = "one";
+  f.models = [{ id: "small", name: "Small", model: { instanceId: "codex", model: "private" } }];
+  const hold = { key: "APP-3", reason: "On hold", holdReason: "Which branch?", automationReady: false };
+  f.upNext = { tickets: [], onHold: [hold] };
+  const read = async (input: object, route = "/start/new") => (await screen({ route, input,
+    capabilities: ["rail", "controls", "screen.v1", "start.v1"] })).json();
+  const review = (tickets: string, changes = {}) => read({ project: "APP", tickets, model: "small", provider: "auto",
+    limits: "idle,reserve,providers", review: "yes", ...changes });
+  const send = (item: object, id: string, confirmation?: object) => f.request("/api/native/action", {
+    method: "POST", headers: { Cookie: f.cookie, "Idempotency-Key": id },
+    body: JSON.stringify({ route: "/start/new", intent: "compose", ...item, confirmation }),
+  });
+  return { f, read, review, send, hold };
+}
+
+test("native composer reviews only included tickets and binds independent limits before dispatch", async t => {
+  const { f, review, send } = await composerFixture(t);
+  const page = await review("APP-1, APP-3, APP-1, https://example.test/APP-2");
+  assert.equal(page.presentation, "native");
+  assert.deepEqual(page.decision.items.map((item: any) => item.subjectId), ["APP-1", "APP-2"]);
+  assert.match(page.decision.message, /APP-3.*excluded/i);
+  assert.match(page.decision.message, /label limits.*apply/i);
+  const item = page.decision.items[0], id = randomUUID();
+  const prompt = await (await send(item, id)).json();
+  assert.ok(prompt.confirmation);
+  assert.equal(f.calls.length, 0);
+  assert.equal((await send({ ...item, parameters: { ...item.parameters, limits: "labels" } }, id, prompt.confirmation)).status, 409);
+  try {
+    assert.equal((await send(item, id, prompt.confirmation)).status, 202);
+    assert.deepEqual(f.calls.map(call => call.input), [{ requestId: id, manual: true, ticket: "APP-1", model: "small",
+      overrideLimits: ["idle", "reserve", "providers"] }]);
+  } finally { f.finish({ code: 0, data: { reason: "dispatched" } }); }
+});
+
+test("native composer keeps link entry inert and separates an empty start from a named one", async t => {
+  const { f, read, review, send } = await composerFixture(t);
+  const linked = await read({ link: "app-8" }, "/start");
+  assert.equal(linked.form.fields.find((field: any) => field.id === "tickets").value, "8");
+  assert.equal(linked.decision, undefined);
+  assert.equal((await read({ link: "", review: "yes" }, "/start")).decision, undefined);
+  assert.equal((await review("8")).decision.items[0].subjectId, "APP-8");
+  const next = await review("", { provider: "codex", model: "auto", limits: "" });
+  const id = randomUUID(), item = next.decision.items[0];
+  const { confirmation } = await (await send(item, id)).json();
+  try {
+    assert.equal((await send(item, id, confirmation)).status, 202);
+    assert.deepEqual(f.calls.map(call => call.input), [{ manual: true, model: "auto", provider: "codex", requestId: id }]);
+  } finally { f.finish({ code: 0, data: { reason: "dispatched" } }); }
+});
+
+test("native composer binds the answer to the displayed hold and surfaces partial progress", async t => {
+  const { f, read, review, send, hold } = await composerFixture(t);
+  const page = await review("3");
+  assert.equal(page.head.text, hold.holdReason);
+  assert.equal(page.decision, undefined);
+  const answer = "Use main";
+  const next = await review("3", { hold: page.hold, answer });
+  const id = randomUUID(), item = next.decision.items[0];
+  const { confirmation } = await (await send(item, id)).json();
+  hold.holdReason = "Which version?";
+  assert.equal((await send(item, id, confirmation)).status, 409);
+  assert.equal((await review("3", { hold: page.hold, answer })).decision, undefined);
+  hold.holdReason = page.head.text;
+  try {
+    assert.equal((await send(item, id, confirmation)).status, 202);
+    assert.deepEqual(f.calls.map(call => (call.input as any).answer), [{ text: answer, holdReason: page.head.text, automationReady: false }]);
+  } finally { f.finish({ code: 1, data: { message: "Update failed", answerProgress: "Your answer is a comment on the ticket." } }); }
+  const result = await read({ receipts: id });
+  const row = result.sections[0].rows[0];
+  assert.match(row.detail, /Update failed.*comment on the ticket/);
+  const restored = await read({ ...row.buttons[0].values, review: "yes" });
+  assert.equal(restored.form.fields.find((field: any) => field.id === "answer").value, answer);
+  assert.equal(restored.decision, undefined);
+  assert.equal(f.calls.length, 1);
+});
+
+test("native blocker choices use the saved options and cannot follow a renumbered target", async t => {
+  const { f, read, review, send } = await composerFixture(t);
+  const id = randomUUID(), item = (await review("8")).decision.items[0];
+  const { confirmation } = await (await send(item, id)).json();
+  try { assert.equal((await send(item, id, confirmation)).status, 202); }
+  finally { f.finish({ code: 1, data: { reason: "blocked-ticket-plan-required", ticket: "APP-8",
+    tree: { tickets: [{ id: "t1", key: "APP-1", title: "Blocked", blockedBy: [], runnable: false }] } } }); }
+  const row = (await read({ receipts: id })).sections[0].rows[0];
+  assert.match(row.detail, /APP-1.*not included/);
+  assert.deepEqual(row.buttons.map((b: any) => b.available), [false, true]);
+  const choice = (await review("9", { ...row.buttons[1].values, model: "auto", limits: "labels" })).decision.items[0];
+  assert.deepEqual(choice.parameters, { model: "small", provider: "auto", limits: "idle,reserve,providers",
+    ticket: "APP-8", choice: "all", source: id });
+  const follow = randomUUID(), prepared = await (await send(choice, follow)).json();
+  assert.ok(prepared.confirmation);
+  f.ticketKeyRevision = "two";
+  assert.equal((await send(choice, follow, prepared.confirmation)).status, 409);
+  assert.deepEqual((await read({ receipts: id })).sections[0].rows[0].buttons, []);
+  assert.equal(f.calls.length, 1);
+});
+
+test("native investigation requires held work and explicitly includes all limits", async t => {
+  const { f, review, send } = await composerFixture(t);
+  assert.equal((await review("8", { investigate: "APP-8" })).decision, undefined);
+  const { decision } = await review("8", { investigate: "APP-3" });
+  assert.match(decision.message, /providers set to Off/);
+  const id = randomUUID(), item = decision.items[0];
+  const { confirmation } = await (await send(item, id)).json();
+  try {
+    assert.equal((await send(item, id, confirmation)).status, 202);
+    assert.deepEqual(f.calls.map(c => c.input), [{ requestId: id, manual: true, reconcile: "APP-3", model: "small",
+      overrideLimits: ["idle", "reserve", "labels", "providers"] }]);
+  } finally { f.finish({ code: 0, data: { reason: "dispatched" } }); }
+});
 
 test("native action recovers a lost start reply and deduplicates an in-flight delivery", async t => {
   const { f, action, submit, recover, id } = await actionFixture(t, true);

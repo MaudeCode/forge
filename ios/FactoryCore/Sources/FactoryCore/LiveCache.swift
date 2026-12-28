@@ -3,14 +3,20 @@ import Foundation
 
 // Persist the receipt, never the command, confirmation, session or arbitrary result payload.
 public struct LiveOperation: Codable, Identifiable, Equatable, Sendable {
-    public enum State: String, Codable, Sendable { case pending, running, uncertain, failed, done }
+    public enum State: String, Codable, Sendable { case queued, pending, running, uncertain, failed, done }
     public let id: UUID
     public let subjectID: String
     public let ticketKeyRevision: String?
-    public fileprivate(set) var state: State = .pending
+    public internal(set) var state: State = .pending
     public fileprivate(set) var code: Int?
     public fileprivate(set) var jobID: String?
     public fileprivate(set) var reason: String?
+    var item: Screen.Decision.Item?
+    var route: String?
+    var order: Int?
+    var absent: Bool?
+    public var retryable: Bool { state == .queued || (state == .uncertain && absent == true) }
+    public var dismissible: Bool { settled || state == .uncertain }
     var settled: Bool { state == .done || state == .failed }
 
     mutating func accept(_ data: Data) throws {
@@ -23,25 +29,30 @@ public struct LiveOperation: Codable, Identifiable, Equatable, Sendable {
         let reply = try JSONDecoder().decode(Receipt.self, from: data)
         guard reply.id == id else { throw LiveError.invalid }
         if settled { return }
+        guard reply.state != .queued else { throw LiveError.invalid }
+        absent = nil
         state = reply.state
+        if settled { item = nil }
         code = reply.result?.code
         jobID = reply.result?.data?["jobId"]?.text ?? jobID
         reason = reply.result?.data?["reason"]?.text
     }
 
     mutating func missing() {
-        if !settled { state = .uncertain }
+        if !settled { state = .uncertain; absent = true }
     }
 
     mutating func reject(_ reason: String) {
         guard !settled else { return }
         state = .failed
+        item = nil
         self.reason = reason
     }
 }
 
 struct LiveCache: Codable {
     var waiting: Int?
+    var startDraft: [String: String]?
     var runs = [String: String]()
     var operations = [UUID: LiveOperation]()
 

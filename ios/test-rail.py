@@ -74,9 +74,15 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 held.set()
             release.wait(60)
             return
+        if mode == "pairing" and url.path in ("/api/events", "/api/state") and self.headers.get("X-Forge-Native") == "liveState":
+            if cookie not in self.headers.get("Cookie", "").split("; "):
+                return self.reply(401)
+            if url.path == "/api/events":
+                return self.reply(404)
+            return self.reply(200, b'{"status":{"jobs":[]}}', **{"Content-Type": "application/json"})
         if mode == "pairing" and url.path == "/api/state":
             return self.reply(401, b'{"message":"Pair this device"}', **{"Content-Type": "application/json"})
-        if mode == "pairing" and url.path in ("/runs/paired", "/runs", "/runs/run-1"):
+        if mode == "pairing" and url.path in ("/runs/paired", "/runs", "/runs/run-1", "/start"):
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
             verified.set()
@@ -120,6 +126,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             status = {"mode": "oidc", "nativeHandoff": True}
             if mode == "pairing":
                 status = {"mode": "pairing", "nativeHandoff": False,
+                          "starts": [{"route": "/start", "text": "Start a run"}],
                           "detail": {"route": "/runs/:id", "text": "Run"},
                           "screen": {"route": "/run-summary", "text": "Run summary", "symbol": "chart.bar"}}
             if mode in ("serve", "pairing") and self.headers.get("X-Forge-Native") == "session":
@@ -188,6 +195,24 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if (self.cookie not in self.headers.get("Cookie", "").split("; ")
                     or self.headers.get("Origin") != "http://" + self.headers["Host"]):
                 return self.reply(403)
+            if body.get("route") == "/start" and "start.v1" in body["capabilities"] and 1 in body["versions"]:
+                values = body["input"]
+                if values.get("link") != "APP-8":
+                    return self.reply(400)
+                page = {"presentation": "native", "route": "/start", "version": 1, "requires": ["start.v1"],
+                        "layout": "list", "state": "ready", "revision": "fixture", "numbering": "",
+                        "panel": {"text": "Start a run", "buttons": [{"intent": "refresh", "text": "Refresh", "symbol": "arrow.clockwise"}]},
+                        "form": {"id": "start", "trigger": "submit", "buttons": [
+                            {"intent": "apply", "text": "Review start", "symbol": "play.fill"}],
+                            "fields": [{"id": "project", "text": "Project", "control": "picker", "value": "APP",
+                                        "options": [{"value": "APP", "text": "APP"}]},
+                                       {"id": "tickets", "text": "Ticket number or key", "control": "text", "value": values.get("tickets", "8")},
+                                       {"id": "limits", "text": "Override limits", "control": "chips", "value": values.get("limits", "labels"),
+                                        "options": [{"value": "labels", "text": "Label limits"}]}]}, "sections": []}
+                if values.get("review") == "yes" and values.get("tickets") == "8" and values.get("limits") == "labels":
+                    page["decision"] = {"title": "Start APP-8?", "message": "Override label limits", "confirm": "Override and start",
+                                        "items": [{"subjectId": "APP-8", "revision": "e" * 64, "parameters": {"ticket": "APP-8"}}]}
+                return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
             if body.get("route") != "/runs/:id" or 1 not in body["versions"]:
                 return self.reply(400)
             required = ["rail", "controls", "lists", "runDetail"]
