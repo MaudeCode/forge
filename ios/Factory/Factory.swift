@@ -198,15 +198,25 @@ struct PageToolbar: UIViewControllerRepresentable {
 }
 
 struct ConnectionToast: View {
+    var retrying = false
     let retry: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "wifi.slash").foregroundStyle(.orange).accessibilityHidden(true)
-            Text("Can’t connect to Forge").font(.subheadline.weight(.medium))
+            if retrying {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            } else {
+                Image(systemName: "wifi.slash").foregroundStyle(.orange).accessibilityHidden(true)
+            }
+            Text(retrying ? "Reconnecting" : "Can’t connect to Forge").font(.subheadline.weight(.medium))
                 .accessibilityAddTraits(.updatesFrequently)
-            Button("Retry connection", systemImage: "arrow.clockwise", action: retry)
-                .labelStyle(.iconOnly).frame(width: 44, height: 44).help("Retry connection")
+            Button { retry() } label: {
+                Image(systemName: "arrow.clockwise")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Retry connection")
+            .help("Retry connection")
         }
         .padding(.leading, 16).padding(.trailing, 2)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
@@ -821,9 +831,15 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         command("coverDetail", path: detail.hidden ? "" : detail.id)
     }
 
-    private func settingsView(_ live: LiveStore, address: String?) -> SettingsView {
+    private func settingsView(_ live: LiveStore, address: String?, pushed: Bool = false) -> SettingsView {
         return SettingsView(draft: live.settings, tokens: live.tokens, live: live,
-                    address: address, close: nativePath == nil ? nil : { [weak self] in self?.back() }, browser: { [weak self] path in
+                    address: address, pushed: pushed, close: nativePath == nil ? nil : { [weak self] in self?.back() },
+                    onTabChange: nativePath == nil ? nil : { [weak self] path in
+                        guard let self, self.live === live, self.nativePath != nil else { return }
+                        self.nativePath = path
+                        ((self.selectedViewController as? UINavigationController)?.topViewController as? DashboardHost)?.address = path
+                        self.rememberPage(self.dashboard.localPage(path))
+                    }, browser: { [weak self] path in
                         guard let self, self.live === live, let url = self.dashboard.localPage(path) else { return }
                         UIApplication.shared.open(url)
                     }, copyLink: { [weak self] path in
@@ -884,6 +900,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         if selectedIndex != index { selectedIndex = index }
         guard let nav = selectedViewController as? UINavigationController else { return }
         let previous = nav.topViewController as? DashboardHost
+        if !first && !replacing && initial.isEmpty, let previous, previous.address == path {
+            restore(previous)
+            return
+        }
         let push = previous != nil && previous?.address != path && !replacing
         nativePath = path
         currentTab = nativeTabs[index].route
@@ -901,13 +921,17 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         }
         let root: DashboardHost
         if entry.route == "/settings" {
-            root = mounted(settingsView(live, address: path).onReceive(live.settings.requiresDashboard) { [weak self] in
-                guard let self, self.live === live, self.nativePath == path else { return }
-                self.rollback(path)
-            })
+            let isPushed = push || nav.viewControllers.count > 1
+            root = mounted(LiveSettingsView(live: live, view: settingsView(live, address: path, pushed: isPushed))
+                .onReceive(live.settings.requiresDashboard) { [weak self] in
+                    guard let self, self.live === live, let current = self.nativePath,
+                          current.hasPrefix("/settings") || current.hasPrefix("/sources?view=") else { return }
+                    self.rollback(current)
+                })
         } else {
             let list = ["/queue", "/runs", "/cleanup", "/sources"].contains(entry.route)
-            var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil)
+            let tabTitle = entry.route == "/sources" ? nativeTabs[owner].text : nil
+            var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil, titleOverride: tabTitle)
             screen.initialStart = initial
             screen.opening = subject.flatMap { live.summary(for: $0) }
             screen.standalone = true
@@ -995,7 +1019,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private func follow(_ path: String, copy: Bool) {
         if nativePath != nil, !copy {
             if dashboard.localPage(path) != nil || Screen.Entry.extensionRoute(path) {
-                let replace = nativePath == "/sources" && path.hasPrefix("/sources?view=")
+                let replace = nativePath?.hasPrefix("/sources") == true && (path == "/sources" || path.hasPrefix("/sources?view="))
                 showNative(path, replacing: replace)
             }
             return
@@ -1039,7 +1063,17 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         }
     }
 
-    private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil) -> ScreenView {
+    private func normalizedScreenInput(_ entry: Screen.Entry, run: String?, input: [String: String]) -> [String: String] {
+        var values = run.map { ["id": $0] } ?? input
+        if entry.route == "/controls", dashboardEntries.contains(where: { $0.route == entry.route }) {
+            values["appearance"] = rail?.appearance ?? defaults.string(forKey: FactoryScene.appearanceKey)
+            values["palette"] = rail?.palette ?? defaults.string(forKey: "factoryPalette")
+        }
+        return values
+    }
+
+    private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil,
+                            titleOverride: String? = nil) -> ScreenView {
         if nativePath == nil { live.dashboardConnection(rail?.connected == true) }
         let close: () -> Void = { [weak self] in
             guard let self, self.live === live else { return }
@@ -1052,13 +1086,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 self.removeDetail()
             } else { self.screenSheet?.dismiss(animated: true) }
         }
-        return ScreenView(title: entry.text, load: { [weak self] input in
+        return ScreenView(title: titleOverride ?? entry.text, load: { [weak self] input in
             do {
-                var values = run.map { ["id": $0] } ?? input
-                if entry.route == "/controls", self?.dashboardEntries.contains(where: { $0.route == entry.route }) == true {
-                    values["appearance"] = self?.rail?.appearance ?? self?.defaults.string(forKey: FactoryScene.appearanceKey)
-                    values["palette"] = self?.rail?.palette ?? self?.defaults.string(forKey: "factoryPalette")
-                }
+                var values = self?.normalizedScreenInput(entry, run: run, input: input) ?? (run.map { ["id": $0] } ?? input)
                 if entry.route == "/cleanup" {
                     let states = self?.nativePath == nil ? self?.rail?.cleanupStates :
                         Array(repeating: "queued", count: live.queuedCleanup) + live.cleanups.map { $0.state.rawValue }
@@ -1094,8 +1124,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         }, follow: { [weak self] path, copy in
             guard let self, self.live === live else { return }
             self.follow(path, copy: copy)
-        }, close: close, preview: { input in
-            live.preview(entry.route, input: run.map { ["id": $0] } ?? input)
+        }, close: close, preview: { [weak self] input in
+            live.preview(entry.route, input: self?.normalizedScreenInput(entry, run: run, input: input) ?? (run.map { ["id": $0] } ?? input))
         }, inline: run != nil, address: address, live: live, saved: savedViews[entry.route] ?? Screen.ListState(), save: { [weak self] state, apply in
             guard let self, self.live === live, let query = state.address else { return }
             self.savedViews[entry.route] = state
@@ -1695,7 +1725,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     func retryUnavailable() {
         guard let url = retryURL, let unavailableView else { return }
         web?.stopLoading()
-        (unavailableView as? UIContentUnavailableView)?.configuration = unavailableScreen(retrying: true)
+        if let content = unavailableView as? UIContentUnavailableView {
+            content.configuration = unavailableScreen(retrying: true)
+        } else if checking, let status = live?.lastKnownStatus {
+            unavailable(url, retrying: true, cachedStatus: status)
+        }
         if checking { checkSession() } else { loadPage(url) }
     }
 
@@ -1711,13 +1745,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         return config
     }
 
-    private func unavailable(_ url: URL?, message: String? = nil) {
+    private func unavailable(_ url: URL?, message: String? = nil, retrying: Bool = false, cachedStatus: String? = nil) {
         filterSheet?.dismiss(animated: true)
         screenSheet?.dismiss(animated: true)
         // Retry only a page GET. Action requests and sign-in callbacks belong to their original attempts.
         retryURL = dashboard.resolve(url)
         let screen: UIView
-        if checking, let live, let status = live.lastKnownStatus {
+        if checking, let status = cachedStatus ?? live?.lastKnownStatus {
             // Only the installed cookie's protected summary is available before
             // authentication. Do not construct a live tab or restore commands.
             screen = UIHostingConfiguration {
@@ -1727,18 +1761,19 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                         Text(verbatim: status).font(.body.monospacedDigit()).lineSpacing(8)
                             .frame(maxWidth: .infinity, alignment: .leading).padding()
                     }
-                    ConnectionToast { [weak self] in self?.retryUnavailable() }
+                    ConnectionToast(retrying: retrying) { [weak self] in self?.retryUnavailable() }
                 }
                 .background(Color(uiColor: FactoryScene.canvas))
             }.margins(.all, 0).makeContentView()
+            screen.backgroundColor = FactoryScene.canvas
         } else {
-            let config = unavailableScreen(message: message)
+            let config = unavailableScreen(retrying: retrying, message: message)
             if let current = unavailableView as? UIContentUnavailableView { current.configuration = config; return }
             screen = UIContentUnavailableView(configuration: config)
+            screen.backgroundColor = FactoryScene.canvas
         }
         unavailableView?.removeFromSuperview()
         screen.accessibilityViewIsModal = true
-        screen.backgroundColor = .systemBackground
         screen.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(screen)
         NSLayoutConstraint.activate([screen.leadingAnchor.constraint(equalTo: view.leadingAnchor),

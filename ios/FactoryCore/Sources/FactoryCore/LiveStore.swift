@@ -59,9 +59,9 @@ public final class LiveStore: ObservableObject {
     }
 
     private func remember(_ page: Screen, input: [String: String]) {
-        guard ["/", "/queue", "/runs", "/ticket", "/runs/:id", "/sources"].contains(page.route),
+        guard ["/", "/queue", "/runs", "/ticket", "/runs/:id", "/sources", "/controls", "/activity"].contains(page.route),
               page.decision == nil, page.cleanup == nil, input["review"] == nil,
-              page.form == nil || ["options", "ticket", "triage"].contains(page.form?.id ?? ""),
+              page.form == nil || ["options", "ticket", "triage", "appearance", "journal"].contains(page.form?.id ?? ""),
               page.layout != "detail" || page.head?.id == input["id"] else { return }
         previews.removeAll { $0.route == page.route && $0.input == input }
         guard page.state != "error" else { return }

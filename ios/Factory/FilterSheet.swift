@@ -6,6 +6,7 @@ struct FilterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var form: FilterForm
     @State private var text: String
+    @State private var path = NavigationPath()
     @State private var busy = false
     @State private var failed = false
     private let update: (FilterForm, [String: [String]], String, Bool) async throws -> FilterForm
@@ -17,7 +18,7 @@ struct FilterSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 if !form.searchLabel.isEmpty {
                     Section {
@@ -40,6 +41,8 @@ struct FilterSheet: View {
                 .tint(.primary)
                 .disabled(busy || (text.isEmpty && !form.fields.contains { $0.selected != $0.reset }))
             }
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
             .navigationTitle(form.title ?? "Filters")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -63,9 +66,11 @@ struct FilterSheet: View {
                             } else {
                                 values[key] = [option.id]
                             }
-                            submit(values)
+                            submit(values, pop: !field.multiple)
                         }
                     }
+                    .scrollContentBackground(.hidden)
+                    .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
                     .disabled(busy)
                     .navigationTitle(field.label)
                     .navigationBarTitleDisplayMode(.inline)
@@ -93,7 +98,7 @@ struct FilterSheet: View {
         return "\(field.selected.count) selected"
     }
 
-    private func submit(_ values: [String: [String]], apply: Bool = false) {
+    private func submit(_ values: [String: [String]], apply: Bool = false, pop: Bool = false) {
         guard !busy else { return }
         busy = true
         Task { @MainActor in
@@ -101,6 +106,7 @@ struct FilterSheet: View {
             do {
                 form = try await update(form, values, text, apply)
                 if apply { dismiss() }
+                else if pop && !path.isEmpty { path.removeLast() }
             } catch {
                 failed = true
             }
@@ -110,17 +116,24 @@ struct FilterSheet: View {
 
 extension FilterSheet {
     static func search(_ label: String, text: Binding<String>) -> some View {
-        HStack {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             TextField(label, text: text, prompt: Text(label).foregroundStyle(Self.detailColor))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.done)
             if !text.wrappedValue.isEmpty {
-                Button("Clear search", systemImage: "xmark.circle.fill") { text.wrappedValue = "" }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .tint(Self.detailColor)
-                    .help("Clear search")
+                Button { text.wrappedValue = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Self.detailColor)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Clear search")
+                .buttonStyle(.borderless)
+                .help("Clear search")
             }
         }
     }
@@ -132,6 +145,7 @@ extension FilterSheet {
                 Spacer()
                 if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
             }
+            .frame(minHeight: 36)
             .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -168,7 +182,7 @@ extension FilterSheet {
                 picker.pickerStyle(.segmented)
             } else { picker.pickerStyle(.menu) }
         case "chips":
-            Text(verbatim: field.text).font(.headline)
+            Text(verbatim: field.text).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(choices) { option in
                 let ids = value.wrappedValue.split(separator: ",").map(String.init)
                 let selected = ids.contains(option.id)
@@ -192,11 +206,11 @@ extension FilterSheet {
                 if value.wrappedValue != "unlimited" {
                     let label = "\(field.text) · \(number.wrappedValue)"
                     if field.control == "range" {
-                        Text(label)
+                        Text(label).monospacedDigit()
                         Slider(value: Binding(get: { Double(number.wrappedValue) }, set: { number.wrappedValue = Int($0.rounded()) }),
                                in: Double(low)...Double(high), step: Double(field.step ?? 1)) { Text(field.text) }
                     } else {
-                        Stepper(label, value: number, in: low...high, step: field.step ?? 1)
+                        Stepper(label, value: number, in: low...high, step: field.step ?? 1).monospacedDigit()
                         if field.control == "slots" {
                             Picker(field.text, selection: value) {
                                 ForEach(choices) { option in Text(verbatim: option.text).tag(option.value) }

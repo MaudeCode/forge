@@ -34,6 +34,10 @@ struct SignIn: View {
                             .padding(.horizontal, 14)
                             .frame(minHeight: 50)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                            }
                             .submitLabel(.go)
                             .onSubmit { if !code.isEmpty && !busy { connect() } }
                         if !editing {
@@ -44,7 +48,19 @@ struct SignIn: View {
                     }
                 }
                 if let message {
-                    Text(message).foregroundStyle(.primary).font(.callout)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                        Text(message)
+                            .foregroundStyle(.primary)
+                            .font(.callout)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityElement(children: .combine)
                 }
                 let title = pairing ? "Connect" : "Sign in with SSO"
                 Button(title, systemImage: pairing ? "arrow.right" : "person.badge.key.fill", action: connect)
