@@ -8,7 +8,10 @@ import { extname } from "node:path";
 
 // PLAYWRIGHT_MODULE optionally names another Playwright installation.
 const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
-export const engines = [["Chromium", chromium], ["WebKit", webkit]];
+// FIXTURE_BROWSER runs one browser, chromium or webkit, as each CI job does.
+const only = process.env.FIXTURE_BROWSER?.toLowerCase();
+export const engines = [["Chromium", chromium], ["WebKit", webkit]].filter(([name]) => !only || name.toLowerCase() === only);
+if (!engines.length) throw new Error(`FIXTURE_BROWSER is ${only}, not chromium or webkit`);
 
 const root = new URL("../../", import.meta.url);
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
@@ -32,8 +35,8 @@ export async function serveFixtures(external) {
 // A fixture names its checks before it draws its first page, so wait for the whole module, not for the name.
 export const ready = (page, fixture) => page.evaluate(path => import(path).then(() => {}), `/test/browser/${fixture}.js`);
 
-// Pages open at once in each browser. Two browsers run together, and a page without a core to itself stalls for seconds.
-const PAGES = Math.min(4, Math.ceil(availableParallelism() / 2));
+// Pages open at once in each browser. The browsers run together, and a page without a core to itself stalls for seconds.
+const PAGES = Math.min(4, Math.ceil(availableParallelism() / engines.length));
 // Runs the cases a few pages at a time and prints each result. A failure fails the process and leaves the rest running.
 // FIXTURE_TEST runs only the cases whose name contains it, to rerun one failure.
 export async function runCases(browser, name, origin, cases) {
