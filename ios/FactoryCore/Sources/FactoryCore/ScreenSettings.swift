@@ -22,7 +22,7 @@ extension Screen {
         public let tabs: [Tab]
         var fields: [Form.Field] { tabs.flatMap(\.groups).flatMap(\.fields) }
 
-        static func decode(_ data: Data) throws -> Self {
+        @concurrent static func decode(_ data: Data) async throws -> Self {
             guard data.count <= byteLimit, let page = try? JSONDecoder().decode(Self.self, from: data),
                   page.version == 1, page.presentation == "native", page.route == "/settings",
                   page.requires.allSatisfy(capabilities.contains), page.base.count == 64,
@@ -175,7 +175,8 @@ public final class SettingsDraft: ObservableObject {
                    response["presentation"] == "legacy", response["reason"] == "unavailable" {
                     throw LiveError.unavailable
                 }
-                next = try Screen.Settings.decode(data)
+                next = try await Screen.Settings.decode(data)
+                guard !signedOut, statusRead == token else { return }
             } catch LiveError.invalid, LiveError.missing {
                 guard !signedOut, statusRead == token, !Task.isCancelled else { return }
                 incompatible.send()

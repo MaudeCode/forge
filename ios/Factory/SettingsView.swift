@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var receipt: AnyCancellable?
     @State private var submitting = false
     @State private var result: String?
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selected: [String: String] = [:]
@@ -120,7 +121,7 @@ struct SettingsView: View {
         }
         items.append(PageToolbar.button("Refresh settings", "arrow.clockwise") { run(.refresh) })
         if !sources { items.append(PageToolbar.button("Close settings", "xmark", key: UIKeyCommand.inputEscape, action: requestClose)) }
-        for item in items { item.isEnabled = !draft.busy && !submitting }
+        for item in items { item.isEnabled = isEnabled && !draft.busy && !submitting }
         return items
     }
 

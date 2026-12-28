@@ -51,16 +51,24 @@ public struct Screen: Decodable, Sendable {
         }
     }
     public struct Link: Decodable, Sendable {
-        let route, presentation: String
-        let available: Bool?
-        let input: [String: String]?
+        public let path: String?
+        private enum CodingKeys: String, CodingKey { case route, presentation, available, input }
+
+        public init(from decoder: Decoder) throws {
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            path = try Self.resolve(route: data.decode(String.self, forKey: .route),
+                                    presentation: data.decode(String.self, forKey: .presentation),
+                                    available: data.decodeIfPresent(Bool.self, forKey: .available),
+                                    input: data.decodeIfPresent([String: String].self, forKey: .input))
+        }
+
         public static func runPath(_ id: String) -> String? {
             id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil ? "/runs/" + id : nil
         }
         public static func ticketPath(_ id: String) -> String? {
             id.wholeMatch(of: #/[A-Za-z0-9]{1,32}-[0-9]{1,9}/#) != nil ? "/queue?ticket=" + id : nil
         }
-        public var path: String? {
+        private static func resolve(route: String, presentation: String, available: Bool?, input: [String: String]?) -> String? {
             guard available != false, presentation == "legacy" || presentation == "native" else { return nil }
             if route == "/runs/:id", let id = input?["id"], input?.count == 1 { return Self.runPath(id) }
             if let id = input?["id"], input?.count == 1 {
@@ -112,6 +120,8 @@ public struct Screen: Decodable, Sendable {
         public let heading: Heading?
         public let when: Condition?
         public let rows: [Row]
+        public let visibleRows: [Row]
+        public let hasLinks: Bool
 
         private enum CodingKeys: CodingKey { case id, heading, when, rows, rowPages }
 
@@ -121,6 +131,8 @@ public struct Screen: Decodable, Sendable {
             heading = try data.decodeIfPresent(Heading.self, forKey: .heading)
             when = try data.decodeIfPresent(Condition.self, forKey: .when)
             rows = try data.combined(.rows, .rowPages)
+            visibleRows = rows.filter(\.supported)
+            hasLinks = visibleRows.contains { $0.links?.isEmpty == false }
         }
     }
 
@@ -168,6 +180,13 @@ public struct Screen: Decodable, Sendable {
     public let pagination: Pagination?
     public let head: Row?
     public let sections: [Section]
+
+    // Structural validation and decoding can walk thousands of values.
+    // Keep both passes off the main actor, even when a tab initiated the read.
+    @concurrent static func read(_ data: Data, route: String) async throws -> Self {
+        try Task.checkCancellation()
+        return try decode(data, route: route)
+    }
 
     public static func decode(_ data: Data, route: String) throws -> Self {
         guard data.count <= byteLimit else { throw LiveError.invalid }
@@ -239,7 +258,7 @@ public struct Screen: Decodable, Sendable {
         if let selection = page.selection {
             try commands(selection.menu)
             let ids = selection.ids
-            guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 }),
+            guard selection.members.count == ids.count, ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 }),
                   unique(page.sections.flatMap(\.rows)) else { throw LiveError.invalid }
         }
         if let window = page.pagination {

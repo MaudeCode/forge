@@ -90,9 +90,18 @@ public struct FilterForm: Decodable, Sendable {
 
 extension Screen {
     public struct Selection: Decodable, Sendable {
-        let matches: [[String]]
         public let menu: [Command]
-        public var ids: [String] { matches.flatMap { $0 } }
+        public let ids: [String]
+        public let members: Set<String>
+
+        private enum CodingKeys: CodingKey { case matches, menu }
+
+        public init(from decoder: Decoder) throws {
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            menu = try data.decode([Command].self, forKey: .menu)
+            ids = try data.decode([[String]].self, forKey: .matches).flatMap { $0 }
+            members = Set(ids)
+        }
     }
 
     public struct Pagination: Decodable, Sendable {

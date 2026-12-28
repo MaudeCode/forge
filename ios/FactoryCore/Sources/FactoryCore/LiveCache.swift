@@ -55,6 +55,7 @@ public struct LiveOperation: Codable, Identifiable, Equatable, Sendable {
 
 struct LiveCache: Codable {
     var waiting: Int?
+    var queueKeys: [String]?
     var startDraft: [String: String]?
     var recentProjects: [String]?
     var tabAddresses: [String: String]?
