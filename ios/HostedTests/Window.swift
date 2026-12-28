@@ -2,6 +2,17 @@ import UIKit
 import XCTest
 
 @MainActor
+extension UIView {
+    func find<T: UIView>(_ type: T.Type, where matches: (T) -> Bool = { _ in true }) -> T? {
+        if let item = self as? T, matches(item) { return item }
+        for child in subviews {
+            if let match = child.find(type, where: matches) { return match }
+        }
+        return nil
+    }
+}
+
+@MainActor
 extension XCTestCase {
     func withWindow(_ size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
                     body: @MainActor (UIWindow, UIWindowScene) async throws -> Void) async throws {
@@ -48,5 +59,38 @@ extension XCTestCase {
             if await XCTWaiter().fulfillment(of: [frame], timeout: timeout) != .completed { break }
         } while ContinuousClock.now < deadline
         return try XCTUnwrap(read(), "Waiting for \(state)")
+    }
+
+    func element(_ label: String, _ window: UIWindow, _ scene: UIWindowScene) async throws -> NSObject {
+        try await rendered(label, scene: scene) { visibleElement(label, in: window) }
+    }
+
+    func visibleElement(_ label: String, in window: UIWindow) -> NSObject? {
+        var seen = Set<ObjectIdentifier>()
+        @MainActor func find(_ node: NSObject) -> NSObject? {
+            guard seen.insert(ObjectIdentifier(node)).inserted else { return nil }
+            if node.accessibilityLabel == label, !node.accessibilityFrame.isEmpty,
+               window.bounds.intersects(window.convert(node.accessibilityFrame, from: nil)) { return node }
+            for case let child as NSObject in node.accessibilityElements ?? [] {
+                if let result = find(child) { return result }
+            }
+            for child in (node as? UIView)?.subviews ?? [] {
+                if let result = find(child) { return result }
+            }
+            return nil
+        }
+        return find(window)
+    }
+
+    func enterText(_ text: String, in field: UITextField) {
+        // Exercise UIKit editing and the SwiftUI binding without presenting the system keyboard.
+        let original = field.inputView
+        field.inputView = UIView(frame: .zero)
+        defer {
+            field.resignFirstResponder()
+            field.inputView = original
+        }
+        guard field.becomeFirstResponder() else { return XCTFail("Could not focus the mounted field") }
+        field.insertText(text)
     }
 }
