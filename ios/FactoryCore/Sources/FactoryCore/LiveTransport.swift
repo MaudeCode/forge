@@ -2,7 +2,7 @@ import Foundation
 
 enum LiveRequest: Equatable, Sendable {
     case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
-    case saveSettings(Data), repair(Bool)
+    case saveSettings(Data), repair(Bool), testNotification
     case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data)
 
     func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
@@ -27,6 +27,8 @@ enum LiveRequest: Equatable, Sendable {
             request = transport.request("api/operations/\(id.uuidString.lowercased())", cookies: [cookie])
         case .saveSettings(let body):
             request = transport.request("api/config", cookies: [cookie], body: body)
+        case .testNotification:
+            request = transport.request("api/cowtail/test", cookies: [cookie], body: Data("{}".utf8))
         case .repair(let enabled):
             request = transport.request("api/repair/enabled", cookies: [cookie], body: try JSONEncoder().encode(["enabled": enabled]))
         case .screen(let body):

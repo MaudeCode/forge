@@ -136,7 +136,7 @@ export const surfaces = {
     limits: "quota-windows reserve concurrency waiting off unlimited idle recovery polling allowance-freshness hold-epic",
     schedule: "on off custom-time weekly-reset early-reset local-date server-decision",
   }),
-  "/settings/notifications": surface(413, "test/browser/capacity.js", "notifications", {
+  "/settings/notifications": surface(407, "test/browser/capacity.js", "notifications", {
     delivery: "needsYou failed providerAuth quotaHold noPr finished epicCompleted intake intakeProblems intakePromoted intakeHeld intakeNeedsYou",
     configure: "absent disabled event-level quiet repeat unknown-event defaults",
     testNotification: "sent off failed denied expired authenticated-return",

@@ -251,6 +251,26 @@ test("native capacity accepts new model options and refuses a superseded weekly 
   assert.equal((await save(timer)).status, 409);
 });
 
+test("native notifications edit a new server event without sending a test on save", async t => {
+  const { f, config, read, save } = await settingsFixture(t);
+  const notifications = (page: any) => page.tabs.find((tab: any) => tab.id === "notifications").groups[0];
+  assert.equal(notifications(await read())?.actions[0]?.available, false);
+  const cowtail = { url: "https://notify.example.test", events: { futureEvent: "off" } };
+  f.settings = { ...config, cowtail };
+  const page = await read();
+  const field = notifications(page).fields.find((x: any) => x.id === "cowtail.futureEvent");
+  assert.equal(field.value, "off");
+  const change = (v: string) => save({ base: page.base, edits: [{ values: { [field.id]: v } }] });
+  assert.equal((await change("unsupported")).status, 409);
+  assert.equal((await change("today")).status, 200);
+  assert.deepEqual((f.calls.at(-1)?.input as any).config.cowtail.events, { futureEvent: "today" });
+  assert.ok(!f.calls.some(call => call.args[0] === "cowtail-test"));
+  const send = (Cookie: string) => f.request("/api/cowtail/test", { method: "POST", headers: { Cookie }, body: "{}" });
+  assert.equal((await send("")).status, 401);
+  assert.equal((await send(f.cookie)).status, 200);
+  assert.equal(f.calls.filter(call => call.args[0] === "cowtail-test").length, 1);
+});
+
 async function actionFixture(t: TestContext, start = false) {
   const { f, screen } = await nativeFixture(t, "/runs,/runs/:id,/start");
   const ticket = { id: "ticket-8", key: "APP-8", title: "Check the build", projectId: "app", automationReady: true, after: [] };

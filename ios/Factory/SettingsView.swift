@@ -16,7 +16,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let message = draft.message { Text(verbatim: message).accessibilityAddTraits(.updatesFrequently) }
+                if let message = draft.message { ScreenView.notice(message).accessibilityAddTraits(.updatesFrequently) }
                 if let page = draft.page {
                     Picker("Section", selection: $draft.tab) {
                         ForEach(page.tabs) { Text(verbatim: $0.text).tag($0.id) }
@@ -169,6 +169,7 @@ struct SettingsView: View {
         guard let key = command.target, command.available != false else { return }
         switch command.intent {
         case "choose": selected[draft.tab] = key
+        case "testNotification": run(.testNotification)
         case "external": open(key)
         case "apply":
             let tab = draft.tab

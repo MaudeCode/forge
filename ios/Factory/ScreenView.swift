@@ -50,6 +50,10 @@ struct ScreenView: View {
         return name
     }
 
+    static func notice(_ text: String, symbol icon: String? = nil) -> some View {
+        Label(text, systemImage: symbol(icon, fallback: "info.circle"))
+    }
+
     private var pagePath: String? {
         guard let page, page.filters != nil else { return address ?? page.flatMap { Dashboard.isPagePath($0.route) ? $0.route : nil } }
         let query = list.address ?? ""
@@ -612,7 +616,7 @@ struct ScreenView: View {
             } currentValueLabel: { Text("\(value) of \(total)") }
             .accessibilityValue("\(value) of \(total)")
         case "notice":
-            Label(item.text, systemImage: Self.symbol(item.symbol, fallback: "info.circle")).foregroundStyle(tint(item.tone))
+            Self.notice(item.text, symbol: item.symbol).foregroundStyle(tint(item.tone))
         case "markdown":
             // Inline emphasis only. Never resolve an image, autolink, HTML tag or Markdown destination.
             if !item.text.contains(where: { "<[]".contains($0) }),

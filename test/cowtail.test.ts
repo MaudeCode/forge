@@ -55,15 +55,16 @@ test('Cowtail reads only PR links and only for events that can notify', t => {
 });
 
 test('a run that needs the owner and then merges its PR posts one question and one done item', t => {
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', 'https://factory.example.com');
   const f = fixture(t);
   f.store.save(job());
   f.store.save(job({ state: 'waiting', reason: 'Merge PR #7?', prUrls: [PR] }));
   f.store.save(job({ state: 'running', reason: 'Owner answered', prUrls: [PR] }));
   f.store.save(job({ state: 'complete', reason: '', prUrls: [PR], completedAt: '2026-01-01T01:00:00.000Z' }));
   assert.deepEqual(f.sent.map(s => s.body), [
-    { kind: 'question', urgency: 'today', title: 'APP-1 needs you', body: 'Merge PR #7?', links: [{ label: 'org/repo/pull/7', url: PR }],
+    { kind: 'question', urgency: 'today', title: 'APP-1 needs you', body: 'Merge PR #7?', links: [{ label: 'org/repo/pull/7', url: PR }, { label: 'Open run', url: 'https://factory.example.com/runs/' + job().id }],
       dedupeKey: `t3-factory:job.state:${job().id}:waiting`, context: { ticketKey: 'APP-1', projectId: 'p' } },
-    { kind: 'done', urgency: 'whenever', title: 'APP-1 finished', links: [{ label: 'org/repo/pull/7', url: PR }],
+    { kind: 'done', urgency: 'whenever', title: 'APP-1 finished', links: [{ label: 'org/repo/pull/7', url: PR }, { label: 'Open run', url: 'https://factory.example.com/runs/' + job().id }],
       dedupeKey: `t3-factory:job.state:${job().id}:complete`, context: { ticketKey: 'APP-1', projectId: 'p' } },
   ]);
   for (const { url, init } of f.sent) {

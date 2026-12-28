@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DIFFICULTIES, PROVIDERS, WINDOW_NAMES, isOpen, modelStatus, projectLink, repoLink } from "../web/lib/format.js";
+import { COWTAIL_DELIVERY, DELIVERY_HINT, NOTIFICATIONS, DIFFICULTIES, PROVIDERS, WINDOW_NAMES, isOpen, modelStatus, projectLink, repoLink } from "../web/lib/format.js";
 import type { Config } from "./config.ts";
 import { previewEnabled, versioned } from "./web-native-offers.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
@@ -398,7 +398,17 @@ function describe(c: Config, ctx: Context) {
   projects(r, c, ctx);
   models(r, c, ctx);
   capacity(r, c, ctx);
-  r.tab("notifications", "Notifications");
+  const notices = r.tab("notifications", "Notifications");
+  const events = c.cowtail?.events;
+  const delivery = notices("cowtail", "Phone notifications", events ? DELIVERY_HINT : "Cowtail is not configured.");
+  delivery.actions.push({ intent: "testNotification", target: "cowtail", text: "Send a test notification", symbol: "bell", available: !!events });
+  if (events) {
+    for (const key of Object.keys(events) as (keyof typeof events)[]) {
+      const label = NOTIFICATIONS.find(([id]) => id === key)?.[1] ?? key;
+      r.choice(delivery, "cowtail." + key, label, events[key], COWTAIL_DELIVERY.map(([v, text]) => option(v, text)),
+        v => events[key] = v as typeof events[typeof key], "segment", false);
+    }
+  }
   const sources = r.tab("sources", "Sources");
   const discovery = sources("discovery", "Discovery");
   r.text(discovery, "discovery.promptFile", "Prompt file", c.discovery.promptFile, v => c.discovery.promptFile = v);

@@ -325,6 +325,23 @@ export const PRIORITIES = /** @type {const} */ ([["urgent", "Urgent", "alert"], 
 // Why the owner closed a report; with confirmed feedback, the people following it are told.
 export const CLOSE_REASONS = /** @type {const} */ ([["cannot_reproduce", "Can't reproduce"], ["out_of_scope", "Out of scope"], ["no_action", "Won't change"]]);
 // A Cowtail urgency for one event type; off posts nothing.
+// Each Forge event type (`cowtail.events`); the test button ignores them.
+export const NOTIFICATIONS = /** @type {const} */ ([
+  ["needsYou", "Run needs you", "A run is waiting for your answer."],
+  ["failed", "Failures", "A launch or a dispatch failed."],
+  ["providerAuth", "Provider sign-in", "Runs paused until you sign in again."],
+  ["quotaHold", "Quota holds", "Queued work is waiting for quota."],
+  ["noPr", "Finished without a PR", "A run ended without opening a PR."],
+  ["finished", "Finished runs", "A run finished with PRs, or a chain or queued run finished."],
+  ["epicCompleted", "Epic completed", "Forge finished all remaining work in an Epic."],
+  ["intake", "New intake", "A report was triaged."],
+  ["intakeProblems", "Intake problems", "A report failed triage or could not be promoted."],
+  ["intakePromoted", "Intake promoted", "A report became a ticket."],
+  ["intakeHeld", "Intake held", "Promotion reached its daily limit, or triage paused for quota."],
+  ["intakeNeedsYou", "Intake needs you", "A report is waiting for you to decide whether it becomes a ticket."],
+]);
+
+export const DELIVERY_HINT = "Sent to Cowtail. Whenever lands in the inbox only. Today is bundled within 5 minutes and held during quiet hours. Now pushes at once and repeats every 10 minutes, up to 3 times, until handled.";
 export const COWTAIL_DELIVERY = /** @type {const} */ ([["off", "Off"], ["whenever", "Whenever"], ["today", "Today"], ["now", "Now"]]);
 // Thresholds a manual start may override; `true` (and older saved requests) means all of them.
 export const OVERRIDES = /** @type {const} */ ([["idle", "Idle time", "clock"], ["reserve", "Quota reserve", "meter"], ["labels", "Label limits", "tag"], ["providers", "Provider limits", "versions"]]);

@@ -79,7 +79,7 @@ public final class SettingsDraft: ObservableObject {
     }
 
     public enum Operation: Sendable {
-        case refresh, stage(String), save, discard, repair(Bool)
+        case refresh, stage(String), save, discard, repair(Bool), testNotification
     }
 
     public func perform(_ operation: Operation = .refresh) async {
@@ -91,6 +91,13 @@ public final class SettingsDraft: ObservableObject {
         var saving = false
         do {
             switch operation {
+            case .testNotification:
+                struct Outcome: Decodable { let ok: Bool }
+                let data = try await transport.send(.testNotification)
+                guard !signedOut else { return }
+                message = try JSONDecoder().decode(Outcome.self, from: data).ok
+                    ? "Test notification sent." : "Phone notifications are off."
+                return
             case .discard: clear()
             case .repair(let enabled):
                 _ = try await transport.send(.repair(enabled))
@@ -132,6 +139,7 @@ public final class SettingsDraft: ObservableObject {
         } catch {
             guard !signedOut else { return }
             if error as? LiveError == .revoked { message = "Session expired. Sign in again." }
+            else if case .testNotification = operation { message = "Couldn’t send the test notification." }
             else if changes > 0 { message = "Settings may have changed. Your edits are here. Retry or discard to reload." }
             else { message = "Couldn’t load settings. Retry or use the dashboard." }
         }
