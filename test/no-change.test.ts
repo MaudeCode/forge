@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { gitTemplate } from './git-template.ts';
+import { setEnv } from './test-env.ts';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { reconcile } from '../src/scheduler.ts';
@@ -48,13 +50,22 @@ const rejected = {
   'missing-worktree-and-branch': 'Workspace head cannot be verified; inspect the work in T3 or report awaiting-human',
 } as const;
 
+const git = (path: string, ...args: string[]) => execFileSync('git', ['-C', path, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], { encoding: 'utf8' }).trim();
+const branch = 'chore/FIX-1-factory';
+const copyWorkspace = gitTemplate(dir => {
+  const repo = join(dir, 'repo'); mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'maintenance.auto', 'false');
+  writeFileSync(join(repo, 'file'), 'released\n'); git(repo, 'add', 'file'); git(repo, 'commit', '-qm', 'released');
+  git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(repo, 'worktree', 'add', '-qb', branch, join(dir, 'tree'));
+}, ['repo/.git/worktrees/tree/gitdir', 'tree/.git']);
+
 for (const scenario of [...Object.keys(accepted), ...Object.keys(rejected)] as (keyof typeof accepted | keyof typeof rejected)[]) {
   test(`ticket closed without delivery: ${scenario}`, async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), 'factory-no-change-')), repo = join(dir, 'repo'), tree = join(dir, 'tree'); mkdirSync(repo);
-    const git = (path: string, ...args: string[]) => execFileSync('git', ['-C', path, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], { encoding: 'utf8' }).trim();
-    git(repo, 'init', '-q', '-b', 'main'); writeFileSync(join(repo, 'file'), 'released\n'); git(repo, 'add', 'file'); git(repo, 'commit', '-qm', 'released');
-    const branch = 'chore/FIX-1-factory';
-    git(repo, 'update-ref', 'refs/remotes/origin/main', git(repo, 'rev-parse', 'HEAD')); git(repo, 'worktree', 'add', '-qb', branch, tree);
+    const dir = mkdtempSync(join(tmpdir(), 'factory-no-change-')), repo = join(dir, 'repo'), tree = join(dir, 'tree');
+    copyWorkspace(dir);
+    // Process and terminal guards have real lsof coverage in workspace-cleanup-fixture.
+    setEnv(t, 'PATH', `${join(import.meta.dirname, 'fixtures/no-processes')}:${process.env.PATH}`);
     const store = new Store(join(dir, 'state'));
     const project = { trackerProjectId: 'project', runtimeProjectId: 't3-project', repoPath: repo, githubRepo: 'fixture/repo', baseBranch: 'main', readyStatuses: ['todo'], doneStatuses: ['done'] };
     const c = { monitoringTimeoutMinutes: 30, kanvil: { workspaceId: 'workspace' }, projects: [project] } as unknown as Config;
@@ -75,7 +86,6 @@ for (const scenario of [...Object.keys(accepted), ...Object.keys(rejected)] as (
         assert.equal(command.type, 'thread.metadata.update'); thread.worktreePath = null; thread.branch = null;
       } });
     try {
-      const originalPath = process.env.PATH;
       if (superseded) {
         const bin = join(dir, 'bin');
         mkdirSync(bin);
@@ -100,11 +110,7 @@ case "$1 $2 $3 $4 $5" in
   *) exit 1;;
 esac
 `, { mode: 0o755 });
-        process.env.PATH = `${bin}:${originalPath}`;
-        t.after(() => {
-          if (originalPath === undefined) delete process.env.PATH;
-          else process.env.PATH = originalPath;
-        });
+        setEnv(t, 'PATH', `${bin}:${process.env.PATH}`);
       }
       if (scenario === 'dirty' || scenario === 'superseded-dirty') writeFileSync(join(tree, 'untracked'), 'keep me');
       if (scenario.endsWith('extra-commit')) { writeFileSync(join(tree, 'file'), 'new work\n'); git(tree, 'commit', '-qam', 'unmerged'); }
