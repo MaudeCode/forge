@@ -72,6 +72,13 @@ private final class DashboardHost: UIHostingController<AnyView> {
     var address = ""
     weak var primary: PageToolbar.Bridge?
     weak var companion: PageToolbar.Bridge?
+
+    var commands: [UIBarButtonItem] {
+        let main = primary?.items ?? []
+        return main + (companion?.items ?? []).filter { extra in
+            !main.contains { $0.accessibilityLabel == extra.accessibilityLabel }
+        }
+    }
 }
 
 // Keep SwiftUI actions in the editor that owns their bindings. Publish them to
@@ -108,11 +115,20 @@ struct PageToolbar: UIViewControllerRepresentable {
         (page.tabBarController as? FactoryController)?.updateNativeToolbar(page)
     }
 
-    static func button(_ label: String, _ symbol: String?, enabled: Bool = true, action: @escaping () -> Void) -> UIBarButtonItem {
-        let item = UIBarButtonItem(image: UIImage(systemName: ScreenView.symbol(symbol)),
-                                   primaryAction: UIAction(title: label) { _ in action() })
+    // Keep key equivalents with their live actions when UIKit moves the buttons
+    // between bars. Titles come from the server and are not shortcut identifiers.
+    final class Item: UIBarButtonItem {
+        var shortcut: (input: String, invoke: () -> Void)?
+    }
+
+    static func button(_ label: String, _ symbol: String?, key: String? = nil, enabled: Bool = true,
+                       destructive: Bool = false, action: @escaping () -> Void) -> UIBarButtonItem {
+        let command = UIAction(title: label, image: UIImage(systemName: ScreenView.symbol(symbol)),
+                               attributes: destructive ? .destructive : []) { _ in action() }
+        let item = Item(primaryAction: command)
         item.accessibilityLabel = label
         item.isEnabled = enabled
+        if let key { item.shortcut = (key, action) }
         return item
     }
 }
@@ -590,11 +606,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     fileprivate func updateNativeToolbar(_ page: DashboardHost) {
         guard let nav = page.navigationController, nav.topViewController === page else { return }
-        let primary = page.primary?.items ?? []
-        let actions = primary + (page.companion?.items ?? []).filter { extra in
-            !primary.contains { $0.accessibilityLabel == extra.accessibilityLabel }
-        }
-        place(actions, on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
+        place(page.commands, on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
     }
 
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
@@ -1183,13 +1195,43 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         showNative(live.tabAddress(route, dashboard: dashboard), replacing: true)
     }
 
+    private var pageShortcuts: [String: () -> Void] {
+        guard nativePath != nil, presentedViewController == nil,
+              let nav = selectedViewController as? UINavigationController,
+              let page = nav.topViewController as? DashboardHost, page.presentedViewController == nil else { return [:] }
+        var result = [String: () -> Void]()
+        if nav.viewControllers.count > 1 {
+            result[UIKeyCommand.inputEscape] = { [weak self] in self?.back() }
+        }
+        // The foreground editor takes precedence over the list beside it.
+        for case let item as PageToolbar.Item in page.commands.reversed() {
+            if let shortcut = item.shortcut {
+                result[shortcut.input] = item.isEnabled ? shortcut.invoke : nil
+            }
+        }
+        result["["] = result[UIKeyCommand.inputEscape]
+        return result
+    }
+
     override var keyCommands: [UIKeyCommand]? {
         guard nativePath != nil else { return super.keyCommands }
-        return nativeTabs.indices.flatMap { index in
+        let shortcuts = pageShortcuts.keys.map { input in
+            let escape = input == UIKeyCommand.inputEscape
+            let command = UIKeyCommand(input: input, modifierFlags: escape ? [] : .command, action: #selector(pageShortcut))
+            command.wantsPriorityOverSystemBehavior = escape
+            return command
+        }
+        return shortcuts + nativeTabs.indices.flatMap { index in
             [UIKeyModifierFlags.command, [.command, .shift]].map {
                 UIKeyCommand(input: String(index + 1), modifierFlags: $0, action: #selector(tabShortcut))
             }
         }
+    }
+
+    @objc private func pageShortcut(_ shortcut: UIKeyCommand) {
+        // The tab, selection, or draft can change after UIKit discovers a key.
+        guard let input = shortcut.input else { return }
+        pageShortcuts[input]?()
     }
 
     @objc private func tabShortcut(_ shortcut: UIKeyCommand) {

@@ -220,6 +220,10 @@ class SignInFixture(SimpleHTTPRequestHandler):
                    "Set-Cookie": "factory_session=; HttpOnly; Path=/; Max-Age=0"})
 
     def do_POST(self):
+        if self.path == "/api/config" and self.native:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            edits = body["native"]["input"]["edits"]
+            return self.reply(200 if edits == [{"values": {"file": "review.md"}}] else 400, b'{}')
         if self.path == "/api/native/screen" and self.mode == "pairing":
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if (self.cookie not in self.headers.get("Cookie", "").split("; ")
@@ -273,8 +277,14 @@ class SignInFixture(SimpleHTTPRequestHandler):
                         "sections": [], "invalidateOn": ["jobs"],
                         "badges": {"/runs": self.waiting, "/": self.waiting + 3, "/controls": 3}}
                 return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
-            if body.get("route") == "/settings" and not self.native:
-                return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
+            if body.get("route") == "/settings":
+                if not self.native:
+                    return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
+                page = {"presentation": "native", "version": 1, "route": "/settings", "requires": ["settings.v1"],
+                        "changes": 0, "base": "a" * 64, "tabs": [{"id": "projects", "text": "Projects", "groups": [
+                            {"id": "source", "text": "Discovery", "menu": [], "actions": [], "fields": [
+                                {"id": "file", "text": "Prompt file", "control": "text", "value": ""}]}]}]}
+                return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
             if body.get("route") in ("/runs", "/screens/recent"):
                 if not self.native:
                     return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
@@ -286,6 +296,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 page = {"presentation": "native", "version": 1, "route": body["route"], "requires": ["screen.v1"],
                         "layout": "list", "state": "ready", "revision": "one", "panel": {"text": "Runs" if runs else "Recent"},
                         "sections": [{"id": "work", "rows": [item]}]}
+                if runs:
+                    page["panel"]["menu"] = [{"intent": "filter", "text": "Filter runs", "symbol": "line.3.horizontal.decrease"}]
+                    page["filters"] = {"text": "", "searchLabel": "Find a run", "fields": []}
                 SignInFixture.native_read = True
                 self.session_verified.set()
                 self.authenticated_page.set()

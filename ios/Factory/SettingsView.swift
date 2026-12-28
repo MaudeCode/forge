@@ -116,10 +116,10 @@ struct SettingsView: View {
         var items = [UIBarButtonItem]()
         if draft.changes > 0 {
             items.append(PageToolbar.button("Discard changes", "arrow.uturn.backward") { discarding = true })
-            items.append(PageToolbar.button("Save changes", "checkmark") { run(.save) })
+            items.append(PageToolbar.button("Save changes", "checkmark", key: "s") { run(.save) })
         }
         items.append(PageToolbar.button("Refresh settings", "arrow.clockwise") { run(.refresh) })
-        if !sources { items.append(PageToolbar.button("Close settings", "xmark", action: requestClose)) }
+        if !sources { items.append(PageToolbar.button("Close settings", "xmark", key: UIKeyCommand.inputEscape, action: requestClose)) }
         for item in items { item.isEnabled = !draft.busy && !submitting }
         return items
     }

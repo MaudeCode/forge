@@ -53,6 +53,40 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    private func shortcut(_ input: String, in controller: FactoryController) -> UIKeyCommand? {
+        let modifiers: UIKeyModifierFlags = input == UIKeyCommand.inputEscape ? [] : .command
+        return controller.keyCommands?.first { $0.input == input && $0.modifierFlags == modifiers }
+    }
+
+    private func press(_ input: String, in controller: FactoryController) throws {
+        let key = try XCTUnwrap(shortcut(input, in: controller), "Missing keyboard command for \(input)")
+        let action = try XCTUnwrap(key.action)
+        XCTAssertTrue(UIApplication.shared.sendAction(action, to: controller, from: key, for: nil))
+    }
+
+    func testNativeKeyboardCommandsFollowTheVisiblePage() async throws {
+        try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            _ = try await self.element("Recent work", window, scene)
+            XCTAssertNotNil(self.shortcut("f", in: controller), "Runs must offer Command-F")
+            controller.openLink(URL(string: "factory://settings")!)
+            let field: UITextField = try await self.rendered("editable setting", scene: scene) {
+                window.find(UITextField.self) { !$0.bounds.isEmpty && $0.isEnabled }
+            }
+            XCTAssertNil(self.shortcut("f", in: controller))
+            XCTAssertNil(self.shortcut("s", in: controller))
+            self.enterText("review.md", in: field)
+            _ = try await self.element("Settings · 1", window, scene)
+            try self.press("s", in: controller)
+            _ = try await self.element("Settings saved.", window, scene)
+            XCTAssertNil(self.shortcut("s", in: controller))
+            try self.press(UIKeyCommand.inputEscape, in: controller)
+            _ = try await self.element("Recent work", window, scene)
+            try self.press("f", in: controller)
+            _ = try await self.element("Apply filters", window, scene)
+        }
+    }
+
     func testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress() async throws {
         try await mount("runs?state=waiting", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, defaults in
@@ -76,9 +110,12 @@ final class RecoveryTests: XCTestCase {
             let _: Bool = try await self.rendered("finished pushing the related ticket", scene: scene) {
                 nav.transitionCoordinator == nil ? true : nil
             }
-            XCTAssertNotNil(nav.popViewController(animated: false))
+            let depth = nav.viewControllers.count
+            try self.press(UIKeyCommand.inputEscape, in: controller)
             _ = try await self.element("Check build 8", window, scene)
-            XCTAssertGreaterThan(nav.viewControllers.count, 1)
+            let _: Bool = try await self.rendered("returned to the parent ticket", scene: scene) {
+                nav.transitionCoordinator == nil && nav.viewControllers.count == depth - 1 ? true : nil
+            }
             controller.tabBarController(controller, didSelect: nav)
             _ = try await self.element("Recent work", window, scene)
             XCTAssertEqual(defaults.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:))?.query, "state=waiting",

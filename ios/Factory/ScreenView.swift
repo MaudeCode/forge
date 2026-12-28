@@ -672,7 +672,7 @@ struct ScreenView: View {
     private var toolbarItems: [UIBarButtonItem] {
         var items = [UIBarButtonItem]()
         if back || editingQueue || showingEpic {
-            items.append(PageToolbar.button("Back", "chevron.backward", action: exitPage))
+            items.append(PageToolbar.button("Back", "chevron.backward", key: UIKeyCommand.inputEscape, action: exitPage))
         }
         if let compose { items.append(PageToolbar.button("Start a run", "play.fill", action: compose)) }
         if let summary { items.append(PageToolbar.button("Run summary", "chart.bar", action: summary)) }
@@ -687,11 +687,12 @@ struct ScreenView: View {
         }
         func add(_ commands: [Screen.Command]?) {
             for command in commands ?? [] {
-                let commandAction = action(command)
-                let item = UIBarButtonItem(primaryAction: commandAction)
-                item.accessibilityLabel = commandAction.title
-                item.isEnabled = !commandAction.attributes.contains(.disabled)
-                items.append(item)
+                let button = presentation(command, path: pagePath, item: nil, section: nil)
+                let key = ["filter": "f", "selectAll": "a"][command.intent]
+                items.append(PageToolbar.button(button.label, button.symbol, key: key, enabled: button.active,
+                                                destructive: button.destructive) {
+                    invoke(command, path: pagePath, item: nil, section: nil)
+                })
             }
         }
         if list.selecting { add(page.selection?.menu); return items }
