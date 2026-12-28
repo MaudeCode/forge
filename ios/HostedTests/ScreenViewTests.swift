@@ -8,7 +8,7 @@ final class ScreenViewTests: XCTestCase {
     func testClearingFilterSearchRestoresEmptyDraft() async throws {
         try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
             let form = FilterForm(title: nil, text: "", searchLabel: "Find a ticket", fields: [])
-            let sheet = FilterSheet(form: form) { _, _, _ in
+            let sheet = FilterSheet(form: form) { _, _, _, _ in
                 XCTFail("Editing the search draft must not submit it")
                 return form
             }
@@ -153,6 +153,47 @@ extension ScreenViewTests {
             try await cancelAlert(in: window, scene: scene)
             _ = try await element("1 selected", window, scene)
             XCTAssertEqual(visits.count, 1)
+        }
+    }
+}
+
+extension ScreenViewTests {
+    func testResetMakesNewlyOfferedTagsSelectable() async throws {
+        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
+            var addresses = [String]()
+            let view = ScreenView(title: "Runs", load: { input in
+                let address = input["address"] ?? "projects=a"
+                addresses.append(address)
+                let scoped = address == "projects=a"
+                let extra = scoped ? "" : #",{"id":"docs","title":"Docs"}"#
+                return try Screen.decode(Data("""
+                {"version":1,"presentation":"native","route":"/runs","requires":["listActions"],"revision":"r",
+                 "layout":"list","state":"ready","panel":{"text":"Runs","menu":[{"intent":"filter","text":"Filter runs"}]},
+                 "sections":[],"filters":{"text":"","searchLabel":"","fields":[
+                  {"key":"projects","label":"Project","multiple":true,"reset":[],"selected":\(scoped ? #"["a"]"# : "[]"),
+                   "options":[{"id":"a","title":"Example"}]},
+                  {"key":"tags","label":"Tags","multiple":true,"reset":[],"selected":\(address == "tags=docs" ? #"["docs"]"# : "[]"),
+                   "options":[{"id":"ios","title":"iOS"}\(extra)]}]}}
+                """.utf8), route: "/runs")
+            }, follow: { _, _ in XCTFail("Unexpected navigation") }, close: { XCTFail("Unexpected dismissal") })
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            @MainActor func activate(_ name: String) async throws {
+                let control = try await element(name, window, scene)
+                XCTAssertTrue(control.accessibilityActivate(), name)
+            }
+            try await activate("Filter runs")
+            try await activate("Clear filters")
+            let _: Bool = try await rendered("unscoped catalog", scene: scene) { addresses.last == "" ? true : nil }
+            try await activate("Tags, Any")
+            try await activate("Docs")
+            let outcome: String = try await rendered("tag preview or rejection", scene: scene) {
+                if let alert = window.rootViewController?.presentedViewController?.presentedViewController as? UIAlertController {
+                    return alert.title
+                }
+                return addresses.count == 3 ? addresses.last : nil
+            }
+            XCTAssertEqual(outcome, "tags=docs")
         }
     }
 }

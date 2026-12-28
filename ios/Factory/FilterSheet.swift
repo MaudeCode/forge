@@ -8,9 +8,9 @@ struct FilterSheet: View {
     @State private var text: String
     @State private var busy = false
     @State private var failed = false
-    private let update: ([String: [String]], String, Bool) async throws -> FilterForm
+    private let update: (FilterForm, [String: [String]], String, Bool) async throws -> FilterForm
 
-    init(form: FilterForm, update: @escaping ([String: [String]], String, Bool) async throws -> FilterForm) {
+    init(form: FilterForm, update: @escaping (FilterForm, [String: [String]], String, Bool) async throws -> FilterForm) {
         _form = State(initialValue: form)
         _text = State(initialValue: form.text)
         self.update = update
@@ -99,7 +99,7 @@ struct FilterSheet: View {
         Task { @MainActor in
             defer { busy = false }
             do {
-                form = try await update(values, text, apply)
+                form = try await update(form, values, text, apply)
                 if apply { dismiss() }
             } catch {
                 failed = true

@@ -107,16 +107,28 @@ function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop
   return { links, key, menu: [...menu, ...webMenu] };
 }
 
+// The screen grammar bounds every array, including nested arrays, at 100.
+function groups<T>(items: T[]) {
+  const pages: T[][] = [];
+  for (let i = 0; i < items.length; i += 100) pages.push(items.slice(i, i + 100));
+  return pages;
+}
+
 function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, input: z.infer<typeof listInput>) {
   const params = new URLSearchParams(input.address);
   const fields: object[] = [];
+  let paged = false, tooLarge = false;
   function field(key: string, label: string, values: readonly (readonly string[])[], fallback?: string) {
     const choices = new Map(values.map(([id, title]) => [id, title]));
     const requested = [...new Set(params.getAll(key).filter(Boolean))];
     const selected = fallback ? [choices.has(requested[0]) ? requested[0] : fallback] : requested;
     for (const id of selected) if (!choices.has(id)) choices.set(id, id + " (missing)");
-    fields.push({ key, label, multiple: !fallback, selected, reset: fallback ? [fallback] : [],
-      options: [...choices].map(([id, title]) => ({ id, title })) });
+    const [options = [], ...optionPages] = groups([...choices].map(([id, title]) => ({ id, title })));
+    const [initial = [], ...selectedPages] = groups(selected);
+    paged ||= optionPages.length > 0 || selectedPages.length > 0;
+    tooLarge ||= optionPages.length > 100 || selectedPages.length > 100;
+    fields.push({ key, label, multiple: !fallback, selected: initial, reset: fallback ? [fallback] : [], options,
+      ...(optionPages.length && { optionPages }), ...(selectedPages.length && { selectedPages }) });
     return selected;
   }
   const [state] = field("state", "State", [["open", "Open"], ["waiting", "Needs you"], ["complete", "Finished"],
@@ -139,9 +151,9 @@ function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, i
   const query = z.string().max(maxLength).parse(params.get("q") ?? "");
   const { list } = runsList(null, jobs, { state, order, query, filters });
   const limit = 25, offset = Math.min(Math.floor(input.offset / limit), Math.max(0, Math.ceil(list.length / limit) - 1)) * limit;
-  const matches: string[][] = [];
-  for (let i = 0; i < list.length; i += 100) matches.push(list.slice(i, i + 100).map(job => job.id));
+  const matches = groups(list.map(job => job.id));
   return {
+    paged, tooLarge: tooLarge || matches.length > 100,
     rows: list.slice(offset, offset + limit),
     filters: { fields, text: query, searchLabel: "Search runs", maxLength },
     selection: { matches, menu: [
@@ -271,11 +283,14 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
   }
   if (browse) {
     const input = listInput.parse(client.input);
-    const { rows, ...controls } = listProjection(all, catalog, input);
+    const { rows, paged, tooLarge, ...controls } = listProjection(all, catalog, input);
+    if (tooLarge) return legacy("unavailable");
+    if (paged && !supports("filterPages")) return legacy("capability");
     const menu = [pageLink,
       { intent: "filter", text: "Filter runs", symbol: "line.3.horizontal.decrease" }];
-    return versioned({
-      ...common, layout: "list", input, ...controls, requires: [...common.requires, "listActions", "search"],
+    const page = versioned({
+      ...common, layout: "list", input, ...controls,
+      requires: [...common.requires, "listActions", "search", ...(paged ? ["filterPages"] : [])],
       panel: { ...common.panel, menu },
       ...(rows.length ? { state: "ready" } : { state: "empty", message: "No runs match." }),
       sections: [{ id: "runs", heading: { text: panel.text, menu: [collapse] }, rows: rows.map(job => ({
@@ -283,6 +298,7 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
         ...runCommands(job, catalog, supports("actions")),
       })) }],
     });
+    return Buffer.byteLength(JSON.stringify(page)) <= 512 * 1024 ? page : legacy("unavailable");
   }
   const stop = (job: typeof all[number]) => supports("actions") ? stopOffer(job) : undefined;
   if ("id" in input) {

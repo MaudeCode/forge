@@ -90,8 +90,8 @@ struct ScreenView: View {
         }
         .sheet(isPresented: $showingFilters) {
             if let form = page?.filters {
-                FilterSheet(form: form) { values, search, apply in
-                    try await edit(form, values: values, search: search, apply: apply)
+                FilterSheet(form: form) { current, values, search, apply in
+                    try await edit(current, values: values, search: search, apply: apply)
                 }
             }
         }
@@ -238,7 +238,9 @@ struct ScreenView: View {
     }
 
     private func edit(_ form: FilterForm, values: [String: [String]], search: String, apply: Bool) async throws -> FilterForm {
-        if apply, form.values == values, form.text == search { return form }
+        // The sheet refreshes its choices after each edit. Only the applied
+        // page can tell us whether committing this draft would change the view.
+        if apply, let original = page?.filters, original.values == values, original.text == search { return original }
         guard !editing else { throw LiveError.invalid }
         editing = true
         defer { editing = false }

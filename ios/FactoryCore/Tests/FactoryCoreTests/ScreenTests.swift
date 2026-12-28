@@ -143,3 +143,18 @@ extension ScreenTests {
         XCTAssertThrowsError(try form.address(values: ["tags":["unknown"]], search: ""))
     }
 }
+
+extension ScreenTests {
+    func testFilterPagesPreserveChoicesAndSelections() throws {
+        let page = try Screen.decode(Data("""
+        {"version":1,"presentation":"native","route":"/runs","requires":["listActions"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Runs"},"sections":[],
+         "filters":{"text":"","searchLabel":"Search","fields":[
+          {"key":"tags","label":"Tags","multiple":true,"selected":["ios"],"selectedPages":[["docs"]],"reset":[],
+           "options":[{"id":"ios","title":"iOS"}],"optionPages":[[{"id":"docs","title":"Docs"}]]}]}}
+        """.utf8), route: "/runs")
+        let form = try XCTUnwrap(page.filters)
+        XCTAssertEqual(form.fields.first?.options.map(\.title), ["iOS", "Docs"])
+        XCTAssertEqual(try form.address(values: form.values, search: ""), "tags=ios&tags=docs")
+    }
+}

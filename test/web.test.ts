@@ -1118,3 +1118,21 @@ test("native list menus keep the nested PR address and filter before selecting m
     .some((item: any) => item.id === "gone" && item.title.includes("missing")));
   assert.deepEqual(f.calls, []);
 });
+
+test("native filter catalogs keep every project and tag within the array bounds", async t => {
+  const { f, screen } = await nativeFixture(t, "/runs");
+  const ids = Array.from({ length: 101 }, (_, i) => "p" + i);
+  f.jobs = ids.map(id => ({ ...native.jobs[0], id, projectId: id, labels: [id] }));
+  const capabilities = [...native.request.capabilities, "listActions"];
+  const input = { address: ids.map(id => "projects=" + id).join("&") };
+  const page = await (await screen({ capabilities: [...capabilities, "filterPages"], input })).json();
+  for (const key of ["projects", "tags", "tagsNot"]) {
+    const field = page.filters.fields.find((item: { key: string }) => item.key === key);
+    const groups = [field.options, ...field.optionPages ?? []];
+    assert.deepEqual(groups.map(group => group.length), [100, 1], key);
+    assert.deepEqual(new Set(groups.flat().map(option => option.id)), new Set(ids));
+    if (key === "projects") assert.deepEqual([...field.selected, ...field.selectedPages.flat()], ids);
+  }
+  assert.equal(page.pagination.total, 101);
+  assert.equal((await (await screen({ capabilities, input })).json()).presentation, "legacy");
+});

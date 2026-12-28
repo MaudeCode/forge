@@ -627,7 +627,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         Task { @MainActor [self] in
             guard let form = try? await readFilters(path, draft: [:]), presentedViewController == nil,
                   unavailableView == nil, rail?.actions?.contains(where: { $0.path == path }) == true else { return }
-            let sheet = UIHostingController(rootView: FilterSheet(form: form) { [weak self] values, text, apply in
+            let sheet = UIHostingController(rootView: FilterSheet(form: form) { [weak self] _, values, text, apply in
                 guard let self else { throw CancellationError() }
                 return try await self.readFilters(path, draft: ["values": values, "text": text, "apply": apply])
             })

@@ -12,6 +12,26 @@ public struct FilterForm: Decodable, Sendable {
         public let multiple: Bool
         public let options: [Option]
         public let selected, reset: [String]
+        private enum CodingKeys: CodingKey {
+            case key, label, emptyLabel, multiple, options, optionPages, selected, selectedPages, reset
+        }
+
+        public init(from decoder: Decoder) throws {
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            func combined<T: Decodable>(_ key: CodingKeys, _ pages: CodingKeys) throws -> [T] {
+                let first = try data.decode([T].self, forKey: key)
+                let rest = try data.decodeIfPresent([[T]].self, forKey: pages) ?? []
+                return first + rest.flatMap { $0 }
+            }
+            key = try data.decode(String.self, forKey: .key)
+            label = try data.decode(String.self, forKey: .label)
+            emptyLabel = try data.decodeIfPresent(String.self, forKey: .emptyLabel)
+            multiple = try data.decode(Bool.self, forKey: .multiple)
+            options = try combined(.options, .optionPages)
+            selected = try combined(.selected, .selectedPages)
+            reset = try data.decode([String].self, forKey: .reset)
+        }
+
         public var id: String { key }
         public var active: [String] { selected == reset ? [] : selected }
     }
