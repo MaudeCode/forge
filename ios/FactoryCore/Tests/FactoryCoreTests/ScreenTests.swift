@@ -92,12 +92,15 @@ final class ScreenTests: XCTestCase {
             rows.append(#"{"text":"Run","id":"\#(id)","link":{"route":"/runs/:id","presentation":"legacy","input":{"id":"\#(id)"}}}"#)
         }
         rows.append(#"{"text":"Detail","id":"selected","link":{"route":"/runs/:id","presentation":"native","input":{"id":"run-2"}}}"#)
+        for key in ["APP-8", "APP-8&token=bad"] {
+            rows.append(#"{"text":"Related","id":"\#(rows.count)","link":{"route":"/ticket","presentation":"native","input":{"id":"\#(key)"}}}"#)
+        }
         XCTAssertNotNil(Screen.webURL("https://example.test/build"))
         for href in ["http://example.test", "https://user:pass@example.test", "file:///tmp/private", "javascript:alert(1)"] {
             XCTAssertNil(Screen.webURL(href))
         }
         let screen = try page([mode], rows: rows.joined(separator: ","))
-        XCTAssertEqual(screen.sections[0].rows.compactMap { $0.link?.path }, ["/queue", "/runs/run-1", "/runs/run-2"])
+        XCTAssertEqual(screen.sections[0].rows.compactMap { $0.link?.path }, ["/queue", "/runs/run-1", "/runs/run-2", "/queue?ticket=APP-8"])
     }
 }
 
@@ -156,5 +159,21 @@ extension ScreenTests {
         let form = try XCTUnwrap(page.filters)
         XCTAssertEqual(form.fields.first?.options.map(\.title), ["iOS", "Docs"])
         XCTAssertEqual(try form.address(values: form.values, search: ""), "tags=ios&tags=docs")
+    }
+}
+
+extension ScreenTests {
+    func testCleanupReviewIsBoundToStorageAndNeverStartsWork() throws {
+        func review(_ route: String, _ type: String) throws -> Screen {
+            try Screen.decode(Data("""
+            {"version":1,"presentation":"native","route":"\(route)","requires":["controls"],"revision":"one",
+             "layout":"list","state":"ready","panel":{"text":"Review"},"sections":[],
+             "cleanup":{"title":"Delete?","message":"Remove the reviewed folder","confirm":"Delete",
+               "items":[{"type":"\(type)","projectId":"p","path":"/work/app","fingerprint":"\(String(repeating: "a", count: 64))"}]}}
+            """.utf8), route: route)
+        }
+        XCTAssertThrowsError(try review("/start", "remove"))
+        XCTAssertThrowsError(try review("/cleanup", "force"))
+        XCTAssertNil(try review("/cleanup", "remove").decision)
     }
 }

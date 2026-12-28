@@ -2,7 +2,7 @@ import Foundation
 
 enum LiveRequest: Equatable, Sendable {
     case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
-    case operation(UUID), action(UUID, Data), screen(Data)
+    case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data)
 
     func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
         var request: URLRequest
@@ -19,6 +19,9 @@ enum LiveRequest: Equatable, Sendable {
         case .report(let id):
             guard id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,64}/#) != nil else { throw LiveError.invalid }
             request = transport.request("api/jobs/\(id)/report", cookies: [cookie])
+        case .cancelCheck(let id):
+            let body = try JSONEncoder().encode(["inspectionId": id.uuidString.lowercased()])
+            request = transport.request("api/cleanup/cancel", cookies: [cookie], body: body)
         case .operation(let id):
             request = transport.request("api/operations/\(id.uuidString.lowercased())", cookies: [cookie])
         case .screen(let body):

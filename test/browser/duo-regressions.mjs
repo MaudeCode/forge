@@ -491,6 +491,38 @@ await runBrowsers(async (browser, name) => {
         await working.waitFor();
         assert(await working.getByRole("button", { name: "Show fewer" }).isVisible());
       }],
+      ["Storage restores mixed native outcomes without a launch or replay", "cleanup", "cleanupTests", 382, async page => {
+        await installRail(page);
+        const paths = ["/workspace/worktrees/example-6", "/workspace/worktrees/example-7"];
+        const result = await page.evaluate(async paths => {
+          const store = await import("/web/lib/store.js");
+          const { until } = await import("/test/browser/search.js");
+          const original = window.fetch, sent = [];
+          window.fetch = async (url, init) => {
+            if (url !== "/api/cleanup/actions") return original(url, init);
+            const input = JSON.parse(init.body), target = input.targets[0];
+            sent.push([input.type, target.path, target.fingerprint]);
+            const state = target.path === paths[0] ? "confirmed" : "failed";
+            return Response.json({ id: init.headers["Idempotency-Key"], state: "done", result: {
+              code: 0, data: { state, outcomes: [{ path: target.path, state, message: state }] },
+            } });
+          };
+          try {
+            const accepted = factoryRail.submitCleanup(paths.map(path => ({
+              path, projectId: "p", type: "remove", fingerprint: "a".repeat(64),
+            })));
+            if (!accepted) throw Error("Native review did not reach the cleanup queue");
+            await until(() => store.operations.value.length === 2 && store.operations.value.every(op => op.result), "both targets settled");
+            store.operations.value = [];
+            await store.restoreOperation();
+            return { sent, states: store.operations.value.map(op => [op.kind, op.state, op.result.data.outcomes[0].path]),
+              launches: store.launchOperations.value.length };
+          } finally { window.fetch = original; }
+        }, paths);
+        assert.deepEqual(result.sent, paths.map(path => ["remove", path, "a".repeat(64)]));
+        assert.deepEqual(result.states, [["cleanup", "done", paths[0]], ["cleanup", "failed", paths[1]]]);
+        assert.equal(result.launches, 0);
+      }],
       ["Storage applies native filters and order in one address", "cleanup", "cleanupTests", 382, async page => {
         await installRail(page);
         const action = await page.waitForFunction(() => window.railItems?.find(a => a.name === "Filter" && a.nativeFilters));

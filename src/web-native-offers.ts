@@ -11,12 +11,15 @@ const jobSchema = z.object({
   difficulty: z.string().nullish().transform(value => value ?? undefined),
   priority: z.string().nullish().transform(value => value ?? undefined),
   providerDriver: z.string().nullish().transform(value => value ?? undefined),
-  modelSelection: z.object({ instanceId: z.string().nullish() }).nullish(),
+  modelSelection: z.object({ model: z.string().nullish(), instanceId: z.string().nullish() }).nullish(),
   labels: z.array(z.string()).nullish().transform(value => value ?? undefined),
   prUrls: z.array(z.string()).nullish(),
-  // Binding and admission only. These fields never appear in a descriptor.
+  reason: z.string().nullish(), modelReason: z.string().nullish(), completedAt: z.string().nullish(), dismissedAt: z.string().nullish(),
+  lastExecutionAt: z.string().nullish(), lastPersonalActivity: z.string().nullish(),
+  // Never project private thread IDs, pending IDs or session payloads as run links.
   threadId: z.string().nullish(), taskId: z.string().nullish(), ticketKey: z.string().nullish(),
-  thread: z.object({ pendingId: z.string().nullish() }).nullish(),
+  thread: z.object({ pendingId: z.string().nullish(), pending: z.string().nullish(), branch: z.string().nullish(),
+    worktreePath: z.string().nullish(), title: z.string().nullish(), status: z.string().nullish(), background: z.array(z.string()).nullish() }).nullish(),
 });
 export const nativeJobs = z.object({ jobs: z.array(jobSchema).refine(rows => new Set(rows.map(row => row.id)).size === rows.length) });
 export const modelId = z.string().regex(/^[a-z][a-z0-9-]{0,127}$/);
@@ -70,4 +73,11 @@ export function startOffer(status: unknown, jobs: z.infer<typeof jobSchema>[], s
     parameters: [{ id: "model", control: "picker", text: "Model", required: true, value: "auto", options }],
   }, denial, [target, models, ticketKeyRevision]);
   return { action, target, ticketKeyRevision: ticketKeyRevision ?? undefined };
+}
+
+// The screen grammar bounds every array, including nested arrays, at 100.
+export function groups<T>(items: T[]) {
+  const pages: T[][] = [];
+  for (let i = 0; i < items.length; i += 100) pages.push(items.slice(i, i + 100));
+  return pages;
 }

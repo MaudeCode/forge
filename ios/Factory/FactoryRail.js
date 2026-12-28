@@ -2,7 +2,7 @@
 // router and store so switching native tabs keeps one page and one event stream.
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);
-  const { authenticated, connection, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
+  const { actions, operations, startCleanup, stopCleanupQueue, loadRun, history: archive, statusSection, authenticated, connection, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
   const { theme } = await import(new URL("/lib/theme.js", location.origin).href);
   const destination = ([path, name, , symbol]) => ({ path, name, symbol });
   const tabs = router.TABS.map(destination);
@@ -34,16 +34,24 @@
   // Toolbar and panel ownership stay with the same router, even through a fold.
   let observed, covered, previousJob, revision = 0;
   const layout = new ResizeObserver(() => refresh());
-  function detailState(id, split, obscured) {
-    const pane = id && document.querySelector("main:not([hidden]) .runs-detail[data-run]");
+  function detailState(id, split, obscured, ticket) {
+    const pane = ticket ? document.querySelector("dialog.ticket-panel[open]") :
+      id && document.querySelector("main:not([hidden]) .runs-detail[data-run]");
     if (observed !== pane) {
       layout.disconnect();
       observed = pane;
       if (pane) layout.observe(pane);
     }
-    if (!pane || pane.dataset.run !== id || !pane.clientWidth) return null;
+    if (ticket && pane?.clientWidth) {
+      const side = pane.classList.contains("split-panel") || pane.classList.contains("docked");
+      return { ticket: true, id: ticket, revision: listRevision,
+        width: side ? Math.min(1, pane.getBoundingClientRect().width / innerWidth) : 1,
+        hidden: !!(dirty?.value || unavailable?.value || document.querySelector("dialog:modal:not(.ticket-panel), :popover-open")) };
+    }
+    if (!pane || ticket || pane.dataset.run !== id || !pane.clientWidth) return null;
     const job = jobs?.value.find(item => item.id === id);
-    const key = JSON.stringify([id, job?.state, job?.label, job?.title, job?.createdAt]);
+    const key = JSON.stringify([id, job?.state, job?.label, job?.title, job?.createdAt, job?.reason, job?.prUrls,
+      job?.thread?.status, job?.thread?.pendingId, statusSection?.("journal").value?.find(event => event.jobId === id)?.id]);
     if (key !== previousJob) { previousJob = key; revision++; }
     // During rotation innerWidth can still describe the previous display.
     // Measure both sides in the same layout pass.
@@ -51,7 +59,11 @@
       hidden: !!(obscured || dirty?.value || unavailable?.value || document.querySelector("dialog:modal, :popover-open")) };
   }
   let queued = false, listRevision = 0;
-  jobs?.subscribe(() => { listRevision++; refresh(); });
+  for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "ticketKeyRevision"].map(key => statusSection?.(key))])
+    source?.subscribe(() => { listRevision++; refresh(); });
+  statusSection?.("journal").subscribe(refresh);
+  for (const source of [operations, statusSection?.("cleanupRevision")])
+    source?.subscribe(() => { if (location.pathname === "/cleanup") { listRevision++; refresh(); } });
   let lastPayload;
   function refresh() {
     if (queued) return;
@@ -74,8 +86,10 @@
         start: path === "/start/new" || path === "/start" ? path : undefined,
         prefill: path === "/start" ? router.route.value.param : undefined,
         connected: !unavailable?.value && ["live", "polling"].includes(connection?.value),
-        listRevision: path === "/runs" ? listRevision : undefined,
-        detail: detailState(runDetail && router.route.value.param, split, ticket || epic),
+        storage: path === "/cleanup",
+        cleanupStates: path === "/cleanup" ? operations?.value.filter(op => op.kind === "cleanup").map(op => op.state) : undefined,
+        listRevision: path === "/runs" || path === "/cleanup" ? listRevision : undefined,
+        detail: detailState(runDetail && router.route.value.param, split, ticket || epic, ticket),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
         title: ticket || (epic ? "Epic" : ""),
@@ -99,28 +113,79 @@
     enableStart(path) { nativeStart = path === "/start/new"; },
     coverDetail(id) {
       if (covered) covered.inert = false;
-      covered = id && observed?.dataset.run === id ? observed : null;
+      covered = id && (observed?.dataset.run === id || router.ticketPanel.value === id) ? observed : null;
       if (covered) covered.inert = true;
     },
     navigate(path) {
       if ([...tabs, ...more].some(item => item.path === path)) (router.visitTab ?? router.navigate)(path);
     },
     applyList(query) {
-      if (location.pathname !== "/runs") return;
+      const path = location.pathname;
+      if (!["/runs", "/cleanup"].includes(path)) return;
       const command = pageActions().find(action => action.editFilters && !action.disabled);
       if (!command) return;
       const params = new URLSearchParams(query);
       const values = Object.fromEntries([...params.keys()].map(key => [key, params.getAll(key)]));
-      command.editFilters({ values, text: params.get("q") ?? "", apply: true });
-      router.navigate("/runs?" + query, true);
+      if (path === "/cleanup") {
+        values.order = values.sort;
+        values.ownership ??= [""];
+        values.repository ??= [""];
+      }
+      command.editFilters({ values, text: params.get(path === "/cleanup" ? "query" : "q") ?? "", apply: true });
+      router.navigate(path + (query ? "?" + query : ""), true);
+    },
+    storageCommand(intent) {
+      if (location.pathname !== "/cleanup" || !authenticated.value) return;
+      if (intent === "stopQueue") stopCleanupQueue();
+      if (intent === "dismissCleanup") {
+        for (const op of operations.value) if (op.kind === "cleanup" && ["failed", "done", "cancelled"].includes(op.state)
+          && op.result?.data?.state !== "uncertain") actions.dismissOperation(op.id);
+      }
     },
     async openSession(id) {
       const { threadLink } = await import(new URL("/lib/format.js", location.origin).href);
-      const job = jobs?.value.find(item => item.id === id);
-      if (job?.threadId && authenticated.value) location.assign(threadLink(job));
+      if (!authenticated.value || !/^[\w-]{1,64}$/.test(id)) return;
+      const job = jobs?.value.find(item => item.id === id) ?? archive?.value?.find(item => item.id === id)
+        ?? (await loadRun(id).catch(() => null))?.job;
+      if (job?.id === id && job.threadId && authenticated.value) location.assign(threadLink(job));
+    },
+    openThread(id) {
+      if (authenticated.value && id && location.pathname === "/cleanup")
+        location.assign("/api/threads/" + encodeURIComponent(id) + "/open");
+    },
+    submitCleanup(targets) {
+      if (!authenticated.value || location.pathname !== "/cleanup" || !startCleanup) return false;
+      const reason = "Reviewed in Storage";
+      let accepted = true;
+      for (const { type, path, projectId, reviewId, fingerprint } of targets) {
+        const target = { projectId, path };
+        const id = type === "force" && reviewId
+          ? startCleanup({ type, reviewId, confirmation: path, reason }, target)
+          : ["remove", "retry"].includes(type) && fingerprint &&
+            startCleanup({ type, targets: [{ ...target, fingerprint }], reason });
+        if (!id) accepted = false;
+      }
+      return accepted;
+    },
+    async ticketAction({ key, intent, subject, plans }) {
+      if (!authenticated.value || router.ticketPanel.value !== key) return;
+      if (intent === "pinEpic" || intent === "unpinEpic") await actions.pinEpic(subject, intent === "pinEpic");
+      else if (intent === "dismissPlan") await actions.dismissPlanTicket(plans.split(","), subject, key);
+      else if (intent === "dismissSession") await actions.dismissSessionTicket(subject);
+      listRevision++;
+      refresh();
     },
     openPage(path) {
-      if (router.match(path).path === path) router.navigate(path);
+      const url = new URL(path, location.origin);
+      if (url.origin !== location.origin || router.match(path).path !== url.pathname) return;
+      if (url.pathname === "/queue" && url.searchParams.has("ticket") && location.pathname !== "/start")
+        router.openTicket(url.searchParams.get("ticket"));
+      else if (url.pathname === "/queue" && url.searchParams.has("epic")) {
+        const here = new URL(location.href);
+        here.searchParams.delete("ticket");
+        here.searchParams.set("epic", url.searchParams.get("epic"));
+        router.navigate(here.pathname + here.search, false, true);
+      } else router.navigate(path);
     },
     openAction(path) {
       const action = pageActions().find(item => item.path === path);

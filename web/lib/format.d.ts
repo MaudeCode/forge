@@ -84,6 +84,11 @@ export function isOpen(job: Pick<Run, 'state' | 'historyOnly'>): boolean;
 export function queueTickets<T>(up: { tickets: T[]; manual?: { tickets: T[] } }): T[];
 export function openTickets(jobs: (Pick<Run, 'state' | 'historyOnly'> & { taskId?: string | null; ticketKey?: string | null })[],
   plans?: { state: string; target?: { id: string; key: string } }[]): (ticket: { id: string; key: string }) => boolean;
+export function providerOf(job: { providerDriver?: string; modelSelection?: { instanceId?: string | null } | null }): string;
+export function providerName(driver: string): string;
+export function waitingReason(job: { reason?: string | null; thread?: { pending?: string | null } | null }): string | undefined;
+export function stopOf(state: string): number;
+export const STOPS: string[];
 export function stateLabel(state: string): string;
 export function toneOf(state: string): string;
 export function runsList<T extends Run>(history: readonly T[] | null, jobs: readonly T[], options?: {

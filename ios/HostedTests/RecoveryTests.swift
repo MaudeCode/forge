@@ -84,13 +84,38 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    // The server acknowledges a sign-in before the selected tab mounts WebKit.
+    private func mountedDetail(_ label: String, _ window: UIWindow, _ scene: UIWindowScene) async throws -> WKWebView {
+        _ = try await element(label, window, scene)
+        return try XCTUnwrap(window.find(WKWebView.self))
+    }
+
+    func testRelatedTicketsReturnThroughTheSamePanel() async throws {
+        try await mount("queue?ticket=APP-8", size: CGSize(width: 382, height: 580), style: .light,
+                        category: .large, store: .nonPersistent(), installed: true) { window, scene, controller, _ in
+            let web = try await self.mountedDetail("Check build 8", window, scene)
+            for number in 9...11 {
+                let related = try await self.element("APP-\(number)", window, scene)
+                XCTAssertTrue(related.accessibilityTraits.contains(.button))
+                XCTAssertTrue(related.accessibilityActivate())
+                _ = try await self.element("Check build \(number)", window, scene)
+            }
+            for number in (8...10).reversed() {
+                let back = try await self.element("Back", window, scene)
+                XCTAssertTrue(back.accessibilityActivate())
+                _ = try await self.element("Check build \(number)", window, scene)
+                XCTAssertEqual(web.url?.query, "ticket=APP-\(number)")
+            }
+            XCTAssertTrue(web === window.find(WKWebView.self))
+        }
+    }
+
     func testNativeRunFoldsAndReturnsToTheSameDashboard() async throws {
         try await mount("runs/run-1", size: CGSize(width: 951, height: 585), style: .dark,
                         category: .large, store: .nonPersistent(), installed: true) { window, scene, controller, _ in
             // The page can signal readiness while the rail is still moving WebKit
             // into the selected tab. The native response belongs to that mount.
-            _ = try await self.element("Check the build", window, scene)
-            let web = try XCTUnwrap(window.find(WKWebView.self))
+            let web = try await self.mountedDetail("Check the build", window, scene)
             let full = try await self.element("Show full run", window, scene)
             XCTAssertTrue(full.accessibilityTraits.contains(.button))
             let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)

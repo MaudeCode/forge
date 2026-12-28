@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
@@ -41,7 +41,9 @@ public struct Screen: Decodable, Sendable {
             }
             return verb == nil && confirmation == nil && (destructive != true || dialog != nil) &&
                 ["open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",
-                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "choose", "chain", "investigate"].contains(intent)
+                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "choose", "chain", "investigate",
+                 "stopQueue", "dismissCleanup", "expand", "check", "delete", "force", "retry", "selected", "unused", "rescan", "run", "thread",
+                 "ticketPanel", "cleanup", "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic"].contains(intent)
         }
     }
     public struct Link: Decodable, Sendable {
@@ -51,9 +53,16 @@ public struct Screen: Decodable, Sendable {
         public static func runPath(_ id: String) -> String? {
             id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil ? "/runs/" + id : nil
         }
+        public static func ticketPath(_ id: String) -> String? {
+            id.wholeMatch(of: #/[A-Za-z0-9]{1,32}-[0-9]{1,9}/#) != nil ? "/queue?ticket=" + id : nil
+        }
         public var path: String? {
             guard available != false, presentation == "legacy" || presentation == "native" else { return nil }
             if route == "/runs/:id", let id = input?["id"], input?.count == 1 { return Self.runPath(id) }
+            if let id = input?["id"], input?.count == 1 {
+                if route == "/ticket" { return Self.ticketPath(id) }
+                if route == "/epic", id.wholeMatch(of: #/[A-Za-z0-9_-]{1,64}/#) != nil { return "/queue?epic=" + id }
+            }
             return input == nil && Dashboard.isPagePath(route) ? route : nil
         }
     }
@@ -107,6 +116,19 @@ public struct Screen: Decodable, Sendable {
         public let items: [Item]
         public var id: String { items.map(\.revision).joined() }
     }
+    // Cleanup has no launch parameters. Each entry names a reviewed directory
+    // and either an inspection fingerprint or a server-issued force review.
+    public struct Cleanup: Decodable, Sendable {
+        public struct Item: Codable, Sendable {
+            public let type, path, projectId: String
+            public let fingerprint, reviewId: String?
+        }
+        public let title, message, confirm: String
+        let items: [Item]
+        let pages: [[Item]]?
+        public var targets: [Item] { items + (pages ?? []).flatMap { $0 } }
+    }
+    public let cleanup: Cleanup?
     public let decision: Decision?
     public let numbering, hold: String?
 
@@ -152,6 +174,17 @@ public struct Screen: Decodable, Sendable {
               page.requires.allSatisfy(capabilities.contains), ["list","detail"].contains(page.layout),
               ["ready","empty","error"].contains(page.state), !page.panel.text.isEmpty,
               page.sections.count <= 32, unique(page.sections) else { throw LiveError.invalid }
+        if let cleanup = page.cleanup {
+            let targets = cleanup.targets
+            guard route == "/cleanup", page.decision == nil, page.state == "ready", !targets.isEmpty,
+                  !cleanup.title.isEmpty, !cleanup.message.isEmpty, !cleanup.confirm.isEmpty,
+                  Set(targets.map(\.path)).count == targets.count, targets.allSatisfy({ item in
+                      guard item.path.hasPrefix("/"), !item.projectId.isEmpty else { return false }
+                      if item.type == "force" { return item.fingerprint == nil && item.reviewId.flatMap(UUID.init(uuidString:)) != nil }
+                      return ["remove", "retry"].contains(item.type) && item.reviewId == nil &&
+                          item.fingerprint?.wholeMatch(of: #/[a-f0-9]{64}/#) != nil
+                  }) else { throw LiveError.invalid }
+        }
         if let decision = page.decision {
             guard ["/start", "/start/new"].contains(route), page.requires.contains("start.v1"),
                   page.state == "ready", page.form?.id == "start", page.numbering != nil,

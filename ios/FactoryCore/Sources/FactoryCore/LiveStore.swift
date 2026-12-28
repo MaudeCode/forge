@@ -95,6 +95,11 @@ public final class LiveStore: ObservableObject {
         return page
     }
 
+    public func cancelInspection(_ id: UUID) async {
+        guard connection != .signedOut else { return }
+        _ = try? await transport.send(.cancelCheck(id))
+    }
+
     private func cancelReads() {
         selectionVersion += 1
         reads?.cancel()
@@ -259,7 +264,7 @@ public final class LiveStore: ObservableObject {
         guard canWrite else { throw LiveError.readOnly }
         guard command.intent == "stopJob", command.supported, command.available == true,
               let subject = command.subjectId, let revision = command.revision,
-              ["/runs", "/runs/:id"].contains(route),
+              ["/runs", "/runs/:id", "/ticket"].contains(route),
               !operations.values.contains(where: { !$0.settled && $0.subjectID == subject }) else { throw LiveError.invalid }
         let id = UUID(), numbering = state.ticketKeyRevision
         var request: [String: Any] = ["route": route, "intent": command.intent, "subjectId": subject,

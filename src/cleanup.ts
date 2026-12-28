@@ -23,7 +23,7 @@ export const cleanupRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('inventory'), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(100).default(50), query: z.string().max(500).optional(), repository: z.string().max(4096).optional(), ownership: z.string().max(40).optional(), state: z.string().max(40).optional(), view: z.enum(['overview', 'present', 'blocked', 'inuse', 'retained', 'ready', 'attention', 'retrying', 'protected', 'gone', 'missing', 'removed']).optional(), refresh: z.boolean().optional(), sort: z.enum(['action', 'path', 'branch', 'repository', 'attempt', 'size']).optional(), inspectionId: z.uuid().optional() }).strict(),
   z.object({ type: z.literal('inspect'), ...target, size: z.boolean().default(false), inspectionId: z.uuid().optional() }).strict(),
   z.object({ type: z.literal('review'), ...target, inspectionId: z.uuid().optional() }).strict(),
-  z.object({ type: z.enum(['retry', 'remove']), id: z.uuid(), targets: z.array(z.object(target).strict()).min(1).max(20), reason: z.string().trim().min(1).max(800) }).strict(),
+  z.object({ type: z.enum(['retry', 'remove']), id: z.uuid(), targets: z.array(z.object({ ...target, fingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict()).min(1).max(20), reason: z.string().trim().min(1).max(800) }).strict(),
   z.object({ type: z.literal('force'), id: z.uuid(), reviewId: z.uuid(), confirmation: z.string().max(4096), reason: z.string().trim().min(1).max(800) }).strict(),
 ]);
 export type CleanupRequest = z.infer<typeof cleanupRequestSchema>;
@@ -462,10 +462,18 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
         const project = projectFor(c, target.projectId), beforeFree = await freeBytes(project.repoPath);
         const canonical = canonicalPaths();
         if (store.cleanupActions().some(a => a.id !== action.id && cleanupActionPending(a, target.path, canonical))) throw cleanupError('check-failed', 'An earlier cleanup response is uncertain. Inspect its result; destructive requests are never replayed');
+        // A native review binds the directory and its owners, even for an
+        // otherwise eligible replacement at the same path. Legacy requests
+        // still run the normal live checks without a prior inspection.
+        const verifyReview = (detail: Awaited<ReturnType<typeof inspectCleanup>>) => {
+          if (target.fingerprint && detail.fingerprint !== target.fingerprint)
+            throw cleanupError('check-failed', 'Reviewed identity, content or activity changed; review again');
+        };
         if (input.type !== 'retry') {
           const forced = input.type === 'force';
           const inspection = { ...target, size: forced, ...!forced ? { policy: 'unused' as const } : {} };
           let fresh = await inspectCleanup(c, store, runtime, tracker, inspection, boundary);
+          verifyReview(fresh);
           const blocked = (detail: typeof fresh) => detail.checks.some(check => check.state !== 'pass' && (!forced || !check.override));
           if (onlyLeftovers(fresh)) {
             for (const t of fresh.terminals) await runtime.closeTerminal(t.threadId, t.terminalId);
@@ -513,6 +521,7 @@ export async function manageCleanup(c: Config, store: Store, runtime: Runtime, t
             freeSpaceChange: beforeFree === null ? null : await freeBytes(project.repoPath).then(n => n === null ? null : n - beforeFree) });
           for (const job of store.jobsByIds(fresh.jobs.map(j => j.id))) { job.workspaceCleanedAt = new Date().toISOString(); job.workspaceCleanupError = job.workspaceCleanupBlockedAt = undefined; store.save(job); }
         } else {
+          if (target.fingerprint) verifyReview(await inspectCleanup(c, store, runtime, tracker, { ...target, policy: 'unused' }, boundary));
           const path = canonical(target.path);
           if (path !== resolve(target.path)) throw cleanupError('check-failed', 'Worktree path contains a symlink or alias; inspect its canonical registered path');
           const shell = await runtime.snapshot(true);

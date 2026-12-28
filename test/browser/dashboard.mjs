@@ -70,11 +70,11 @@ export const surfaces = {
     ticket: "facets position readiness hold description acceptance markdown comments evidence attachments restricted missing stale retry",
     runs: "current earlier empty thread start answer investigate dismiss planned session-remove triage-only",
   }),
-  "/runs": surface(402, "test/browser/runs.js", "runs", {
+  "/runs": surface(401, "test/browser/runs.js", "runs", {
     list: "open waiting complete dismissed all filter sort cursor paging restore live-deduplicate untitled empty",
     open: "ticket pr session detail selected split",
   }),
-  "/runs/:id": surface(402, "test/browser/runs.js", "runDetail", {
+  "/runs/:id": surface(401, "test/browser/runs.js", "runDetail", {
     inspect: "waiting owner model provider project timeline journal activity ci review human-input timing partial-error missing stale cleanup",
     stopJob: "open confirm cancel busy refused finished-denied",
   }),
@@ -152,7 +152,7 @@ export const surfaces = {
     list: "empty configured error retry permissions", create: "invalid denied empty-permissions one-time-copy clear-on-dismiss",
     edit: "rename permissions cancel", regenerate: "confirm stale cancel transient-secret", revoke: "confirm cancel refused",
   }),
-  "/cleanup": surface(415, "test/browser/cleanup.js", "storage", {
+  "/cleanup": surface(401, "test/browser/cleanup.js", "storage", {
     inventory: "groups counts stale failed-scan refresh query repository ownership view sort paging linked restore",
     inspect: "expand collapse path copy owners files branch links checks cancel history",
     delete: "one selected all-unused review confirm cancel force retry changed-owner denied queued stop mixed-results uncertain dismiss",
@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "9c2a6938418fcc61173de038b49e19f5586b8df6e90047b0c09de81bcc03b6c5",
+  reviewed: "8fae03c2380438dfae58d7c605ca53b6745335ff531ec35d18a8ed4a594f7b15",
   default: "legacy",
   installed: null,
   builds: {},
