@@ -13,10 +13,10 @@ final class RailNavigationTests: XCTestCase {
     }
 
     @MainActor
-    private func waitUntil(_ state: String, condition: () -> Bool) {
+    private func waitUntil(_ state: @autoclosure () -> String, condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(Self.waitTimeout)
         while !condition() {
-            guard Date() < deadline else { return XCTFail("Timed out waiting for \(state)") }
+            guard Date() < deadline else { return XCTFail("Timed out waiting for \(state())") }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
     }
@@ -82,6 +82,8 @@ final class RailNavigationTests: XCTestCase {
         let app = XCUIApplication()
         // Start from Now, whatever page an earlier test left saved.
         app.launchArguments = ["-factoryLastPage", ""]
+        // Avoid mirroring the entire accessibility tree to the runner for every WebKit query.
+        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
         // The retry tests own offline recovery. Automatic reconnection can dismiss Retry during a tap.
         try await fixture("serve")
         app.launch()
@@ -91,7 +93,7 @@ final class RailNavigationTests: XCTestCase {
         func tap(_ element: XCUIElement) {
             var frame = CGRect.null
             var changed = Date.distantPast
-            waitUntil("a stable tap target for \(element)") {
+            waitUntil("a stable tap target for \(element), last enabled frame \(frame)") {
                 guard element.exists, element.isEnabled else { frame = .null; return false }
                 let current = element.frame
                 if current != frame {
@@ -111,7 +113,9 @@ final class RailNavigationTests: XCTestCase {
         else if appConsent.exists { appConsent.tap() }
         // Consent only opens the browser. Wait for WebKit to return with the session cookie.
         try await fixture("signed-in")
-        let start = app.buttons["Start a run"].firstMatch
+        // Serving HTML precedes the rail message. Queue appears when the app installs the signed-in tabs.
+        XCTAssertTrue(queue.waitForExistence(timeout: Self.waitTimeout), "Missing native Queue after sign-in")
+        let start = app.toolbars.buttons["Start a run"].firstMatch
         tap(start)
         XCTAssertTrue(app.webViews.textFields["Ticket number"].firstMatch.waitForExistence(timeout: Self.waitTimeout))
         XCTAssertTrue(app.webViews.buttons["Start next eligible ticket"].firstMatch.isEnabled)
