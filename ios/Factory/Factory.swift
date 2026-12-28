@@ -66,50 +66,85 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-// The legacy UITabBar follows the physical screen. A native pane can be
-// narrower or wider as the scene folds, so reserve space in its own layout.
-private struct DashboardRail<Content: View>: View {
-    let tabs: [Screen.Entry]
-    let selected: String
-    let more: [Screen.Entry]
+// Commands belong to the page, including when another tab or a pushed detail
+// is in front of it. UIKit owns both bars and the interactive pop gesture.
+private final class DashboardHost: UIHostingController<AnyView> {
+    var address = ""
+    weak var primary: PageToolbar.Bridge?
+    weak var companion: PageToolbar.Bridge?
+
+    var commands: [UIBarButtonItem] {
+        let main = primary?.items ?? []
+        return main + (companion?.items ?? []).filter { extra in
+            !main.contains { $0.accessibilityLabel == extra.accessibilityLabel }
+        }
+    }
+}
+
+// Keep SwiftUI actions in the editor that owns their bindings. Publish them to
+// the enclosing navigation controller, never to a global "current" window.
+struct PageToolbar: UIViewControllerRepresentable {
+    let items: [UIBarButtonItem]
+    var companion = false
+
+    final class Bridge: UIViewController {
+        var items = [UIBarButtonItem]()
+        var companion = false
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            install()
+        }
+
+        func install() {
+            guard let page = parent as? DashboardHost else { return }
+            if companion { page.companion = self } else { page.primary = self }
+            (page.tabBarController as? FactoryController)?.updateNativeToolbar(page)
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Bridge { Bridge() }
+    func updateUIViewController(_ controller: Bridge, context: Context) {
+        controller.companion = companion
+        controller.items = items
+        controller.install()
+    }
+    static func dismantleUIViewController(_ controller: Bridge, coordinator: ()) {
+        guard let page = controller.parent as? DashboardHost else { return }
+        if page.companion === controller { page.companion = nil }
+        if page.primary === controller { page.primary = nil }
+        (page.tabBarController as? FactoryController)?.updateNativeToolbar(page)
+    }
+
+    // Keep key equivalents with their live actions when UIKit moves the buttons
+    // between bars. Titles come from the server and are not shortcut identifiers.
+    final class Item: UIBarButtonItem {
+        var shortcut: (input: String, invoke: () -> Void)?
+    }
+
+    static func button(_ label: String, _ symbol: String?, key: String? = nil, enabled: Bool = true,
+                       destructive: Bool = false, action: @escaping () -> Void) -> UIBarButtonItem {
+        let command = UIAction(title: label, image: UIImage(systemName: ScreenView.symbol(symbol)),
+                               attributes: destructive ? .destructive : []) { _ in action() }
+        let item = Item(primaryAction: command)
+        item.accessibilityLabel = label
+        item.isEnabled = enabled
+        if let key { item.shortcut = (key, action) }
+        return item
+    }
+}
+
+private struct DashboardContent<Content: View>: View {
     @ObservedObject var live: LiveStore
     let badgeEntry: Screen.Entry?
+    let countsChanged: ([String: Int]) -> Void
+    let content: Content
     @State private var badgeFields: [String]?
     @State private var lastBadgeInputs: [LiveValue?] = []
-    let navigate: (String) -> Void
-    let link: (String, Bool) -> Void
-    let content: Content
-    @AppStorage("factorySidebarCompact") private var compact = true
 
     var body: some View {
-        GeometryReader { area in
-            let side = area.size.width >= 620 && area.size.height >= 410
-            let canExpand = side && area.size.width >= 800
-            let labels = canExpand && !compact
-            HStack(spacing: 0) {
-                if side {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if canExpand {
-                            let label = compact ? "Expand sidebar" : "Collapse sidebar"
-                            Button(label, systemImage: "sidebar.left") { compact.toggle() }
-                                .labelStyle(.iconOnly).frame(width: 44, height: 44).help(label)
-                        }
-                        destinations(tabs, labels: labels)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(6)
-                    .frame(width: labels ? 166 : 60, alignment: .leading)
-                    Divider()
-                }
-                content.safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !side {
-                        HStack(spacing: 0) { destinations(tabs, labels: false) }
-                            .padding(4).background(.bar)
-                    }
-                }
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-        }
+        content
+            .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
+            .onChange(of: live.tabCounts, initial: true) { _, counts in countsChanged(counts) }
         .task(id: badgeInputs) {
             guard let badgeEntry, !badgeInputs.isEmpty, badgeInputs != lastBadgeInputs else { return }
             let snapshot = live.state, input = live.requestInput(overview: true)
@@ -133,47 +168,6 @@ private struct DashboardRail<Content: View>: View {
         return live.state.values(for: badgeFields, input: input)
     }
 
-    private func destinations(_ items: [Screen.Entry], labels: Bool) -> some View {
-        ForEach(Array(items.enumerated()), id: \.element.route) { index, item in
-            let active = item.route == selected
-            let shortcut = KeyEquivalent(Character(String(index + 1)))
-            let count = live.tabCounts[item.route] ?? 0
-            Button { navigate(item.route) } label: {
-                HStack {
-                    Image(systemName: ScreenView.symbol(item.symbol))
-                        .frame(width: 28)
-                        .overlay(alignment: .topTrailing) {
-                            if count > 0 {
-                                Text(String(count)).font(.caption2.bold()).foregroundStyle(.white)
-                                    .padding(.horizontal, 4).background(.red, in: Capsule()).offset(x: 8, y: -7)
-                            }
-                        }
-                    if labels { Text(verbatim: item.text).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
-                }
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(active ? Color.accentColor.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(active ? Color.accentColor : Color.primary)
-            .help(item.text)
-            .keyboardShortcut(shortcut, modifiers: .command)
-            .accessibilityLabel(item.text)
-            .accessibilityValue(count > 0 ? String(count) : "")
-            .accessibilityAddTraits(active ? .isSelected : [])
-            .contextMenu {
-                Button("Open " + item.text, systemImage: "arrow.right") { navigate(item.route) }
-                Button("Open in browser", systemImage: "safari") { link(item.route, false) }
-                    .keyboardShortcut(shortcut, modifiers: [.command, .shift])
-                Button("Copy link", systemImage: "link") { link(item.route, true) }
-                if item.route == "/controls" {
-                    ForEach(more, id: \.route) { extra in
-                        Button(extra.text, systemImage: ScreenView.symbol(extra.symbol)) { navigate(extra.route) }
-                    }
-                }
-            }
-        }
-    }
 }
 
 private struct Destination: Decodable, Equatable {
@@ -241,7 +235,7 @@ private final class FactoryWebView: WKWebView {
     }
 }
 
-final class FactoryController: UITabBarController, UITabBarControllerDelegate, WKNavigationDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
+final class FactoryController: UITabBarController, UITabBarControllerDelegate, UINavigationControllerDelegate, UIContextMenuInteractionDelegate, WKNavigationDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     private let host = Bundle.main.object(forInfoDictionaryKey: "FactoryHost") as! String
     private lazy var transport = SessionTransport(dashboard: dashboard)
     private var live: LiveStore?
@@ -249,7 +243,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private weak var startSheet: UIViewController?
     private var accents = [String: [String: String]]()
     private var nativeTabs = [Screen.Entry]()
-    private var history = [String]()
+    private weak var pressedTab: UIView?
     private var nativePath: String?
     private var currentTab = "/"
     private var dashboardEntries = [Screen.Entry]()
@@ -332,6 +326,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         super.viewDidLoad()
         view.backgroundColor = FactoryScene.canvas
         delegate = self
+        // Duo can host the tabs in its floating toolbar, outside UITabBar.
+        view.addInteraction(UIContextMenuInteraction(delegate: self))
         setTabBarHidden(true, animated: false)
         checkSession()
         network?.pathUpdateHandler = { [weak self] path in self?.routeChanged(path) }
@@ -427,7 +423,6 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         clearLiveState()
         filterSheet?.dismiss(animated: false)
         nativePath = nil
-        history = []
         if let web, web.url != nil || web.isLoading {
             web.navigationDelegate = nil
             web.stopLoading()
@@ -512,12 +507,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         network?.cancel()
     }
 
-    private func page(_ item: Destination? = nil) -> UINavigationController {
+    private func page(_ name: String? = nil, icon: String? = nil) -> UINavigationController {
         let content = UIViewController()
         let navigation = UINavigationController(rootViewController: content)
         navigation.setNavigationBarHidden(true, animated: false)
-        if let item {
-            navigation.tabBarItem = UITabBarItem(title: item.name, image: UIImage(systemName: item.icon), tag: 0)
+        if let name {
+            navigation.tabBarItem = UITabBarItem(title: name, image: UIImage(systemName: icon ?? "ellipsis.circle"), tag: 0)
         }
         return navigation
     }
@@ -582,17 +577,36 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
     }
 
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // UIKit rebuilds the floating rail at the end of a display change.
+        // Reapply the visible page even if intermediate geometry was identical.
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.layoutCommands(force: true)
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        layoutCommands(force: false)
+    }
+
+    private func layoutCommands(force: Bool) {
         // The Duo moves its tabs from the side to the bottom during rotation.
         // In that posture UIKit puts the navigation toolbar behind the tabs.
-        guard let rail, !isTabBarHidden, let nav = selectedViewController as? UINavigationController else { return }
+        guard !isTabBarHidden, let nav = selectedViewController as? UINavigationController else { return }
         let frame = tabBar.convert(tabBar.bounds, to: view)
         let bottom = !frame.isEmpty && frame.width > frame.height && frame.midY > view.bounds.midY && frame.intersects(view.bounds)
-        if commandsAbove != bottom {
+        if force || commandsAbove != bottom {
             commandsAbove = bottom
-            updateToolbar(rail, in: nav)
+            if let page = nav.topViewController as? DashboardHost { updateNativeToolbar(page) }
+            else if let rail { updateToolbar(rail, in: nav) }
         }
+    }
+
+    fileprivate func updateNativeToolbar(_ page: DashboardHost) {
+        guard let nav = page.navigationController, nav.topViewController === page else { return }
+        place(page.commands, on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
     }
 
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
@@ -629,11 +643,23 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
         guard let content = nav.topViewController else { return }
         let hasControls = rail.tabs.contains { $0.path == "/controls" }
-        let above = hasControls && commandsAbove && !items.isEmpty
-        content.setToolbarItems(above ? nil : items, animated: false)
-        if hasControls { content.navigationItem.rightBarButtonItems = above ? Array(items.reversed()) : nil }
+        place(items, on: content, in: nav, back: rail.back, adaptive: hasControls)
+    }
+
+    private func place(_ items: [UIBarButtonItem], on content: UIViewController, in nav: UINavigationController,
+                       back: Bool, adaptive: Bool) {
+        let above = adaptive && commandsAbove && !items.isEmpty
+        // A bar item can belong to only one bar. Detach from the old one
+        // before installing on the new one, including the return to the side.
+        if above {
+            content.setToolbarItems(nil, animated: false)
+            content.navigationItem.rightBarButtonItems = Array(items.reversed())
+        } else {
+            if adaptive { content.navigationItem.rightBarButtonItems = nil }
+            content.setToolbarItems(items, animated: false)
+        }
         nav.setToolbarHidden(above || items.isEmpty, animated: false)
-        nav.setNavigationBarHidden(hasControls && !rail.back && !above, animated: false)
+        nav.setNavigationBarHidden(adaptive && !back && !above, animated: false)
     }
 
     private func removeDetail() {
@@ -737,40 +763,37 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         else if base == "/run-summary" { entry = screenEntry }
         else { entry = dashboardEntries.first { $0.route == base } }
         guard let entry, entry.valid else { rollback(path); return }
-        let index = nativeTabs.firstIndex { $0.route == tab } ?? nativeTabs.firstIndex { $0.route == "/controls" } ?? 0
-        if nativePath == nil {
-            setViewControllers([page()], animated: false)
-            setTabBarHidden(true, animated: false)
+        let first = nativePath == nil
+        if first {
+            setViewControllers(nativeTabs.map {
+                let nav = page($0.text, icon: ScreenView.symbol($0.symbol))
+                nav.delegate = self
+                return nav
+            }, animated: false)
+            setTabBarHidden(false, animated: false)
         }
-        if let current = nativePath, current != path, !replacing {
-            history.append(current)
-            if history.count > 64 { history.removeFirst() }
-        }
+        // Drill-downs belong to the tab they came from. A cold link starts
+        // on the destination's owning tab, with Back to its list.
+        let owner = nativeTabs.firstIndex { $0.route == tab } ?? nativeTabs.firstIndex { $0.route == "/controls" } ?? 0
+        let index = first || (subject == nil && base == tab && nativeTabs[owner].route == base) ? owner : selectedIndex
+        if selectedIndex != index { selectedIndex = index }
+        guard let nav = selectedViewController as? UINavigationController else { return }
+        let previous = nav.topViewController as? DashboardHost
+        let push = previous != nil && previous?.address != path && !replacing
         nativePath = path
         currentTab = nativeTabs[index].route
-        guard let nav = selectedViewController as? UINavigationController else { return }
-        func mounted<Content: View>(_ view: Content) -> UIViewController {
-            let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry, settingsEntry].compactMap { $0 }
+        func mounted<Content: View>(_ view: Content) -> DashboardHost {
             let badges = ["/", "/controls"].contains(entry.route) ? nil : dashboardEntries.first { $0.route == "/controls" }
-            let rail = DashboardRail(tabs: nativeTabs, selected: currentTab, more: more, live: live,
-                                     badgeEntry: badges, navigate: { [weak self] route in
-                guard let self, self.live === live else { return }
-                let destination = live.tabAddress(route, dashboard: self.dashboard)
-                if self.nativePath == destination {
-                    // Retapping a tab leaves its query in place and resets only
-                    // the reading position, including a paged list's offset.
-                    self.savedViews[route]?.anchor = nil
-                    self.savedViews[route]?.offset = 0
-                }
-                self.history.removeAll()
-                self.showNative(destination, replacing: true)
-            }, link: { [weak self] route, copy in
-                guard let self, self.live === live, let url = self.dashboard.localPage(route) else { return }
-                if copy { UIPasteboard.general.url = url } else { UIApplication.shared.open(url) }
+            let content = DashboardContent(live: live, badgeEntry: badges, countsChanged: { [weak self] counts in
+                guard let self, self.live === live, self.nativePath != nil else { return }
+                self.updateBadges(self.nativeTabs.map { counts[$0.route] ?? 0 })
             }, content: view)
-            return UIHostingController(rootView: rail)
+            let host = DashboardHost(rootView: AnyView(content))
+            host.address = path
+            host.navigationItem.backButtonDisplayMode = .minimal
+            return host
         }
-        let root: UIViewController
+        let root: DashboardHost
         if entry.route == "/settings" {
             root = mounted(settingsView(live, address: path).onReceive(live.settings.requiresDashboard) { [weak self] in
                 guard let self, self.live === live, self.nativePath == path else { return }
@@ -781,7 +804,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil)
             screen.initialStart = initial
             screen.standalone = true
-            screen.back = !history.isEmpty || path != nativeTabs[index].route
+            screen.back = !push && nav.viewControllers.count == 1 && (subject != nil || base != currentTab)
+            screen.systemBars = true
             if base == "/start" || base == "/start/new" {
                 screen.start = live
                 screen.link = base == "/start" ? (query.filter { $0.name == "ticket" }.count == 1 ? ticket ?? "" : "") : nil
@@ -804,24 +828,55 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 if !filters.isEmpty { parentAddress.queryItems = filters }
                 var companion = screenView(parent, live: live, address: parentAddress.string)
                 companion.standalone = true
+                companion.systemBars = true
+                companion.companion = true
                 companion.queue = parent.route == "/queue"
                 host.companion = companion
             }
             root = mounted(host)
         }
-        nav.setViewControllers([root], animated: false)
+        if push {
+            nav.pushViewController(root, animated: !UIAccessibility.isReduceMotionEnabled)
+        } else {
+            nav.setViewControllers(Array(nav.viewControllers.dropLast()) + [root], animated: false)
+        }
         if let url = dashboard.localPage(path) { rememberPage(url) }
         live.select(.init(sections: [.upNext, .epics, .sessionTickets]))
     }
 
     private func back() {
-        showNative(history.popLast() ?? live?.tabAddress(currentTab, dashboard: dashboard) ?? currentTab, replacing: true)
+        guard let nav = selectedViewController as? UINavigationController else { return }
+        if nav.viewControllers.count > 1 {
+            nav.popViewController(animated: !UIAccessibility.isReduceMotionEnabled)
+        } else {
+            showNative(live?.tabAddress(currentTab, dashboard: dashboard) ?? currentTab, replacing: true)
+        }
+    }
+
+    func navigationController(_ nav: UINavigationController, willShow controller: UIViewController, animated: Bool) {
+        // The first list frame can render before the pop animation ends.
+        // Restore its address now, then reconcile a cancelled interactive pop in didShow.
+        guard nav === selectedViewController, let page = controller as? DashboardHost else { return }
+        restore(page)
+    }
+
+    func navigationController(_ nav: UINavigationController, didShow controller: UIViewController, animated: Bool) {
+        guard nav === selectedViewController, nav.topViewController === controller,
+              let page = controller as? DashboardHost else { return }
+        restore(page)
+    }
+
+    private func restore(_ page: DashboardHost) {
+        guard nativeTabs.indices.contains(selectedIndex) else { return }
+        nativePath = page.address
+        currentTab = nativeTabs[selectedIndex].route
+        updateNativeToolbar(page)
+        rememberPage(dashboard.localPage(page.address))
     }
 
     private func rollback(_ path: String) {
         let url = dashboard.localPage(path) ?? dashboard.resolve(nil, restoring: lastPage)
         nativeTabs = []
-        history = []
         nativePath = nil
         live?.suspend()
         showLogin()
@@ -908,6 +963,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 if apply, self.nativePath?.split(separator: "?").first.map(String.init) == entry.route, self.nativePath?.contains("ticket=") != true {
                     let path = entry.route + (query.isEmpty ? "" : "?" + query)
                     self.nativePath = path
+                    ((self.selectedViewController as? UINavigationController)?.topViewController as? DashboardHost)?.address = path
                     self.rememberPage(self.dashboard.localPage(path))
                 }
                 return
@@ -1067,10 +1123,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func iconItem(_ name: String, symbol: String?, invoke: @escaping () -> Void) -> UIBarButtonItem {
-        let item = UIBarButtonItem(image: UIImage(systemName: ScreenView.symbol(symbol)),
-                                   primaryAction: UIAction(title: name) { _ in invoke() })
-        item.accessibilityLabel = name
-        return item
+        PageToolbar.button(name, symbol, action: invoke)
     }
 
     private func toolbarItem(_ action: Destination) -> UIBarButtonItem {
@@ -1123,7 +1176,127 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         web.callAsyncJavaScript("window.factoryRail[action](path)", arguments: ["action": name, "path": path], in: nil, in: .page, completionHandler: nil)
     }
 
+    private func selectTab(_ index: Int) {
+        guard let live, nativePath != nil, nativeTabs.indices.contains(index) else { return }
+        let route = nativeTabs[index].route
+        let reselect = route == currentTab
+        if selectedIndex != index { selectedIndex = index }
+        guard let nav = selectedViewController as? UINavigationController else { return }
+        if !reselect, let page = nav.topViewController as? DashboardHost {
+            restore(page)
+            return
+        }
+        if nav.viewControllers.count > 1 {
+            nav.popToRootViewController(animated: !UIAccessibility.isReduceMotionEnabled)
+            return
+        }
+        savedViews[route]?.anchor = nil
+        savedViews[route]?.offset = 0
+        showNative(live.tabAddress(route, dashboard: dashboard), replacing: true)
+    }
+
+    private var pageShortcuts: [String: () -> Void] {
+        guard nativePath != nil, presentedViewController == nil,
+              let nav = selectedViewController as? UINavigationController,
+              let page = nav.topViewController as? DashboardHost, page.presentedViewController == nil else { return [:] }
+        var result = [String: () -> Void]()
+        if nav.viewControllers.count > 1 {
+            result[UIKeyCommand.inputEscape] = { [weak self] in self?.back() }
+        }
+        // The foreground editor takes precedence over the list beside it.
+        for case let item as PageToolbar.Item in page.commands.reversed() {
+            if let shortcut = item.shortcut {
+                result[shortcut.input] = item.isEnabled ? shortcut.invoke : nil
+            }
+        }
+        result["["] = result[UIKeyCommand.inputEscape]
+        return result
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard nativePath != nil else { return super.keyCommands }
+        let shortcuts = pageShortcuts.keys.map { input in
+            let escape = input == UIKeyCommand.inputEscape
+            let command = UIKeyCommand(input: input, modifierFlags: escape ? [] : .command, action: #selector(pageShortcut))
+            command.wantsPriorityOverSystemBehavior = escape
+            return command
+        }
+        return shortcuts + nativeTabs.indices.flatMap { index in
+            [UIKeyModifierFlags.command, [.command, .shift]].map {
+                UIKeyCommand(input: String(index + 1), modifierFlags: $0, action: #selector(tabShortcut))
+            }
+        }
+    }
+
+    @objc private func pageShortcut(_ shortcut: UIKeyCommand) {
+        // The tab, selection, or draft can change after UIKit discovers a key.
+        guard let input = shortcut.input else { return }
+        pageShortcuts[input]?()
+    }
+
+    @objc private func tabShortcut(_ shortcut: UIKeyCommand) {
+        guard let number = Int(shortcut.input ?? ""), nativeTabs.indices.contains(number - 1) else { return }
+        if shortcut.modifierFlags.contains(.shift) {
+            if let url = dashboard.localPage(nativeTabs[number - 1].route) { UIApplication.shared.open(url) }
+        } else { selectTab(number - 1) }
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard nativePath != nil, let items = tabBar.items, !items.isEmpty else { return nil }
+        let point = view.convert(location, to: nil)
+        var target = view.hitTest(location, with: nil)
+        if let nav = selectedViewController as? UINavigationController, let content = nav.topViewController?.view,
+           target?.isDescendant(of: content) == true { return nil }
+        var index = items.firstIndex { $0.accessibilityFrame.contains(point) }
+        pressedTab = target
+        while let hit = target, hit !== view {
+            if let name = hit.accessibilityLabel, let match = items.firstIndex(where: { $0.title == name }) {
+                index = match
+                pressedTab = hit
+                break
+            }
+            target = hit.superview
+        }
+        guard let index, nativeTabs.indices.contains(index) else { return nil }
+        let tab = nativeTabs[index]
+        guard let url = dashboard.localPage(tab.route) else { return nil }
+        let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry, settingsEntry].compactMap { $0 }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            var actions = [
+                UIAction(title: "Open " + tab.text, image: UIImage(systemName: "arrow.right")) { [weak self] _ in self?.selectTab(index) },
+                UIAction(title: "Open in browser", image: UIImage(systemName: "safari")) { _ in UIApplication.shared.open(url) },
+                UIAction(title: "Copy link", image: UIImage(systemName: "link")) { _ in UIPasteboard.general.url = url }
+            ]
+            if tab.route == "/controls" {
+                actions += more.map { entry in
+                    UIAction(title: entry.text, image: UIImage(systemName: ScreenView.symbol(entry.symbol))) { [weak self] _ in
+                        self?.showNative(entry.route)
+                    }
+                }
+            }
+            return UIMenu(children: actions)
+        }
+    }
+
+    private func tabPreview() -> UITargetedPreview? {
+        guard let pressedTab, pressedTab.window != nil else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        return UITargetedPreview(view: pressedTab, parameters: parameters)
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                highlightPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
+        tabPreview()
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                dismissalPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
+        tabPreview()
+    }
+
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        if nativePath != nil { selectTab(selectedIndex); return }
         guard let rail, rail.tabs.indices.contains(selectedIndex) else { return }
         attach(rail)
         command("navigate", path: rail.tabs[selectedIndex].path)
@@ -1179,7 +1352,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if rail?.tabs != next.tabs {
             // A changed count updates its tab in place. Rebuilding the tabs would move the web view.
             if rail?.tabs.elementsEqual(next.tabs, by: { $0.isSameTab(as: $1) }) != true {
-                setViewControllers(next.tabs.map { page($0) }, animated: false)
+                setViewControllers(next.tabs.map { page($0.name, icon: $0.icon) }, animated: false)
                 setTabBarHidden(false, animated: false)
             }
             updateBadges(next)
@@ -1194,8 +1367,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func updateBadges(_ state: RailState) {
-        for (tab, controller) in zip(state.tabs, viewControllers ?? []) {
-            let count = nativeBadges?[tab.path] ?? tab.badge ?? 0
+        updateBadges(state.tabs.map { nativeBadges?[$0.path] ?? $0.badge ?? 0 })
+    }
+
+    private func updateBadges(_ counts: [Int]) {
+        for (count, controller) in zip(counts, viewControllers ?? []) {
             let badge = count > 0 ? String(count) : nil
             if controller.tabBarItem.badgeValue != badge { controller.tabBarItem.badgeValue = badge }
         }

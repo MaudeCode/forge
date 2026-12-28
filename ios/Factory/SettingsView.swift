@@ -25,17 +25,27 @@ struct SettingsView: View {
     @State private var discarding = false
     @State private var dragID = UUID().uuidString
 
+    private var sources: Bool { address?.hasPrefix("/sources") == true }
+
+    private var sections: [Screen.Settings.Tab] {
+        let tabs = draft.page?.tabs ?? []
+        guard sources else { return tabs }
+        return tabs.filter { $0.paths?.contains { $0.hasPrefix("/sources") } == true || $0.id == draft.tab }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader(heading: title, actions: header)
-            Form {
+            ScreenHeader(heading: title, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems)
+            if !sections.isEmpty {
+                ForgeSections(items: sections, selected: draft.tab, title: { $0.text }) { tab in
+                    if sources, tab.id == "triage" { open("/sources") }
+                    else { draft.tab = tab.id }
+                }
+            }
+            List {
                 if let result { ScreenView.notice(result).accessibilityAddTraits(.updatesFrequently) }
                 if let message = draft.message { ScreenView.notice(message).accessibilityAddTraits(.updatesFrequently) }
                 if let page = draft.page {
-                    Picker("Section", selection: $draft.tab) {
-                        ForEach(page.tabs) { Text(verbatim: $0.text).tag($0.id) }
-                    }
-                    .pickerStyle(.menu)
                     if let tab = page.tabs.first(where: { $0.id == draft.tab }) {
                         content(tab)
                     }
@@ -45,6 +55,7 @@ struct SettingsView: View {
                     ContentUnavailableView("Settings unavailable", systemImage: "gearshape")
                 }
             }
+            .forgeList()
             .disabled(draft.busy || submitting)
             .scrollDismissesKeyboard(.interactively)
             .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
@@ -71,8 +82,9 @@ struct SettingsView: View {
     }
 
     private var title: some View {
-        Text(draft.changes == 0 ? "Settings" : "Settings · \(draft.changes)")
-            .font(.headline.monospacedDigit()).accessibilityAddTraits(.isHeader)
+        let heading = sources ? "Sources" : "Settings"
+        return Text(draft.changes == 0 ? heading : heading + " · \(draft.changes)")
+            .font(.title2.bold().monospacedDigit()).accessibilityAddTraits(.isHeader)
             .accessibilityValue(draft.changes == 0 ? "" : "\(draft.changes) unsaved")
             .contextMenu { titleActions }
             .accessibilityActions { titleActions }
@@ -96,14 +108,28 @@ struct SettingsView: View {
         }
     }
 
+    private func requestClose() {
+        if draft.changes > 0 { leaving = true } else { leave() }
+    }
+
+    private var toolbarItems: [UIBarButtonItem] {
+        var items = [UIBarButtonItem]()
+        if draft.changes > 0 {
+            items.append(PageToolbar.button("Discard changes", "arrow.uturn.backward") { discarding = true })
+            items.append(PageToolbar.button("Save changes", "checkmark", key: "s") { run(.save) })
+        }
+        items.append(PageToolbar.button("Refresh settings", "arrow.clockwise") { run(.refresh) })
+        if !sources { items.append(PageToolbar.button("Close settings", "xmark", key: UIKeyCommand.inputEscape, action: requestClose)) }
+        for item in items { item.isEnabled = !draft.busy && !submitting }
+        return items
+    }
+
     private var header: some View {
         HStack(spacing: 0) {
             editActions
             Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
                 .frame(minWidth: 44, minHeight: 44).help("Refresh settings")
-            Button("Close settings", systemImage: "xmark") {
-                if draft.changes > 0 { leaving = true } else { leave() }
-            }.frame(minWidth: 44, minHeight: 44).help("Close settings")
+            Button("Close settings", systemImage: "xmark", action: requestClose).frame(minWidth: 44, minHeight: 44).help("Close settings")
         }.labelStyle(.iconOnly).disabled(draft.busy || submitting)
     }
 

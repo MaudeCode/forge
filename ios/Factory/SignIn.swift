@@ -14,9 +14,8 @@ struct SignIn: View {
             VStack(spacing: 24) {
                 VStack(spacing: 8) {
                     if !editing {
-                        Image(systemName: "lock.shield.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.tint)
+                        Image("ForgeNow").interpolation(.none).resizable().scaledToFit()
+                            .frame(maxWidth: 340)
                             .accessibilityHidden(true)
                     }
                     Text(pairing ? "Pair with Forge" : "Sign in to Forge")

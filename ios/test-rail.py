@@ -96,6 +96,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
             verified.set()
+            if url.path == "/settings/models":
+                return self.reply(200, b"<title>Models</title>", **{"Content-Type": "text/html"})
             # The browser suite owns rendering the Runs list. Give the real bridge its
             # measured slots and production CSS without mounting every dashboard page.
             content = b""
@@ -148,7 +150,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     status["tabs"] = [{"route": route, "text": text} for route, text in [
                         ("/", "Now"), ("/queue", "Queue"), ("/runs", "Runs"), ("/sources", "Sources"), ("/controls", "Controls")]]
                     status["dashboard"] = [{"route": "/screens/recent", "text": "Recent"}]
-                    status["dashboard"].append(status["tabs"][4])
+                    status["dashboard"].extend([status["tabs"][0], status["tabs"][4]])
+                    status["queue"] = status["tabs"][1]
                     status["settings"] = {"route": "/settings", "text": "Settings"}
                     status["list"] = status["tabs"][2]
                     status["accents"] = {"ocean": {"light": "#123456", "dark": "#abcdef"}}
@@ -217,19 +220,71 @@ class SignInFixture(SimpleHTTPRequestHandler):
                    "Set-Cookie": "factory_session=; HttpOnly; Path=/; Max-Age=0"})
 
     def do_POST(self):
+        if self.path == "/api/config" and self.native:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            edits = body["native"]["input"]["edits"]
+            return self.reply(200 if edits == [{"values": {"file": "review.md"}}] else 400, b'{}')
         if self.path == "/api/native/screen" and self.mode == "pairing":
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if (self.cookie not in self.headers.get("Cookie", "").split("; ")
                     or self.headers.get("Origin") != "http://" + self.headers["Host"]):
                 return self.reply(403)
+            if self.native and body.get("route") in ("/", "/queue"):
+                now = body["route"] == "/"
+                def group(key, title, rows):
+                    return {"id": key, "heading": {"text": title + " · " + str(len(rows)), "menu": [
+                        {"intent": "collapse", "text": "Collapse", "symbol": "chevron.up"}]}, "rows": rows or [
+                        {"id": key + "-empty", "kind": "notice", "text": "Nothing needs you."}]}
+
+                def run(index, title):
+                    return {"id": "run-" + str(index), "text": "APP-" + str(index),
+                            "detail": title + " · Claude is executing", "status": {"text": "Running", "tone": "on"},
+                            "link": {"route": "/runs/:id", "presentation": "native", "input": {"id": "run-" + str(index)}},
+                            "menu": [{"intent": "open", "text": "Open run"}]}
+
+                page = {"presentation": "native", "version": 1, "route": body["route"], "requires": ["screen.v1"],
+                        "layout": "list", "state": "ready", "revision": "first", "panel": {
+                            "text": "Now" if now else "Queue", "buttons": [
+                                {"intent": "refresh", "text": "Refresh", "symbol": "arrow.clockwise"}]},
+                        "head": {"id": "summary", "text": "6 running · 0 need you · 1 queued" if now else "Queue on",
+                                 "detail": "Nothing eligible to start." if now else "1 queued · 228 ready · 65 held"}}
+                if now:
+                    page["panel"]["buttons"].insert(0, {"intent": "navigate", "text": "Start a run",
+                        "symbol": "plus", "values": {"route": "/start/new"}})
+                    page["sections"] = [group("needs", "Needs you", []), group("working", "Working", [
+                        run(1, "Isolate reader rendering from untrusted page scripts")]), group("ci", "CI and review", [
+                        run(i, title) for i, title in enumerate(["Check the build", "Keep the release notes in sync",
+                            "Restore search filters", "Review image loading", "Improve offline support"], 2)])]
+                else:
+                    page["views"] = [{"id": key, "text": label, "count": count, "address": address}
+                                     for key, label, count, address in [
+                                         ("next", "Up next", 228, ""), ("epics", "Epics", 89, "view=epics"),
+                                         ("sessions", "Sessions", 109, "origin=sessions"),
+                                         ("reports", "Reports", 5, "origin=reports"), ("inbox", "Inbox", 0, "origin=inbox")]]
+                    page["sections"] = [group("plans", "Your queue", [{"id": "plan", "text": "Review permissions",
+                        "detail": "codex · 6 of 18 done"}]), group("next", "Up next", [
+                        {"id": str(i), "text": "APP-" + str(i) + " · " + title,
+                         "detail": "Ready · Predicted Opus · high · low", "link": {"route": "/ticket",
+                         "presentation": "native", "input": {"id": "APP-" + str(i)}}}
+                        for i, title in enumerate(["Preserve the saved workspace", "Reconcile stale requests",
+                            "Check the release branch", "Refresh the provider catalog", "Support keyboard navigation"], 8)])]
+                self.session_verified.set()
+                self.authenticated_page.set()
+                return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
             if body.get("route") == "/controls" and self.native:
                 page = {"presentation": "native", "version": 1, "route": "/controls", "requires": ["controlsPage"],
                         "layout": "list", "state": "ready", "revision": str(self.waiting), "panel": {"text": "Controls"},
                         "sections": [], "invalidateOn": ["jobs"],
                         "badges": {"/runs": self.waiting, "/": self.waiting + 3, "/controls": 3}}
                 return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
-            if body.get("route") == "/settings" and not self.native:
-                return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
+            if body.get("route") == "/settings":
+                if not self.native:
+                    return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
+                page = {"presentation": "native", "version": 1, "route": "/settings", "requires": ["settings.v1"],
+                        "changes": 0, "base": "a" * 64, "tabs": [{"id": "projects", "text": "Projects", "groups": [
+                            {"id": "source", "text": "Discovery", "menu": [], "actions": [], "fields": [
+                                {"id": "file", "text": "Prompt file", "control": "text", "value": ""}]}]}]}
+                return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
             if body.get("route") in ("/runs", "/screens/recent"):
                 if not self.native:
                     return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
@@ -241,6 +296,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 page = {"presentation": "native", "version": 1, "route": body["route"], "requires": ["screen.v1"],
                         "layout": "list", "state": "ready", "revision": "one", "panel": {"text": "Runs" if runs else "Recent"},
                         "sections": [{"id": "work", "rows": [item]}]}
+                if runs:
+                    page["panel"]["menu"] = [{"intent": "filter", "text": "Filter runs", "symbol": "line.3.horizontal.decrease"}]
+                    page["filters"] = {"text": "", "searchLabel": "Find a run", "fields": []}
                 SignInFixture.native_read = True
                 self.session_verified.set()
                 self.authenticated_page.set()

@@ -32,6 +32,61 @@ final class RecoveryTests: XCTestCase {
         try await session(installed: true)
     }
 
+    func testNativeDashboardUsesSystemBarsAndKeepsQueueClear() async throws {
+        try await mount("", size: CGSize(width: 390, height: 665), style: .dark,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            _ = try await self.element("APP-1", window, scene)
+            XCTAssertFalse(controller.isTabBarHidden)
+            XCTAssertEqual(controller.tabBar.items?.map(\.title), ["Now", "Queue", "Runs", "Sources", "Controls"])
+            let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
+            let root = try XCTUnwrap(nav.topViewController)
+            let commands = (root.toolbarItems ?? []) + (root.navigationItem.rightBarButtonItems ?? [])
+            XCTAssertTrue(commands.contains { $0.accessibilityLabel == "Start a run" }, "Start belongs in the system toolbar")
+            XCTAssertNil(self.visibleElement("Nothing needs you.", in: window))
+            XCTAssertNotNil(self.visibleElement("APP-2", in: window), "Show review work without scrolling past an empty section")
+            window.frame.size = CGSize(width: 951, height: 669)
+            controller.openLink(URL(string: "factory://queue")!)
+            let summary = try await self.element("Queue on", window, scene)
+            let tab = try await self.element("Up next · 228", window, scene)
+            XCTAssertLessThanOrEqual(tab.accessibilityFrame.maxY, summary.accessibilityFrame.minY)
+            XCTAssertNil(window.find(WKWebView.self))
+        }
+    }
+
+    private func shortcut(_ input: String, in controller: FactoryController) -> UIKeyCommand? {
+        let modifiers: UIKeyModifierFlags = input == UIKeyCommand.inputEscape ? [] : .command
+        return controller.keyCommands?.first { $0.input == input && $0.modifierFlags == modifiers }
+    }
+
+    private func press(_ input: String, in controller: FactoryController) throws {
+        let key = try XCTUnwrap(shortcut(input, in: controller), "Missing keyboard command for \(input)")
+        let action = try XCTUnwrap(key.action)
+        XCTAssertTrue(UIApplication.shared.sendAction(action, to: controller, from: key, for: nil))
+    }
+
+    func testNativeKeyboardCommandsFollowTheVisiblePage() async throws {
+        try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            _ = try await self.element("Recent work", window, scene)
+            XCTAssertNotNil(self.shortcut("f", in: controller), "Runs must offer Command-F")
+            controller.openLink(URL(string: "factory://settings")!)
+            let field: UITextField = try await self.rendered("editable setting", scene: scene) {
+                window.find(UITextField.self) { !$0.bounds.isEmpty && $0.isEnabled }
+            }
+            XCTAssertNil(self.shortcut("f", in: controller))
+            XCTAssertNil(self.shortcut("s", in: controller))
+            self.enterText("review.md", in: field)
+            _ = try await self.element("Settings · 1", window, scene)
+            try self.press("s", in: controller)
+            _ = try await self.element("Settings saved.", window, scene)
+            XCTAssertNil(self.shortcut("s", in: controller))
+            try self.press(UIKeyCommand.inputEscape, in: controller)
+            _ = try await self.element("Recent work", window, scene)
+            try self.press("f", in: controller)
+            _ = try await self.element("Apply filters", window, scene)
+        }
+    }
+
     func testInstalledSessionNavigatesNativeScreensAndRollsBackAtTheSameAddress() async throws {
         try await mount("runs?state=waiting", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, defaults in
@@ -48,11 +103,20 @@ final class RecoveryTests: XCTestCase {
             let related = try await self.element("APP-9", window, scene)
             XCTAssertTrue(related.accessibilityActivate())
             _ = try await self.element("Check build 9", window, scene)
-            let back = try await self.element("Back", window, scene)
-            XCTAssertTrue(back.accessibilityActivate())
+            _ = try await self.element("Back", window, scene)
+            let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
+            // UIKit owns Back and swipe-back. Both pop the same stack, even
+            // when the test window is larger than the simulator display.
+            let _: Bool = try await self.rendered("finished pushing the related ticket", scene: scene) {
+                nav.transitionCoordinator == nil ? true : nil
+            }
+            let depth = nav.viewControllers.count
+            try self.press(UIKeyCommand.inputEscape, in: controller)
             _ = try await self.element("Check build 8", window, scene)
-            let runs = try await self.element("Runs", window, scene)
-            XCTAssertTrue(runs.accessibilityActivate())
+            let _: Bool = try await self.rendered("returned to the parent ticket", scene: scene) {
+                nav.transitionCoordinator == nil && nav.viewControllers.count == depth - 1 ? true : nil
+            }
+            controller.tabBarController(controller, didSelect: nav)
             _ = try await self.element("Recent work", window, scene)
             XCTAssertEqual(defaults.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:))?.query, "state=waiting",
                            "Returning to a native tab must restore its last filter")
@@ -60,10 +124,17 @@ final class RecoveryTests: XCTestCase {
             _ = try await self.element("Check the build", window, scene)
             XCTAssertNil(window.find(WKWebView.self))
             XCTAssertNotNil(self.visibleElement("Resize panes", in: window), "Expanded native detail needs its resizable list")
-            let queue = try XCTUnwrap(self.visibleElement("Queue", in: window))
-            let frame = window.convert(queue.accessibilityFrame, from: nil)
-            XCTAssertTrue(frame.maxX <= 100 || frame.minX >= window.bounds.width - 100 || frame.minY >= window.bounds.height - 100,
-                          "Navigation covers the expanded content at \(frame)")
+            // UIKit positions the tab bar against the display, even when the test
+            // enlarges just the window for the split view. Check its real bounds.
+            window.frame = scene.effectiveGeometry.coordinateSpace.bounds
+            window.layoutIfNeeded()
+            let content = try XCTUnwrap(nav.topViewController?.view)
+            let _: Bool = try await self.rendered("folded detail clears the system controls", scene: scene) {
+                let safe = content.convert(content.safeAreaLayoutGuide.layoutFrame, to: window)
+                let title = self.visibleElement("Check the build", in: window)
+                guard content.bounds.width <= window.bounds.width, let title else { return nil }
+                return safe.contains(window.convert(title.accessibilityFrame, from: nil)) ? true : nil
+            }
             XCTAssertEqual(defaults.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:))?.path, "/runs/run-1")
             try await fixture("rollback")
             controller.openLink(URL(string: "factory://runs?q=kept")!)
@@ -95,7 +166,7 @@ final class RecoveryTests: XCTestCase {
                         category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
             _ = try await self.element("Recent work", window, scene)
             @MainActor func needsAttention() -> String? {
-                self.visibleElement("Now", in: window)?.accessibilityValue
+                controller.tabBar.items?.first { $0.title == "Now" }?.badgeValue
             }
             // The second poll means the client consumed the first waiting-job snapshot.
             try await fixture("next-poll")
