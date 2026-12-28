@@ -17,6 +17,16 @@ private extension UIView {
 
 @MainActor
 final class RecoveryTests: XCTestCase {
+    override func setUp() async throws {
+        // The host launches a real controller with standard defaults. Stop its session
+        // probe before it can consume a test response and persist a manual sign-in.
+        for scene in UIApplication.shared.connectedScenes {
+            let root = (scene.delegate as? FactoryScene)?.window?.rootViewController
+            (root as? FactoryController)?.disconnect()
+        }
+        try await fixture("reset")
+    }
+
     func testRetryReplacesALoadThatHangs() async throws {
         try await recover(size: CGSize(width: 390, height: 844), style: .light, category: .large, newLink: false)
     }
@@ -34,7 +44,6 @@ final class RecoveryTests: XCTestCase {
     }
 
     func testInstalledSessionOffersTheServerScreenOnRuns() async throws {
-        try await fixture("reset")
         try await fixture("installed")
         try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), cookie: installedCookie()) { _, scene, controller, _ in
@@ -51,7 +60,6 @@ final class RecoveryTests: XCTestCase {
     }
 
     func testOfflinePageShowsLastKnownWaitingCount() async throws {
-        try await fixture("reset")
         try await fixture("installed")
         try await mount("runs/paired", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
@@ -84,7 +92,6 @@ final class RecoveryTests: XCTestCase {
     }
 
     private func session(installed: Bool) async throws {
-        try await fixture("reset")
         try await fixture(installed ? "installed" : "pairing")
         let store = WKWebsiteDataStore.nonPersistent()
         let cookie = installed ? try installedCookie() : nil
@@ -169,7 +176,6 @@ final class RecoveryTests: XCTestCase {
 
     private func recover(size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
                          newLink: Bool) async throws {
-        try await fixture("reset")
         let held = "runs/link-held?ticket=APP-13"
         try await mount(newLink ? "runs/link-first" : held, size: size, style: style, category: category, store: .nonPersistent()) {
             window, scene, controller, _ in
