@@ -198,7 +198,7 @@ A chains pass refreshes each active plan from the same live projection while the
 
 A reading with an error is not kept. Without a synchronized feed every pass reads fresh, as before. Plan refresh never launches on these readings: final dispatch validation re-reads the ticket, its blockers and its children fresh. Each pass still takes the plan's state and overrides from the Store before it saves, so a plan cancelled or changed while a reading is in flight keeps the owner's change. On the fresh path, a ticket's relations reuse the ticket the reader already read. `test/chain.test.ts` owns these readings with a real client over a fetch that counts requests.
 
-The page side is under [Epics view](web-architecture.md#epics-view).
+The page side is under [Epics view](web-queue.md#epics-view).
 
 ## Agent MCP server
 

@@ -1,10 +1,16 @@
 # Working on Forge
 
-Read [docs/development.md](docs/development.md) for validation commands and integration boundaries. Keep examples generic and update the relevant guide when changing behavior.
+Read [docs/development.md](docs/development.md) for integration boundaries and the list of guides. Keep examples generic and update the relevant guide when changing behavior.
 
 If `LOCAL.md` exists, read it for private maintenance and deployment instructions. Keep machine addresses, credentials, project mappings, and operator preferences in ignored local files.
 
 Autonomous jobs dispatched by the scheduler follow the configured delivery workflow. Preserve current-head merge authorization, CI and review requirements, human validation, and explicit holds. A direct maintenance request does not change the permissions of autonomous jobs.
+
+## Find and check
+
+- Before changing a file, find its row in [docs/source-layout.md](docs/source-layout.md): what the file is responsible for and the tests that cover it. Update the row when either changes.
+- While working, run one unit test file, `node --test test/policy.test.ts`, or one browser check, `FIXTURE_TEST=queue.reorder npm run test:browser`. Add `FIXTURE_BROWSER=webkit` for one browser.
+- Before pushing, run `npm run check` and the tests that cover the change. CI then runs only the suites the change reaches. Read [docs/testing.md](docs/testing.md) before writing or changing a test, or when a CI suite fails or is skipped.
 
 ## Web controls
 

@@ -36,6 +36,13 @@ test('every relative link in the docs reaches a file and a heading that exist', 
   assert.deepEqual(broken, []);
 });
 
+test('every test file the docs name exists', () => {
+  const named = globSync(['*.md', 'docs/*.md'], { cwd: root }).flatMap(file =>
+    [...readFileSync(join(root, file), 'utf8').matchAll(/(?<![\w./-])test\/[\w.*/-]+\.(?:[cm]?[jt]s|html|jsonc)\b/g)].map(([path]) => ({ file, path })));
+  assert.ok(named.length > 0, 'no test file was checked');
+  assert.deepEqual(named.filter(({ path }) => !globSync(path, { cwd: root }).length), []);
+});
+
 type Schema = { properties?: Record<string, Schema>; items?: Schema; anyOf?: Schema[] };
 const keys = ({ properties = {}, items, anyOf = [] }: Schema): string[] =>
   [...Object.entries(properties).flatMap(([key, value]) => [key, ...keys(value)]), ...[...items ? [items] : [], ...anyOf].flatMap(keys)];
