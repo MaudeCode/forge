@@ -16,7 +16,7 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader(heading: Text("Settings").font(.headline).accessibilityAddTraits(.isHeader), actions: header)
+            ScreenHeader(heading: title, actions: header)
             Form {
                 if let message = draft.message { ScreenView.notice(message).accessibilityAddTraits(.updatesFrequently) }
                 if let page = draft.page {
@@ -35,21 +35,6 @@ struct SettingsView: View {
             }
             .disabled(draft.busy)
             .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom) {
-                if draft.changes > 0 {
-                    HStack {
-                        Text(draft.changes == 1 ? "1 change" : "\(draft.changes) changes")
-                            .font(.subheadline.monospacedDigit())
-                        Spacer()
-                        Button("Discard changes", systemImage: "arrow.uturn.backward") { discarding = true }
-                            .frame(minWidth: 44, minHeight: 44).help("Discard changes")
-                        Button("Save changes", systemImage: "checkmark") { run(.save) }
-                            .frame(minWidth: 44, minHeight: 44).help("Save changes").keyboardShortcut("s")
-                    }
-                    .labelStyle(.iconOnly).disabled(draft.busy)
-                    .padding(.horizontal).background(.regularMaterial)
-                }
-            }
             .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
                 Button("Keep draft and close") { dismiss() }
                 Button("Keep editing", role: .cancel) {}
@@ -67,8 +52,20 @@ struct SettingsView: View {
         .task { if draft.page == nil || draft.changes == 0 { await draft.perform() } }
     }
 
+    private var title: some View {
+        Text(draft.changes == 0 ? "Settings" : "Settings · \(draft.changes)")
+            .font(.headline.monospacedDigit()).accessibilityAddTraits(.isHeader)
+            .accessibilityValue(draft.changes == 0 ? "" : "\(draft.changes) unsaved")
+    }
+
     private var header: some View {
-        HStack {
+        HStack(spacing: 0) {
+            if draft.changes > 0 {
+                Button("Discard changes", systemImage: "arrow.uturn.backward") { discarding = true }
+                    .frame(minWidth: 44, minHeight: 44).help("Discard changes")
+                Button("Save changes", systemImage: "checkmark") { run(.save) }
+                    .frame(minWidth: 44, minHeight: 44).help("Save changes").keyboardShortcut("s")
+            }
             Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
                 .frame(minWidth: 44, minHeight: 44).help("Refresh settings")
             Button("Close settings", systemImage: "xmark") {
