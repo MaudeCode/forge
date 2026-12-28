@@ -10,6 +10,11 @@ struct ScreenView: View {
     var address: String?
     var start: LiveStore?
     var queue = false
+    var dashboardRoute: String?
+    var initialStart = [String: String]()
+    var reviewStart: ([String: String]) -> Void = { _ in }
+    var account: (String, String) -> Void = { _, _ in }
+    var badges: ([String: Int]?) -> Void = { _ in }
     var operations: [LiveOperation] = []
     var link: String?
     var investigate = false
@@ -36,6 +41,9 @@ struct ScreenView: View {
     @State private var request = 0
     @State private var review: Screen.Decision?
     @State private var problem: String?
+    @State private var refusal: String?
+    @State private var success: String?
+    @State private var changing: String?
 
     @State private var pending: Alert?
     @State private var inspection: UUID?
@@ -63,7 +71,8 @@ struct ScreenView: View {
         Label(text, systemImage: symbol(icon, fallback: "info.circle"))
     }
 
-    private var store: LiveStore? { queue ? live : start }
+    private var overview: Bool { dashboardRoute == "/" || dashboardRoute == "/controls" }
+    private var store: LiveStore? { queue || overview ? live : start }
 
     private var pagePath: String? {
         if queue, let query = applied["address"] { return "/queue" + (query.isEmpty ? "" : "?" + query) }
@@ -90,6 +99,15 @@ struct ScreenView: View {
                     Button("Cancel the check", systemImage: "xmark.circle") { cancelInspection() }
                         .labelStyle(.iconOnly).help("Cancel the check")
                 }
+            }
+            if let message = refusal ?? success {
+                HStack {
+                    Label(message, systemImage: refusal == nil ? "checkmark.circle" : "exclamationmark.triangle")
+                        .accessibilityLabel(message)
+                    Spacer()
+                    Button("Dismiss message", systemImage: "xmark") { refusal = nil; success = nil }
+                        .labelStyle(.iconOnly).help("Dismiss message")
+                }.padding(.horizontal)
             }
             Group {
                 if let page { contents(page) }
@@ -131,7 +149,20 @@ struct ScreenView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { Text(verbatim: $0.message) }
-        .onChange(of: draft) { _, _ in
+        .task(id: success) {
+            guard success != nil else { return }
+            do { try await Task.sleep(for: .seconds(4)); success = nil } catch {}
+        }
+        .onChange(of: draft) { old, next in
+            if page?.form?.id == "journal", let kind = next["kind"], old["kind"] != nil, old["kind"] != kind {
+                applied["kind"] = kind
+                reload()
+            }
+            if page?.form?.id == "appearance" {
+                for key in ["appearance", "palette"] {
+                    if let value = next[key], old[key] != nil, old[key] != value { account(key, value) }
+                }
+            }
             if queue, page?.form?.id == "options", let live {
                 let preferences = draft.filter { ["model", "provider", "limits"].contains($0.key) }
                 live.rememberStart(live.startDraft.merging(preferences) { _, new in new })
@@ -145,9 +176,10 @@ struct ScreenView: View {
             }
         }
         .onChange(of: catalog) { _, _ in
-            if review == nil, page != nil, !reviewing, moving == nil, !editingQueue { reload() }
+            if review == nil, pending == nil, page != nil, !reviewing, moving == nil, !editingQueue { reload() }
         }
         .onChange(of: operations) { old, new in
+            if overview, page != nil, old != new { reload(); return }
             if review == nil, page != nil, new.contains(where: { op in
                 op.dismissible && old.first(where: { $0.id == op.id })?.state != op.state
             }) { reload() }
@@ -155,6 +187,7 @@ struct ScreenView: View {
         .onChange(of: phase) { _, next in if next == .active { reload() } }
         .onChange(of: revision) { _, _ in if inspection == nil { reload() } }
         .onDisappear {
+            if overview { badges(nil) }
             cancelInspection()
             if page?.filters != nil || queue { save(queueParent ?? list, false) }
         }
@@ -166,19 +199,25 @@ struct ScreenView: View {
                     if queue, let id = queryValue("open", in: query) { list.expanded = [id] }
                     applied = ["address": query, "offset": String(list.offset)]
                 }
-                var input = applied
+                var input = request == 0 ? applied.merging(initialStart) { _, new in new } : applied
                 let requested = store != nil && input.removeValue(forKey: "review") != nil
                 if queue {
                     input = queueInput(input)
                     input["expanded"] = list.expanded.sorted().joined(separator: ",")
                 }
                 if let start {
-                    input = (draft.isEmpty ? start.startDraft : startInput).merging(input) { _, new in new }
+                    let base = request == 0 && !initialStart.isEmpty ? [:] : draft.isEmpty ? start.startDraft : startInput
+                    input = base.merging(input) { _, new in new }
                     if let link {
                         if draft.isEmpty { input = input.filter { ["model", "provider", "limits"].contains($0.key) } }
                         input["link"] = link
                         if investigate { input["investigate"] = link }
                     }
+                }
+                if overview {
+                    input["dismissed"] = live?.dismissedIssues.sorted().suffix(100).joined(separator: ",")
+                    input["failures"] = operations.filter(\.needsAttention).map { $0.id.uuidString.lowercased() }.joined(separator: ",")
+                    input["queued"] = operations.filter { !$0.dismissible }.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
                 }
                 if store != nil {
                     input["receipts"] = operations.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
@@ -222,6 +261,7 @@ struct ScreenView: View {
                     if queue, opened != nil || request > 0 { save(list, true) }
                 }
                 page = result
+                if let counts = result.badges { badges(counts) }
                 if requested && store != nil { review = result.decision }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -237,11 +277,16 @@ struct ScreenView: View {
             if let views = page.views, !showingEpic { destinations(views) }
             if let filters = page.filters { chips(filters) }
             if let head = page.head, head.supported { row(head) }
+            if dashboardRoute == "/controls", let live {
+                let connected = live.connection == .live
+                Label(connected ? "Live" : live.canWrite ? "Polling" : "Offline · Read only",
+                      systemImage: live.canWrite ? "wifi" : "wifi.slash")
+            }
             if let progress { ProgressView(progress) }
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
-            if !operations.isEmpty && !editingQueue { requests(page) }
+            if !operations.isEmpty && !editingQueue && !overview { requests(page) }
             if let form = page.form {
                 Section {
                     if form.id == "options" {
@@ -262,9 +307,11 @@ struct ScreenView: View {
                 Label(message, systemImage: page.state == "error" ? "exclamationmark.triangle" : "magnifyingglass")
                     .foregroundStyle(.secondary)
             }
-            ForEach(page.sections.filter { $0.id != "requests" || store == nil }.filter { ($0.when?.matches(draft) ?? true) && $0.rows.contains(where: \.supported) }) { section in
+            ForEach(page.sections.filter { $0.id != "requests" || store == nil }.filter { ($0.when?.matches(draft) ?? true) && ($0.rows.contains(where: \.supported) || !relatedRequests($0.id).isEmpty) }) { section in
                 Section {
                     if !list.folded.contains(section.id) {
+                        let related = relatedRequests(section.id)
+                        if !related.isEmpty { requestRows(page, related) }
                         ForEach(section.rows.filter(\.supported)) { item in row(item) }
                     }
                 } header: {
@@ -382,13 +429,13 @@ struct ScreenView: View {
     }
 
     private func changeQueue(_ values: [String: String]) {
-        guard queue, let live, !reviewing else { return }
+        guard queue || overview, let live, !reviewing else { return }
         reviewing = true
         Task {
             defer { reviewing = false }
             do {
                 try await live.changeQueue(values)
-                applied = ["address": applied["address"] ?? ""]
+                if queue { applied = ["address": applied["address"] ?? ""] }
                 reload()
             } catch {
                 reload()
@@ -489,56 +536,66 @@ struct ScreenView: View {
         return values
     }
 
+    private func relatedRequests(_ section: String) -> [LiveOperation] {
+        guard overview else { return [] }
+        return operations.filter { op in
+            if dashboardRoute == "/controls" { return section == "issues" && op.needsAttention }
+            return section == (op.needsAttention ? "needs" : "mine") && (op.needsAttention || !op.dismissible)
+        }
+    }
+
     private func requests(_ page: Screen) -> some View {
-        Section("Requests") {
-            ForEach(operations.filter { op in
-                // Origin tickets already display progress on their row. Keep recoverable
-                // results here even when the ticket has left the source list.
-                guard queue, op.origin != nil else { return true }
-                if op.needsAttention || op.retryable { return true }
-                return !op.dismissible && !page.sections.contains { $0.rows.contains { $0.key == op.subjectID } }
-            }) { op in
-                let id = op.id.uuidString.lowercased()
-                let result = page.sections.first(where: { $0.id == "requests" })?.rows.first(where: { $0.id == id })
-                VStack(alignment: .leading, spacing: 6) {
-                    if let result, op.dismissible { row(result) }
-                    else {
-                        Text(op.subjectID == "next" ? "Next eligible ticket" : op.subjectID).font(.headline)
-                        Text(op.reason ?? op.state.rawValue.capitalized).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        if let run = op.jobID.flatMap(Screen.Link.runPath) {
-                            Button("Open run", systemImage: "arrow.right") { navigate(run) }.help("Open run")
-                        }
-                        if store?.canRetry(op) == true {
-                            Button("Retry request", systemImage: "arrow.clockwise") {
-                                do { try store?.retryStart(op.id) }
-                                catch { problem = "This request changed. Review the tickets again." }
-                            }.help("Retry request")
-                        }
-                        if op.dismissible {
-                            Button("Dismiss request", systemImage: "xmark") {
-                                do { try store?.dismissStart(op.id) }
-                                catch { problem = "Check the request again." }
-                            }.help("Dismiss request")
-                        }
-                    }.buttonStyle(.borderless).labelStyle(.iconOnly).controlSize(.large)
+        Section("Requests") { requestRows(page, operations) }
+    }
+
+    private func requestRows(_ page: Screen, _ operations: [LiveOperation]) -> some View {
+        ForEach(operations.filter { op in
+            // Origin tickets already display progress on their row. Keep recoverable
+            // results here even when the ticket has left the source list.
+            guard queue, op.origin != nil else { return true }
+            if op.needsAttention || op.retryable { return true }
+            return !op.dismissible && !page.sections.contains { $0.rows.contains { $0.key == op.subjectID } }
+        }) { op in
+            let id = op.id.uuidString.lowercased()
+            let result = page.sections.first(where: { $0.id == "requests" })?.rows.first(where: { $0.id == id })
+            VStack(alignment: .leading, spacing: 6) {
+                if let result, op.dismissible { row(result) }
+                else {
+                    Text(op.subjectID == "next" ? "Next eligible ticket" : op.subjectID).font(.headline)
+                    Text(op.reason ?? op.state.rawValue.capitalized).foregroundStyle(.secondary)
                 }
-                .contextMenu {
-                    if result?.buttons?.contains(where: { $0.intent == "chain" }) == true {
-                        Menu("Choose how to run it", systemImage: "point.3.connected.trianglepath.dotted") {
-                            buttons(result?.buttons, item: result, menu: true)
-                        }
-                    } else { buttons(result?.buttons, item: result, menu: true) }
+                HStack {
+                    if let run = op.jobID.flatMap(Screen.Link.runPath) {
+                        Button("Open run", systemImage: "arrow.right") { navigate(run) }.help("Open run")
+                    }
                     if store?.canRetry(op) == true {
-                        Button("Retry saved request", systemImage: "arrow.clockwise") {
-                            do { try store?.retryStart(op.id) } catch { unavailable() }
-                        }
+                        Button("Retry request", systemImage: "arrow.clockwise") {
+                            do { try store?.retryStart(op.id) }
+                            catch { problem = "This request changed. Review the tickets again." }
+                        }.help("Retry request")
                     }
                     if op.dismissible {
-                        Button("Dismiss", systemImage: "xmark") {
-                            do { try store?.dismissStart(op.id) } catch { unavailable() }
-                        }
+                        Button("Dismiss request", systemImage: "xmark") {
+                            do { try store?.dismissStart(op.id) }
+                            catch { problem = "Check the request again." }
+                        }.help("Dismiss request")
+                    }
+                }.buttonStyle(.borderless).labelStyle(.iconOnly).controlSize(.large)
+            }
+            .contextMenu {
+                if result?.buttons?.contains(where: { $0.intent == "chain" }) == true {
+                    Menu("Choose how to run it", systemImage: "point.3.connected.trianglepath.dotted") {
+                        buttons(result?.buttons, item: result, menu: true)
+                    }
+                } else { buttons(result?.buttons, item: result, menu: true) }
+                if store?.canRetry(op) == true {
+                    Button("Retry saved request", systemImage: "arrow.clockwise") {
+                        do { try store?.retryStart(op.id) } catch { unavailable() }
+                    }
+                }
+                if op.dismissible {
+                    Button("Dismiss", systemImage: "xmark") {
+                        do { try store?.dismissStart(op.id) } catch { unavailable() }
                     }
                 }
             }
@@ -617,8 +674,13 @@ struct ScreenView: View {
         case "ticketPanel": return command.subjectId.flatMap(Screen.Link.ticketPath) != nil
         case "cleanup": return command.subjectId == item?.id && item.flatMap { Screen.Link.runPath($0.id) } != nil
         case "refresh": return true
-        case "queueChange": return queue && live?.canWrite == true && command.values != nil
-        case "editPlan", "review": return queue && command.values != nil
+        case "queueChange": return (queue || overview) && live?.canWrite == true && command.values != nil
+        case "editPlan": return queue && command.values != nil
+        case "review": return (queue || overview) && command.values != nil
+        case "navigate": return command.values?["route"] != nil
+        case "signOut": return page.route == "/controls" && command.dialog != nil
+        case "operate": return live?.canWrite == true && command.values != nil
+        case "dismissIssue", "copyText": return item != nil
         case "removeSelected", "runSelected": return queue && !list.selected.isEmpty
         case "choose", "chain", "investigate": return store != nil && command.values != nil
         case "open", "openNew", "copyLink": return path != nil
@@ -711,6 +773,24 @@ struct ScreenView: View {
         }
     }
 
+    private func operate(_ command: Screen.Command, item: Screen.Row?) {
+        guard let live, let values = command.values, !reviewing else { return }
+        changing = item?.id
+        reviewing = true
+        refusal = nil
+        success = nil
+        Task {
+            defer { reviewing = false; changing = nil }
+            do {
+                try await live.operate(values)
+                success = command.values?["success"] ?? "Change saved."
+            } catch {
+                refusal = "Couldn’t save the change. Refresh and try again."
+            }
+            reload()
+        }
+    }
+
     private func invoke(_ command: Screen.Command, path: String?, item: Screen.Row?, section: String?) {
         guard let page, enabled(command, path: path, item: item, section: section) else { return }
         let generation = request
@@ -737,11 +817,21 @@ struct ScreenView: View {
                     if !list.expanded.insert(id).inserted { list.expanded.remove(id) }
                     reload()
                 }
-            case "review", "editPlan": requestQueue(command.values ?? [:])
+            case "navigate": if let route = command.values?["route"] { navigate(route) }
+            case "copyText":
+                if let item { UIPasteboard.general.string = [item.metadata, item.text, item.detail].compactMap { $0 }.joined(separator: "\n") }
+            case "dismissIssue":
+                if let item { live?.dismissIssue(item.id); reload() }
+            case "signOut": account("signOut", "")
+            case "operate": operate(command, item: item)
+            case "review", "editPlan":
+                if overview { reviewStart(command.values ?? [:]) }
+                else { requestQueue(command.values ?? [:]) }
             case "removeSelected": removeSelected(page)
             case "runSelected":
                 requestQueue(["review": "yes", "tickets": ids.filter(list.selected.contains).joined(separator: ",")])
             case "choose", "chain", "investigate":
+                if overview { reviewStart((command.values ?? [:]).merging(["review": "yes"]) { _, n in n }); return }
                 if queue { requestQueue((command.values ?? [:]).merging(["review": "yes"]) { _, n in n }); return }
                 applied = command.values ?? [:]
                 applied["review"] = "yes"
@@ -901,8 +991,13 @@ struct ScreenView: View {
             } else {
                 content(item)
             }
-            buttons(item.buttons, path: path, item: item).buttonStyle(.borderless)
-            if let menu = item.menu, !menu.isEmpty, page?.selection != nil || item.links != nil || item.link != nil {
+            if let value = item.enabled, let action = item.buttons?.first, action.intent == "operate" {
+                Toggle(action.text, isOn: Binding(get: { changing == item.id ? !value : value },
+                    set: { _ in invoke(action, path: path, item: item, section: nil) }))
+                    .labelsHidden().accessibilityLabel(action.text)
+                    .disabled(!enabled(action, path: path, item: item, section: nil))
+            } else { buttons(item.buttons, path: path, item: item).buttonStyle(.borderless) }
+            if let menu = item.menu, !menu.isEmpty, page?.selection != nil || item.links != nil || item.link != nil || dashboardRoute != nil && item.enabled == nil {
                 Menu("More actions for " + item.text, systemImage: "ellipsis.circle") {
                     buttons(menu, path: path, item: item, menu: true)
                 }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).help("More actions for " + item.text)
@@ -953,12 +1048,15 @@ struct StartScreen: View {
     var body: some View {
         var view = screen
         view.queue = queue
-        view.operations = live.starts
+        view.operations = screen.dashboardRoute == nil || ["/", "/controls"].contains(screen.dashboardRoute ?? "") ? live.starts : []
         let sections = ["models", "upNext", "plans", "ticketKeyRevision"] +
             (queue ? ["jobs", "epics", "pinnedEpics", "sessionTickets", "triageResults", "epicDetailsRevision"] : [])
-        view.catalog = sections.map { live.state.status[$0] } + (queue ? [live.state.config] : [])
+        let overview = screen.dashboardRoute != nil
+        let observed = overview ? sections + ["jobs", "journal", "streams", "decision", "pinnedEpics", "milestones",
+            "epicsError", "sessionTickets", "triageReports", "triageResults", "triageMatches", "triageStreams", "triageDecision"] : sections
+        view.catalog = observed.map { live.state.status[$0] } + (queue || overview ? [live.state.config] : [])
         return view
-            .onAppear { live.select(.init(sections: queue ? [.upNext, .epics, .sessionTickets] : [.upNext])) }
+            .onAppear { live.select(.init(sections: queue || overview ? [.upNext, .epics, .sessionTickets] : [.upNext])) }
             .onChange(of: phase) { _, next in if next == .active { live.foreground() } }
             .onChange(of: live.connection) { _, next in if next == .signedOut { screen.close() } }
             .onDisappear { live.leaveStart() }

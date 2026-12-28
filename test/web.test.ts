@@ -1537,3 +1537,56 @@ test("native Queue keeps the last ticket actionable beyond the descriptor array 
   const review = await read(next.rowPages[0][0].buttons[0].values);
   assert.deepEqual(review.decision.items.map((i: any) => i.subjectId), ["APP-101"]);
 });
+
+async function dashboardFixture(t: TestContext) {
+  const { f, screen } = await nativeFixture(t, "shell/session,/,/controls,/activity,/queue,/sources,/ticket");
+  f.models = [{ id: "small", name: "Small" }];
+  f.upNext = { tickets: [] };
+  const capabilities = ["rail", "controls", "screen.v1", "listActions", "start.v1", "queue.v1", "actions", "ticket", "segment",
+    "now", "controlsPage", "journal", "inbox", "triage"];
+  const read = async (route: string, input: object = {}) => (await screen({ route, input, capabilities })).json();
+  const change = (values: object) => f.request("/api/native/operate", {
+    method: "POST", headers: { Cookie: f.cookie }, body: JSON.stringify(values),
+  });
+  return { f, read, change };
+}
+
+test("native Now moves a live run and its badges together", async t => {
+  const { f, read } = await dashboardFixture(t);
+  const snapshot = async () => {
+    const page = await read("/");
+    assert.equal(page.presentation, "native");
+    return [page.sections.filter((s: any) => s.rows.some((row: any) => row.id === "run-2")).map((s: any) => s.id),
+      page.badges["/"], page.badges["/runs"]];
+  };
+  assert.deepEqual(await snapshot(), [["working"], 1, 1]);
+  Object.assign(f.jobs[0], { state: "waiting", reason: "Approve release" });
+  assert.deepEqual(await snapshot(), [["needs"], 2, 2]);
+  Object.assign(f.jobs[0], { state: "running", prUrls: ["https://github.com/example/app/pull/1"] });
+  assert.deepEqual(await snapshot(), [["ci"], 1, 1]);
+});
+
+test("native Log filters by kind and only offers known runs", async t => {
+  const { f, read } = await dashboardFixture(t);
+  f.queue = { journal: ["job.start", "cleanup.check", "job.stop"].map((kind, i) => ({
+    id: i + 1, kind, time: "2026-01-02T00:00:00Z", jobId: "run-" + i, text: kind,
+  })) };
+  const page = await read("/activity", { kind: "runs" });
+  assert.deepEqual(page.sections?.[0].rows.map((row: any) => [row.text, row.link?.input.id]), [
+    ["job.start", undefined], ["job.stop", "run-2"],
+  ]);
+});
+
+test("native Controls rejects a stale switch before changing automation", async t => {
+  const { f, read, change } = await dashboardFixture(t);
+  const page = await read("/controls");
+  const resume = page.sections.find((s: any) => s.id === "automation")?.rows[0].buttons[0];
+  assert.equal(resume?.text, "Resume automation");
+  f.settings = { enabled: true, projects: [{ key: "APP" }] };
+  assert.equal((await change(resume.values)).status, 409);
+  assert.equal(f.calls.length, 0);
+  const current = await read("/controls");
+  const pause = current.sections.find((s: any) => s.id === "automation").rows[0].buttons[0];
+  assert.equal((await change(pause.values)).status, 200);
+  assert.deepEqual(f.calls.map(c => c.args), [["pause"]]);
+});

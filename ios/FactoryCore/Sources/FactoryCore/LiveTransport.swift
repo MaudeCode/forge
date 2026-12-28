@@ -4,7 +4,7 @@ enum LiveRequest: Equatable, Sendable {
     case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
     case tokens(TokenAccess.Action, String?, String?, Data?)
     case saveSettings(Data), toggle(String, Bool), testNotification
-    case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data), queue(Data)
+    case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data), queue(Data), operate(Data)
 
     func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
         var request: URLRequest
@@ -50,6 +50,8 @@ enum LiveRequest: Equatable, Sendable {
         case .toggle(let key, let enabled):
             guard ["repair", "upstream"].contains(key) else { throw LiveError.invalid }
             request = transport.request("api/\(key)/enabled", cookies: [cookie], body: try JSONEncoder().encode(["enabled": enabled]))
+        case .operate(let body):
+            request = transport.request("api/native/operate", cookies: [cookie], body: body)
         case .queue(let body):
             request = transport.request("api/native/queue", cookies: [cookie], body: body)
         case .screen(let body):

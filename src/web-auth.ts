@@ -12,7 +12,7 @@ import { isTokenBearer, TokenChanged, TokenError, type Tokens } from "./tokens.t
 import { settings, tokenControls } from "./web-native-settings.ts";
 import { previewEnabled } from "./web-native-offers.ts";
 import { storage } from "./web-native-storage.ts";
-import { queueEntry, composer, ticketPanel, detail, summary, runList, destinations } from "./web-native.ts";
+import { dashboardEntries, queueEntry, composer, ticketPanel, detail, summary, runList, destinations } from "./web-native.ts";
 
 const privateAddress = (host: string) =>
   /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) &&
@@ -195,6 +195,7 @@ export function createWebAuth(options: WebAuthOptions) {
         ...(req.headers["x-forge-native"] === "session" && previewEnabled("shell/session")
           ? { signedIn: await signedIn(req), screen: previewEnabled(summary.route) ? summary : undefined,
             settings: previewEnabled(settings.route) ? settings : undefined,
+            dashboard: dashboardEntries.filter(entry => previewEnabled(entry.route)),
             controls: previewEnabled(destinations.route) ? destinations : undefined,
             queue: previewEnabled(queueEntry.route) ? queueEntry : undefined,
             list: previewEnabled(runList.route) ? runList : undefined,

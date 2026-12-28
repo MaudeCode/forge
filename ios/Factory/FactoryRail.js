@@ -3,7 +3,7 @@
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);
   const { actions, operations, startCleanup, stopCleanupQueue, loadRun, history: archive, statusSection, authenticated, connection, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
-  const { theme } = await import(new URL("/lib/theme.js", location.origin).href);
+  const { theme, choose, THEMES, APPEARANCES } = await import(new URL("/lib/theme.js", location.origin).href);
   const destination = ([path, name, , symbol]) => ({ path, name, symbol });
   const tabs = router.TABS.map(destination);
   // An older server has no MORE_PAGES, tabBadge or counts: its tabs work without them.
@@ -96,7 +96,7 @@
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
         title: ticket || (epic ? "Epic" : ""),
-        appearance: theme.value.appearance,
+        palette: theme.value.id, appearance: theme.value.appearance,
         back: Boolean(ticket || epic || (runDetail && !split) || (!selected && path !== "/")),
       };
       const serialized = JSON.stringify(payload);
@@ -113,6 +113,13 @@
     router.navigate("/start/new");
   }, true);
   window.factoryRail = {
+    async account(key, value) {
+      if (!authenticated.value) return;
+      if (key === "appearance" && APPEARANCES?.some(([id]) => id === value)) choose({ appearance: value });
+      if (key === "palette" && THEMES?.some(({ id }) => id === value)) choose({ id: value });
+      // The native confirmation warns about both the web and native settings drafts.
+      if (key === "signOut") await actions.logout();
+    },
     enableStart(path) { nativeStart = path === "/start/new"; },
     coverDetail(id) {
       if (covered) covered.inert = false;

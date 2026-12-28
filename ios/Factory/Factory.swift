@@ -105,6 +105,7 @@ private struct RailState: Decodable, Equatable {
     let more: [Destination]
     let tab: String
     let title: String
+    let palette: String?
     let appearance: String
     let back: Bool
 }
@@ -136,6 +137,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var live: LiveStore?
     private var starts = [Screen.Entry]()
     private weak var startSheet: UIViewController?
+    private var dashboardEntries = [Screen.Entry]()
+    private var nativeBadges: [String: Int]?
     private var screenEntry, detailEntry, ticketEntry, listEntry, queueEntry, storageEntry, controlsEntry, settingsEntry: Screen.Entry?
     private var savedQueue = Screen.ListState(), savedList = Screen.ListState(), savedStorage = Screen.ListState()
     private var detailHost: UIHostingController<ScreenView>?
@@ -261,6 +264,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 if let signedIn = status.signedIn,
                    status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
                     nativeMode = status.mode
+                    dashboardEntries = status.dashboard.filter { $0.valid && ["/", "/activity"].contains($0.route) }
                     screenEntry = status.screen
                     listEntry = status.list
                     settingsEntry = status.settings
@@ -287,6 +291,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func clearLiveState() {
+        nativeBadges = nil
         savedList = Screen.ListState()
         savedStorage = Screen.ListState()
         savedQueue = Screen.ListState()
@@ -467,6 +472,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
         var items = (rail.actions ?? []).map(toolbarItem)
+        if let entry = dashboardEntries.first(where: { $0.route == web.url?.path }), rail.detail == nil, live != nil {
+            items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
+        }
         if rail.tab == "/runs", !items.isEmpty, live != nil {
             for entry in [screenEntry, rail.detail == nil ? listEntry : nil].compactMap({ $0 }) where entry.valid {
                 items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
@@ -566,8 +574,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         guard let url = dashboard.localPage(path) ?? (copy ? Screen.webURL(path) : nil) else { return }
         if copy { UIPasteboard.general.url = url }
         else {
-            screenSheet?.dismiss(animated: true)
-            command("openPage", path: path)
+            if let sheet = screenSheet {
+                sheet.dismiss(animated: true) { [weak self] in self?.command("openPage", path: path) }
+            } else { command("openPage", path: path) }
         }
     }
 
@@ -584,6 +593,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         return ScreenView(title: entry.text, load: { [weak self] input in
             do {
                 var values = run.map { ["id": $0] } ?? input
+                if entry.route == "/controls" {
+                    values["appearance"] = self?.rail?.appearance
+                    values["palette"] = self?.rail?.palette
+                }
                 if entry.route == "/cleanup" {
                     values["operations"] = self?.rail?.cleanupStates?.suffix(100).joined(separator: ",")
                 }
@@ -602,7 +615,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                     else if entry.route == "/cleanup" { self.storageEntry = nil }
                     else if entry.route == "/queue" { self.queueEntry = nil }
                     else if entry.route == "/controls" { self.controlsEntry = nil }
-                    else { self.screenEntry = nil }
+                    else if self.dashboardEntries.contains(where: { $0.route == entry.route }) {
+                        self.dashboardEntries.removeAll { $0.route == entry.route }
+                    } else { self.screenEntry = nil }
                     self.updateToolbar(rail, in: nav)
                 }
                 throw LiveError.missing
@@ -665,13 +680,38 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         })
     }
 
-    private func openScreen(_ entry: Screen.Entry) {
+    private func openScreen(_ entry: Screen.Entry, initial: [String: String] = [:]) {
         guard presentedViewController == nil, unavailableView == nil, rail?.signedIn == true,
               isFactory(web.url), let live else { return }
         let address = ["/runs", "/cleanup", "/queue"].contains(entry.route) ? web.url.flatMap(dashboard.returnPath) : nil
-        let screen = screenView(entry, live: live, address: address)
-        let sheet: UIViewController = entry.route == "/queue"
-            ? UIHostingController(rootView: StartScreen(live: live, screen: screen, queue: true))
+        var screen = screenView(entry, live: live, address: address)
+        screen.initialStart = initial
+        if ["/", "/activity", "/controls"].contains(entry.route) {
+            screen.dashboardRoute = entry.route
+            screen.reviewStart = { [weak self] values in
+                guard let self, self.live === live else { return }
+                self.screenSheet?.dismiss(animated: true) { [weak self] in
+                    guard let self, self.live === live else { return }
+                    if values["plan"] != nil, let queue = self.queueEntry {
+                        self.openScreen(queue, initial: values)
+                    } else if let start = self.starts.first(where: { $0.route == "/start/new" }) {
+                        self.openStart(start, live: live, prefill: nil, panelAction: "review", initial: values)
+                    } else { self.command("openPage", path: "/start/new") }
+                }
+            }
+            screen.badges = { [weak self] counts in
+                guard let self, self.live === live, let rail = self.rail else { return }
+                self.nativeBadges = counts
+                self.updateBadges(rail)
+            }
+            screen.account = { [weak self] key, value in
+                guard let self, self.live === live, self.isFactory(self.web.url), entry.route == "/controls" else { return }
+                self.web.callAsyncJavaScript("return await window.factoryRail.account(key, value)",
+                    arguments: ["key": key, "value": value], in: nil, in: .page, completionHandler: nil)
+            }
+        }
+        let sheet: UIViewController = entry.route == "/queue" || screen.dashboardRoute != nil
+            ? UIHostingController(rootView: StartScreen(live: live, screen: screen, queue: entry.route == "/queue"))
             : UIHostingController(rootView: screen)
         screenSheet = sheet
         present(sheet, animated: true)
@@ -793,10 +833,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 setViewControllers(next.tabs.map { page($0) }, animated: false)
                 setTabBarHidden(false, animated: false)
             }
-            for (tab, controller) in zip(next.tabs, viewControllers ?? []) {
-                let badge = tab.badge.flatMap { $0 > 0 ? String($0) : nil }
-                if controller.tabBarItem.badgeValue != badge { controller.tabBarItem.badgeValue = badge }
-            }
+            updateBadges(next)
         }
         let index = next.tabs.firstIndex { $0.path == next.tab } ?? 0
         if selectedIndex != index { selectedIndex = index }
@@ -807,7 +844,16 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
     }
 
-    private func openStart(_ entry: Screen.Entry, live: LiveStore, prefill: String?, panelAction: String? = nil) {
+    private func updateBadges(_ state: RailState) {
+        for (tab, controller) in zip(state.tabs, viewControllers ?? []) {
+            let count = nativeBadges?[tab.path] ?? tab.badge ?? 0
+            let badge = count > 0 ? String(count) : nil
+            if controller.tabBarItem.badgeValue != badge { controller.tabBarItem.badgeValue = badge }
+        }
+    }
+
+    private func openStart(_ entry: Screen.Entry, live: LiveStore, prefill: String?, panelAction: String? = nil,
+                           initial: [String: String] = [:]) {
         let screen = ScreenView(title: entry.text, load: { [weak self] input in
             do { return try await live.screen(entry, input: input) }
             catch LiveError.revoked {
@@ -825,7 +871,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }, follow: { _, _ in }, close: { [weak self] in
             if panelAction == nil { self?.command("back") }
             else { self?.startSheet?.dismiss(animated: true) }
-        }, start: live, link: entry.route == "/start" ? prefill ?? "" : nil, investigate: panelAction == "investigateTicket")
+        }, start: live, initialStart: initial, link: entry.route == "/start" ? prefill ?? "" : nil, investigate: panelAction == "investigateTicket")
         let sheet = UIHostingController(rootView: StartScreen(live: live, screen: screen))
         sheet.isModalInPresentation = true
         startSheet = sheet

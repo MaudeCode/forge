@@ -78,18 +78,18 @@ export function queueChange(ctx: Context, raw: unknown) {
   }
 }
 
-const command = (intent: string, text: string, symbol: string, values?: Record<string, string>) =>
+export const command = (intent: string, text: string, symbol: string, values?: Record<string, string>) =>
   ({ intent, text, symbol, values, target: values?.action ?? values?.field });
-const copyKey = command("copyKey", "Copy ticket key", "doc.on.doc");
+export const copyKey = command("copyKey", "Copy ticket key", "doc.on.doc");
 const open = command("open", "Open ticket", "arrow.right");
 const select = { ...command("select", "Select", "checkmark.circle"), alternate: { text: "Deselect", symbol: "minus.circle" } };
 const fold = { ...command("collapse", "Collapse", "chevron.up"), alternate: { text: "Expand", symbol: "chevron.down" } };
-const section = (id: string, text: string, rows: object[], count = rows.length) =>
+export const section = (id: string, text: string, rows: object[], count = rows.length) =>
   ({ id, heading: { text: text + " · " + count, menu: [fold] }, rows });
 const review = (key: string, text: string, plan?: string, investigate = false) =>
   command(investigate ? "investigate" : "review", text, investigate ? "magnifyingglass" : "play.fill",
     { ...investigate ? { investigate: key } : { tickets: key }, ...plan && { plan }, review: "yes" });
-const ticketLink = (ticket: string) => ({ route: "/ticket", presentation: "legacy", input: { id: ticket } });
+export const ticketLink = (ticket: string) => ({ route: "/ticket", presentation: "legacy", input: { id: ticket } });
 const change = (text: string, symbol: string, values: Record<string, string>, message?: string) =>
   ({ ...command("queueChange", text, symbol, values), ...message && {
     destructive: true, dialog: { title: text + "?", message, confirm: text },
@@ -111,7 +111,7 @@ function planCommands(ctx: Context, plan: Plan) {
   ];
 }
 
-function memberRow(ctx: Context, plan: Plan, member: PlanTicket, pending: Set<string>) {
+export function memberRow(ctx: Context, plan: Plan, member: PlanTicket, pending: Set<string>) {
   const { key } = member, access = memberAccess(ctx, plan, member);
   const job = ctx.data.jobs.find(j => j.taskId === member.id && isOpen(j));
   const status = member.done ? "Done" : plan.dismissed?.includes(member.id) ? "Dismissed" : job ? stateLabel(job.state)
@@ -129,23 +129,33 @@ function memberRow(ctx: Context, plan: Plan, member: PlanTicket, pending: Set<st
   return { id: plan.id + ":" + member.id, key, text: key + " · " + member.title, detail, link: ticketLink(key), menu };
 }
 
-function personalQueue(ctx: Context, pending: Set<string>) {
+function pinCommand(id: string, pinned: boolean) {
+  return change(pinned ? "Unpin" : "Pin", pinned ? "pin.slash" : "pin",
+    { action: pinned ? "unpin" : "pin", target: id, revision: stamp([id, pinned]) });
+}
+
+export function personalQueue(ctx: Context, pending: Set<string>, overview = false) {
   return ctx.plans.flatMap(plan => {
     const members = planTickets(plan), target = plan.target, key = target?.key;
     const menu = [
-      ...plan.epic ? [openEpic] : [],
+      ...plan.epic ? [openEpic, pinCommand(plan.epic.id, ctx.status.pinnedEpics?.includes(plan.epic.id) ?? false)] : [],
       ...key ? [open] : [],
       ...plan.queued && target && memberAccess(ctx, plan, target).start && !pending.has(target.key)
         ? [review(target.key, "Start now", plan.id)] : [],
-      ...planCommands(ctx, plan), ...key ? [copyKey] : [],
+      ...planCommands(ctx, plan).filter(c => !overview || c.values?.action === "cancel"), ...key ? [copyKey] : [],
     ];
     const row = { id: "plan:" + plan.id, key, link: plan.epic ? epicLink(plan.epic.id) : key ? ticketLink(key) : undefined, menu,
-      drag: ctx.plans.length > 1 ? { plan: plan.id, revision: stamp(order(ctx)) } : undefined,
+      drag: !overview && ctx.plans.length > 1 ? { plan: plan.id, revision: stamp(order(ctx)) } : undefined,
       text: plan.epic?.title ?? (plan.queued ? key + " · " + target?.title : "Chain to " + key),
       detail: [planChoice(ctx, plan), plan.queued ? target?.note : members.filter(t => t.done).length + " of " + members.length + " done",
         plan.epic?.after && "After " + plan.epic.after.title, key && pending.has(key) && "Request pending"].filter(Boolean).join(" · ") };
-    return [row, ...plan.queued || plan.epic ? [] : members.map(m => memberRow(ctx, plan, m, pending))];
+    return [row, ...overview || plan.queued || plan.epic ? [] : members.map(m => memberRow(ctx, plan, m, pending))];
   });
+}
+
+export function pagedSection<T extends { rows: object[] }>(section: T) {
+  const [rows = [], ...rowPages] = groups(section.rows);
+  return { ...section, rows, ...rowPages.length && { rowPages } };
 }
 
 export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: string) => Promise<unknown>) {
@@ -236,10 +246,7 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
   } : normal;
   const visible = view.sections.some(s => s.id === "requests") || !receipts.length
     ? view.sections : [requests, ...view.sections];
-  const page = { ...view, sections: visible.map(section => {
-    const [rows = [], ...rowPages] = groups<object>(section.rows);
-    return { ...section, rows, ...rowPages.length && { rowPages } };
-  }) };
+  const page = { ...view, sections: visible.map(pagedSection) };
   if (!input.review && !input.restore) return page;
   const { address, offset, edit, expanded, field: editing, ...draft } = input;
   if (draft.epic && draft.afterPlanId && draft.afterPlanId !== "none" && !ctx.plans.some(p => p.id === draft.afterPlanId && p.epic))
@@ -311,8 +318,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
     const visible = expanded.has(id);
     const menu = [
       ...selected ? [command("copyLink", "Copy link", "link")] : [openEpic],
-      ...!finished || pinned ? [change(pinned ? "Unpin" : "Pin", pinned ? "pin.slash" : "pin",
-        { action: pinned ? "unpin" : "pin", target: id, revision: stamp([id, pinned]) })] : [],
+      ...!finished || pinned ? [pinCommand(id, pinned)] : [],
       ...selected ? [] : [command("expand", visible ? "Hide tickets" : "Show tickets", visible ? "chevron.up" : "chevron.down", { id })],
       ...!plan && !e.denial && !pending.has("epic-" + id) ? [command("review", "Run Epic", "play.fill", { epic: id, review: "yes" })] : [],
       ...plan && !finished ? planCommands(ctx, plan) : [],

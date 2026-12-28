@@ -116,11 +116,11 @@ export function ticketRefusal(op: {
   result?: { data?: { skipped?: Refusal[] } };
 }): Refusal | undefined;
 
-type NowJob = Omit<Run, 'createdAt'> & { taskId?: string; prUrls?: string[] };
+type NowJob = Pick<Run, 'id' | 'state' | 'historyOnly'> & { taskId?: string | null; prUrls?: string[] | null };
 type NowPlan = Pick<Plan, 'id' | 'dismissed' | 'epic'> & { state: string; tickets: Partial<PlanTicket>[]; target?: Partial<PlanTicket> };
 type Request = { id: string; state: string; input: object };
 type Report = { data: { ticketId: string; stage: string } };
-type Problem = { title: string; op?: Request };
+type Problem = { title: string; cause?: string; subjects?: string[]; op?: Request };
 type RunItem = { kind: 'run'; id: string; job: NowJob };
 type RequestItem = { kind: 'request'; id: string; op: Request };
 export function nowSections(sources: {

@@ -8,7 +8,13 @@ private final class SettingsPeer: LiveTransport {
     var tab = "new"
     var groups = ""
     var failure = false
+    var refusedSwitch = false
     func send(_ request: LiveRequest) async throws -> Data {
+        if case .operate(let body) = request,
+           try JSONDecoder().decode([String: String].self, from: body)["action"] == "enabled" {
+            refusedSwitch = true
+            throw LiveError.unavailable
+        }
         if case .tokens(.list, nil, nil, nil) = request {
             return Data("""
             {"create":{"intent":"create","text":"Create token"},"fields":[],"permissions":[],
@@ -115,6 +121,34 @@ final class SettingsTests: XCTestCase {
             peer.failure = false
             try await activateToolbar("Refresh settings", in: window, scene: scene)
             _ = try await element("No settings available", window, scene)
+        }
+    }
+}
+
+extension SettingsTests {
+    func testRefusedAutomationPauseKeepsTheActiveSwitch() async throws {
+        let peer = SettingsPeer()
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let live = try LiveStore(file: file, transport: peer)
+        live.dashboardConnection(true)
+        let page = try Screen.decode(Data("""
+        {"route":"/controls","version":1,"presentation":"native","requires":["controls"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Controls"},
+         "sections":[{"id":"automation","rows":[{"id":"enabled","text":"Automation","enabled":true,
+           "buttons":[{"intent":"operate","text":"Pause automation","values":{"action":"enabled"}}]}]}]}
+        """.utf8), route: "/controls")
+        try await withWindow(CGSize(width: 669, height: 867), style: .dark, category: .large) { window, scene in
+            let view = ScreenView(title: "Controls", load: { _ in page }, follow: { _, _ in }, close: {}, live: live)
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let toggle = try await element("Pause automation", window, scene)
+            guard !toggle.accessibilityTraits.contains(.notEnabled) else { return XCTFail("Automation action disabled") }
+            XCTAssertTrue(toggle.accessibilityActivate())
+            _ = try await element("Couldn’t save the change. Refresh and try again.", window, scene)
+            XCTAssertTrue(peer.refusedSwitch)
+            let restored = try await element("Pause automation", window, scene)
+            XCTAssertFalse(restored.accessibilityTraits.contains(.notEnabled))
         }
     }
 }

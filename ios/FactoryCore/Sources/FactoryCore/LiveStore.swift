@@ -89,8 +89,15 @@ public final class LiveStore: ObservableObject {
         try? cache.save(file)
     }
 
+    private var journalKind: String?
+    public private(set) var dismissedIssues = Set<String>()
+
+    public func dismissIssue(_ id: String) { dismissedIssues.insert(id) }
+
     public func screen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
         guard entry.valid, connection != .signedOut else { throw LiveError.invalid }
+        var input = input
+        if entry.route == "/activity", input["kind"] == nil { input["kind"] = journalKind }
         let body = try JSONSerialization.data(withJSONObject: [
             "route": entry.route, "versions": [1], "capabilities": Screen.capabilities, "input": input,
         ] as [String: Any])
@@ -99,6 +106,7 @@ public final class LiveStore: ObservableObject {
         guard connection != .signedOut else { throw LiveError.revoked }
         // A legacy or incompatible projection returns to the mounted dashboard.
         guard let page = try? Screen.decode(data, route: entry.route) else { throw LiveError.missing }
+        if entry.route == "/activity" { journalKind = page.form?.initial["kind"] }
         return page
     }
 
@@ -108,9 +116,17 @@ public final class LiveStore: ObservableObject {
     }
 
     public func changeQueue(_ values: [String: String]) async throws {
+        try await change(.queue(JSONEncoder().encode(values)))
+    }
+
+    public func operate(_ values: [String: String]) async throws {
+        try await change(.operate(JSONEncoder().encode(values)))
+    }
+
+    private func change(_ request: LiveRequest) async throws {
         guard canWrite else { throw LiveError.readOnly }
         do {
-            _ = try await transport.send(.queue(JSONEncoder().encode(values)))
+            _ = try await transport.send(request)
         } catch LiveError.revoked {
             logout()
             throw LiveError.revoked
@@ -283,7 +299,7 @@ public final class LiveStore: ObservableObject {
         guard canWrite else { throw LiveError.readOnly }
         guard command.supported, command.available == true,
               let subject = command.subjectId, let revision = command.revision,
-              (command.intent == "stopJob" && ["/runs", "/runs/:id", "/ticket"].contains(route) ||
+              (command.intent == "stopJob" && ["/", "/runs", "/runs/:id", "/ticket"].contains(route) ||
                command.intent == "reviewRelease" && route == "/settings"),
               !operations.values.contains(where: { !$0.settled && $0.subjectID == subject }) else { throw LiveError.invalid }
         let id = UUID(), numbering = state.ticketKeyRevision

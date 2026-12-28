@@ -8,6 +8,7 @@ import { buildDispatchCommand, callControl, type ControlCommand } from "./contro
 import { overrideLimitsSchema, dispatchProviderSchema } from "./config.ts";
 import { body, createWebAuth, json, type WebAuthOptions } from "./web-auth.ts";
 import { nativeHistory } from "./web-native-runs.ts";
+import { dashboardChange } from "./web-native-dashboard.ts";
 import { queueChange } from "./web-native-queue.ts";
 import { startContext } from "./web-native-start.ts";
 import { settingsDraft } from "./web-native-settings.ts";
@@ -249,7 +250,15 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           const result = await control(command);
           return json(res, result.code ? 409 : 200, result.data);
         };
-        let queueSwitch: boolean | undefined;
+        let toggle: { path: string; enabled: boolean } | undefined;
+        if (path === "/api/native/operate" && req.method === "POST") {
+          const payload = await body(req);
+          if (!await auth.requireSession(req, res)) return;
+          const ctx = startContext(readState(), dataDir);
+          const change = ctx && dashboardChange(ctx, payload);
+          if (!change) return json(res, 409, { message: "Changed since review. Refresh and try again." });
+          toggle = change;
+        }
         let pin: { id: string; pinned: boolean } | undefined;
         if (path === "/api/native/queue" && req.method === "POST") {
           const payload = await body(req);
@@ -258,7 +267,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           const change = ctx && queueChange(ctx, payload);
           if (!change) return json(res, 409, { message: "Queue changed. Refresh and review it again." });
           if (change.type === "epic-pin") pin = { id: change.id, pinned: change.pinned };
-          else if (change.type === "queue-switch") queueSwitch = change.enabled;
+          else if (change.type === "queue-switch") toggle = { path: "/api/queue/enabled", enabled: change.enabled };
           else return await apply(change);
         }
         if (path === "/api/native/screen" && req.method === "POST")
@@ -395,10 +404,10 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           return json(res, result.code ? 503 : 200, result.data);
         }
         if (
-          queueSwitch !== undefined || (path === "/api/config" && req.method === "POST") ||
+          toggle !== undefined || (path === "/api/config" && req.method === "POST") ||
           (Object.hasOwn(toggles, path) && req.method === "POST")
         ) {
-          const input = queueSwitch === undefined ? await body(req) : { enabled: queueSwitch };
+          const input = toggle ? { enabled: toggle.enabled } : await body(req);
           if (settingsBusy)
             return json(res, 409, {
               message: "Another settings change is being saved. Try again.",
@@ -413,7 +422,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
               path === "/api/config"
                 ? await run(["config-save"], draft?.payload ?? input)
                 : await run([
-                    toggles[queueSwitch === undefined ? path : "/api/queue/enabled"][
+                    toggles[toggle?.path ?? path][
                       z.object({ enabled: z.boolean() }).strict().parse(input)
                         .enabled
                         ? 1
