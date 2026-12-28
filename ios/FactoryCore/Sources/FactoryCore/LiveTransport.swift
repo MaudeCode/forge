@@ -2,6 +2,8 @@ import Foundation
 
 enum LiveRequest: Equatable, Sendable {
     case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
+    case tokens(TokenAccess.Action, String?, String?, Data?)
+    case saveSettings(Data), repair(Bool), testNotification
     case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data)
 
     func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
@@ -24,6 +26,29 @@ enum LiveRequest: Equatable, Sendable {
             request = transport.request("api/cleanup/cancel", cookies: [cookie], body: body)
         case .operation(let id):
             request = transport.request("api/operations/\(id.uuidString.lowercased())", cookies: [cookie])
+        case let .tokens(action, id, revision, body):
+            var path = "api/tokens"
+            if action != .list && action != .create {
+                guard let id, id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,64}/#) != nil,
+                      let revision, revision.wholeMatch(of: #/[a-f0-9]{64}/#) != nil else { throw LiveError.invalid }
+                path += "/" + id + (action == .regenerate ? "/regenerate" : "")
+            }
+            request = transport.request(path, cookies: [cookie], body: body)
+            switch action {
+            case .list: request.httpMethod = "GET"
+            case .create, .regenerate: request.httpMethod = "POST"
+            case .edit: request.httpMethod = "PUT"
+            case .revoke: request.httpMethod = "DELETE"
+            }
+            request.setValue(revision, forHTTPHeaderField: "If-Match")
+            request.setValue("settings.v1", forHTTPHeaderField: "X-Forge-Native")
+            return request
+        case .saveSettings(let body):
+            request = transport.request("api/config", cookies: [cookie], body: body)
+        case .testNotification:
+            request = transport.request("api/cowtail/test", cookies: [cookie], body: Data("{}".utf8))
+        case .repair(let enabled):
+            request = transport.request("api/repair/enabled", cookies: [cookie], body: try JSONEncoder().encode(["enabled": enabled]))
         case .screen(let body):
             request = transport.request("api/native/screen", cookies: [cookie], body: body)
         case .action(let id, let body):
@@ -46,6 +71,14 @@ struct LiveHTTP: LiveTransport {
 
     static func validate(_ response: URLResponse, for request: URLRequest, data: Data? = nil) throws {
         guard let http = response as? HTTPURLResponse, http.url == request.url else { throw LiveError.invalid }
+        if request.value(forHTTPHeaderField: "X-Forge-Native") == "settings.v1" {
+            switch http.statusCode {
+            case 201 where request.httpMethod == "POST", 204 where request.httpMethod == "DELETE": return
+            case 409: throw LiveError.rejected("Token changed. Refresh before trying again.")
+            case 400: throw LiveError.rejected("Check the name and permissions. Each token needs a unique name.")
+            default: break
+            }
+        }
         switch http.statusCode {
         case 200, 202: return
         case 401, 403: throw LiveError.revoked

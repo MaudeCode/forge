@@ -122,21 +122,21 @@ export const surfaces = {
     edit: "default-projects cross-tab draft conditional catalog-missing immediate-toggle unknown-field",
     save: "change-count keyboard validated normalized field-error conflict retain-draft", revert: "discard reload leave-guard",
   }),
-  "/settings/projects": surface(408, "test/browser/projects.js", "projects", {
+  "/settings/projects": surface(407, "test/browser/projects.js", "projects", {
     addProject: "empty select rename enable repository branch", moveProject: "drag keyboard",
     removeProject: "confirmed last-denied in-use-denied", ensureSources: "load unavailable",
     linkRuntime: "project path-mismatch adopt", linkTracker: "workspace reset-project prefix ready-columns done-columns",
     scheduling: "rank add-label remove-label reorder limits legacy full running remove", releases: "discovery watch-links",
   }),
-  "/settings/models": surface(409, "test/browser/capacity.js", "models", {
+  "/settings/models": surface(407, "test/browser/capacity.js", "models", {
     catalog: "refresh failed stale", ensureCatalog: "cold cached", addModel: "instance slug options automatic manual ceiling unavailable",
     moveModel: "priority retained-selection next busy", removeModel: "selected last-denied",
   }),
-  "/settings/limits": surface(409, "test/browser/capacity.js", "capacity", {
+  "/settings/limits": surface(407, "test/browser/capacity.js", "capacity", {
     limits: "quota-windows reserve concurrency waiting off unlimited idle recovery polling allowance-freshness hold-epic",
     schedule: "on off custom-time weekly-reset early-reset local-date server-decision",
   }),
-  "/settings/notifications": surface(413, "test/browser/capacity.js", "notifications", {
+  "/settings/notifications": surface(407, "test/browser/capacity.js", "notifications", {
     delivery: "needsYou failed providerAuth quotaHold noPr finished epicCompleted intake intakeProblems intakePromoted intakeHeld intakeNeedsYou",
     configure: "absent disabled event-level quiet repeat unknown-event defaults",
     testNotification: "sent off failed denied expired authenticated-return",
@@ -148,7 +148,7 @@ export const surfaces = {
     configure: "absent immediate-switch prompt cooldown poll project-workflows removed",
     inspect: "branch finished following suppressed last-repair history",
   }),
-  "/settings/tokens": surface(414, "test/browser/settings.js", "tokens", {
+  "/settings/tokens": surface(407, "test/browser/settings.js", "tokens", {
     list: "empty configured error retry permissions", create: "invalid denied empty-permissions one-time-copy clear-on-dismiss",
     edit: "rename permissions cancel", regenerate: "confirm stale cancel transient-secret", revoke: "confirm cancel refused",
   }),
@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "8fae03c2380438dfae58d7c605ca53b6745335ff531ec35d18a8ed4a594f7b15",
+  reviewed: "27fe41cfc59ed4a6fe469a866543a7e2ba539fb7a1fc0c64af17f56fc58e8567",
   default: "legacy",
   installed: null,
   builds: {},

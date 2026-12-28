@@ -1,3 +1,4 @@
+import { settingsDraft, settings, type Catalog } from "./web-native-settings.ts";
 import { z } from "zod";
 import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
@@ -27,7 +28,7 @@ const requirements = {
 };
 type Surface = keyof typeof requirements;
 const route = z.string().max(128).regex(/^\/(?:[a-z][a-z0-9-]*(?:\/(?:[a-z][a-z0-9-]*|:id))*)?$/);
-const request = z.strictObject({
+export const screenRequest = z.strictObject({
   versions: z.array(z.int().nonnegative()).max(16),
   capabilities: z.array(z.string().regex(/^[a-zA-Z][\w.-]{0,63}$/)).max(128),
   route,
@@ -168,12 +169,13 @@ function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, i
 }
 
 export async function nativeScreen(body: unknown, readState: WebStreamOptions["readState"], dataDir: string, reads: {
+  catalog: Catalog;
   storage: StorageRead;
   archive: () => NativeJob[]; report?: (id: string) => unknown;
   ticket: (key: string) => Promise<{ code: number; data?: unknown }>;
   history?: (after?: number, taskId?: string) => unknown;
 }) {
-  const client = request.parse(body);
+  const client = screenRequest.parse(body);
   if (!client.versions.includes(1)) return legacy("version");
   const supports = (capability: string) => client.capabilities.includes(capability);
   function fallback(path: string) {
@@ -191,6 +193,10 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
       layout: "list", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision"],
       ...composeScreen(context, client.input, client.route === "/start"),
     });
+  }
+  if (client.route === settings.route) {
+    if (!previewEnabled(client.route)) return legacy("disabled");
+    return (await settingsDraft(client, readState, reads.catalog))?.screen ?? legacy("unavailable");
   }
   const blocked = fallback(client.route);
   if (blocked) return blocked;

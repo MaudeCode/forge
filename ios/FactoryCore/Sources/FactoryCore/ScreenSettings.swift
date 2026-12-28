@@ -1,0 +1,159 @@
+import Combine
+import Foundation
+
+extension Screen {
+    public struct Settings: Decodable, Sendable {
+        public struct Tab: Decodable, Identifiable, Sendable {
+            public let id, text: String
+            public let groups: [Group]
+        }
+        public struct Group: Decodable, Identifiable, Sendable {
+            public let id, text: String
+            public let detail, order, parent: String?
+            public let dates: [Form.Option]?
+            public let fields: [Form.Field]
+            public let menu, actions: [Command]
+            public let head: [Command]?
+        }
+        public let version, changes: Int
+        public let presentation, route, base: String
+        public let requires: [String]
+        public let tabs: [Tab]
+        var fields: [Form.Field] { tabs.flatMap(\.groups).flatMap(\.fields) }
+
+        static func decode(_ data: Data) throws -> Self {
+            guard data.count <= byteLimit, let page = try? JSONDecoder().decode(Self.self, from: data),
+                  page.version == 1, page.presentation == "native", page.route == "/settings",
+                  page.requires.allSatisfy(capabilities.contains), page.base.count == 64,
+                  unique(page.tabs), unique(page.tabs.flatMap(\.groups)), unique(page.fields),
+                  page.fields.allSatisfy({ $0.supported || $0.required != true }) else { throw LiveError.invalid }
+            return page
+        }
+    }
+}
+
+// One in-memory journal per signed-in session. Only accepted projections advance
+// the journal. A failed refresh, stale save or dismissed sheet keeps local input.
+@MainActor
+public final class SettingsDraft: ObservableObject {
+    private struct Edit: Encodable {
+        let values: [String: String]
+        let action: String?
+    }
+    private struct Request: Encodable {
+        let route = "/settings", versions = [1], capabilities = Screen.capabilities
+        let input: Input
+        struct Input: Encodable {
+            let base: String?
+            let edits: [Edit]
+        }
+    }
+
+    private let transport: any LiveTransport
+    private var edits = [Edit]()
+    private var signedOut = false
+    @Published public private(set) var page: Screen.Settings?
+    @Published public private(set) var busy = false
+    @Published public private(set) var message: String?
+    @Published public var tab = ""
+    @Published public private(set) var values = [String: String]()
+    public var changes: Int { (page?.changes ?? 0) + pending.count }
+    private var pending: [String: String] {
+        var result = [String: String]()
+        for field in page?.fields ?? [] where field.immediate == nil && field.visible(values) {
+            if let value = values[field.id], value != field.initial { result[field.id] = value }
+        }
+        return result
+    }
+
+    init(transport: any LiveTransport) { self.transport = transport }
+
+    public func update(_ next: [String: String]) {
+        guard !busy, !signedOut else { return }
+        values = next
+    }
+
+    public func invalid(_ field: Screen.Form.Field) -> Bool {
+        guard field.available != false, field.visible(values), let v = values[field.id] else { return false }
+        return (v != field.initial || field.required == true) && !field.accepts(v, draft: values)
+    }
+
+    public enum Operation: Sendable {
+        case refresh, stage(String), save, discard, repair(Bool), testNotification
+    }
+
+    public func perform(_ operation: Operation = .refresh) async {
+        guard !busy, !signedOut else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        var action: String?
+        var saving = false
+        do {
+            switch operation {
+            case .testNotification:
+                struct Outcome: Decodable { let ok: Bool }
+                let data = try await transport.send(.testNotification)
+                guard !signedOut else { return }
+                message = try JSONDecoder().decode(Outcome.self, from: data).ok
+                    ? "Test notification sent." : "Phone notifications are off."
+                return
+            case .discard: clear()
+            case .repair(let enabled):
+                _ = try await transport.send(.repair(enabled))
+            case .stage(let key): action = key
+            case .save: saving = true
+            case .refresh: break
+            }
+            guard !signedOut else { return }
+            var changed = pending
+            // Pin even an untouched date picker when a timer is switched on.
+            for field in page?.fields ?? [] where field.control == "datetime" && field.visible(values) {
+                if let parent = field.when?.field, changed[parent] != nil { changed[field.id] = values[field.id] }
+            }
+            var journal = edits
+            if !changed.isEmpty || action != nil { journal.append(Edit(values: changed, action: action)) }
+            let request = Request(input: .init(base: journal.isEmpty ? nil : page?.base, edits: journal))
+            if saving {
+                guard changes > 0, page?.fields.contains(where: invalid) == false else {
+                    message = "Check the highlighted settings."
+                    return
+                }
+                _ = try await transport.send(.saveSettings(JSONEncoder().encode(["native": request])))
+                guard !signedOut else { return }
+                clear()
+                journal = []
+            }
+            let load = saving ? Request(input: .init(base: nil, edits: [])) : request
+            let data = try await transport.send(.screen(JSONEncoder().encode(load)))
+            guard !signedOut else { return }
+            let next = try Screen.Settings.decode(data)
+            guard journal.isEmpty || (page?.base == next.base &&
+                (action != nil || changed.keys.allSatisfy({ key in next.fields.contains { $0.id == key && $0.supported } })))
+                else { throw LiveError.invalid }
+            edits = next.changes == 0 ? [] : journal
+            page = next
+            values = Dictionary(uniqueKeysWithValues: next.fields.filter(\.supported).map { ($0.id, $0.initial) })
+            if !next.tabs.contains(where: { $0.id == tab }) { tab = next.tabs.first?.id ?? "" }
+            if saving { message = "Settings saved." }
+        } catch {
+            guard !signedOut else { return }
+            if error as? LiveError == .revoked { message = "Session expired. Sign in again." }
+            else if case .testNotification = operation { message = "Couldn’t send the test notification." }
+            else if changes > 0 { message = "Settings may have changed. Your edits are here. Retry or discard to reload." }
+            else { message = "Couldn’t load settings. Retry or use the dashboard." }
+        }
+    }
+
+    private func clear() {
+        page = nil
+        values = [:]
+        edits = []
+        message = nil
+    }
+
+    func logout() {
+        signedOut = true
+        clear()
+    }
+}

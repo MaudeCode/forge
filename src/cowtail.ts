@@ -76,6 +76,8 @@ export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => stri
   const requestId = setting.key === 'needsYou' && typeof event.data.requestId === 'string' ? event.data.requestId : undefined;
   const approval = requestId && event.data.kind === 'approval';
   const links = prLinks(urls());
+  if (origin && event.jobId && /^[a-zA-Z0-9_-]{1,128}$/.test(event.jobId))
+    links.push({ label: 'Open run', url: new URL('/runs/' + event.jobId, origin).href });
   if (requestId && origin && typeof event.data.threadId === 'string')
     links.unshift({ label: 'Open in T3', url: new URL('/api/threads/' + encodeURIComponent(event.data.threadId) + '/open', origin).href });
   if (setting.key === 'intakeNeedsYou' && origin && typeof ticketKey === 'string')

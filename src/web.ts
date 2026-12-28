@@ -8,7 +8,8 @@ import { buildDispatchCommand, callControl, type ControlCommand } from "./contro
 import { overrideLimitsSchema, dispatchProviderSchema } from "./config.ts";
 import { body, createWebAuth, json, type WebAuthOptions } from "./web-auth.ts";
 import { nativeHistory } from "./web-native-runs.ts";
-import { nativeScreen } from "./web-native.ts";
+import { settingsDraft } from "./web-native-settings.ts";
+import { nativeScreen, screenRequest } from "./web-native.ts";
 import { createNativeActions } from "./web-native-actions.ts";
 import { createStaticHandler } from "./web-static.ts";
 import { createWebStream, ON_DEMAND, sectionSet, shown, type WebStreamOptions } from "./web-stream.ts";
@@ -191,6 +192,10 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
 }) {
   const { dataDir, run = runFactory, now = Date.now } = options;
   const control = (command: WebCommand) => runWebControl(dataDir, command, run, options.offlineOwner);
+  const catalog = async (catalog: "sources" | "model-catalog") => {
+    const result = await control({ type: "health", catalog });
+    return result.code ? undefined : result.data;
+  };
   const auth = createWebAuth(options);
   const { epicPins } = options;
   const readState = () => {
@@ -241,6 +246,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         };
         if (path === "/api/native/screen" && req.method === "POST")
           return json(res, 200, await nativeScreen(await body(req), readState, dataDir, {
+            catalog,
             storage: async input => {
               if (res.destroyed) throw new Error("Inspection cancelled");
               const result = await cleanupRead(input);
@@ -378,9 +384,13 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             });
           settingsBusy = true;
           try {
+            const native = path === "/api/config" && input && typeof input === "object" && Object.hasOwn(input, "native")
+              ? z.strictObject({ native: screenRequest }).parse(input) : undefined;
+            const draft = native && await settingsDraft(native.native, readState, catalog);
+            if (native && !draft) return json(res, 409, { message: "Settings changed. Review your draft before reloading." });
             const result =
               path === "/api/config"
-                ? await run(["config-save"], input)
+                ? await run(["config-save"], draft?.payload ?? input)
                 : await run([
                     toggles[path][
                       z.object({ enabled: z.boolean() }).strict().parse(input)
@@ -392,6 +402,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             return json(
               res,
               result.code ? 409 : 200,
+              native ? (result.code ? { message: "Could not save settings. Check the fields and reload if settings changed." } : { ok: true }) :
               result.code ? result.data : { ok: true, config: path === "/api/config" ? result.data : undefined },
             );
           } finally {

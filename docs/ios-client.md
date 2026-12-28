@@ -118,6 +118,18 @@ Set `FORGE_NATIVE_PREVIEW=shell/session,/start/new,/start` on a fixture server. 
 
 **FORGE-400 parity evidence.** For `/start`, `/start/new` and `shell/requests`, `test/web.test.ts` covers scope, next eligible, answer binding, investigation and captured chain options. `test/hold-answer.test.ts` owns interruption and retry through tracker writes. FactoryCore’s `LiveStoreTests` exercises ordered receipts, duplicate prevention, missing replies, recovery and renumbering. Hosted `RecoveryTests` opens the signed-in link and declines the override. `ScreenViewTests` owns loading, failed and empty rendering. These synthetic checks leave installed-build evidence and the default unchanged.
 
+## Native settings preview
+
+Enable `shell/session,/settings` in `FORGE_NATIVE_PREVIEW` to offer the gear in Controls. The installed editor requests `/settings` with `controls` and `settings.v1`. Removing the preview leaves web Settings available. The tabs and their groups come from the server. Add a setting by registering a supported field, its bounds or choices and its writer together. For example, Discovery's cooldown uses the range control without a client property for that setting.
+
+The editor retains one in-memory draft per signed-in session. Close can keep it for a return visit. Refresh replays the ordered edits against the original base. Save posts the same envelope under `native` to `/api/config`. Only registered writers can modify a copy of the current configuration. Existing validation and the on-disk base check still run. Immediate repair switches use the existing switch route and never join the edits. Discard reloads, logout clears the draft, and a failed read or save leaves the unsaved values available.
+
+Projects, label ranks and models share the row menu and move handles. Refresh reads the existing T3 and tracker catalogs. Missing choices leave the saved value in place. Limits display the scheduler’s readings and bind weekly reset choices to the offered timestamp. Notification choices and the test request use Cowtail. A run link opens the authenticated run page without answering or starting anything.
+
+The Tokens section uses the existing owner routes with `X-Forge-Native: settings.v1`. The list supplies permissions, warnings and a revision per token. Changes to an existing token send that revision in `If-Match`. Another rotation or edit invalidates it, a usage timestamp alone does not. Creation and regeneration return the secret only to the disclosure view. Explicit copy uses a local pasteboard entry that expires. Leaving the app, dismissing the view or signing out clears the disclosure.
+
+**FORGE-407 parity evidence.** The settings, projects, models, capacity, notifications and tokens entries retain their individual operations, browser fixtures and hosted owners. `test/web.test.ts` exercises the registry through the session API, `test/cowtail.test.ts` owns delivery and return links, and `test/mcp.test.ts` verifies the owner routes. FactoryCore’s `LiveStoreTests` owns recovery and disclosure lifetime. `SettingsTests` mounts the real editor. This preview leaves the installed build and final cutover evidence to FORGE-417.
+
 ## iPhone Duo app
 
 Open `ios/Factory.xcodeproj` with Xcode 27.1 or later. Set `FACTORY_HOST` in a private build configuration to Forge’s HTTPS hostname. Use `DEVELOPMENT_TEAM` from the signing account for device archives. Debug builds also accept a localhost fixture port.

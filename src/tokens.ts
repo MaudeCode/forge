@@ -29,6 +29,11 @@ type Row = { id: string; name: string; permissions: string; created_at: string; 
 const view = (row: Row): Token => ({ id: row.id, name: row.name, permissions: JSON.parse(row.permissions), createdAt: row.created_at, lastUsedAt: row.last_used_at });
 const columns = 'id, name, permissions, created_at, last_used_at';
 
+// The owner can review a token without seeing its verifier. Usage timestamps
+// change independently and must not invalidate that review.
+type VersionedRow = Row & { hash: string };
+const revision = (row: VersionedRow) => hash(JSON.stringify([row.id, row.name, row.permissions, row.hash]));
+export class TokenChanged extends Error {}
 export class Tokens {
   private readonly statement: ReturnType<typeof statementCache>;
   private readonly now: () => number;
@@ -56,25 +61,46 @@ export class Tokens {
   list() {
     return (this.statement(`SELECT ${columns} FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at, rowid`).all() as Row[]).map(view);
   }
+  reviewed() {
+    return (this.statement(`SELECT ${columns}, hash FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at, rowid`).all() as VersionedRow[])
+      .map(row => ({ ...view(row), revision: revision(row) }));
+  }
+  private expected(id: string, match?: string) {
+    const row = this.statement(`SELECT ${columns}, hash FROM api_tokens WHERE id = ? AND revoked_at IS NULL`).get(id) as VersionedRow | undefined;
+    if (match !== undefined && (!row || revision(row) !== match)) throw new TokenChanged();
+    return row;
+  }
+  private change(row: VersionedRow, assignment: 'name = ?, permissions = ?' | 'hash = ?' | 'revoked_at = ?', ...values: string[]) {
+    const result = this.statement(`UPDATE api_tokens SET ${assignment}
+      WHERE id = ? AND revoked_at IS NULL AND hash = ? AND name = ? AND permissions = ?`)
+      .run(...values, row.id, row.hash, row.name, row.permissions);
+    if (!result.changes) throw new TokenChanged();
+  }
   create(body: unknown) {
     const { name, permissions } = this.parse(body), id = randomUUID(), secret = newSecret();
     this.statement('INSERT INTO api_tokens(id, name, hash, permissions, created_at) VALUES(?, ?, ?, ?, ?)').run(id, name, hash(secret), permissions, this.time());
     return { token: this.get(id)!, secret };
   }
-  update(id: string, body: unknown) {
-    if (!this.get(id)) return undefined;
+  update(id: string, body: unknown, match?: string) {
+    const row = this.expected(id, match);
+    if (!row) return undefined;
     const { name, permissions } = this.parse(body, id);
-    this.statement('UPDATE api_tokens SET name = ?, permissions = ? WHERE id = ? AND revoked_at IS NULL').run(name, permissions, id);
+    this.change(row, 'name = ?, permissions = ?', name, permissions);
     return this.get(id);
   }
   // A new secret for the same token: the old one stops working at once.
-  regenerate(id: string) {
+  regenerate(id: string, match?: string) {
+    const row = this.expected(id, match);
+    if (!row) return undefined;
     const secret = newSecret();
-    if (!this.statement('UPDATE api_tokens SET hash = ? WHERE id = ? AND revoked_at IS NULL').run(hash(secret), id).changes) return undefined;
+    this.change(row, 'hash = ?', hash(secret));
     return { token: this.get(id)!, secret };
   }
-  revoke(id: string) {
-    return this.statement('UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(this.time(), id).changes > 0;
+  revoke(id: string, match?: string) {
+    const row = this.expected(id, match);
+    if (!row) return false;
+    this.change(row, 'revoked_at = ?', this.time());
+    return true;
   }
   // The active token a secret belongs to. Use is recorded at most once a minute per token.
   authenticate(secret: string) {

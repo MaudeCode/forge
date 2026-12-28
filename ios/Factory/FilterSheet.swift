@@ -154,7 +154,7 @@ extension FilterSheet {
         case "segment", "picker":
             let picker = Picker(field.text, selection: value) {
                 if !choices.contains(where: { $0.id == value.wrappedValue }) {
-                    Text("Select").tag(value.wrappedValue)
+                    Text(value.wrappedValue.isEmpty ? "Select" : value.wrappedValue).tag(value.wrappedValue)
                 }
                 ForEach(choices) { option in Text(verbatim: option.text).tag(option.value) }
             }
@@ -168,7 +168,7 @@ extension FilterSheet {
                 let selected = ids.contains(option.id)
                 choice(option.text, selected: selected) {
                     value.wrappedValue = (selected ? ids.filter { $0 != option.id } : ids + [option.id]).joined(separator: ",")
-                }
+                }.buttonStyle(.borderless)
             }
         case "datetime":
             if let date = Date.forgeTimestamp(field.initial) {
@@ -197,7 +197,7 @@ extension FilterSheet {
                                 if !choices.contains(where: { $0.value == value.wrappedValue }) {
                                     Text("Custom").tag(value.wrappedValue)
                                 }
-                            }.pickerStyle(.menu)
+                            }.pickerStyle(.menu).labelsHidden()
                         }
                     }
                 }

@@ -50,6 +50,10 @@ struct ScreenView: View {
         return name
     }
 
+    static func notice(_ text: String, symbol icon: String? = nil) -> some View {
+        Label(text, systemImage: symbol(icon, fallback: "info.circle"))
+    }
+
     private var pagePath: String? {
         guard let page, page.filters != nil else { return address ?? page.flatMap { Dashboard.isPagePath($0.route) ? $0.route : nil } }
         let query = list.address ?? ""
@@ -58,19 +62,7 @@ struct ScreenView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    heading.fixedSize()
-                    Spacer()
-                    actions
-                }
-                VStack(alignment: .leading) {
-                    heading
-                    actions
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            ScreenHeader(heading: heading, actions: actions)
             if let selection = page?.selection, list.selecting {
                 HStack {
                     target(Text("\(list.selected.count) selected"), selection.menu)
@@ -558,10 +550,9 @@ struct ScreenView: View {
     private func target<Content: View>(_ view: Content, _ menu: [Screen.Command]?, path: String? = nil,
                                        item: Screen.Row? = nil, section: String? = nil) -> some View {
         if let menu, !menu.isEmpty {
-            view.contentShape(Rectangle())
-                .contextMenu { buttons(menu, path: path, item: item, section: section, menu: true) }
-                // SwiftUI prepends each action to UIKit's custom actions.
-                .accessibilityActions { buttons(Array(menu.reversed()), path: path, item: item, section: section, menu: true, voice: true) }
+            view.screenMenu(menu) { commands, voice in
+                buttons(commands, path: path, item: item, section: section, menu: true, voice: voice)
+            }
         } else { view }
     }
 
@@ -613,7 +604,7 @@ struct ScreenView: View {
             } currentValueLabel: { Text("\(value) of \(total)") }
             .accessibilityValue("\(value) of \(total)")
         case "notice":
-            Label(item.text, systemImage: Self.symbol(item.symbol, fallback: "info.circle")).foregroundStyle(tint(item.tone))
+            Self.notice(item.text, symbol: item.symbol).foregroundStyle(tint(item.tone))
         case "markdown":
             // Inline emphasis only. Never resolve an image, autolink, HTML tag or Markdown destination.
             if !item.text.contains(where: { "<[]".contains($0) }),
@@ -718,5 +709,39 @@ struct StartScreen: View {
             .onChange(of: phase) { _, next in if next == .active { live.foreground() } }
             .onChange(of: live.connection) { _, next in if next == .signedOut { screen.close() } }
             .onDisappear { live.leaveStart() }
+    }
+}
+
+extension View {
+    @ViewBuilder func screenMenu<Actions: View>(_ menu: [Screen.Command],
+        @ViewBuilder buttons: @escaping ([Screen.Command], Bool) -> Actions) -> some View {
+        if menu.isEmpty { self }
+        else {
+            contentShape(Rectangle())
+                .contextMenu { buttons(menu, false) }
+                // SwiftUI prepends each action to UIKit's custom actions.
+                .accessibilityActions { buttons(Array(menu.reversed()), true) }
+        }
+    }
+}
+
+struct ScreenHeader<Heading: View, Actions: View>: View {
+    let heading: Heading
+    let actions: Actions
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                heading.fixedSize()
+                Spacer()
+                actions
+            }
+            VStack(alignment: .leading) {
+                heading
+                actions
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 }

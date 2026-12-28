@@ -1,0 +1,329 @@
+import FactoryCore
+import SwiftUI
+
+struct SettingsView: View {
+    typealias Group = Screen.Settings.Group
+    @ObservedObject var draft: SettingsDraft
+    var tokens: TokenAccess?
+    let open: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var selected: [String: String] = [:]
+    @State private var confirm: Screen.Command?
+    @State private var leaving = false
+    @State private var discarding = false
+    @State private var dragID = UUID().uuidString
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHeader(heading: title, actions: header)
+            Form {
+                if let message = draft.message { ScreenView.notice(message).accessibilityAddTraits(.updatesFrequently) }
+                if let page = draft.page {
+                    Picker("Section", selection: $draft.tab) {
+                        ForEach(page.tabs) { Text(verbatim: $0.text).tag($0.id) }
+                    }
+                    .pickerStyle(.menu)
+                    if let tab = page.tabs.first(where: { $0.id == draft.tab }) {
+                        content(tab)
+                    }
+                } else if draft.busy {
+                    ProgressView("Loading settings")
+                } else {
+                    ContentUnavailableView("Settings unavailable", systemImage: "gearshape")
+                }
+            }
+            .disabled(draft.busy)
+            .scrollDismissesKeyboard(.interactively)
+            .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
+                Button("Keep draft and close") { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            }
+            .confirmationDialog("Discard unsaved changes?", isPresented: $discarding, titleVisibility: .visible) {
+                Button("Discard changes", role: .destructive) { selected = [:]; run(.discard) }
+            }
+            .alert(confirm?.dialog?.title ?? "", isPresented: Binding(get: { confirm != nil },
+                set: { if !$0 { confirm = nil } }), presenting: confirm) { command in
+                Button(command.dialog?.confirm ?? command.text, role: .destructive) { invoke(command) }
+                Button("Cancel", role: .cancel) {}
+            } message: { command in Text(verbatim: command.dialog?.message ?? "") }
+        }
+        .interactiveDismissDisabled(draft.busy || draft.changes > 0)
+        .task { if draft.page == nil || draft.changes == 0 { await draft.perform() } }
+    }
+
+    private var title: some View {
+        Text(draft.changes == 0 ? "Settings" : "Settings · \(draft.changes)")
+            .font(.headline.monospacedDigit()).accessibilityAddTraits(.isHeader)
+            .accessibilityValue(draft.changes == 0 ? "" : "\(draft.changes) unsaved")
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            if draft.changes > 0 {
+                Button("Discard changes", systemImage: "arrow.uturn.backward") { discarding = true }
+                    .frame(minWidth: 44, minHeight: 44).help("Discard changes")
+                Button("Save changes", systemImage: "checkmark") { run(.save) }
+                    .frame(minWidth: 44, minHeight: 44).help("Save changes").keyboardShortcut("s")
+            }
+            Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
+                .frame(minWidth: 44, minHeight: 44).help("Refresh settings")
+            Button("Close settings", systemImage: "xmark") {
+                if draft.changes > 0 { leaving = true } else { dismiss() }
+            }.frame(minWidth: 44, minHeight: 44).help("Close settings")
+        }.labelStyle(.iconOnly).disabled(draft.busy)
+    }
+
+    private func run(_ operation: SettingsDraft.Operation) {
+        Task { await draft.perform(operation) }
+    }
+
+    @ViewBuilder private func content(_ tab: Screen.Settings.Tab) -> some View {
+        let rows = tab.groups.filter { $0.parent == nil && $0.order != nil }
+        let active = rows.first { $0.id == selected[tab.id] } ?? rows.first
+        if tab.id == "tokens", let tokens { TokenPanel(access: tokens) }
+        if tab.groups.isEmpty { Text("No settings available").foregroundStyle(.secondary) }
+        ForEach(tab.groups.filter { $0.parent == nil && $0.order == nil }) { group($0) }
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { row in
+                    HStack {
+                        FilterSheet.choice(row.text, selected: row.id == active?.id) { selected[tab.id] = row.id }
+                        if !row.menu.isEmpty { Menu("Actions for " + row.text, systemImage: "ellipsis.circle") {
+                            commands(row.menu)
+                        }.labelStyle(.iconOnly).help("Actions for " + row.text) }
+                        handle(row)
+                    }.screenMenu(row.menu) { menu, _ in commands(menu) }
+                }
+            }
+            if let active {
+                group(active)
+                ForEach(tab.groups.filter { $0.parent == active.id }) { group($0) }
+            }
+        }
+    }
+
+    @ViewBuilder private func group(_ group: Group) -> some View {
+        Section {
+            if let detail = group.detail { Text(verbatim: detail).foregroundStyle(.secondary) }
+            ForEach(group.dates ?? []) { stamp in
+                if let date = Date.forgeTimestamp(stamp.value) {
+                    LabeledContent(stamp.text) { Text(date.formatted(date: .abbreviated, time: .shortened)) }
+                }
+            }
+            ForEach(group.fields.filter { $0.visible(draft.values) }) { field in
+                control(field)
+            }
+            if !group.actions.isEmpty { commands(group.actions) }
+        } header: {
+            HStack {
+                Text(verbatim: group.text)
+                Spacer()
+                let menu = group.head ?? group.menu
+                if !menu.isEmpty {
+                    Menu("Actions for " + group.text, systemImage: "ellipsis.circle") { commands(menu) }
+                        .labelStyle(.iconOnly).help("Actions for " + group.text)
+                }
+                if group.parent != nil && group.order != nil { handle(group) }
+            }.screenMenu(group.head ?? group.menu) { menu, _ in commands(menu) }
+        }
+    }
+
+    private func handle(_ row: Group) -> some View {
+        Image(systemName: "line.3.horizontal").frame(width: 44, height: 44)
+            .contentShape(Rectangle()).accessibilityLabel("Move " + row.text)
+            .draggable(dragID + row.id)
+            .dropDestination(for: String.self) { values, _ in
+                guard let item = values.first, item.hasPrefix(dragID),
+                      let source = draft.page?.tabs.flatMap(\.groups).first(where: { dragID + $0.id == item }),
+                      source.order == row.order, source.id != row.id else { return false }
+                selected[draft.tab] = row.parent ?? row.id
+                run(.stage(source.id + ":to:" + row.id))
+                return true
+            }
+    }
+
+    @ViewBuilder private func control(_ field: Screen.Form.Field) -> some View {
+        let values = Binding(get: { draft.values }, set: { next in
+            if field.immediate == "repair" { run(.repair(next[field.id] == "true")) }
+            else {
+                draft.update(next)
+                if field.refresh == true { run(.refresh) }
+            }
+        })
+        VStack(alignment: .leading, spacing: 6) {
+            if field.control == "text" || (field.control == "segment" && !typeSize.isAccessibilitySize &&
+                field.choices(draft.values).count <= 3) {
+                Text(verbatim: field.text).font(.subheadline).foregroundStyle(.secondary)
+            }
+            FilterSheet.control(field, draft: values, largeText: typeSize.isAccessibilitySize)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .disabled(field.available == false)
+            if draft.invalid(field) { Text("Check " + field.text).foregroundStyle(.red).font(.footnote) }
+        }
+    }
+
+    private func commands(_ menu: [Screen.Command]) -> some View {
+        ForEach(menu) { command in
+            Button(command.denial ?? command.text, systemImage: ScreenView.symbol(command.symbol),
+                   role: command.destructive == true ? .destructive : nil) {
+                if command.dialog != nil { confirm = command } else { invoke(command) }
+            }.disabled(command.available == false || draft.busy).help(command.text)
+        }
+    }
+
+    private func invoke(_ command: Screen.Command) {
+        guard let key = command.target, command.available != false else { return }
+        switch command.intent {
+        case "choose": selected[draft.tab] = key
+        case "testNotification": run(.testNotification)
+        case "external": open(key)
+        case "apply":
+            let tab = draft.tab
+            let rows = draft.page?.tabs.first { $0.id == tab }?.groups.filter { $0.parent == nil && $0.order != nil } ?? []
+            Task {
+                await draft.perform(.stage(key))
+                guard draft.message == nil else { return }
+                if let i = rows.firstIndex(where: { key.hasPrefix($0.id + ":") }) {
+                    let next = i + (key.hasSuffix(":up") ? -1 : key.hasSuffix(":down") ? 1 : 0)
+                    if rows.indices.contains(next) { selected[tab] = rows[next].id }
+                } else if let added = draft.page?.tabs.first(where: { $0.id == tab })?.groups
+                    .last(where: { $0.parent == nil && $0.order != nil && !rows.map(\.id).contains($0.id) }) {
+                    selected[tab] = added.id
+                }
+            }
+        default: break
+        }
+    }
+}
+
+private struct TokenPanel: View {
+    @ObservedObject var access: TokenAccess
+    @Environment(\.scenePhase) private var phase
+    @State private var editor = false
+    @State private var selected: TokenAccess.Item?
+    @State private var pending: Screen.Command?
+    @State private var values = [String: String]()
+
+    var body: some View {
+        Section {
+            if let message = access.message { ScreenView.notice(message) }
+            if access.busy { ProgressView("Updating tokens") }
+            if let catalog = access.catalog {
+                if editor {
+                    ForEach(catalog.fields) { field in
+                        FilterSheet.control(field, draft: $values, largeText: false)
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    }
+                    HStack {
+                        Button("Cancel", systemImage: "xmark") { cancel() }.help("Cancel")
+                        Spacer()
+                        Button(selected == nil ? "Create token" : "Save token", systemImage: "checkmark") {
+                            Task {
+                                if await access.perform(selected == nil ? .create : .edit, item: selected, values: values) { cancel() }
+                            }
+                        }.help("Save token")
+                        .disabled(!catalog.fields.allSatisfy { $0.accepts(values[$0.id] ?? "", draft: values) })
+                    }.buttonStyle(.borderless)
+                } else {
+                    Button(catalog.create.text, systemImage: ScreenView.symbol(catalog.create.symbol)) {
+                        edit(nil)
+                    }.disabled(catalog.create.available == false).help(catalog.create.text)
+                    if catalog.tokens.isEmpty { Text("No tokens").foregroundStyle(.secondary) }
+                    ForEach(catalog.tokens) { token in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: token.name)
+                                let labels = token.permissions.map { id in catalog.permissions.first { $0.id == id }?.label ?? id }
+                                Text(labels.isEmpty ? "No permissions" : labels.joined(separator: ", "))
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Menu("Actions for " + token.name, systemImage: "ellipsis.circle") {
+                                commands(token.menu, token)
+                            }.labelStyle(.iconOnly).help("Actions for " + token.name)
+                        }.screenMenu(token.menu) { menu, _ in commands(menu, token) }
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Text("MCP clients")
+                Spacer()
+                Button("Refresh tokens", systemImage: "arrow.clockwise") {
+                    Task { await access.perform(.list) }
+                }.labelStyle(.iconOnly).help("Refresh tokens").disabled(editor)
+            }
+        }
+        .disabled(access.busy)
+        .task { await access.perform(.list) }
+        .alert(pending?.dialog?.title ?? "", isPresented: Binding(get: { pending != nil },
+            set: { if !$0 { pending = nil } }), presenting: pending) { command in
+            Button(command.dialog?.confirm ?? command.text, role: .destructive) {
+                guard let action = TokenAccess.Action(rawValue: command.intent) else { return }
+                Task { await access.perform(action, item: selected) }
+            }
+            Button("Cancel", role: .cancel) { cancel() }
+        } message: { command in Text(verbatim: command.dialog?.message ?? "") }
+        .fullScreenCover(isPresented: Binding(get: { access.disclosure != nil },
+            set: { if !$0 { access.clearDisclosure() } })) { TokenDisclosure(access: access) }
+        .onChange(of: phase) { _, next in if next != .active { access.clearDisclosure() } }
+        .onDisappear { if access.disclosure == nil { access.clearDisclosure() } }
+    }
+
+    private func edit(_ item: TokenAccess.Item?) {
+        selected = item
+        values = ["name": item?.name ?? "", "permissions": item?.permissions.joined(separator: ",") ?? ""]
+        editor = true
+    }
+
+    private func cancel() {
+        editor = false
+        selected = nil
+        values = [:]
+    }
+
+    private func commands(_ commands: [Screen.Command], _ item: TokenAccess.Item) -> some View {
+        ForEach(commands) { command in
+            Button(command.text, systemImage: ScreenView.symbol(command.symbol),
+                   role: command.destructive == true ? .destructive : nil) {
+                if command.intent == "edit" { edit(item) }
+                else if ["regenerate", "revoke"].contains(command.intent), command.dialog != nil {
+                    selected = item
+                    pending = command
+                }
+            }.disabled(command.available == false)
+        }
+    }
+}
+
+private struct TokenDisclosure: View {
+    @ObservedObject var access: TokenAccess
+    @Environment(\.scenePhase) private var phase
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if phase == .active, let secret = access.disclosure {
+                    Text("Copy the token now. It won’t be shown again.")
+                    Text(verbatim: secret).font(.body.monospaced()).privacySensitive().accessibilityHidden(true)
+                    Button(copied ? "Copied" : "Copy token", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                        guard let value = access.disclosure else { return }
+                        UIPasteboard.general.setItems([["public.utf8-plain-text": value]],
+                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                        copied = true
+                    }.help("Copy token")
+                }
+            }
+            .navigationTitle("New token")
+            .toolbar {
+                Button("Done", systemImage: "checkmark") { access.clearDisclosure() }.help("Done")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            access.clearDisclosure()
+        }
+        .onDisappear { access.clearDisclosure() }
+    }
+}
