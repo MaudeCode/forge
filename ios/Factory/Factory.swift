@@ -94,7 +94,7 @@ private struct RailState: Decodable, Equatable {
     }
     let detail: Detail?
     let start, prefill: String?
-    let listRevision: Int?
+    let listRevision, settingsRevision: Int?
     let storage: Bool?
     let cleanupStates: [String]?
     let connected: Bool?
@@ -775,6 +775,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
            let host = screenSheet as? UIHostingController<ScreenView>,
            host.rootView.address != nil {
             host.rootView.revision += 1
+        }
+        if let live, screenSheet is UIHostingController<SettingsView>,
+           rail?.settingsRevision != next.settingsRevision || rail?.connected != next.connected {
+            Task { await live.settings.perform(.status) }
         }
         if rail == nil { live?.reconcile() }
         if live != nil, starts.contains(where: { $0.route == "/start/new" }) {

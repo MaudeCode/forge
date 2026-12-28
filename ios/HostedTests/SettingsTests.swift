@@ -54,21 +54,34 @@ final class SettingsTests: XCTestCase {
     }
 
     func testSessionSummaryOpensQueueWithOriginFromAccessibleMenu() async throws {
+        try await checkMenu(tab: "sessions", size: CGSize(width: 390, height: 844), title: "3 tickets not started",
+            detail: "Reported by T3 sessions", action: "Open in Queue", target: "/queue?origin=sessions")
+    }
+
+    func testExpandedRepairMenuCopiesTheWorkflowLink() async throws {
+        try await checkMenu(tab: "repair", size: CGSize(width: 840, height: 600), title: "ci.yml",
+            detail: "Following run 42", action: "Copy link", target: "https://github.com/example/app/actions/workflows/ci.yml", copy: true)
+    }
+
+    private func checkMenu(tab: String, size: CGSize, title: String, detail: String, action label: String,
+                           target: String, copy: Bool = false) async throws {
         let peer = SettingsPeer()
-        peer.tab = "sessions"
+        peer.tab = tab
         peer.groups = """
-        {"id":"summary","text":"3 tickets not started","detail":"Reported by T3 sessions","fields":[],"actions":[],
-         "menu":[{"intent":"external","text":"Open in Queue","target":"/queue?origin=sessions","symbol":"arrow.right"}]}
+        {"id":"summary","text":"\(title)","detail":"\(detail)","fields":[],"actions":[],
+         "menu":[{"intent":"\(copy ? "copyLink" : "external")","text":"\(label)","target":"\(target)","symbol":"link"}]}
         """
         let draft = SettingsDraft(transport: peer)
-        var opened: String?
-        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
-            window.rootViewController = UIHostingController(rootView: SettingsView(draft: draft) { opened = $0 })
+        var opened: String?, copied: String?
+        try await withWindow(size, style: .light, category: .large) { window, scene in
+            let view = SettingsView(draft: draft, copyLink: { copied = $0 }) { opened = $0 }
+            window.rootViewController = UIHostingController(rootView: view)
             window.makeKeyAndVisible()
-            let row = try await element("Reported by T3 sessions", window, scene)
-            let action = try XCTUnwrap(row.accessibilityCustomActions?.first { $0.name == "Open in Queue" })
+            let row = try await element(detail, window, scene)
+            let action = try XCTUnwrap(row.accessibilityCustomActions?.first { $0.name == label })
             XCTAssertTrue(try XCTUnwrap(action.actionHandler)(action))
-            XCTAssertEqual(opened, "/queue?origin=sessions")
+            XCTAssertEqual(opened, copy ? nil : target)
+            XCTAssertEqual(copied, copy ? target : nil)
         }
     }
 

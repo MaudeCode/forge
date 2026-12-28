@@ -53,6 +53,8 @@ public final class SettingsDraft: ObservableObject {
     private let transport: any LiveTransport
     private var edits = [Edit]()
     private var signedOut = false
+    private var refreshPending = false
+    private var statusRead: UUID?
     @Published public private(set) var page: Screen.Settings?
     @Published public private(set) var busy = false
     @Published public private(set) var message: String?
@@ -80,7 +82,7 @@ public final class SettingsDraft: ObservableObject {
     }
 
     public func open(_ address: String?) async {
-        if page == nil || changes == 0 { await perform() }
+        await perform(.status)
         guard let address, let tabs = page?.tabs else { return }
         let components = URLComponents(string: address)
         let view = components?.queryItems?.first { $0.name == "view" }?.value
@@ -91,16 +93,35 @@ public final class SettingsDraft: ObservableObject {
     }
 
     public enum Operation: Sendable {
-        case refresh, stage(String), save, discard, toggle(String, Bool), testNotification
+        case refresh, status, stage(String), save, discard, toggle(String, Bool), testNotification
     }
 
     public func perform(_ operation: Operation = .refresh) async {
-        guard !busy, !signedOut else { return }
-        busy = true
-        message = nil
-        defer { busy = false }
+        guard !signedOut else { return }
+        let background: Bool
+        if case .status = operation, page != nil { background = true } else { background = false }
+        if busy || (background && statusRead != nil) {
+            if case .status = operation { refreshPending = true }
+            return
+        }
+        // Keep the active editor and keyboard available during background reads.
+        // An explicit operation supersedes any earlier status response.
+        let token = background ? UUID() : nil
+        statusRead = token
+        if !background {
+            busy = true
+            message = nil
+        }
+        defer {
+            if !background { busy = false }
+            if statusRead == token { statusRead = nil }
+            if !busy && statusRead == nil && refreshPending {
+                refreshPending = false
+                Task { await perform(.status) }
+            }
+        }
         var action: String?
-        var saving = false
+        var saving = false, preserveInput = false
         do {
             switch operation {
             case .testNotification:
@@ -111,7 +132,9 @@ public final class SettingsDraft: ObservableObject {
                     ? "Test notification sent." : "Phone notifications are off."
                 return
             case .discard: clear()
+            case .status: preserveInput = true
             case .toggle(let key, let enabled):
+                preserveInput = true
                 guard page?.fields.contains(where: { $0.immediate == key && $0.available != false }) == true else { return }
                 _ = try await transport.send(.toggle(key, enabled))
             case .stage(let key): action = key
@@ -119,14 +142,16 @@ public final class SettingsDraft: ObservableObject {
             case .refresh: break
             }
             guard !signedOut else { return }
-            var changed = pending
+            // A live result must not submit partially typed fields or turn
+            // an uncommitted selection into a new server-side edit.
+            var changed = preserveInput ? [:] : pending
             // Pin even an untouched date picker when a timer is switched on.
             for field in page?.fields ?? [] where field.control == "datetime" && field.visible(values) {
                 if let parent = field.when?.field, changed[parent] != nil { changed[field.id] = values[field.id] }
             }
             var journal = edits
             if !changed.isEmpty || action != nil { journal.append(Edit(values: changed, action: action)) }
-            let request = Request(input: .init(base: journal.isEmpty ? nil : page?.base, edits: journal))
+            let request = Request(input: .init(base: journal.isEmpty && (!preserveInput || pending.isEmpty) ? nil : page?.base, edits: journal))
             if saving {
                 guard changes > 0, page?.fields.contains(where: invalid) == false else {
                     message = "Check the highlighted settings."
@@ -139,18 +164,19 @@ public final class SettingsDraft: ObservableObject {
             }
             let load = saving ? Request(input: .init(base: nil, edits: [])) : request
             let data = try await transport.send(.screen(JSONEncoder().encode(load)))
-            guard !signedOut else { return }
+            guard !signedOut, statusRead == token else { return }
+            let local = preserveInput ? pending : [:]
             let next = try Screen.Settings.decode(data)
-            guard journal.isEmpty || (page?.base == next.base &&
-                (action != nil || changed.keys.allSatisfy({ key in next.fields.contains { $0.id == key && $0.supported } })))
+            guard (journal.isEmpty && local.isEmpty) || (page?.base == next.base &&
+                (action != nil || Set(changed.keys).union(local.keys).allSatisfy({ key in next.fields.contains { $0.id == key && $0.supported } })))
                 else { throw LiveError.invalid }
             edits = next.changes == 0 ? [] : journal
             page = next
-            values = Dictionary(uniqueKeysWithValues: next.fields.filter(\.supported).map { ($0.id, $0.initial) })
+            values = Dictionary(uniqueKeysWithValues: next.fields.filter(\.supported).map { ($0.id, local[$0.id] ?? $0.initial) })
             if !next.tabs.contains(where: { $0.id == tab }) { tab = next.tabs.first?.id ?? "" }
             if saving { message = "Settings saved." }
         } catch {
-            guard !signedOut else { return }
+            guard !signedOut, statusRead == token else { return }
             if error as? LiveError == .revoked { message = "Session expired. Sign in again." }
             else if case .testNotification = operation { message = "Couldn’t send the test notification." }
             else if changes > 0 { message = "Settings may have changed. Your edits are here. Retry or discard to reload." }

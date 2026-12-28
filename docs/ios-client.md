@@ -148,7 +148,13 @@ With the same preview enabled, open the gear on Sources. Clients advertising `so
 
 Save applies staged changes to watches, project assignment, prompts and intervals. Automatic reviews takes effect immediately. Review now confirms one due release even while paused. It uses the native action exchange with empty parameters. Forge checks the watch, project, tags and verified commits again at reservation. Refresh after a change to review the replacement.
 
-**FORGE-411 parity evidence.** The native Sources cases in `test/web.test.ts` own the settings journal and confirmation exchange. `test/upstream.test.ts` owns manual admission while paused and refusal of a retagged release. Hosted `SettingsTests` follows the accessible session handoff. Installed evidence remains with FORGE-417.
+### CI repair
+
+Open Repair in the same editor. Clients advertising `repair.v1` get watched workflows by project. The switch takes effect immediately and leaves ticket automation alone. Select workflows, enter a workflow filename, or adjust the prompt, cooldown and polling interval, then save. A removed workflow stays visible until save. Long press a workflow to open its GitHub page, finished or following run, last repair, or copy its link. The live row shows its branch, last check, result, cooldown and any reason the scheduler withheld a repair.
+
+The rail signals changed source and repair readings to the mounted editor. A status read replays only previously staged edits and preserves unsent input against the same base. A changed base requires review before saving. Older clients keep the original settings controls.
+
+**FORGE-411 parity evidence.** The native Sources cases in `test/web.test.ts` own the settings journal and confirmation exchange. `test/upstream.test.ts` owns manual admission while paused and refusal of a retagged release. The native repair case in `test/web.test.ts` keeps identically named workflows separate. `LiveStoreTests` covers a newer result with unsent workflow choices. Hosted `SettingsTests` follows the accessible session handoff and workflow links. Installed evidence remains with FORGE-417.
 
 ## iPhone Duo app
 

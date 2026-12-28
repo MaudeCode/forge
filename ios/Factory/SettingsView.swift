@@ -137,7 +137,12 @@ struct SettingsView: View {
                     fields(group)
                 }
             } else { fields(group) }
-            if !group.actions.isEmpty { commands(group.actions) }
+            if !group.actions.isEmpty {
+                HStack {
+                    Spacer()
+                    commands(group.actions)
+                }.buttonStyle(.borderless).labelStyle(.iconOnly)
+            }
         } header: {
             HStack {
                 Text(verbatim: group.text)
@@ -179,7 +184,7 @@ struct SettingsView: View {
             }
         })
         VStack(alignment: .leading, spacing: 6) {
-            if field.control == "text" || (field.control == "segment" && !typeSize.isAccessibilitySize &&
+            if (field.control == "text" && !(draft.values[field.id] ?? "").isEmpty) || (field.control == "segment" && !typeSize.isAccessibilitySize &&
                 field.choices(draft.values).count <= 3) {
                 Text(verbatim: field.text).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -195,7 +200,7 @@ struct SettingsView: View {
             Button(command.denial ?? command.text, systemImage: ScreenView.symbol(command.symbol),
                    role: command.destructive == true ? .destructive : nil) {
                 if command.dialog != nil { confirm = command } else { invoke(command) }
-            }.disabled(command.available == false || draft.busy).help(command.text)
+            }.frame(minWidth: 44, minHeight: 44).disabled(command.available == false || draft.busy).help(command.text)
         }
     }
 
@@ -211,7 +216,7 @@ struct SettingsView: View {
                         result = "Check review · " + (operation.reason ?? "Outcome unknown")
                     } else if operation.state == .done {
                         result = "Review started. Check Runs for progress."
-                        run(.refresh)
+                        run(.status)
                     } else { result = "Requesting review…" }
                 }
             } catch LiveError.rejected {

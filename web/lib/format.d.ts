@@ -1,7 +1,7 @@
 // The paths entry points directly at the JS implementation, bypassing this sibling
 // declaration. Keep literal values, code unions and already typed helpers there.
 export {
-  STATES, ORDERS, WINDOW_NAMES, PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, NOTIFICATIONS, DELIVERY_HINT, OVERRIDES, TICKET_STATUSES,
+  milestoneFeeds, STATES, ORDERS, WINDOW_NAMES, PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, NOTIFICATIONS, DELIVERY_HINT, OVERRIDES, TICKET_STATUSES,
   STREAM_REASONS, QUOTA_HOLDS, HOLD_REASONS, CLEANUP_CODES, optionValues, isHoldCode,
   githubRepoPattern, ticketKeyPattern, boundedTicketKeyPattern,
   cleanupOutcomePresentation, cleanupTextCode, firstCleanupCode,

@@ -253,6 +253,41 @@ test("native Sources keeps session origin and watch edits separate from live swi
   assert.equal((await read({ base, edits: [...edits, { values: {}, action: "watch.0:remove" }] })).changes, 0);
 });
 
+test("native repair refreshes one project and workflow while keeping staged choices", async t => {
+  const { f, config, read, save } = await settingsFixture(t, "repair.v1");
+  const first = config.projects[0];
+  first.repairWorkflows = ["ci.yml", "release.yml"];
+  config.projects.push({ ...first, name: "Web", key: "WEB", trackerProjectId: "web", runtimeProjectId: "web", githubRepo: "up/web", repairWorkflows: ["ci.yml"] });
+  const repairs = config.projects.map((p, i) => ({
+    projectId: p.trackerProjectId, project: p.name, repo: p.githubRepo, branch: "main", workflow: "ci.yml", pending: false, repairing: false,
+    finished: { id: i + 10, conclusion: "failure", url: "https://example.test/run/" + i },
+    following: { id: i + 20, status: "in_progress", url: "https://example.test/follow/" + i },
+    lastRepair: { jobId: "job-" + i, runId: i + 1, unrepaired: ["lint"] }, hold: "Waiting for checks",
+  }));
+  f.queue = { repairs };
+  const { base, tabs } = await read();
+  const groups = (tabs: any[]) => tabs.find(tab => tab.id === "repair").groups;
+  const rows = (tabs: any[]) => groups(tabs).filter((g: any) => g.text === "ci.yml");
+  assert.equal(rows(tabs).length, 2);
+  assert.deepEqual(rows(tabs)[1].menu.map((m: any) => m.target), [
+    "https://github.com/up/web/actions/workflows/ci.yml", "https://example.test/run/1", "https://example.test/follow/1",
+    "/runs/job-1", "https://github.com/up/web/actions/workflows/ci.yml",
+  ]);
+  const draft = { base, edits: [{ values: { "repair.0.workflows": "ci.yml", "repair.0.add": "lint.yml" } }] };
+  config.repair.enabled = true;
+  repairs[1].finished = { id: 42, conclusion: "success", url: "https://example.test/run/42" };
+  repairs[1].hold = "";
+  const update = (await read(draft)).tabs;
+  assert.deepEqual(rows(update)[0], rows(tabs)[0]);
+  assert.match(rows(update)[0].detail, /Waiting for checks/);
+  assert.equal(rows(update)[1].menu[1].target, repairs[1].finished.url);
+  assert.match(groups(update).find((g: any) => g.text === "release.yml").detail, /Removed/);
+  assert.equal((await save(draft)).status, 200);
+  const saved = (f.calls.at(-1)?.input as { config: typeof config }).config;
+  assert.deepEqual(saved.projects.map(p => p.repairWorkflows), [["ci.yml", "lint.yml"], ["ci.yml"]]);
+  assert.deepEqual([saved.enabled, saved.repair.enabled], [config.enabled, true]);
+});
+
 test("native project edits invalidate workspace mappings and keep label limits with their project", async t => {
   const { f, config, read, save } = await settingsFixture(t);
   const project = config.projects[0];
