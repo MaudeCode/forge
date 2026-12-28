@@ -75,6 +75,8 @@ extension XCTestCase {
     // Navigation bars expose a label proxy. Deliver the primary action to
     // the enabled control hit by that label rather than activating the proxy.
     func activateToolbar(_ label: String, in window: UIWindow, scene: UIWindowScene) async throws {
+        let button = try await element(label, window, scene)
+        if button.accessibilityActivate() { return }
         let control: UIControl = try await rendered(label, scene: scene) {
             guard let item = visibleElement(label, in: window), item.accessibilityTraits.contains(.button) else { return nil }
             let frame = window.convert(item.accessibilityFrame, from: nil)

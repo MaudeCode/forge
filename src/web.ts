@@ -384,7 +384,8 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             });
           settingsBusy = true;
           try {
-            const native = path === "/api/config" ? z.object({ native: screenRequest }).safeParse(input).data : undefined;
+            const native = path === "/api/config" && input && typeof input === "object" && Object.hasOwn(input, "native")
+              ? z.strictObject({ native: screenRequest }).parse(input) : undefined;
             const draft = native && await settingsDraft(native.native, readState, catalog);
             if (native && !draft) return json(res, 409, { message: "Settings changed. Review your draft before reloading." });
             const result =

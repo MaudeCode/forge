@@ -168,7 +168,7 @@ extension FilterSheet {
                 let selected = ids.contains(option.id)
                 choice(option.text, selected: selected) {
                     value.wrappedValue = (selected ? ids.filter { $0 != option.id } : ids + [option.id]).joined(separator: ",")
-                }
+                }.buttonStyle(.borderless)
             }
         case "datetime":
             if let date = Date.forgeTimestamp(field.initial) {
@@ -197,7 +197,7 @@ extension FilterSheet {
                                 if !choices.contains(where: { $0.value == value.wrappedValue }) {
                                     Text("Custom").tag(value.wrappedValue)
                                 }
-                            }.pickerStyle(.menu)
+                            }.pickerStyle(.menu).labelsHidden()
                         }
                     }
                 }

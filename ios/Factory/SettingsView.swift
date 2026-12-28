@@ -15,7 +15,8 @@ struct SettingsView: View {
     @State private var dragID = UUID().uuidString
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ScreenHeader(heading: Text("Settings").font(.headline).accessibilityAddTraits(.isHeader), actions: header)
             Form {
                 if let message = draft.message { ScreenView.notice(message).accessibilityAddTraits(.updatesFrequently) }
                 if let page = draft.page {
@@ -34,23 +35,19 @@ struct SettingsView: View {
             }
             .disabled(draft.busy)
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(draft.changes == 0 ? "Settings" : "Settings · \(draft.changes)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close settings", systemImage: "xmark") {
-                        if draft.changes > 0 { leaving = true } else { dismiss() }
-                    }.disabled(draft.busy).help("Close settings")
-                }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
-                        .help("Refresh settings").disabled(draft.busy)
-                    if draft.changes > 0 {
+            .safeAreaInset(edge: .bottom) {
+                if draft.changes > 0 {
+                    HStack {
+                        Text(draft.changes == 1 ? "1 change" : "\(draft.changes) changes")
+                            .font(.subheadline.monospacedDigit())
+                        Spacer()
                         Button("Discard changes", systemImage: "arrow.uturn.backward") { discarding = true }
-                            .help("Discard changes").disabled(draft.busy)
+                            .frame(minWidth: 44, minHeight: 44).help("Discard changes")
                         Button("Save changes", systemImage: "checkmark") { run(.save) }
-                            .help("Save changes").keyboardShortcut("s").disabled(draft.busy)
+                            .frame(minWidth: 44, minHeight: 44).help("Save changes").keyboardShortcut("s")
                     }
+                    .labelStyle(.iconOnly).disabled(draft.busy)
+                    .padding(.horizontal).background(.regularMaterial)
                 }
             }
             .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
@@ -68,6 +65,16 @@ struct SettingsView: View {
         }
         .interactiveDismissDisabled(draft.busy || draft.changes > 0)
         .task { if draft.page == nil || draft.changes == 0 { await draft.perform() } }
+    }
+
+    private var header: some View {
+        HStack {
+            Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
+                .frame(minWidth: 44, minHeight: 44).help("Refresh settings")
+            Button("Close settings", systemImage: "xmark") {
+                if draft.changes > 0 { leaving = true } else { dismiss() }
+            }.frame(minWidth: 44, minHeight: 44).help("Close settings")
+        }.labelStyle(.iconOnly).disabled(draft.busy)
     }
 
     private func run(_ operation: SettingsDraft.Operation) {
@@ -148,7 +155,8 @@ struct SettingsView: View {
             }
         })
         VStack(alignment: .leading, spacing: 6) {
-            if ["text", "segment"].contains(field.control) {
+            if field.control == "text" || (field.control == "segment" && !typeSize.isAccessibilitySize &&
+                field.choices(draft.values).count <= 3) {
                 Text(verbatim: field.text).font(.subheadline).foregroundStyle(.secondary)
             }
             FilterSheet.control(field, draft: values, largeText: typeSize.isAccessibilitySize)

@@ -62,19 +62,7 @@ struct ScreenView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    heading.fixedSize()
-                    Spacer()
-                    actions
-                }
-                VStack(alignment: .leading) {
-                    heading
-                    actions
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            ScreenHeader(heading: heading, actions: actions)
             if let selection = page?.selection, list.selecting {
                 HStack {
                     target(Text("\(list.selected.count) selected"), selection.menu)
@@ -734,5 +722,26 @@ extension View {
                 // SwiftUI prepends each action to UIKit's custom actions.
                 .accessibilityActions { buttons(Array(menu.reversed()), true) }
         }
+    }
+}
+
+struct ScreenHeader<Heading: View, Actions: View>: View {
+    let heading: Heading
+    let actions: Actions
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                heading.fixedSize()
+                Spacer()
+                actions
+            }
+            VStack(alignment: .leading) {
+                heading
+                actions
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 }

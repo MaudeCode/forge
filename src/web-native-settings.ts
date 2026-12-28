@@ -441,6 +441,7 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
   if (client.route !== settings.route || !previewEnabled(settings.route) || !client.versions.includes(1) ||
       !requires.every(key => client.capabilities.includes(key))) return;
   const data = input.parse(client.input);
+  if (data.edits.length && !data.base) return;
   const [projects, models] = await Promise.all([catalog("sources").catch(() => null), catalog("model-catalog").catch(() => null)]);
   const sources = sourceSchema.safeParse(projects).data;
   const providers = modelSchema.safeParse(models).data?.providers ?? [];
@@ -459,7 +460,11 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
     // A dependent choice belongs to the catalog shown for its parent.
     // A workspace and the old workspace's project cannot be submitted together.
     const keys = Object.keys(edit.values);
-    if (keys.some(k => k.endsWith(".workspace") && Object.hasOwn(edit.values, k.slice(0, -9) + "tracker"))) return;
+    for (const key of keys) {
+      const parent = key.slice(0, key.lastIndexOf(".") + 1);
+      if (key.endsWith(".workspace") && Object.hasOwn(edit.values, parent + "tracker")) return;
+      if (key.endsWith(".provider") && Object.hasOwn(edit.values, parent + "model")) return;
+    }
     for (const direction of ["on", "off"]) {
       const id = "schedule." + direction;
       const mode = edit.values[id];
@@ -467,12 +472,19 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
       if (edit.values[id + ".date"] && (mode ? mode !== "at" :
         direction === "on" ? !config.schedule.onAt : !config.schedule.offAt || config.schedule.offAtReset)) return;
     }
-    for (const [key, value] of Object.entries(edit.values)) {
+    // Apply dependencies last so adopting a project or model always initializes
+    // its new path, columns and options, regardless of dictionary key order.
+    const changes = Object.entries(edit.values);
+    const dependent = (id: string) => Number(/\.(?:tracker|workspace|runtime|provider|model)$/.test(id));
+    changes.sort(([a], [b]) => dependent(a) - dependent(b));
+    for (const [key, value] of changes) {
       const write = registry.writes.get(key);
       if (!write) return;
       try { write(value); } catch { return; }
     }
     if (edit.action) {
+      // Toggle, remove and reorder must use the state after pending field edits.
+      if (changes.length) registry = describe(config, ctx);
       const apply = registry.resolve(edit.action);
       if (!apply) return;
       apply();
