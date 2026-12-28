@@ -12,17 +12,6 @@ final class RailNavigationTests: XCTestCase {
         try await fixture("reset")
     }
 
-    // The fixture fails until told to hold or serve: the app also retries by itself, when it becomes active or the
-    // network changes, and would spend a failure served only once before the test taps Retry.
-    @MainActor
-    private func fixture(_ step: String) async throws {
-        let host = try XCTUnwrap(ProcessInfo.processInfo.environment["FACTORY_HOST"], "Run these tests with ios/test-rail.py")
-        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://\(host)/__\(step)")))
-        request.httpMethod = "POST"
-        let (_, response) = try await URLSession.shared.data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "The fixture refused \(step)")
-    }
-
     @MainActor
     private func waitUntil(_ state: String, condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(Self.waitTimeout)
@@ -56,37 +45,6 @@ final class RailNavigationTests: XCTestCase {
         let next = "runs/link-second?ticket=APP-13"
         XCUIDevice.shared.system.open(URL(string: "factory://" + next)!)
         XCTAssertTrue(app.webViews.staticTexts["/" + next].firstMatch.waitForExistence(timeout: Self.waitTimeout))
-    }
-
-    @MainActor
-    func testRetryReplacesALoadThatHangs() async throws {
-        try await retryHeldPage(from: Self.heldPage) { retry in retry.tap() }
-    }
-
-    @MainActor
-    func testRetryFollowsANewLinkWhileOffline() async throws {
-        try await retryHeldPage(from: "runs/link-first") { _ in
-            XCUIDevice.shared.system.open(URL(string: "factory://" + Self.heldPage)!)
-        }
-    }
-
-    private static let heldPage = "runs/link-held?ticket=APP-13"
-
-    @MainActor
-    private func retryHeldPage(from first: String, startLoad: (XCUIElement) -> Void) async throws {
-        let app = XCUIApplication()
-        app.open(URL(string: "factory://" + first)!)
-        let retry = app.buttons["Retry connection"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: Self.waitTimeout), "Expected the offline screen for \(first)")
-        try await fixture("hold")
-        startLoad(retry)
-        // Wait for the held request before allowing a replacement to succeed.
-        try await fixture("serve")
-        XCTAssertTrue(app.staticTexts["Reconnecting"].exists, "The held load should show Reconnecting")
-        retry.tap()
-        try await fixture("retried")
-        XCTAssertTrue(app.webViews.staticTexts["/" + Self.heldPage].firstMatch.waitForExistence(timeout: Self.waitTimeout),
-                      "Retry should display \(Self.heldPage)")
     }
 
     @MainActor

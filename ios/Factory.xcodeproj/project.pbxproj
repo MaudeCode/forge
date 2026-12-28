@@ -13,6 +13,9 @@
 		2351CD903662F899B905DAB7 /* Factory.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3800861A702B645F2C25C0E2 /* Factory.icon */; };
 		437F5192E8FE4E00E1C2255C /* RailNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07741295A21175D6D7B9006B /* RailNavigationTests.swift */; };
 		582D3DC01436B2F6157C3268 /* FactoryRail.js in Resources */ = {isa = PBXBuildFile; fileRef = 66978E7DC06C39670F4DCCD9 /* FactoryRail.js */; };
+		A39100000000000000000001 /* FactoryCore in Frameworks */ = {isa = PBXBuildFile; productRef = A39100000000000000000002 /* FactoryCore */; };
+		A39100000000000000000011 /* Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39100000000000000000010 /* Fixture.swift */; };
+		A39100000000000000000012 /* Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39100000000000000000010 /* Fixture.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -35,7 +38,26 @@
 		46FD1622F79EB4B2696B2261 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		5188D04EC29F99DDD02E3199 /* FactoryUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FactoryUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		66978E7DC06C39670F4DCCD9 /* FactoryRail.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = FactoryRail.js; sourceTree = "<group>"; };
+		A39100000000000000000010 /* Fixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fixture.swift; sourceTree = "<group>"; };
+		A39100000000000000000005 /* HostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = HostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		A39100000000000000000006 /* HostedTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = HostedTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A39100000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A39100000000000000000001 /* FactoryCore in Frameworks */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		3D09D5C5CE098A5D928EC48F = {
@@ -43,6 +65,8 @@
 			children = (
 				EB0DDD68F5F35A09D5AC6DB5 /* design */,
 				8831E71B364CCF9D134F459F /* Factory */,
+				A39100000000000000000010 /* Fixture.swift */,
+				A39100000000000000000006 /* HostedTests */,
 				EEFFD35F46D9AD781A80C092 /* FactoryUITests */,
 				A02E7DEBE727B2F07082CCFF /* Products */,
 			);
@@ -64,6 +88,7 @@
 			isa = PBXGroup;
 			children = (
 				3E6F7FCD4014A6FC8D9AEAD2 /* Factory.app */,
+				A39100000000000000000005 /* HostedTests.xctest */,
 				5188D04EC29F99DDD02E3199 /* FactoryUITests.xctest */,
 			);
 			name = Products;
@@ -94,6 +119,7 @@
 			buildConfigurationList = C3344C7FBA0521F3ECADE0B7 /* Build configuration list for PBXNativeTarget "Factory" */;
 			buildPhases = (
 				E04B1EBFA0BC05DDE2E4E206 /* Sources */,
+				A39100000000000000000004 /* Frameworks */,
 				E8D96DB62D33ABF47549BB3F /* Resources */,
 			);
 			buildRules = (
@@ -102,6 +128,7 @@
 			);
 			name = Factory;
 			packageProductDependencies = (
+				A39100000000000000000002 /* FactoryCore */,
 			);
 			productName = Factory;
 			productReference = 3E6F7FCD4014A6FC8D9AEAD2 /* Factory.app */;
@@ -124,6 +151,18 @@
 			productName = FactoryUITests;
 			productReference = 5188D04EC29F99DDD02E3199 /* FactoryUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A39100000000000000000007 /* HostedTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A39100000000000000000008;
+			buildPhases = (A39100000000000000000009 /* Sources */);
+			buildRules = ();
+			dependencies = (A3910000000000000000000A /* Factory */);
+			fileSystemSynchronizedGroups = (A39100000000000000000006 /* HostedTests */);
+			name = HostedTests;
+			productName = HostedTests;
+			productReference = A39100000000000000000005 /* HostedTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -148,12 +187,14 @@
 			);
 			mainGroup = 3D09D5C5CE098A5D928EC48F;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (A39100000000000000000003 /* FactoryCore */);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A02E7DEBE727B2F07082CCFF /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				374966D1D7AB94212268A710 /* Factory */,
+				A39100000000000000000007 /* HostedTests */,
 				92C55C8C16373D3177A1EB33 /* FactoryUITests */,
 			);
 		};
@@ -178,6 +219,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				437F5192E8FE4E00E1C2255C /* RailNavigationTests.swift in Sources */,
+				A39100000000000000000011 /* Fixture.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -190,6 +232,12 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A39100000000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A39100000000000000000012 /* Fixture.swift in Sources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -197,6 +245,10 @@
 			isa = PBXTargetDependency;
 			target = 374966D1D7AB94212268A710 /* Factory */;
 			targetProxy = 6597716E1F065F75F733FCBE /* PBXContainerItemProxy */;
+		};
+		A3910000000000000000000A /* Factory */ = {
+			isa = PBXTargetDependency;
+			target = 374966D1D7AB94212268A710 /* Factory */;
 		};
 /* End PBXTargetDependency section */
 
@@ -396,6 +448,26 @@
 			};
 			name = Debug;
 		};
+		A3910000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = house.thezoo.t3factory.hostedtests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Factory.app/Factory";
+			};
+			name = Debug;
+		};
+		A3910000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = house.thezoo.t3factory.hostedtests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Factory.app/Factory";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -426,7 +498,21 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		A39100000000000000000008 /* HostedTests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A3910000000000000000000B /* Debug */, A3910000000000000000000C /* Release */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A39100000000000000000003 /* FactoryCore */ = {isa = XCLocalSwiftPackageReference; relativePath = FactoryCore; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A39100000000000000000002 /* FactoryCore */ = {isa = XCSwiftPackageProductDependency; productName = FactoryCore; };
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = D4995C88ACE0B4E7740BC80C /* Project object */;
 }

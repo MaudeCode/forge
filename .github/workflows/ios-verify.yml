@@ -1,20 +1,53 @@
 name: Verify iOS
 
-# The ios suite: the client and its UI test bundle compile.
-# ci.yml calls it when a change reaches the suite, and release.yml when the released commit has not passed CI.
 on:
   workflow_call:
     inputs:
       sha:
-        description: The commit to check; empty checks the run's commit.
+        description: Release commit to check when preflight has no proof.
+        type: string
+        default: ""
+      base:
+        description: Comparison commit from the shared CI router.
         type: string
         default: ""
 
 permissions:
   contents: read
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+
 jobs:
-  build:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      package: ${{ steps.tests.outputs.package }}
+      simulator: ${{ steps.tests.outputs.simulator }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check UI journey budget and select tests
+        id: tests
+        shell: bash
+        env:
+          BASE: ${{ inputs.base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          python3 ios/test_tooling.py
+          args=()
+          if [[ -n "$BASE" ]]; then args+=(--base "$BASE"); fi
+          if [[ -n "$HEAD_SHA" ]]; then args+=(--head "$HEAD_SHA"); else args+=(--full); fi
+          python3 ios/test_plan.py "${args[@]}" | tee plan.txt
+          grep -E '^(package|simulator)=' plan.txt >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.package == 'true'
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
@@ -22,9 +55,23 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - name: Compile the client and UI test bundle
+      - run: python3 ios/test_results.py
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.simulator != ''
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Build once and run selected simulator tests
         env:
-          DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+          TARGETS: ${{ needs.plan.outputs.simulator }}
         run: |
-          xcodebuild -quiet build-for-testing -project ios/Factory.xcodeproj -scheme Factory \
-            -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+          read -ra targets <<< "$TARGETS"
+          os="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          export FACTORY_SIMULATOR="platform=iOS Simulator,name=iPhone 17,OS=$os"
+          python3 ios/test-rail.py "${targets[@]/#/-only-testing:}"

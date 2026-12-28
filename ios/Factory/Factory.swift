@@ -1,5 +1,6 @@
 import AuthenticationServices
 import CryptoKit
+import FactoryCore
 import Network
 import SwiftUI
 import UIKit
@@ -27,7 +28,7 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = Self.style(for: UserDefaults.standard.string(forKey: Self.appearanceKey))
         window.backgroundColor = Self.canvas
-        let controller = FactoryController()
+        let controller = FactoryController(defaults: .standard, dataStore: .default(), network: NWPathMonitor())
         if let link = options.userActivities.compactMap(Self.webLink).first ?? options.urlContexts.first?.url {
             controller.openLink(link)
         }
@@ -123,12 +124,6 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         return URL(string: "https://" + host)!
     }
 
-    private func isFactory(_ url: URL?) -> Bool {
-        guard let url else { return false }
-        let defaultPort = origin.scheme == "https" ? 443 : 80
-        return url.scheme?.lowercased() == origin.scheme && url.host?.lowercased() == origin.host?.lowercased()
-            && (url.port ?? defaultPort) == (origin.port ?? defaultPort)
-    }
     private var web: WKWebView!
     private var themeObservation: NSKeyValueObservation?
     private var pageObservation: NSKeyValueObservation?
@@ -137,30 +132,30 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var filterPath: String?
     private var unavailableView: UIContentUnavailableView?
     private var retryURL: URL?
-    private let network = NWPathMonitor()
+    private let defaults: UserDefaults
+    private let dataStore: WKWebsiteDataStore
+    private let network: NWPathMonitor?
+
+    init(defaults: UserDefaults, dataStore: WKWebsiteDataStore, network: NWPathMonitor?) {
+        self.defaults = defaults
+        self.dataStore = dataStore
+        self.network = network
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
     private var route: NWPath?
 
     private var launchURL: URL?
 
-    // Only dashboard pages can be opened through a link: the ones `match` in web/lib/router.js resolves and the old
-    // addresses its `moved` redirects. A test compares the two. Auth, API and static files have other owners.
-    private static func isPagePath(_ path: String) -> Bool {
-        path.wholeMatch(of: #//(?:runs(?:/[A-Za-z0-9_-]+)?|settings(?:/(?:projects|models|limits|notifications|sources|repair|tokens))?|start(?:/new)?|queue|sources|activity|cleanup|controls|session-tickets|triage|upstream|projects|models|capacity)?/#) != nil
-    }
+    private var dashboard: Dashboard { Dashboard(origin: origin) }
+
+    private func isFactory(_ url: URL?) -> Bool { dashboard.isFactory(url) }
 
     func openLink(_ url: URL) {
-        guard let link = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              link.user == nil, link.password == nil, (link.fragment ?? "").isEmpty,
-              var target = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return }
-        var path = link.percentEncodedPath
-        if link.scheme?.lowercased() == "factory", link.port == nil {
-            if let page = link.percentEncodedHost, !page.isEmpty { path = "/" + page + path }
-        } else if link.scheme?.lowercased() != "https" || !isFactory(url) { return }
-        if path.isEmpty { path = "/" }
-        guard Self.isPagePath(path) else { return }
-        target.percentEncodedPath = path
-        target.percentEncodedQuery = link.percentEncodedQuery
-        guard let destination = target.url else { return }
+        guard let destination = dashboard.destination(url) else { return }
         if web == nil {
             launchURL = destination
         } else {
@@ -182,6 +177,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         view.backgroundColor = FactoryScene.canvas
         delegate = self
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = dataStore
         configuration.userContentController.add(WeakScriptMessageHandler(self), name: "factoryRail")
         let script = try! String(contentsOf: Bundle.main.url(forResource: "FactoryRail", withExtension: "js")!, encoding: .utf8)
         let expected = String(decoding: try! JSONEncoder().encode(origin.absoluteString), as: UTF8.self)
@@ -202,8 +198,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         showLogin()
         loadPage(launchURL ?? lastPage ?? origin)
         launchURL = nil
-        network.pathUpdateHandler = { [weak self] path in self?.routeChanged(path) }
-        network.start(queue: .main)
+        network?.pathUpdateHandler = { [weak self] path in self?.routeChanged(path) }
+        network?.start(queue: .main)
     }
 
     // A new route (Wi-Fi, cellular, a VPN coming up) can reach Forge now, so recover at once instead of waiting
@@ -214,26 +210,20 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if unavailableView != nil { retryUnavailable() } else { command("reconnect") }
     }
 
-    // A cold launch reopens the page last shown, filters and open panel included. A link opens as supplied.
-    // The composer holds a draft, so its parent page is kept instead.
-    private func keepsPage(_ url: URL) -> Bool {
-        isFactory(url) && Self.isPagePath(url.path) && !url.path.hasPrefix("/start")
-    }
-
     private var lastPage: URL? {
-        UserDefaults.standard.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:)).flatMap { keepsPage($0) ? $0 : nil }
+        defaults.string(forKey: FactoryScene.lastPageKey).flatMap(URL.init(string:)).flatMap { dashboard.keepsPage($0) ? $0 : nil }
     }
 
     private func rememberPage(_ url: URL?) {
-        guard let url, keepsPage(url) else { return }
-        UserDefaults.standard.set(url.absoluteString, forKey: FactoryScene.lastPageKey)
+        guard let url, dashboard.keepsPage(url) else { return }
+        defaults.set(url.absoluteString, forKey: FactoryScene.lastPageKey)
     }
 
     func disconnect() {
         signInTask?.cancel()
         authentication?.cancel()
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "factoryRail")
-        network.cancel()
+        network?.cancel()
     }
 
     private func page(_ item: Destination? = nil) -> UINavigationController {
@@ -363,7 +353,6 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
               source.port == (origin.port ?? 0) || (origin.port == nil && source.port == 443),
               let data = try? JSONSerialization.data(withJSONObject: message.body),
               let next = try? JSONDecoder().decode(RailState.self, from: data) else { return }
-        let defaults = UserDefaults.standard
         if defaults.string(forKey: FactoryScene.appearanceKey) != next.appearance {
             defaults.set(next.appearance, forKey: FactoryScene.appearanceKey)
         }
@@ -568,7 +557,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         if response.isForMainFrame, isFactory(response.response.url),
            let http = response.response as? HTTPURLResponse,
-           (500...599).contains(http.statusCode) || (http.statusCode == 404 && Self.isPagePath(http.url?.path ?? "")) {
+           (500...599).contains(http.statusCode) || (http.statusCode == 404 && Dashboard.isPagePath(http.url?.path ?? "")) {
             // Off the private network, the public association-file host returns 404 for dashboard pages.
             unavailable(http.url)
             decisionHandler(.cancel)

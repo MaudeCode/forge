@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run the native navigation test against Forge's existing ticket fixture."""
+"""Build once, then run hosted and system tests against an isolated ticket fixture."""
+import argparse
 import base64
 import functools
 import hashlib
@@ -13,10 +14,13 @@ import subprocess
 import sys
 import tempfile
 from threading import Event, Lock, Thread
+from time import monotonic
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-ios = Path(__file__).resolve().parent
-root = ios.parent
+from test_plan import inventory, root
+from test_results import report, xcode_rows
+
+ios = root / "ios"
 fixture = root / "test/browser"
 
 class SignInFixture(SimpleHTTPRequestHandler):
@@ -26,6 +30,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
     # The app also retries by itself, so a failure lasts until the test moves on and never only for the first load.
     mode = "fail"
     lock = Lock()
+    offline = Event()
     held = Event()
     retried = Event()
     auth_requested = Event()
@@ -41,16 +46,19 @@ class SignInFixture(SimpleHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         with SignInFixture.lock:
+            offline = SignInFixture.offline
             mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
             retried, auth_requested = SignInFixture.retried, SignInFixture.auth_requested
         if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
             if mode == "fail":
-                return self.reply(404)  # The public gateway serves only Apple's association file.
+                self.reply(404)  # The public gateway serves only Apple's association file.
+                offline.set()
+                return
             # Opening a link can foreground the app and retry the old page. That request
             # must neither dismiss the offline screen nor signal arrival of the new link.
             if url.path == "/runs/link-held":
                 held.set()
-            release.wait()
+            release.wait(60)
             return
         if url.path.startswith("/runs/link-"):
             # A unique page and query show which URL the scene actually loaded.
@@ -88,6 +96,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
         with cls.lock:
             cls.release.set()
             cls.release = Event()
+            cls.offline = Event()
             cls.held = Event()
             cls.retried = Event()
             cls.auth_requested = Event()
@@ -99,6 +108,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if self.path == "/__reset":
             SignInFixture.reset()
             return self.reply(204)
+        if self.path == "/__offline":
+            return self.reply(204 if SignInFixture.offline.wait(30) else 409)
         if self.path == "/__hold":
             SignInFixture.mode = "hold"
             return self.reply(204)
@@ -126,8 +137,24 @@ class SignInFixture(SimpleHTTPRequestHandler):
         print(self.command, urlsplit(self.path).path, code, flush=True)
 
 
+parser = argparse.ArgumentParser()
+parser.add_argument("-only-testing", action="append", default=[])
+parser.add_argument("-test-iterations", type=int)
+parser.add_argument("-derivedDataPath", default=str(root / "build/ios"))
+args = parser.parse_args([arg.replace("-only-testing:", "-only-testing=", 1) for arg in sys.argv[1:]])
+cases = {f"{target}/{key}" for target in ("HostedTests", "FactoryUITests") for key in inventory(target)}
+selected = set()
+for selector in args.only_testing:
+    matches = {key for key in cases if key == selector or key.startswith(selector + "/")}
+    if not matches:
+        sys.exit(f"No tests matched {selector}")
+    selected.update(matches)
+if not args.only_testing:
+    selected = cases
+print("Selected:", *sorted(selected), flush=True)
+
 # Count messages at the WebKit boundary. XCTest only sees the resulting native controls.
-if not any(arg.startswith("-only-testing") for arg in sys.argv[1:]):
+if not args.only_testing:
     bridge = subprocess.run(
         ["node", str(fixture / "duo-regressions.mjs")], stdout=subprocess.PIPE, text=True,
         env={**os.environ, "FIXTURE_TEST": "rail posts only changed states"},
@@ -151,12 +178,29 @@ with tempfile.TemporaryDirectory() as directory:
     with ThreadingHTTPServer(("localhost", 0), handler) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         host = "localhost:" + str(server.server_port)
+        # All targets share products and a single simulator lease. Keep the port bound across both actions.
+        common = ["xcodebuild", "-quiet", "-project", str(ios / "Factory.xcodeproj"),
+                  "-scheme", "Factory", "-configuration", "Debug", "-derivedDataPath", args.derivedDataPath,
+                  "FACTORY_HOST=" + host]
+        env = {**os.environ, "TEST_RUNNER_FACTORY_HOST": host, "TEST_POOL_HOST": "local"}
+        start = monotonic()
+        subprocess.run([*common, "-destination", "generic/platform=iOS Simulator", "build-for-testing"],
+                       check=True, env=env)
+        print(f"Build {monotonic() - start:.2f}s", flush=True)
+        if not os.getenv("GITHUB_ACTIONS"):
+            env["TEST_POOL_REQUIRE_SIMLOCK"] = "1"
+        device = os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=latest")
+        # Preserve diagnostics for failed cases after removing the disposable site.
+        results = Path(args.derivedDataPath).resolve() / "Logs" / "Test"
+        results.mkdir(parents=True, exist_ok=True)
+        bundle = results / ("Rail-" + secrets.token_hex(6) + ".xcresult")
+        print(f"Results: {bundle}", flush=True)
         try:
-            subprocess.run([
-                "xcodebuild", "-quiet", "-project", str(ios / "Factory.xcodeproj"),
-                "-scheme", "Factory", "-configuration", "Debug", "-parallel-testing-enabled", "NO",
-                "-destination", os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=latest"),
-                "FACTORY_HOST=" + host, "test", *sys.argv[1:],
-            ], check=True, env={**os.environ, "TEST_RUNNER_FACTORY_HOST": host})
+            run = subprocess.run([*common, "-parallel-testing-enabled", "NO", "-destination", device,
+                                  "-resultBundlePath", bundle, "test-without-building",
+                                  *(["-test-iterations", str(args.test_iterations)] if args.test_iterations is not None else []),
+                                  *["-only-testing:" + item for item in args.only_testing]], env=env)
         finally:
             SignInFixture.release.set()
+            server.shutdown()
+        report(selected, xcode_rows(bundle), run.returncode, monotonic() - start)

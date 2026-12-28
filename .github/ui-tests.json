@@ -1,0 +1,17 @@
+{
+  "cap": 3,
+  "tests": {
+    "RailNavigationTests/testColdLaunchReopensTheLastPageWithItsQuery": {
+      "boundary": "cold-relaunch",
+      "reason": "Terminate the app and verify a new process reopens the stored URL including its query."
+    },
+    "RailNavigationTests/testRunLinksReachTheRequestedPageOnLaunchAndWhileRunning": {
+      "boundary": "system-ui",
+      "reason": "iOS must deliver factory URLs to both a launching scene and the already running scene."
+    },
+    "RailNavigationTests/testSystemSignInThenBackRetracesRelatedTicketToQueue": {
+      "boundary": "system-ui",
+      "reason": "System browser consent must return a session to WebKit before navigating the authenticated Queue."
+    }
+  }
+}
