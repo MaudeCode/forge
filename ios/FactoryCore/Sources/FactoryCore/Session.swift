@@ -81,8 +81,9 @@ public final class SessionTransport: NSObject, URLSessionTaskDelegate {
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                            newRequest request: URLRequest) async -> URLRequest? { nil }
 
-    private func send(_ path: String, cookies: [HTTPCookie] = [], body: [String: String]? = nil) async throws -> (Data, HTTPURLResponse) {
-        let url = dashboard.origin.appendingPathComponent(path)
+    func request(_ path: String, cookies: [HTTPCookie], query: [URLQueryItem] = [], body: Data? = nil) -> URLRequest {
+        var url = dashboard.origin.appendingPathComponent(path)
+        if !query.isEmpty { url.append(queryItems: query) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("session", forHTTPHeaderField: "X-Forge-Native")
         request.setValue(dashboard.origin.absoluteString, forHTTPHeaderField: "Origin")
@@ -92,17 +93,29 @@ public final class SessionTransport: NSObject, URLSessionTaskDelegate {
         if let body {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
+            request.httpBody = body
         }
+        return request
+    }
+
+    func session() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        let session = URLSession(configuration: config)
+        return URLSession(configuration: config)
+    }
+
+    private func send(_ path: String, cookies: [HTTPCookie] = [], body: [String: String]? = nil) async throws -> (Data, HTTPURLResponse) {
+        let request = try request(path, cookies: cookies, body: body.map(JSONEncoder().encode))
+        let session = session()
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request, delegate: self)
         try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, http.url == url else { throw SessionError.rejected }
+        guard let http = response as? HTTPURLResponse, http.url == request.url else { throw SessionError.unavailable }
+        // A public gateway can answer the session probe with a 404 while the private route
+        // is down. Only an actual denial should discard this session's recovery data.
+        if path == "api/auth", ![200, 401, 403].contains(http.statusCode) { throw SessionError.unavailable }
         if http.statusCode >= 500 { throw SessionError.unavailable }
         guard http.statusCode == 200 else { throw SessionError.rejected }
         return (data, http)

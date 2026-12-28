@@ -33,13 +33,44 @@ final class RecoveryTests: XCTestCase {
         try await session(installed: true)
     }
 
+    func testOfflinePageShowsLastKnownWaitingCount() async throws {
+        try await fixture("reset")
+        try await fixture("installed")
+        try await mount("runs/paired", size: CGSize(width: 390, height: 844), style: .light,
+                        category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
+            try await fixture("signed-in")
+            let page: WKWebView = try await rendered("signed-in dashboard", scene: scene) {
+                guard !controller.isTabBarHidden else { return nil }
+                return window.find(WKWebView.self)
+            }
+            _ = try await page.callAsyncJavaScript("""
+                const { applyState } = await import("/lib/store.js")
+                applyState({status:{jobs:[{id:"a", state:"waiting"},{id:"b", state:"waiting"}]}})
+                """, arguments: [:], in: nil, contentWorld: .page)
+            let _: UITabBarItem = try await rendered("two waiting runs", scene: scene) {
+                controller.tabBar.items?.first { $0.badgeValue == "2" }
+            }
+            controller.openLink(URL(string: "factory://")!)
+            let screen: UIContentUnavailableView = try await rendered("unreachable dashboard", scene: scene) {
+                guard let screen = window.find(UIContentUnavailableView.self),
+                      screen.find(UILabel.self, where: { $0.text == "Forge is unreachable" }) != nil else { return nil }
+                return screen
+            }
+            XCTAssertEqual((screen.configuration as? UIContentUnavailableConfiguration)?.secondaryText, "Last known status · Read only\n2 runs waiting")
+        }
+    }
+
+    private func installedCookie() throws -> HTTPCookie {
+        try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+            "Set-Cookie": "factory_session=installed; Path=/; HttpOnly; SameSite=Strict"
+        ], for: URL(string: "http://localhost")!).first)
+    }
+
     private func session(installed: Bool) async throws {
         try await fixture("reset")
         try await fixture(installed ? "installed" : "pairing")
         let store = WKWebsiteDataStore.nonPersistent()
-        let cookie = installed ? try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
-                "Set-Cookie": "factory_session=installed; Path=/; HttpOnly; SameSite=Strict"
-            ], for: URL(string: "http://localhost")!).first) : nil
+        let cookie = installed ? try installedCookie() : nil
         try await mount("runs/paired?ticket=APP-42", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: store, cookie: cookie) { window, scene, controller, defaults in
             func login(_ state: String) async throws -> SignIn {
@@ -101,7 +132,9 @@ final class RecoveryTests: XCTestCase {
         defer { set(saved) }
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        let controller = FactoryController(defaults: defaults, dataStore: store, network: nil)
+        let directory = FileManager.default.temporaryDirectory.appending(path: name)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = FactoryController(defaults: defaults, dataStore: store, network: nil, liveDirectory: directory)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)

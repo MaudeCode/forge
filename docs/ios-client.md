@@ -107,6 +107,19 @@ If the private site cannot load, the native shell offers Retry connection. Openi
 
 Once the site's scripts are running, the web client owns recovery. When the phone's network route changes in the foreground (Wi-Fi, cellular, a VPN coming up), the shell asks the running page to reconnect through `factoryRail.reconnect`.
 
+### Native live state
+
+FactoryCore's `LiveStore` belongs to one configured origin and installed session. WebKit remains the dashboard renderer. While it owns the subscription, the shell saves the Runs badge from its authenticated rail and checks outstanding operation IDs on return. An unreachable page shows the last known waiting count as read-only. With no saved count it shows network advice.
+
+For a native consumer, call `select` with the current set of sections (`epics`, `upNext`, `sessionTickets`), whether to read history and any selected run report ID. Changing the report alone keeps a live subscription. Call `suspend` on background, `foreground` on return or Retry and `logout` when the session ends.
+
+- The initial event is the bootstrap. Send `X-Forge-Native: liveState` to `/api/events?with=…`, with `sessionMeta=1` for session rows. Each stream starts at SSE ID 1. Only delivered state events advance the ID. Heartbeats repeat it and recheck access. Ignore duplicate or older frames. A gap, a stalled reader or a server without IDs requires a full `/api/state` read and a new stream. Failed connections back off from one to 30 seconds. A failed read leaves the view stale and disables submission.
+- History starts with `/api/history` and merges inclusive `after` pages by job ID. Detail reads use `/api/jobs/<id>/report`. A burst of changes queues at most one follow-up read per resource. Replacing a selection invalidates outstanding reads, even if the transport finishes after cancellation.
+- Save the request UUID before submitting a confirmed native action. Relaunch and ticket renumbering check existing operations by UUID, even for uncertain results. A missing record stays uncertain. Recovery never posts a command. A new submission must match the current ticket key revision.
+- The protected, backup-excluded file holds the waiting count, native run IDs and states, and receipt summaries. Never persist raw frames, settings, titles, reports, confirmation tokens or cookies there. A new cookie starts a separate view. Sign-out and revoked access discard the session's state.
+
+**FORGE-396 parity evidence.** `LiveStoreTests` owns the `shell/data` state transitions. `RecoveryTests` checks the cached status on an unreachable page. `test/web.test.ts` exercises filtering, heartbeat IDs, revocation and slow readers. In a synthetic comparison with 100 session rows and 100 metadata updates, both feeds sent 101 frames. The dashboard transferred 12,246 event bytes plus a 2,435-byte bootstrap read. Native transferred 12,946 event bytes including IDs and needed no separate bootstrap. These counts exclude HTTP headers. This package evidence grants no installed capability or cutover.
+
 ### Tests
 
 Run the cheapest owner of each contract. The package has no simulator dependency. For simulator work use the local Simlock-backed Xcode wrapper. It leases one iPhone Duo for the selected targets and releases it when XCTest exits.

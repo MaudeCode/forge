@@ -312,5 +312,5 @@ export function createWebAuth(options: WebAuthOptions) {
     return address;
   };
   const operator = (req: IncomingMessage) => `web-session:${sign(req.headers.cookie ?? "").slice(0, 16)}`;
-  return { authorize, operator, requireSession };
+  return { authorize, operator, requireSession, signedIn };
 }

@@ -197,7 +197,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
     return epicPins ? { ...state, status: { ...state.status, pinnedEpics: epicPins.pinnedEpics() } } : state;
   };
   const nativeAction = createNativeActions(readState, now);
-  const stream = createWebStream({ ...options, readState });
+  const stream = createWebStream({ ...options, readState, signedIn: auth.signedIn });
   const serveStatic = createStaticHandler(options.assetDir);
   for (const saved of savedOperations(dataDir, true)) {
     if (saved.state === "running" && !saved.command)
