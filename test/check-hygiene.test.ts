@@ -1,6 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createTempDir } from './test-env.ts';
 import { importProblems, fixtureProblems } from '../scripts/check-hygiene.ts';
+
+test('browser syntax is checked as JavaScript modules without evaluating them', t => {
+  const dir = createTempDir(t);
+  const paths = ['throw new Error("must not execute"); await import("./missing.js")',
+    'const n: number = 1', 'let x; let x', 'export { missing }'].map((source, index) => {
+    const path = join(dir, `fixture${index}.mjs`);
+    writeFileSync(path, source);
+    return path;
+  });
+  const run = spawnSync(process.execPath, ['--experimental-vm-modules', '--input-type=module', '-e', `
+    import { syntaxProblems } from './scripts/check-hygiene.ts';
+    for (const path of process.argv.slice(1)) console.log(JSON.stringify(await syntaxProblems(path)));
+  `, ...paths], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.trim().split('\n');
+  assert.equal(lines.length, paths.length);
+  assert.equal(lines[0], '[]');
+  for (const [index, error] of lines.entries()) if (index) assert.match(error, new RegExp(`fixture${index}.mjs:1`));
+});
 
 const races = {
   'on one line': 'await Promise.race([work, delay(50)]);',

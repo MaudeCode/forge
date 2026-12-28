@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import vm from "node:vm";
 import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "..");
@@ -77,7 +78,17 @@ export function importProblems(path: string, source: string, exists = (target: s
 }
 
 /** The syntax error Node reports for an ES module, or nothing. */
-export async function syntaxProblems(path: string) {
+export async function syntaxProblems(path: string, source = readFileSync(resolve(root, path), "utf8")) {
+  // Compile only. Do not link or evaluate browser modules. Keep Node's line and
+  // caret diagnostics on errors and support direct calls without the VM flag.
+  if (vm.SourceTextModule) {
+    try {
+      new vm.SourceTextModule(source, { identifier: path });
+      return [];
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
   return promisify(execFile)(process.execPath, ["--check", path], { cwd: root }).then(() => [], (error: { stderr: string }) => [error.stderr.trim()]);
 }
 
@@ -86,8 +97,10 @@ if (import.meta.main) {
   const tests = globSync("test/**/*.{ts,js,mjs}", { cwd: root }), browser = globSync(["web/**/*.js", "test/browser/*.{js,mjs}", "ios/Factory/FactoryRail.js"], { cwd: root });
   const problems = [
     ...tests.flatMap(path => fixtureProblems(path, read(path))),
-    ...browser.flatMap(path => importProblems(path, read(path))),
-    ...(await Promise.all(browser.map(syntaxProblems))).flat(),
+    ...(await Promise.all(browser.map(async path => {
+      const source = read(path);
+      return [...importProblems(path, source), ...await syntaxProblems(path, source)];
+    }))).flat(),
   ];
   if (problems.length) {
     console.error(problems.join("\n"));

@@ -14,4 +14,8 @@ if [ "$(uname -s)" = Darwin ] && [ "$(command -v git)" = /usr/bin/git ] &&
     export PATH="$bin:$PATH"
 fi
 
-node --test test/*.test.ts "$@"
+if [ "${GITHUB_ACTIONS:-}:${GITHUB_EVENT_NAME:-}" = true:pull_request ] && [ "$#" = 0 ]; then
+    node scripts/test-pr.mjs test/*.test.ts
+else
+    node --test test/*.test.ts "$@"
+fi
