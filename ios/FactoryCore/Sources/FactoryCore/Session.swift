@@ -73,6 +73,18 @@ public final class SessionTransport: NSObject, URLSessionTaskDelegate {
         public let mode: String
         public let nativeHandoff: Bool?
         public let signedIn: Bool?
+        public let screen: Screen.Entry?
+
+        private enum CodingKeys: CodingKey { case mode, nativeHandoff, signedIn, screen }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            mode = try fields.decode(String.self, forKey: .mode)
+            nativeHandoff = try fields.decodeIfPresent(Bool.self, forKey: .nativeHandoff)
+            signedIn = try fields.decodeIfPresent(Bool.self, forKey: .signedIn)
+            // Optional discovery must never prevent authentication or dashboard recovery.
+            screen = try? fields.decode(Screen.Entry.self, forKey: .screen)
+        }
     }
 
     private let dashboard: Dashboard

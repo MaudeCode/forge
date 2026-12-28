@@ -1,0 +1,86 @@
+import XCTest
+@testable import FactoryCore
+
+final class ScreenTests: XCTestCase {
+    private let mode = #"{"id":"mode","text":"Mode","control":"segment","required":true,"value":"open","options":[{"text":"Open","value":"open"},{"text":"All","value":"all"}]}"#
+    private let search = #"{"id":"q","text":"Search","control":"search","value":"","maxLength":3,"when":{"field":"mode","equals":"all"}}"#
+
+    private func page(_ fields: [String], rows: String = "", requires: String = "controls") throws -> Screen {
+        try Screen.decode(Data("""
+        {"version":1,"presentation":"native","route":"/new","requires":["\(requires)"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Review"},
+         "form":{"id":"filters","trigger":"submit","fields":[\(fields.joined(separator: ","))],
+           "buttons":[{"intent":"apply","text":"Apply"}]},
+         "sections":[{"id":"recent","rows":[\(rows)]}]}
+        """.utf8), route: "/new")
+    }
+
+    func testSubmissionExcludesHiddenUnsupportedAndUnavailableValues() throws {
+        let other = #"{"id":"other","control":"future","text":"New","value":"old","required":false}"#
+        let locked = #"{"id":"locked","control":"toggle","text":"Lock","value":"true","available":false}"#
+        let form = try XCTUnwrap(page([search, mode, locked, other]).form)
+        var draft = ["mode":"open", "q":"old", "other":"old", "locked":"true", "injected":"bad"]
+        XCTAssertEqual(form.submission(draft), ["mode":"open"])
+        draft["mode"] = "all"
+        XCTAssertEqual(form.submission(draft), ["mode":"all", "q":"old"])
+        draft["q"] = "😀😀"
+        XCTAssertNil(form.submission(draft))
+        draft["mode"] = "missing"
+        draft["q"] = ""
+        XCTAssertNil(form.submission(draft))
+    }
+
+    func testRequiredIncompatibleControlsAndMalformedDocumentsFallBack() throws {
+        let row = #"{"id":"one","text":"Item"}"#
+        XCTAssertNoThrow(try page([mode], rows: row))
+        XCTAssertThrowsError(try page([mode], requires: "future"))
+        XCTAssertThrowsError(try page([mode, mode]))
+        XCTAssertThrowsError(try page([mode.replacingOccurrences(of: "segment", with: "script")]))
+        XCTAssertThrowsError(try page([mode], rows: #"{"id":"one","text":"Item","rows":[]}"#))
+        XCTAssertThrowsError(try page([mode], rows: (0...100).map { row.replacingOccurrences(of: "one", with: String($0)) }.joined(separator: ",")))
+        XCTAssertThrowsError(try page([mode], rows: row.replacingOccurrences(of: "Item", with: String(repeating: "a", count: 4097))))
+        XCTAssertThrowsError(try page([search]))
+    }
+
+    func testOnlyListedAvailableChoicesCanBeApplied() throws {
+        let choices = #"{"id":"tag","control":"picker","text":"Tag","required":true,"value":"a","options":[{"text":"A","value":"a"},{"text":"B","value":"b","when":{"field":"mode","equals":"all"}},{"text":"C","value":"c","available":false}]}"#
+        let form = try XCTUnwrap(page([mode, choices]).form)
+        XCTAssertNotNil(form.submission(["mode":"all","tag":"b"]))
+        XCTAssertNil(form.submission(["mode":"open","tag":"b"]))
+        XCTAssertNil(form.submission(["mode":"all","tag":"c"]))
+        XCTAssertNil(form.submission(["mode":"all","tag":"d"]))
+    }
+
+    func testBoundedNumbersAndUnavailableRequiredFieldsBlockApply() throws {
+        let numeric = #"{"id":"count","control":"stepper","text":"Slots","required":true,"min":0,"max":12,"step":3,"unlimited":true,"value":"3"}"#
+        let form = try XCTUnwrap(page([numeric]).form)
+        for valid in ["0", "3", "12", "unlimited"] {
+            XCTAssertEqual(form.submission(["count": valid]), ["count": valid])
+        }
+        for invalid in ["-3", "4", "15", "3.0", ""] {
+            XCTAssertNil(form.submission(["count": invalid]))
+        }
+        let hidden = numeric.replacingOccurrences(of: #""text":"Slots""#, with: #""text":"""#)
+        XCTAssertThrowsError(try page([hidden]))
+        let locked = numeric.replacingOccurrences(of: #""text":"Slots""#, with: #""text":"Slots","available":false"#)
+        XCTAssertNil(try page([locked]).form?.submission(["count":"3"]))
+    }
+
+    func testBrokenEntryDoesNotBlockSessionOrLegacyNavigation() throws {
+        let data = Data(#"{"mode":"pairing","signedIn":true,"screen":{"route":4}}"#.utf8)
+        let status = try JSONDecoder().decode(SessionTransport.Status.self, from: data)
+        XCTAssertEqual(status.signedIn, true)
+        XCTAssertNil(status.screen)
+    }
+
+    func testBadLinksLeaveSafeRowsNavigable() throws {
+        var rows = ["/queue", "javascript:alert(1)", "//outside", "/api/session", "/runs?token=x"].enumerated().map { index, path in
+            #"{"text":"Run","id":"\#(index)","link":{"route":"\#(path)","presentation":"legacy"}}"#
+        }
+        for id in ["run-1", "../session"] {
+            rows.append(#"{"text":"Run","id":"\#(id)","link":{"route":"/runs/:id","presentation":"legacy","input":{"id":"\#(id)"}}}"#)
+        }
+        let screen = try page([mode], rows: rows.joined(separator: ","))
+        XCTAssertEqual(screen.sections[0].rows.compactMap { $0.link?.path }, ["/queue", "/runs/run-1"])
+    }
+}

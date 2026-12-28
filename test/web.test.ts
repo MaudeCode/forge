@@ -306,6 +306,29 @@ test("native surfaces stay off unless the server and installed controls agree", 
   assert.equal((await result({ ...detail, input: { id: "gone" } })).state, "error");
 });
 
+test("native summary negotiates a confirmed read and rolls back independently", async t => {
+  const route = "/run-summary";
+  const { f, screen } = await nativeFixture(t, "shell/session,/runs," + route);
+  const capabilities = ["controls", "screen.v1"];
+  const read = (input = {}) => screen({ route, input, capabilities });
+  const page = await (await read()).json();
+  assert.equal(page.presentation, "native");
+  assert.equal(page.form.buttons[0].dialog.title, "Apply filters?");
+  assert.equal(page.sections[0].rows.find((row: { kind: string }) => row.kind === "meter").value, 1);
+  const entry = async () => (await f.request("/api/auth", { headers: { Cookie: f.cookie, "X-Forge-Native": "session" } })).json();
+  assert.equal((await entry()).screen.route, route);
+  assert.equal((await (await screen({ route })).json()).reason, "capability");
+  const filtered = await (await read({ state: "running", query: "APP-2" })).json();
+  assert.deepEqual(filtered.sections[1].rows.map((row: { id: string }) => row.id), ["run-2"]);
+  assert.equal((await read({ state: "bogus" })).status, 400);
+  assert.equal((await read({ intent: "stopJob" })).status, 400);
+  process.env.FORGE_NATIVE_PREVIEW = "shell/session,/runs";
+  assert.equal((await entry()).screen, undefined);
+  assert.equal((await (await read()).json()).reason, "disabled");
+  assert.equal((await (await screen()).json()).presentation, "native");
+  assert.deepEqual(f.calls, []);
+});
+
 test("native filters and pages use validated inputs and the server's run order", async t => {
   const { screen } = await nativeFixture(t, "/runs");
   for (const input of [{ limit: 0 }, { offset: "1" }, { state: "bogus" }, { query: "x".repeat(121) }, { script: "run" }])

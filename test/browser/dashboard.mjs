@@ -24,6 +24,7 @@ export const surfaces = {
     restore: "account-cache history-cursor cancellation ignore-late-response sign-out",
   }, "package"),
   "shell/controls": surface(397, "test/browser/select.js", "controls", {
+    summary: "discover open filter confirm cancel refresh independent-rollback",
     render: "page section row text markdown facts timeline meter badge icon link disabled unknown-symbol",
     edit: "toggle segment switch slots unlimited stepper range date-time chips picker search keyboard focus dialog",
     recover: "lazy-load-error reload missing-required-control ignore-optional-control malformed-size unsafe-link",
@@ -167,7 +168,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "86a26561469d68725c0314a849b142861245c27a16d1154fd75dfb1a41c4a1c6",
+  reviewed: "7a0571a5a49ba3a139d150b976615698e35148bea3bb246b8fb0705d879bf8d4",
   default: "legacy",
   installed: null,
   builds: {},

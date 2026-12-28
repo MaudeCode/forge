@@ -6,7 +6,9 @@ import type { WebStreamOptions } from "./web-stream.ts";
 
 // A client advertises its installed vocabulary. Only the server can opt a
 // surface in. A link to a rolled-back surface still opens the dashboard.
+export const summary = { route: "/run-summary", text: "Run summary", symbol: "chart.bar" } as const;
 const requirements = {
+  [summary.route]: ["controls", "screen.v1"],
   "/start": ["rail", "controls", "composer", "actions", "picker"],
   "/runs": ["rail", "controls", "lists", "runs", "segment"],
   "/runs/:id": ["rail", "controls", "lists", "runDetail"],
@@ -22,9 +24,13 @@ const request = z.strictObject({
 const detailInput = z.strictObject({ id: subjectId });
 const states = ["open", "waiting", "all"] as const;
 const maxLength = 120;
-const filters = z.strictObject({
-  state: z.enum(states).default("open"),
+const summaryStates = ["open", "waiting", "running", "all"] as const;
+const summaryFilters = z.strictObject({
+  state: z.enum(summaryStates).default("open"),
   query: z.string().max(maxLength).default(""),
+});
+const filters = summaryFilters.extend({
+  state: z.enum(states).default("open"),
   offset: z.int().nonnegative().default(0),
   limit: z.int().min(1).max(100).default(25),
 }).prefault({});
@@ -65,8 +71,9 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
   const blocked = fallback(client.route);
   if (blocked) return blocked;
   const surface = client.route as Surface;
-  const input = surface === "/runs" ? filters.parse(client.input) : detailInput.parse(client.input);
-  const hasQuery = "query" in input && input.query;
+  const input = surface === summary.route ? { ...summaryFilters.parse(client.input === undefined ? {} : client.input), offset: 0, limit: 10 }
+    : surface === "/runs" ? filters.parse(client.input) : detailInput.parse(client.input);
+  const hasQuery = surface === "/runs" && "query" in input && input.query;
   if (hasQuery && !supports("search")) return legacy("capability");
 
   const rail = tabs.safeParse(TABS);
@@ -94,6 +101,43 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
       id: job.id, text: job.label, detail: job.title,
       status: { text: stateLabel(job.state), tone: toneOf(job.state) || "neutral" },
     };
+  }
+  const stateOption = (value: string) => ({
+    value, text: value === "open" ? "Open" : value === "all" ? "All" : stateLabel(value),
+  });
+  const queryField = (value: string) => ({ id: "query", control: "search", text: "Search runs", required: false, value, maxLength });
+  if (surface === summary.route && "query" in input) {
+    // A read-only projection. The existing dashboard owns all run operations.
+    const recent = list.slice(0, input.limit);
+    return versioned({
+      ...common, layout: "list", input: { state: input.state, query: input.query },
+      invalidateOn: [], panel: { text: summary.text, symbol: summary.symbol, ...commands([], ["refresh"]) },
+      ...(recent.length ? { state: "ready" } : { state: "empty", message: "No runs match." }),
+      form: {
+        id: "filters", trigger: "submit",
+        fields: [
+          queryField(input.query),
+          { id: "state", control: "segment", text: "State", required: true, value: input.state,
+            options: summaryStates.map(stateOption) },
+        ],
+        buttons: [{ intent: "apply", ...actions.apply, dialog: {
+          title: "Apply filters?", message: "Only the recent runs in this summary will change.", confirm: "Apply",
+        } }],
+      },
+      sections: [
+        { id: "totals", heading: { text: "All runs" }, rows: [
+          { id: "open", kind: "count", text: "Open", value: counts.open },
+          { id: "waiting", kind: "meter", text: "Needs you", value: counts.waiting, total: counts.open },
+        ] },
+        { id: "recent", heading: { text: "Recent runs" }, rows: recent.map(job => ({
+          ...describe(job), kind: "timeline", metadata: job.createdAt,
+          link: { route: "/runs/:id", presentation: "legacy", input: { id: job.id } }, ...commands(["open", "copyLink"]),
+        })) },
+        { id: "attention", when: { field: "state", equals: "waiting" }, rows: [
+          { id: "review", kind: "notice", text: "Open a run to review its pending request.", tone: "attention" },
+        ] },
+      ],
+    });
   }
   if (surface === "/start" && "id" in input) {
     const start = startOffer(status, source.data.jobs, input.id);
@@ -133,8 +177,8 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
       id: "filters", trigger: "submit", ...commands([], ["apply"]),
       fields: [
         { id: "state", control: "segment", text: "State", required: true, value: state,
-          options: states.map(value => ({ value, text: value === "open" ? "Open" : value === "all" ? "All" : stateLabel(value), badge: counts[value] })) },
-        ...(supports("search") ? [{ id: "query", control: "search", text: "Search runs", required: false, value: query, maxLength }] : []),
+          options: states.map(value => ({ ...stateOption(value), badge: counts[value] })) },
+        ...(supports("search") ? [queryField(query)] : []),
       ],
     },
     pagination: { offset, limit, total: list.length, next: offset + limit < list.length ? offset + limit : null },

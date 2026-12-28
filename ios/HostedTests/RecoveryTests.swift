@@ -33,6 +33,24 @@ final class RecoveryTests: XCTestCase {
         try await session(installed: true)
     }
 
+    func testInstalledSessionOffersTheServerScreenOnRuns() async throws {
+        try await fixture("reset")
+        try await fixture("installed")
+        try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
+                        category: .large, store: .nonPersistent(), cookie: installedCookie()) { _, scene, controller, _ in
+            try await fixture("signed-in")
+            let items: [UIBarButtonItem] = try await rendered("Runs toolbar", scene: scene) {
+                guard let nav = controller.selectedViewController as? UINavigationController,
+                      !nav.isToolbarHidden, let items = nav.topViewController?.toolbarItems,
+                      items.contains(where: { $0.accessibilityLabel == "Start a run" }) else { return nil }
+                return items
+            }
+            let entry = try XCTUnwrap(items.first { $0.accessibilityLabel == "Run summary" })
+            XCTAssertTrue(entry.isEnabled)
+            XCTAssertNotNil(entry.image)
+        }
+    }
+
     func testOfflinePageShowsLastKnownWaitingCount() async throws {
         try await fixture("reset")
         try await fixture("installed")
@@ -120,50 +138,33 @@ final class RecoveryTests: XCTestCase {
     private func mount(_ link: String, size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
                        store: WKWebsiteDataStore, cookie: HTTPCookie? = nil,
                        body: @MainActor (UIWindow, UIWindowScene, FactoryController, UserDefaults) async throws -> Void) async throws {
-        // Publish UIKit's accessibility tree for the mount and restore the simulator setting afterwards.
-        let library = try XCTUnwrap(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
-        defer { dlclose(library) }
-        let read = unsafeBitCast(try XCTUnwrap(dlsym(library, "_AXSAutomationEnabled")),
-                                 to: (@convention(c) () -> Int32).self)
-        let set = unsafeBitCast(try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled")),
-                                to: (@convention(c) (Int32) -> Void).self)
-        let saved = read()
-        set(1)
-        defer { set(saved) }
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         let directory = FileManager.default.temporaryDirectory.appending(path: name)
         defer { try? FileManager.default.removeItem(at: directory) }
         let controller = FactoryController(defaults: defaults, dataStore: store, network: nil, liveDirectory: directory)
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
         defer {
-            window.find(WKWebView.self)?.stopLoading()
             controller.disconnect()
-            window.isHidden = true
-            window.rootViewController = nil
-            previous?.makeKey()
             defaults.removePersistentDomain(forName: name)
         }
         controller.openLink(URL(string: "factory://" + link)!)
-        window.frame = CGRect(origin: .zero, size: size)
-        window.overrideUserInterfaceStyle = style
-        window.traitOverrides.preferredContentSizeCategory = category
-        if let cookie {
-            // Seed the installed state before the app probes it, with WebKit already on screen.
-            let configuration = WKWebViewConfiguration()
-            configuration.websiteDataStore = store
-            let previousApp = UIViewController()
-            previousApp.view = WKWebView(frame: window.bounds, configuration: configuration)
-            window.rootViewController = previousApp
+        try await withWindow(size, style: style, category: category) { window, scene in
+            defer { window.find(WKWebView.self)?.stopLoading() }
+            if let cookie {
+                // Seed the installed state before the app probes it, with WebKit already on screen.
+                let configuration = WKWebViewConfiguration()
+                configuration.websiteDataStore = store
+                let previousApp = UIViewController()
+                previousApp.view = WKWebView(frame: window.bounds, configuration: configuration)
+                window.rootViewController = previousApp
+                window.makeKeyAndVisible()
+                await store.httpCookieStore.setCookie(cookie)
+            }
+            window.rootViewController = controller
             window.makeKeyAndVisible()
-            await store.httpCookieStore.setCookie(cookie)
+            window.layoutIfNeeded()
+            try await body(window, scene, controller, defaults)
         }
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        window.layoutIfNeeded()
-        try await body(window, scene, controller, defaults)
     }
 
     private func recover(size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
@@ -213,26 +214,5 @@ final class RecoveryTests: XCTestCase {
             XCTAssertEqual(body as? String, "/" + held)
             XCTAssertEqual(page.convert(page.bounds, to: window).maxY, window.bounds.maxY, accuracy: 0.5)
         }
-    }
-
-    private func rendered<T>(_ state: String, scene: UIWindowScene, read: @MainActor () -> T?) async throws -> T {
-        let deadline = ContinuousClock.now + .seconds(10)
-        repeat {
-            if let result = read() { return result }
-            let frame = XCTestExpectation(description: state)
-            let link = UIUpdateLink(windowScene: scene)
-            link.addAction(to: .afterCATransactionCommit) { link, _ in
-                link.isEnabled = false
-                frame.fulfill()
-            }
-            link.requiresContinuousUpdates = true
-            link.isEnabled = true
-            defer { link.isEnabled = false }
-            let left = ContinuousClock.now.duration(to: deadline).components
-            let timeout = Double(left.seconds) + Double(left.attoseconds) / 1e18
-            if timeout <= 0 { break }
-            if await XCTWaiter().fulfillment(of: [frame], timeout: timeout) != .completed { break }
-        } while ContinuousClock.now < deadline
-        return try XCTUnwrap(read(), "Waiting for \(state)")
     }
 }

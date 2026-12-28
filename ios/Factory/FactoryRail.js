@@ -65,6 +65,9 @@
     navigate(path) {
       if ([...tabs, ...more].some(item => item.path === path)) (router.visitTab ?? router.navigate)(path);
     },
+    openPage(path) {
+      if (router.match(path).path === path) router.navigate(path);
+    },
     openAction(path) {
       const action = pageActions().find(item => item.path === path);
       if (!action || action.disabled) return;

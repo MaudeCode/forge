@@ -1,4 +1,5 @@
 import SwiftUI
+import FactoryCore
 
 struct FilterForm: Decodable {
     struct Field: Decodable, Identifiable {
@@ -43,19 +44,7 @@ struct FilterSheet: View {
             Form {
                 if !form.searchLabel.isEmpty {
                     Section {
-                        HStack {
-                            TextField(form.searchLabel, text: $text, prompt: Text(form.searchLabel).foregroundStyle(Self.detailColor))
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .submitLabel(.done)
-                            if !text.isEmpty {
-                                Button("Clear search", systemImage: "xmark.circle.fill") { text = "" }
-                                    .labelStyle(.iconOnly)
-                                    .buttonStyle(.borderless)
-                                    .tint(Self.detailColor)
-                                    .help("Clear search")
-                            }
-                        }
+                        Self.search(form.searchLabel, text: $text)
                     }
                 }
                 Section {
@@ -89,7 +78,7 @@ struct FilterSheet: View {
                 if let field = form.fields.first(where: { $0.key == key }) {
                     List(field.options) { option in
                         let selected = field.selected.contains(option.id)
-                        Button {
+                        Self.choice(option.title, selected: selected) {
                             var values = form.values
                             if field.multiple {
                                 values[key] = selected ? field.selected.filter { $0 != option.id } : field.selected + [option.id]
@@ -97,15 +86,7 @@ struct FilterSheet: View {
                                 values[key] = [option.id]
                             }
                             submit(values)
-                        } label: {
-                            HStack {
-                                Text(option.title).foregroundStyle(Color(uiColor: .label))
-                                Spacer()
-                                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
-                            }
-                            .contentShape(Rectangle())
                         }
-                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     .disabled(busy)
                     .navigationTitle(field.label)
@@ -144,6 +125,106 @@ struct FilterSheet: View {
             } catch {
                 failed = true
             }
+        }
+    }
+}
+
+extension FilterSheet {
+    static func search(_ label: String, text: Binding<String>) -> some View {
+        HStack {
+            TextField(label, text: text, prompt: Text(label).foregroundStyle(Self.detailColor))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+            if !text.wrappedValue.isEmpty {
+                Button("Clear search", systemImage: "xmark.circle.fill") { text.wrappedValue = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .tint(Self.detailColor)
+                    .help("Clear search")
+            }
+        }
+    }
+
+    static func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(verbatim: title).foregroundStyle(Color(uiColor: .label))
+                Spacer()
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// The sheet's search and selection rows also render server-owned drafts.
+extension FilterSheet {
+    @ViewBuilder
+    static func control(_ field: Screen.Form.Field, draft: Binding<[String: String]>, largeText: Bool) -> some View {
+        let value = Binding(get: { draft.wrappedValue[field.id] ?? field.initial },
+                            set: { draft.wrappedValue[field.id] = $0 })
+        let choices = field.choices(draft.wrappedValue)
+        switch field.control {
+        case "search": search(field.text, text: value)
+        case "text": TextField(field.text, text: value)
+        case "toggle", "switch":
+            Toggle(field.text, isOn: Binding(get: { value.wrappedValue == "true" },
+                                             set: { value.wrappedValue = String($0) }))
+        case "segment", "picker":
+            let picker = Picker(field.text, selection: value) {
+                if !choices.contains(where: { $0.id == value.wrappedValue }) {
+                    Text("Select").tag(value.wrappedValue)
+                }
+                ForEach(choices) { option in Text(verbatim: option.text).tag(option.value) }
+            }
+            if field.control == "segment", choices.count <= 3, !largeText {
+                picker.pickerStyle(.segmented)
+            } else { picker.pickerStyle(.menu) }
+        case "chips":
+            Text(verbatim: field.text).font(.headline)
+            ForEach(choices) { option in
+                let ids = value.wrappedValue.split(separator: ",").map(String.init)
+                let selected = ids.contains(option.id)
+                choice(option.text, selected: selected) {
+                    value.wrappedValue = (selected ? ids.filter { $0 != option.id } : ids + [option.id]).joined(separator: ",")
+                }
+            }
+        case "datetime":
+            let formatter = ISO8601DateFormatter()
+            if let date = formatter.date(from: field.initial) {
+                DatePicker(field.text, selection: Binding(get: { formatter.date(from: value.wrappedValue) ?? date },
+                                                         set: { value.wrappedValue = formatter.string(from: $0) }))
+            }
+        case "stepper", "range", "slots":
+            if let low = field.min, let high = field.max {
+                let number = Binding(get: { min(high, max(low, Int(value.wrappedValue) ?? low)) },
+                                     set: { value.wrappedValue = String($0) })
+                if field.unlimited == true {
+                    Toggle("\(field.text) unlimited", isOn: Binding(get: { value.wrappedValue == "unlimited" },
+                            set: { value.wrappedValue = $0 ? "unlimited" : String(low) }))
+                }
+                if value.wrappedValue != "unlimited" {
+                    let label = "\(field.text) · \(number.wrappedValue)"
+                    if field.control == "range" {
+                        Text(label)
+                        Slider(value: Binding(get: { Double(number.wrappedValue) }, set: { number.wrappedValue = Int($0.rounded()) }),
+                               in: Double(low)...Double(high), step: Double(field.step ?? 1)) { Text(field.text) }
+                    } else {
+                        Stepper(label, value: number, in: low...high, step: field.step ?? 1)
+                        if field.control == "slots" {
+                            Picker(field.text, selection: value) {
+                                ForEach(choices) { option in Text(verbatim: option.text).tag(option.value) }
+                                if !choices.contains(where: { $0.value == value.wrappedValue }) {
+                                    Text("Custom").tag(value.wrappedValue)
+                                }
+                            }.pickerStyle(.menu)
+                        }
+                    }
+                }
+            }
+        default: EmptyView()
         }
     }
 }
