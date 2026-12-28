@@ -14,7 +14,7 @@ const submission = z.discriminatedUnion("intent", [
   envelope.extend({ route: z.literal("/settings"), intent: z.literal("reviewRelease"), parameters: z.strictObject({}) }),
   envelope.extend({ route: z.enum(["/start", "/start/new", "/queue"]), intent: z.literal("compose"), parameters: composeParameters }),
   envelope.extend({ route: z.literal("/start"), intent: z.literal("startRun"), parameters: z.strictObject({ model: modelId }) }),
-  envelope.extend({ route: z.enum(["/runs", "/runs/:id", "/ticket"]), intent: z.literal("stopJob"), parameters: z.strictObject({}) }),
+  envelope.extend({ route: z.enum(["/", "/runs", "/runs/:id", "/ticket"]), intent: z.literal("stopJob"), parameters: z.strictObject({}) }),
 ]);
 
 // No pending-action store. A restart invalidates outstanding prompts but

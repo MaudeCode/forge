@@ -101,10 +101,10 @@ export const surfaces = {
   "/queue?origin=reports": surface(403, "test/browser/triage.js", "promotedReports", {
     list: "promoted source-link missing-provenance held excluded", run: "single selected disabled pending refused recover",
   }),
-  "/queue?origin=inbox": surface(410, "test/browser/triage.js", "inbox", {
+  "/queue?origin=inbox": surface(406, "test/browser/triage.js", "inbox", {
     run: "waiting checking triaging blocked-by-match override no-ticket-launch",
   }),
-  "/sources": surface(410, "test/browser/triage.js", "triage", {
+  "/sources": surface(406, "test/browser/triage.js", "triage", {
     list: "configured no-inbox-discovery-fallback pause counts needs-owner working matched history provider-reasons",
     triageNow: "waiting override running disabled", triageReport: "run retry promote approve create-anyway close-reason spam not-spam duplicate confirm undo already-exists feedback stale-denied",
   }),
@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "b4c304ca860d4079207c18f261d2d5756c13c232f8f66113afdcd299de7e24b9",
+  reviewed: "a12a45e400484e24a646c57055d73dcf77badb2a2617e72fb4ba69c5c6964fc7",
   default: "legacy",
   installed: null,
   builds: {},

@@ -566,3 +566,25 @@ extension LiveStoreTests {
         XCTAssertNil(access.catalog)
     }
 }
+
+extension LiveStoreTests {
+    func testLogReopensWithLastAcceptedKind() async throws {
+        let peer = Peer(), store = try LiveStore(file: directory().appending(path: "saved"), transport: peer)
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/activity","text":"Log"}"#.utf8))
+        peer.read = { request in
+            guard case .screen(let body) = request,
+                  let fields = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let input = fields["input"] as? [String: String] else { throw LiveError.invalid }
+            let kind = input["kind"] ?? "all"
+            return Data("""
+            {"route":"/activity","version":1,"presentation":"native","requires":["controls"],"revision":"log",
+             "state":"ready","panel":{"text":"Log"},"layout":"list","sections":[],
+             "form":{"id":"journal","trigger":"submit","buttons":[],"fields":[{"id":"kind","control":"segment",
+             "text":"Kind","options":[{"value":"all","text":"All"},{"value":"cleanup","text":"Cleanup"}],"value":"\(kind)"}]}}
+            """.utf8)
+        }
+        _ = try await store.screen(entry, input: ["kind": "cleanup"])
+        let reopened = try await store.screen(entry, input: [:])
+        XCTAssertEqual(reopened.form?.initial["kind"], "cleanup")
+    }
+}

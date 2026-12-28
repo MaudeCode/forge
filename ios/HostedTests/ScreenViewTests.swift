@@ -40,15 +40,11 @@ final class ScreenViewTests: XCTestCase {
             }, follow: { _, _ in XCTFail("Unexpected link") }, close: { XCTFail("Unexpected dismissal") })
             window.rootViewController = UIHostingController(rootView: view)
             window.makeKeyAndVisible()
-            let first = try await element("Search work", window, scene)
-            let oldChoice = try await element("Open", window, scene)
-            XCTAssertLessThan(first.accessibilityFrame.midY, oldChoice.accessibilityFrame.midY)
+            try await assertAbove("Search work", "Open", in: window, scene: scene)
             let refresh = try await element("Refresh", window, scene)
             XCTAssertTrue(refresh.accessibilityTraits.contains(.button))
             XCTAssertTrue(refresh.accessibilityActivate())
-            let added = try await element("Waiting", window, scene)
-            let updated = try await element("Find runs", window, scene)
-            XCTAssertLessThan(added.accessibilityFrame.midY, updated.accessibilityFrame.midY)
+            try await assertAbove("Waiting", "Find runs", in: window, scene: scene)
             // A second presentation proves SwiftUI cleared the pending command after Cancel.
             for _ in 0..<2 {
                 let apply = try await element("Apply", window, scene)
@@ -293,6 +289,29 @@ extension ScreenViewTests {
                 XCTAssertLessThanOrEqual(window.convert(item.accessibilityFrame, from: nil).maxX, window.bounds.maxX, label)
                 XCTAssertTrue(item.accessibilityTraits.contains(.button))
             }
+        }
+    }
+}
+
+extension ScreenViewTests {
+    func testNowOpensTheSelectedEpicInContext() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/","version":1,"presentation":"native","requires":["controls"],"revision":"now",
+         "layout":"list","state":"ready","panel":{"text":"Now"},
+         "sections":[{"id":"mine","heading":{"text":"Your queue · 1"},"rows":[{"id":"plan:one","text":"Import records",
+           "link":{"route":"/epic","presentation":"native","input":{"id":"chosen"}},
+           "menu":[{"intent":"open","text":"Open Epic"},{"intent":"queueChange","text":"Pin"},
+                   {"intent":"queueChange","target":"cancel","text":"Cancel Epic"}]}]}]}
+        """.utf8), route: "/")
+        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
+            var visited: String?
+            let view = ScreenView(title: "Now", load: { _ in page }, follow: { path, _ in visited = path }, close: {})
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let row = try await element("Import records", window, scene)
+            XCTAssertEqual(row.accessibilityCustomActions?.map(\.name), ["Open Epic", "Pin", "Cancel Epic"])
+            XCTAssertTrue(row.accessibilityActivate())
+            XCTAssertEqual(visited, "/queue?epic=chosen")
         }
     }
 }

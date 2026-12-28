@@ -154,8 +154,8 @@ const quota = z.object({
     resetsAt: z.string().nullish() })).default([]),
 });
 const workflowRun = z.object({ id: z.number(), url: z.string() });
-const statusSchema = z.object({
-  streams: z.array(z.object({ driver: z.string(), quota: quota.nullish(),
+export const statusSchema = z.object({
+  streams: z.array(z.object({ driver: z.string(), quota: quota.nullish(), reason: z.string().nullish(), quotaError: z.string().nullish(),
     models: z.array(z.object({ id: z.string(), reason: z.string().optional() })).optional() })).catch([]),
   decision: z.object({ quota: quota.nullish() }).nullish().catch(null),
   upstreams: releases.catch([]),
@@ -178,6 +178,11 @@ const statusSchema = z.object({
   jobs: z.array(z.object({ id: z.string().optional(), kind: z.string().optional(), label: z.string().optional(), createdAt: z.string().optional(), projectId: z.string().nullish(), state: z.string(), historyOnly: z.boolean().optional() })).optional(),
   discovery: z.array(z.object({ projectId: z.string(), nextAt: z.string().nullish(), lastAt: z.string().nullish() })).catch([]),
 });
+export function allowance(status: z.infer<typeof statusSchema>, driver: string) {
+  const direct = status.decision?.quota;
+  return [status.streams.find(x => x.driver === driver)?.quota, direct?.driver === driver ? direct : null]
+    .filter(x => !!x).sort((a, b) => (Date.parse(b!.capturedAt ?? "") || 0) - (Date.parse(a!.capturedAt ?? "") || 0))[0];
+}
 type Project = Config["projects"][number];
 type Watch = Project["upstreams"][number];
 type Context = { capabilities: string[]; runtime: string; watchIds: Map<Watch, string>; savedWatches: Map<Watch, string>;
@@ -381,9 +386,7 @@ function capacity(r: Registry, c: Config, { status, now }: Context) {
   const resets = new Map<string, { key: NonNullable<typeof s.offAtReset>; date: string; name: string }>();
   for (const { name, driver, concurrency: key } of PROVIDERS) {
     r.slots(concurrency, "concurrency." + key, name, c.concurrency[key], v => c.concurrency[key] = v!);
-    const direct = status.decision?.quota;
-    const reading = [status.streams.find(x => x.driver === driver)?.quota, direct?.driver === driver ? direct : null]
-      .filter(x => !!x).sort((a, b) => (Date.parse(b!.capturedAt ?? "") || 0) - (Date.parse(a!.capturedAt ?? "") || 0))[0];
+    const reading = allowance(status, driver);
     for (const [window, budget] of Object.entries(c.quota[key])) {
       const live = reading?.windows.find(w => w.name === window);
       const remaining = window === "fable" ? reading?.factoryRouting?.fableRemainingPercent ?? live?.remaining : live?.remaining;

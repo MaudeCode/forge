@@ -3,12 +3,12 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "sources.v1", "repair.v1", "queue.v1"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "sources.v1", "repair.v1", "queue.v1", "now", "journal", "controlsPage", "inbox", "triage"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
         public var valid: Bool {
-            route.utf8.count <= 128 && (route == "/runs/:id" || route.wholeMatch(of: #//[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)*/#) != nil)
+            route.utf8.count <= 128 && (route == "/" || route == "/runs/:id" || route.wholeMatch(of: #//[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)*/#) != nil)
                 && !text.isEmpty && text.count <= 128
         }
     }
@@ -40,7 +40,7 @@ public struct Screen: Decodable, Sendable {
                     && subjectId != nil && revision != nil && (intent == "reviewRelease" || destructive == true)
             }
             return verb == nil && confirmation == nil && (destructive != true || dialog != nil) &&
-                ["open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",
+                ["operate", "dismissIssue", "navigate", "signOut", "copyText", "open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",
                  "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "review", "editPlan", "queueChange", "runSelected", "removeSelected", "choose", "chain", "investigate",
                  "stopQueue", "dismissCleanup", "expand", "check", "delete", "force", "retry", "selected", "unused", "rescan", "run", "thread",
                  "ticketPanel", "cleanup", "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic"].contains(intent)
@@ -86,6 +86,7 @@ public struct Screen: Decodable, Sendable {
         public let drag: [String: String]?
         public let kind, detail, metadata, symbol, tone: String?
         public let value, total: Int?
+        public let enabled: Bool?
         public let required: Bool?
         public let status: Status?
         public let link: Link?
@@ -145,6 +146,8 @@ public struct Screen: Decodable, Sendable {
         public let id, text, address: String
         public let count: Int?
     }
+    public let badges: [String: Int]?
+    public let invalidateOn: [String]?
     public let views: [Destination]?
     public let decision: Decision?
     public let numbering, hold: String?

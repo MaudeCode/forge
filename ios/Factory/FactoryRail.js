@@ -3,7 +3,7 @@
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);
   const { actions, operations, startCleanup, stopCleanupQueue, loadRun, history: archive, statusSection, authenticated, connection, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
-  const { theme } = await import(new URL("/lib/theme.js", location.origin).href);
+  const { theme, choose, THEMES, APPEARANCES } = await import(new URL("/lib/theme.js", location.origin).href);
   const destination = ([path, name, , symbol]) => ({ path, name, symbol });
   const tabs = router.TABS.map(destination);
   // An older server has no MORE_PAGES, tabBadge or counts: its tabs work without them.
@@ -59,9 +59,10 @@
       hidden: !!(obscured || dirty?.value || unavailable?.value || document.querySelector("dialog:modal, :popover-open")) };
   }
   let queued = false, listRevision = 0, settingsRevision = 0;
-  for (const key of ["repairs", "upstreams", "discovery", "sessionTickets", "milestones"])
+  for (const key of ["repairs", "upstreams", "discovery", "sessionTickets", "milestones", "triageStreams"])
     statusSection?.(key).subscribe(() => { settingsRevision++; refresh(); });
-  for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "ticketKeyRevision"].map(key => statusSection?.(key))])
+  statusSection?.("triageReports").subscribe(() => { listRevision++; settingsRevision++; refresh(); });
+  for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "triageMatches", "triageResults", "ticketKeyRevision"].map(key => statusSection?.(key))])
     source?.subscribe(() => { listRevision++; refresh(); });
   statusSection?.("journal").subscribe(refresh);
   for (const source of [operations, statusSection?.("cleanupRevision")])
@@ -96,7 +97,7 @@
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
         title: ticket || (epic ? "Epic" : ""),
-        appearance: theme.value.appearance,
+        palette: theme.value.id, appearance: theme.value.appearance,
         back: Boolean(ticket || epic || (runDetail && !split) || (!selected && path !== "/")),
       };
       const serialized = JSON.stringify(payload);
@@ -113,6 +114,13 @@
     router.navigate("/start/new");
   }, true);
   window.factoryRail = {
+    async account(key, value) {
+      if (!authenticated.value) return;
+      if (key === "appearance" && APPEARANCES?.some(([id]) => id === value)) choose({ appearance: value });
+      if (key === "palette" && THEMES?.some(({ id }) => id === value)) choose({ id: value });
+      // The native confirmation warns about both the web and native settings drafts.
+      if (key === "signOut") await actions.logout();
+    },
     enableStart(path) { nativeStart = path === "/start/new"; },
     coverDetail(id) {
       if (covered) covered.inert = false;
@@ -123,8 +131,8 @@
       if ([...tabs, ...more].some(item => item.path === path)) (router.visitTab ?? router.navigate)(path);
     },
     applyList(query) {
-      if (location.pathname === "/queue") {
-        router.navigate("/queue" + (query ? "?" + query : ""), true);
+      if (["/queue", "/sources"].includes(location.pathname)) {
+        router.navigate(location.pathname + (query ? "?" + query : ""), true);
         return;
       }
       const path = location.pathname;

@@ -1,10 +1,12 @@
 import { settingsDraft, settings, type Catalog } from "./web-native-settings.ts";
 import { z } from "zod";
-import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, stateLabel, toneOf } from "../web/lib/format.js";
+import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, waitingReason, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
 import { storage, storageScreen, type StorageRead } from "./web-native-storage.ts";
 import { filterFields, groups, nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
 import { historyRows, inspectRun } from "./web-native-runs.ts";
+import { relatedReport } from "./web-native-inbox.ts";
+import { dashboardScreen } from "./web-native-dashboard.ts";
 import { queueScreen } from "./web-native-queue.ts";
 import { composeScreen, startContext } from "./web-native-start.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
@@ -12,6 +14,12 @@ import type { WebStreamOptions } from "./web-stream.ts";
 // A client advertises its installed vocabulary. Only the server can opt a
 // surface in. A link to a rolled-back surface still opens the dashboard.
 export const summary = { route: "/run-summary", text: "Run summary", symbol: "chart.bar" } as const;
+export const dashboardEntries = [
+  { route: "/", text: "Now", symbol: "house" },
+  { route: "/controls", text: "Controls", symbol: "slider.horizontal.3" },
+  { route: "/sources", text: "Inbox", symbol: "tray" },
+  { route: "/activity", text: "Log", symbol: "waveform.path.ecg" },
+];
 export const destinations = { route: "/controls", text: "Destinations", symbol: "list.bullet" } as const;
 export const ticketPanel = { route: "/ticket", text: "Ticket" } as const;
 export const detail = { route: "/runs/:id", text: "Run" } as const;
@@ -19,6 +27,9 @@ export const queueEntry = { route: "/queue", text: "Manage queue", symbol: "list
 export const composer = ["/start/new", "/start"].map(route => ({ route, text: "Start a run", symbol: "play.fill" }));
 const startRequirements = ["rail", "controls", "screen.v1", "start.v1"];
 const requirements = {
+  "/sources": ["rail", "controls", "screen.v1", "listActions", "triage", "inbox"],
+  "/": [...startRequirements, "listActions", "now", "triage", "actions", "queue.v1"],
+  "/activity": ["controls", "screen.v1", "journal", "segment"],
   "/queue": [...startRequirements, "listActions", "queue.v1"],
   "/start/new": startRequirements,
   [destinations.route]: ["rail", "controls", "listActions"],
@@ -190,16 +201,35 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
   }
   const blocked = fallback(client.route);
   if (blocked) return blocked;
+  if (client.route === "/" || client.route === "/sources" || client.route === "/activity" || (client.route === "/controls" && supports("controlsPage"))) {
+    const state = readState(), ctx = startContext(state, dataDir);
+    if (!ctx) return legacy("unavailable");
+    const route = client.route;
+    const requires = route === "/controls" ? [...requirements[route], "controlsPage", "screen.v1"] : requirements[route];
+    if (!requires.every(supports)) return legacy("capability");
+    const config = listConfig.safeParse(state.config).data ?? {};
+    const page = dashboardScreen(ctx, route, client.input, state.version, reads.archive, job => ({
+      id: job.id, text: job.label, detail: [job.title, waitingReason(job)].filter(Boolean).join(" · "),
+      status: { text: stateLabel(job.state), tone: toneOf(job.state) || "neutral" },
+      link: { route: detail.route, presentation: "native", input: { id: job.id } },
+      ...runCommands(job, config, true, { selectable: false, panels: supports("ticket") }),
+    }));
+    if (!page) return legacy("unavailable");
+    const result = versioned({ version: 1, presentation: "native", route, requires, layout: "list", ...page });
+    return Buffer.byteLength(JSON.stringify(result)) <= 512 * 1024 ? result : legacy("unavailable");
+  }
   if (client.route === "/queue") {
     const context = startContext(readState(), dataDir);
     if (!context) return legacy("unavailable");
-    const page = await queueScreen(context, client.input, reads.epic);
+    const inbox = supports("inbox") && supports("triage");
+    const page = await queueScreen(context, client.input, reads.epic, inbox);
     if (!page) return legacy("unavailable");
-    const document = versioned({ version: 1, presentation: "native", route: "/queue", requires: requirements["/queue"],
-      layout: "list", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision"], ...page });
+    const document = versioned({ version: 1, presentation: "native", route: "/queue",
+      requires: inbox ? [...requirements["/queue"], "inbox", "triage"] : requirements["/queue"],
+      layout: "list", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision", "triageReports", "triageMatches", "triageResults", "triageDecision"], ...page });
     return Buffer.byteLength(JSON.stringify(document)) <= 512 * 1024 ? document : legacy("unavailable");
   }
-  const surface = client.route as Exclude<Surface, "/start/new" | "/queue">;
+  const surface = client.route as Exclude<Surface, "/start/new" | "/queue" | "/" | "/activity" | "/sources">;
   const pageLink = { intent: "copyLink", text: "Copy page link", symbol: "link" };
   if (surface === storage.route) return storageScreen(client.input, requirements[surface], reads.storage);
   if (surface === ticketPanel.route) {
@@ -209,7 +239,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     const { status, config } = readState();
     const page = {
       version: 1, presentation: "native", route: surface, layout: "detail", requires: requirements[surface],
-      invalidateOn: ["jobs", "plans", "upNext", "recent", "pinnedEpics", "triageResults", "ticketKeyRevision"],
+      invalidateOn: ["jobs", "plans", "upNext", "recent", "pinnedEpics", "triageResults", "triageReports", "triageMatches", "ticketKeyRevision"],
       panel: { text: id, menu: [pageLink], buttons: [{ intent: "refresh", ...actions.refresh }] },
     };
     if (record.code || !ticket?.id || ticket.key !== id) return versioned({
@@ -251,6 +281,12 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     function section(name: string, text: string, rows: object[], tab = "ticket") {
       groups(rows).forEach((items, index) => sections.push({ id: index ? name + "-" + index : name,
         heading: { text, menu: [collapse] }, when: { field: "tab", equals: tab }, rows: items }));
+    }
+    if (supports("triage")) {
+      const original = state.triageResults?.find(e => "promotedTicket" in e && e.promotedTicket?.taskId === ticket.id);
+      const sourceId = ticket.inbox ? ticket.id : original?.data.ticketId;
+      const report = typeof sourceId === "string" && relatedReport(state, sourceId, surface);
+      if (report) section("inbox", "Inbox", [ticket.inbox ? { ...report, link: undefined, menu: report.menu.filter(c => c.intent !== "open") } : report]);
     }
     const facts = [
       position >= 0 ? "Up next · " + (position + 1) + " of " + up.tickets.length :

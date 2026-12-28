@@ -269,3 +269,15 @@ One concurrency group covers comparison through receipt. On failure choose **Re-
 **Parity evidence.** FORGE-392 changes delivery only. `node --test test/ios-ci.test.ts test/testflight.test.ts test/version.test.ts` checks the tag dependencies and uses synthetic history, CI and receipts for input selection and retries. This grants no installed capability or dashboard cutover evidence.
 
 TestFlight setup uses the existing Forge bundle ID and a matching App Store Connect app record and App Store distribution profile. Limit the repository’s `testflight` environment to `main`, set its `FACTORY_IOS_HOST` environment secret to the deployed Forge hostname, and grant the repo access to the five shared Apple organization secrets documented in [the shared iOS publishing guide](https://github.com/MaudeCode/.github/blob/main/IOS.md). DevApps remains available for personal builds.
+
+## Live dashboard preview
+
+Enable the preview routes individually with `FORGE_NATIVE_PREVIEW`. The native session offers Now (`/`), Log (`/activity`) and Controls (`/controls`) from the rail. The installed capabilities are `now`, `journal` and `controlsPage`. Older Controls clients still receive the destination list. Keep Queue and Start enabled for plan review and allowance overrides. A missing preview leaves the corresponding browser page available.
+
+Now uses the same groups as the web app. Its response updates the rows and tab badges together, including failed and queued requests for this session. Open an Epic to keep the underlying page, or use its menu to pin or cancel it. Provider menus lead to limits and models. A held provider offers a reviewed override. Controls shows the current schedule and check, switches, issues, appearance, sign-out and upkeep links. A refused switch returns to the saved state. Error messages stay until dismissed or retried. Log remembers the accepted kind for the session and links only to known runs.
+
+### Inbox decisions
+
+With `triage` and `inbox`, Sources offers Inbox and Queue adds the Inbox origin. Other Sources views still use the browser. Only current open reports and confirmed links offer decisions. The same report row supplies Now, Sources, Queue, ticket details and promoted work. History never authorizes an action. The native route reconstructs the reviewed choice against current state, then hands it to the existing triage command. A replaced duplicate, an obsolete override or a withdrawn offer requires a refresh. The scheduler still checks the tracker version and match, and runs the promotion review. An Inbox override runs triage for that report only.
+
+The preview keeps the legacy default. FORGE-406 owns both parts. See the native Now, Controls, Log and Inbox cases in `test/web.test.ts`, the Log revisit in `LiveStoreTests`, the Epic in `ScreenViewTests` and the refused switch and report confirmation in `SettingsTests`. The activity fallback and confirmed match rollback remain covered in `test/triage-promotion.test.ts` and `test/triage-match-checks.test.ts`.

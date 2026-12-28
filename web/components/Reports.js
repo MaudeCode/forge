@@ -1,6 +1,6 @@
 import { html } from "../lib/h.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { CLOSE_REASONS, ticketKey, trackerLink, providerName, operationText, streamReason, queueTickets, reportRows, workingInbox, orderBy, overrideText } from "../lib/format.js";
+import { reportDecisions, outcomeText, ticketKey, trackerLink, providerName, operationText, streamReason, queueTickets, reportRows, workingInbox, orderBy, overrideText } from "../lib/format.js";
 import { ticketClick } from "../lib/router.js";
 import { actions, busy, config, TRIAGE_ORIGIN as ORIGIN, needSection, statusSection, startingRun } from "../lib/store.js";
 import { Button, Icon, Tag, RelativeTime, Section, Empty } from "../ui/index.js";
@@ -17,42 +17,12 @@ const outcomeTag = {
   closed: ["label", "closed"], waiting: ["", "waiting"], triaging: ["on", "triaging"], "awaiting-promotion": ["", "to promote"], held: ["attention", "on hold"], matched: ["ok", "matched"],
   confirmed: ["ok", "confirmed"], unconfirmed: ["attention", "not confirmed"],
 };
-// A verdict in the owner's words; the journal's own wording covers the rest.
-const verdictTitle = { spam: () => "Looks like spam", "needs-info": () => "Needs more information", duplicate: (d) => (d.duplicateOf ? `Duplicate of ${d.duplicateOf}${d.unconfirmed ? `, not confirmed: ${d.unconfirmed}` : ""}` : "Duplicate"), "already-exists": () => "Already in the code" };
-// The outcomes a second triage can change. The others repeat until the owner acts in the tracker.
-const RETRY = ["triaged", "triage-failed", "promotion-blocked", "needs-owner"];
-
-// The report's own title is untrusted, so a report row is titled with its journal outcome instead.
-export const outcomeText = (event) => {
-  const verdict = event.data.outcome === "triaged" && verdictTitle[event.data.verdict];
-  if (verdict) return verdict(event.data);
-  const key = event.data.ticket, raw = event.text.startsWith(`${key} `) ? event.text.slice(key.length + 1) : event.text;
-  return raw[0].toUpperCase() + raw.slice(1);
-};
-
-// What the owner can do with an open report, the likeliest first. Making a ticket sends the report through triage
-// again with the owner's decision, so it is promoted past the checks that only exist to ask the owner. Closing cancels
-// the tracker ticket. Both of those ask first. Rows and the ticket panel show the same list.
-const PROMOTE = ["triaged", "promotion-blocked", "needs-owner"];
-// A spam verdict closes nothing until the owner confirms it, or sends the report back through triage with Not spam.
-const promoteLabel = { duplicate: "Not a duplicate", "already-exists": "Not in the code", "needs-owner": "Approve" }, closeLabel = { duplicate: "Confirm duplicate", "already-exists": "Confirm and close", spam: "Confirm spam" };
+export { outcomeText };
 export function decisions(d) {
-  const key = d.ticket, state = d.outcome === "triaged" ? d.verdict : d.outcome, spam = state === "spam";
-  const confirmation = state === "duplicate" && d.duplicateOf ? d.confirmation : undefined;
-  const send = (action) => (reason) => actions.triageReport(d.ticketId, key, action, action === "close" ? confirmation : undefined, action === "close" && !confirmation ? reason : undefined);
-  const close = { id: "close", icon: "x", label: closeLabel[state] ?? "Close report", name: spam ? `Confirm ${key} is spam` : `Close ${key}`,
-    run: () => confirmAction(confirmation
-      ? { title: `Confirm ${key} as a duplicate of ${d.duplicateOf}?`, message: `This closes ${key}, links its feedback to ${d.duplicateOf} and adds what it reports there as a comment.`, label: "Confirm duplicate" }
-      : spam ? { title: `Close ${key} as spam?`, message: `${key} is cancelled in its inbox${d.feedback ? " and anyone following it is told it was closed" : ""}.`, label: "Confirm spam" }
-      : { title: `Close ${key}?`, message: `${key} is cancelled in its inbox and leaves this page. Nothing is created from it.${d.feedback ? " Anyone following it is told the reason." : ""}`, label: "Close report", ...(d.feedback ? { choices: { label: "Reason", options: CLOSE_REASONS } } : {}) },
-    (reason) => send("close")(spam ? "no_action" : reason)) };
-  if (spam) return [close, { id: "retry", icon: "sync", label: "Not spam", name: `${key} is not spam: triage it again`, run: send("retry") }];
-  return [
-    PROMOTE.includes(d.outcome) && { id: "promote", icon: "plus", label: promoteLabel[state] ?? "Create ticket anyway", name: `Make a ticket of ${key}`,
-      run: () => confirmAction({ title: `Make a ticket of ${key}?`, message: `${key} is triaged again with your decision and becomes a ticket in ${d.project} that automation can start. It is still stopped if it reads as spam or fails the safety review.`, label: "Create ticket" }, send("promote")) },
-    RETRY.includes(d.outcome) && { id: "retry", icon: "sync", label: "Triage again", name: `Triage ${key} again`, run: send("retry") },
-    close,
-  ].filter(Boolean);
+  return reportDecisions(d).map(choice => {
+    const send = reason => actions.triageReport(d.ticketId, d.ticket, choice.id, choice.confirmation, choice.reason ?? reason);
+    return { ...choice, run: () => choice.dialog ? confirmAction(choice.dialog, send) : send() };
+  });
 }
 // The decisions as a row's action props: the first stays on the row, the rest fold into its menu on a phone.
 export function decide(row) {

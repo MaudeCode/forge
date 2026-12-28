@@ -1537,3 +1537,111 @@ test("native Queue keeps the last ticket actionable beyond the descriptor array 
   const review = await read(next.rowPages[0][0].buttons[0].values);
   assert.deepEqual(review.decision.items.map((i: any) => i.subjectId), ["APP-101"]);
 });
+
+async function dashboardFixture(t: TestContext) {
+  const { f, screen } = await nativeFixture(t, "shell/session,/,/controls,/activity,/queue,/sources,/ticket");
+  f.models = [{ id: "small", name: "Small" }];
+  f.upNext = { tickets: [] };
+  const capabilities = ["rail", "controls", "screen.v1", "listActions", "start.v1", "queue.v1", "actions", "ticket", "segment",
+    "now", "controlsPage", "journal", "inbox", "triage"];
+  const read = async (route: string, input: object = {}) => (await screen({ route, input, capabilities })).json();
+  const change = (values: object) => f.request("/api/native/operate", {
+    method: "POST", headers: { Cookie: f.cookie }, body: JSON.stringify(values),
+  });
+  return { f, read, change };
+}
+
+test("native Now moves a live run and its badges together", async t => {
+  const { f, read } = await dashboardFixture(t);
+  const snapshot = async () => {
+    const page = await read("/");
+    assert.equal(page.presentation, "native");
+    return [page.sections.filter((s: any) => s.rows.some((row: any) => row.id === "run-2")).map((s: any) => s.id),
+      page.badges["/"], page.badges["/runs"]];
+  };
+  assert.deepEqual(await snapshot(), [["working"], 1, 1]);
+  Object.assign(f.jobs[0], { state: "waiting", reason: "Approve release" });
+  assert.deepEqual(await snapshot(), [["needs"], 2, 2]);
+  Object.assign(f.jobs[0], { state: "running", prUrls: ["https://github.com/example/app/pull/1"] });
+  assert.deepEqual(await snapshot(), [["ci"], 1, 1]);
+});
+
+test("native Log filters by kind and only offers known runs", async t => {
+  const { f, read } = await dashboardFixture(t);
+  f.queue = { journal: ["job.start", "cleanup.check", "job.stop"].map((kind, i) => ({
+    id: i + 1, kind, time: "2026-01-02T00:00:00Z", jobId: "run-" + i, text: kind,
+  })) };
+  const page = await read("/activity", { kind: "runs" });
+  assert.deepEqual(page.sections?.[0].rows.map((row: any) => [row.text, row.link?.input.id]), [
+    ["job.start", undefined], ["job.stop", "run-2"],
+  ]);
+});
+
+test("native Controls rejects a stale switch before changing automation", async t => {
+  const { f, read, change } = await dashboardFixture(t);
+  const page = await read("/controls");
+  const resume = page.sections.find((s: any) => s.id === "automation")?.rows[0].buttons[0];
+  assert.equal(resume?.text, "Resume automation");
+  f.settings = { enabled: true, projects: [{ key: "APP" }] };
+  assert.equal((await change(resume.values)).status, 409);
+  assert.equal(f.calls.length, 0);
+  const current = await read("/controls");
+  const pause = current.sections.find((s: any) => s.id === "automation").rows[0].buttons[0];
+  assert.equal((await change(pause.values)).status, 200);
+  assert.deepEqual(f.calls.map(c => c.args), [["pause"]]);
+});
+
+test("native Inbox shares the reviewed duplicate and rejects a replacement target", async t => {
+  const { f, read, change } = await dashboardFixture(t);
+  const confirmation = { version: 3, targetId: "original" };
+  const data = { stage: "owner", outcome: "triaged", ticket: "IN-8", ticketId: "t8", inboxId: "in", project: "App",
+    verdict: "duplicate", duplicateOf: "APP-5", feedback: true, confirmation };
+  f.ticket = { inbox: true, projectId: "in" };
+  f.queue = { triageReports: [{ data, text: "IN-8 triaged" }] };
+  const actions = (page: any) => page.sections?.flatMap((s: any) => s.rows)
+    .find((r: any) => r.key === "IN-8")?.menu.filter((c: any) => c.intent === "operate");
+  const offered = actions(await read("/sources"));
+  const close = offered?.find((c: any) => c.text === "Confirm duplicate");
+  assert.match(close?.dialog?.message ?? "", /feedback.*APP-5/);
+  for (const page of [await read("/"), await read("/ticket", { id: "IN-8" })]) {
+    assert.deepEqual(actions(page).map((c: any) => c.text), offered.map((c: any) => c.text));
+    assert.doesNotMatch(JSON.stringify(page), /composeTicket|investigateTicket/);
+  }
+  confirmation.targetId = "replacement";
+  assert.equal((await change(close.values)).status, 409);
+  assert.equal(f.calls.some(c => c.args[0] === "triage-close"), false);
+  confirmation.targetId = "original";
+  assert.equal((await change(close.values)).status, 200);
+  assert.deepEqual(f.calls.at(-1)?.args, ["triage-close", "t8", "--confirm-duplicate", "original", "3"]);
+});
+
+test("native Inbox undo selects only the confirmed report, never the original", async t => {
+  const { f, read, change } = await dashboardFixture(t);
+  const match = { key: "APP-2", ticketId: "target", project: "App", inboxId: "in", reports: [
+    { ticketId: "source", key: "IN-1" }, { ticketId: "confirmed", key: "IN-2", confirmedBy: "forge" },
+  ] };
+  f.queue = { triageMatches: [match] };
+  const matched = (await read("/sources")).sections?.find((s: any) => s.id === "matched");
+  const undo = matched?.rows.flatMap((r: any) => r.menu.filter((c: any) => c.intent === "operate"));
+  assert.deepEqual(undo?.map((c: any) => c.text), ["Undo IN-2"]);
+  assert.equal((await change(undo[0].values)).status, 200);
+  assert.deepEqual(f.calls.at(-1)?.args, ["triage-promote", "confirmed"]);
+});
+
+test("native Inbox keeps active reports visible without a queue projection and never dispatches them", async t => {
+  const { f, read, change } = await dashboardFixture(t);
+  f.upNext = undefined;
+  const data = { ticket: "IN-4", ticketId: "r4", inboxId: "in", stage: "working", outcome: "triaging", project: "App" };
+  f.queue = { triageReports: [{ data, text: "IN-4 triaging" }] };
+  const queue = () => read("/queue", { address: "origin=inbox" });
+  const rows = (page: any) => page.sections?.find((s: any) => s.id === "working")?.rows;
+  for (const page of [await queue(), await read("/sources")]) {
+    assert.equal(rows(page)?.[0].key, "IN-4");
+    assert.deepEqual(rows(page)[0].menu.map((c: any) => c.intent), ["open", "copyKey"]);
+  }
+  data.outcome = "waiting";
+  const run = rows(await queue())[0].buttons[0];
+  assert.match(run.dialog.message, /daily limit/);
+  assert.equal((await change(run.values)).status, 200);
+  assert.deepEqual(f.calls.map(c => c.args), [["triage-run", "r4"]]);
+});

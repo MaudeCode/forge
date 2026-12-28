@@ -7,7 +7,7 @@ await using fixtures = await serveFixtures(process.env.FACTORY_FIXTURE_URL);
 async function installRail(page) {
   // The production bridge imports /lib/ while the fixtures serve the same modules under /web/lib/.
   await page.addScriptTag({ type: "importmap", content: JSON.stringify({ imports: { "/lib/": "/web/lib/" } }) });
-  await page.evaluate(() => { window.webkit = { messageHandlers: { factoryRail: { postMessage(state) { window.railItems = state.actions; window.railTabs = state.tabs; window.railBack = state.back; window.railDetail = state.detail; } } } }; });
+  await page.evaluate(() => { window.webkit = { messageHandlers: { factoryRail: { postMessage(state) { window.railItems = state.actions; window.railTabs = state.tabs; window.railSettings = state.settingsRevision; window.railBack = state.back; window.railDetail = state.detail; } } } }; });
   await page.addScriptTag({ url: "/ios/Factory/FactoryRail.js" });
   await page.waitForFunction(() => !!window.factoryRail);
 }
@@ -422,6 +422,16 @@ await runBrowsers(async (browser, name) => {
         await page.evaluate(() => factoryRail.navigate("/controls"));
         await page.getByRole("button", { name: /^Updates: .* 2 issues$/ }).waitFor();
         assert.equal(await badges(), "6,0,2,0,2");
+        // The settings sheet counts open reports even when the tab underneath it is Controls.
+        await page.waitForFunction(() => Number.isInteger(window.railSettings));
+        const before = await page.evaluate(async () => {
+          const { applyState } = await import("/web/lib/store.js");
+          const revision = window.railSettings;
+          applyState({ delta: true, status: { triageReports: [] } });
+          return revision;
+        });
+        await page.waitForFunction(() => window.railTabs[0].badge === 4);
+        assert(await page.evaluate(() => window.railSettings) > before, "the owner count in Sources must refresh with the badge");
       }],
       ["a second tap closes Start options over Queue", "ticket", "ticketTests", 382, async page => {
         await page.evaluate(() => ticketTests.show("/queue"));
