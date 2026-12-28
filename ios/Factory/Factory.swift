@@ -73,6 +73,9 @@ private struct DashboardRail<Content: View>: View {
     let selected: String
     let more: [Screen.Entry]
     @ObservedObject var live: LiveStore
+    let badgeEntry: Screen.Entry?
+    @State private var badgeFields: [String]?
+    @State private var lastBadgeInputs: [LiveValue?] = []
     let navigate: (String) -> Void
     let link: (String, Bool) -> Void
     let content: Content
@@ -107,6 +110,27 @@ private struct DashboardRail<Content: View>: View {
             }
             .background(Color(uiColor: .systemGroupedBackground))
         }
+        .task(id: badgeInputs) {
+            guard let badgeEntry, !badgeInputs.isEmpty, badgeInputs != lastBadgeInputs else { return }
+            let snapshot = live.state, input = live.requestInput(overview: true)
+            do {
+                let page = try await live.screen(badgeEntry, input: input)
+                guard let counts = page.badges else { return }
+                badgeFields = page.invalidateOn
+                lastBadgeInputs = snapshot.values(for: page.invalidateOn, input: input)
+                live.updateCounts(counts)
+            } catch LiveError.revoked {
+                if !Task.isCancelled { live.logout() }
+            } catch { /* Keep the last counts until the next live change. */ }
+        }
+    }
+
+    // Now and Controls already return counts with their rows. Elsewhere the
+    // rail reads the same projection when its live inputs change.
+    private var badgeInputs: [LiveValue?] {
+        guard badgeEntry != nil, live.canWrite else { return [] }
+        let input = live.requestInput(overview: true)
+        return live.state.values(for: badgeFields, input: input)
     }
 
     private func destinations(_ items: [Screen.Entry], labels: Bool) -> some View {
@@ -727,7 +751,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         guard let nav = selectedViewController as? UINavigationController else { return }
         func mounted<Content: View>(_ view: Content) -> UIViewController {
             let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry, settingsEntry].compactMap { $0 }
-            let rail = DashboardRail(tabs: nativeTabs, selected: currentTab, more: more, live: live, navigate: { [weak self] route in
+            let badges = ["/", "/controls"].contains(entry.route) ? nil : dashboardEntries.first { $0.route == "/controls" }
+            let rail = DashboardRail(tabs: nativeTabs, selected: currentTab, more: more, live: live,
+                                     badgeEntry: badges, navigate: { [weak self] route in
                 guard let self, self.live === live else { return }
                 let destination = live.tabAddress(route, dashboard: self.dashboard)
                 if self.nativePath == destination {
@@ -746,7 +772,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
         let root: UIViewController
         if entry.route == "/settings" {
-            root = mounted(settingsView(live, address: path))
+            root = mounted(settingsView(live, address: path).onReceive(live.settings.requiresDashboard) { [weak self] in
+                guard let self, self.live === live, self.nativePath == path else { return }
+                self.rollback(path)
+            })
         } else {
             let list = ["/queue", "/runs", "/cleanup", "/sources"].contains(entry.route)
             var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil)

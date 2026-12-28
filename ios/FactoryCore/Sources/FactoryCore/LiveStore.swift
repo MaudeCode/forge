@@ -122,6 +122,20 @@ public final class LiveStore: ObservableObject {
     private var journalKind: String?
     public private(set) var dismissedIssues = Set<String>()
 
+    public func requestInput(overview: Bool) -> [String: String] {
+        let requests = starts
+        var input = [
+            "receipts": requests.map { $0.id.uuidString.lowercased() }.joined(separator: ","),
+            "pending": requests.filter { !$0.dismissible || $0.state == .uncertain }.map(\.subjectID).joined(separator: ","),
+        ]
+        if overview {
+            input["dismissed"] = dismissedIssues.sorted().suffix(100).joined(separator: ",")
+            input["failures"] = requests.filter(\.needsAttention).map { $0.id.uuidString.lowercased() }.joined(separator: ",")
+            input["queued"] = requests.filter { !$0.dismissible }.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
+        }
+        return input
+    }
+
     public func dismissIssue(_ id: String) { dismissedIssues.insert(id) }
 
     public func screen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {

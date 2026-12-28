@@ -79,7 +79,7 @@
       "from": 15,
       "count": 2,
       "tests": [
-        "HostedTests/RecoveryTests/testRunsSummaryFallsBackToTheCachedWaitingCount",
+        "HostedTests/RecoveryTests/testRailFollowsWaitingRunsWithoutOpeningNow",
         "native Now moves a live run and its badges together"
       ]
     },

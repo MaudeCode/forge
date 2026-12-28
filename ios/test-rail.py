@@ -42,6 +42,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
     installed = False
     native = False
     native_read = False
+    waiting = 1
+    first_snapshot = False
+    next_poll = Event()
     session_verified = Event()
     native_exchange = False
     authenticated_page = Event()
@@ -81,10 +84,15 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 return self.reply(401)
             if url.path == "/api/events":
                 return self.reply(404)
-            return self.reply(200, b'{"status":{"jobs":[]}}', **{"Content-Type": "application/json"})
+            if self.native:
+                if self.first_snapshot:
+                    self.next_poll.set()
+                SignInFixture.first_snapshot = True
+            jobs = [{"id": str(i), "state": "waiting"} for i in range(self.waiting)] if self.native else []
+            return self.reply(200, json.dumps({"status": {"jobs": jobs}}).encode(), **{"Content-Type": "application/json"})
         if mode == "pairing" and url.path == "/api/state":
             return self.reply(401, b'{"message":"Pair this device"}', **{"Content-Type": "application/json"})
-        if mode == "pairing" and url.path in ("/runs/paired", "/runs", "/runs/run-1", "/start", "/queue"):
+        if mode == "pairing" and url.path in ("/runs/paired", "/runs", "/runs/run-1", "/start", "/queue", "/settings/models"):
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
             verified.set()
@@ -140,6 +148,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     status["tabs"] = [{"route": route, "text": text} for route, text in [
                         ("/", "Now"), ("/queue", "Queue"), ("/runs", "Runs"), ("/sources", "Sources"), ("/controls", "Controls")]]
                     status["dashboard"] = [{"route": "/screens/recent", "text": "Recent"}]
+                    status["dashboard"].append(status["tabs"][4])
+                    status["settings"] = {"route": "/settings", "text": "Settings"}
                     status["list"] = status["tabs"][2]
                     status["accents"] = {"ocean": {"light": "#123456", "dark": "#abcdef"}}
                 status["signedIn"] = cookie in self.headers.get("Cookie", "").split("; ")
@@ -187,6 +197,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.installed = False
             cls.native = False
             cls.native_read = False
+            cls.waiting = 1
+            cls.first_snapshot = False
+            cls.next_poll = Event()
             cls.session_verified = Event()
             cls.native_exchange = False
             cls.authenticated_page = Event()
@@ -209,6 +222,14 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if (self.cookie not in self.headers.get("Cookie", "").split("; ")
                     or self.headers.get("Origin") != "http://" + self.headers["Host"]):
                 return self.reply(403)
+            if body.get("route") == "/controls" and self.native:
+                page = {"presentation": "native", "version": 1, "route": "/controls", "requires": ["controlsPage"],
+                        "layout": "list", "state": "ready", "revision": str(self.waiting), "panel": {"text": "Controls"},
+                        "sections": [], "invalidateOn": ["jobs"],
+                        "badges": {"/runs": self.waiting, "/": self.waiting + 3, "/controls": 3}}
+                return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
+            if body.get("route") == "/settings" and not self.native:
+                return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
             if body.get("route") in ("/runs", "/screens/recent"):
                 if not self.native:
                     return self.reply(200, b'{"presentation":"legacy","reason":"disabled"}')
@@ -277,6 +298,11 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return self.reply(204)
         if self.path == "/__native-read":
             return self.reply(204 if self.native_read else 409)
+        if self.path == "/__next-poll":
+            return self.reply(204 if self.next_poll.wait(10) else 409)
+        if self.path == "/__more-waiting":
+            SignInFixture.waiting = 2
+            return self.reply(204)
         if self.path == "/__rollback":
             SignInFixture.native = False
             return self.reply(204)

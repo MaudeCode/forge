@@ -74,6 +74,41 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    func testSettingsRollbackKeepsTheRequestedAddress() async throws {
+        try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            _ = try await self.element("Recent work", window, scene)
+            try await fixture("rollback")
+            controller.openLink(URL(string: "factory://settings/models?model=kept")!)
+            let result: String = try await self.rendered("settings compatibility response", scene: scene) {
+                if let web = window.find(WKWebView.self), let url = web.url, !web.isLoading {
+                    return url.path + "?" + (url.query ?? "")
+                }
+                return self.visibleElement("Settings unavailable", in: window) == nil ? nil : "stranded in Settings"
+            }
+            XCTAssertEqual(result, "/settings/models?model=kept")
+        }
+    }
+
+    func testRailFollowsWaitingRunsWithoutOpeningNow() async throws {
+        try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            _ = try await self.element("Recent work", window, scene)
+            @MainActor func needsAttention() -> String? {
+                self.visibleElement("Now", in: window)?.accessibilityValue
+            }
+            // The second poll means the client consumed the first waiting-job snapshot.
+            try await fixture("next-poll")
+            XCTAssertEqual(needsAttention(), "4", "Show waiting runs and server issues on a direct Runs launch")
+            try await fixture("more-waiting")
+            controller.resume()
+            let _: Bool = try await self.rendered("updated Now count on Runs", scene: scene) {
+                needsAttention() == "5" ? true : nil
+            }
+            XCTAssertNotNil(self.visibleElement("Recent work", in: window))
+        }
+    }
+
     func testRunsSummaryFallsBackToTheCachedWaitingCount() async throws {
         try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), installed: true) { window, scene, controller, _ in

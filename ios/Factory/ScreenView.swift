@@ -1,6 +1,13 @@
 import FactoryCore
 import SwiftUI
 
+extension LiveState {
+    func values(for fields: [String]?, input: [String: String]? = nil) -> [LiveValue?] {
+        let sections = fields?.map { status[$0] } ?? [.object(status)]
+        return sections + [config, version.map(LiveValue.string), input.map { .object($0.mapValues(LiveValue.string)) }]
+    }
+}
+
 struct ScreenView: View {
     let title: String
     let load: ([String: String]) async throws -> Screen
@@ -25,7 +32,7 @@ struct ScreenView: View {
     var snapshot: LiveState?
     private var observedValues: [LiveValue?] {
         guard let snapshot, let fields = page?.invalidateOn else { return catalog }
-        return fields.map { snapshot.status[$0] } + [snapshot.config, snapshot.version.map(LiveValue.string)]
+        return snapshot.values(for: fields)
     }
     var live: LiveStore?
     var revision = 0
@@ -228,15 +235,8 @@ struct ScreenView: View {
                         if investigate { input["investigate"] = link }
                     }
                 }
-                if overview {
-                    input["dismissed"] = live?.dismissedIssues.sorted().suffix(100).joined(separator: ",")
-                    input["failures"] = operations.filter(\.needsAttention).map { $0.id.uuidString.lowercased() }.joined(separator: ",")
-                    input["queued"] = operations.filter { !$0.dismissible }.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
-                }
-                if store != nil {
-                    input["receipts"] = operations.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
-                    input["pending"] = operations.filter { !$0.dismissible || $0.state == .uncertain }
-                        .map(\.subjectID).joined(separator: ",")
+                if let store {
+                    input.merge(store.requestInput(overview: overview)) { _, new in new }
                     if requested { input["review"] = "yes" }
                     if !queue { applied = [:] }
                 }
