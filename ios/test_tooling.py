@@ -52,6 +52,9 @@ class Selection(unittest.TestCase):
         self.assertEqual(affected(["ios/HostedTests/View.swift", "ios/FactoryCore/Tests/Link.swift"]),
                          {"HostedTests", "FactoryCoreTests"})
         self.assertEqual(affected(["ios/Fixture.swift"]), {"HostedTests", "FactoryUITests"})
+        for path in ["web/ui/controls.js", "test/browser/search.js", "test/browser/ticket.html"]:
+            self.assertEqual(affected([path]), {"HostedTests", "FactoryUITests"})
+            self.assertEqual(affected([path, "ios/FactoryCore/Sources/Screen.swift"]), set(folders))
         for paths in [[], ["ios/test_plan.py"], ["ios/FactoryCore/Sources/Page.swift"], ["unknown"]]:
             self.assertEqual(affected(paths), set(folders))
 

@@ -18,10 +18,17 @@ const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 // Serves the repository root on a free loopback port until it is disposed. An `external` origin is used as it is.
 export async function serveFixtures(external) {
   if (external) return { origin: external, async [Symbol.asyncDispose]() {} };
+  const files = new Map();
   const server = createServer(async (req, res) => {
     // URL parsing resolves every "..", so a path cannot leave the root.
     const file = new URL("." + new URL(req.url, "http://fixtures").pathname, root);
-    const body = await readFile(file).catch(() => null);
+    // Share even the first read across simultaneous pages. Each page still has
+    // its own HTTP responses, DOM, modules and browser storage.
+    if (!files.has(file.href)) files.set(file.href, readFile(file).catch(() => {
+      files.delete(file.href);
+      return null;
+    }));
+    const body = await files.get(file.href);
     res.writeHead(body ? 200 : 404, { "content-type": types[extname(file.pathname)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
   });
   server.listen(0, "127.0.0.1");
@@ -37,7 +44,15 @@ export const ready = (page, fixture) => page.evaluate(path => import(path).then(
 
 // Pages open at once in each browser. The browsers run together, and a page without a core to itself stalls for seconds.
 const PAGES = Math.min(4, Math.ceil(availableParallelism() / engines.length));
-// Runs the cases a few pages at a time and prints each result. A failure fails the process and leaves the rest running.
+export async function runBrowsers(run) {
+  await Promise.all(engines.map(async ([name, engine]) => {
+    const browser = await engine.launch();
+    try { await run(browser, name); }
+    finally { await browser.close(); }
+  }));
+}
+
+// On PRs finish the in-flight pages, but don't start more after a failure.
 // FIXTURE_TEST runs only the cases whose name contains it, to rerun one failure.
 export async function runCases(browser, name, origin, cases) {
   const queue = cases.filter(({ test }) => test.includes(process.env.FIXTURE_TEST ?? ""));
@@ -54,6 +69,7 @@ export async function runCases(browser, name, origin, cases) {
       } catch (error) {
         Object.assign(result, { passed: false, error: error.message });
         process.exitCode = 1;
+        if (process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_EVENT_NAME === "pull_request") queue.length = 0;
       } finally { await page.close(); }
       console.log(JSON.stringify(result));
     }

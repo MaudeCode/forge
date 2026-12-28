@@ -13,6 +13,7 @@
     { "paths": [".github/workflows/ios-verify.yml"], "suites": ["ios"] },
     { "paths": [".github/workflows/release-freeze.yml", ".githooks/**"], "suites": [] },
     { "paths": ["**/*.md"], "suites": ["core"] },
+    { "paths": ["ios/HostedTests/**/*.swift", "ios/FactoryUITests/**/*.swift", "ios/Factory/**/*.swift", "ios/Fixture.swift", "ios/ci_simulator.py"], "suites": ["ios"] },
     { "paths": ["ios/**", "design/**"], "suites": ["core", "ios"] },
     {
       "paths": ["src/**", "test/**", "tsconfig.json", "scripts/**", "deploy/**", "config.example.jsonc", "install-release", "LICENSE", ".env.example", ".gitignore"],

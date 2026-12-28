@@ -135,11 +135,16 @@ export async function inspectWorkspace(repo: string, input: string, contents = f
   const leftover = present && !registration && !existsSync(join(path, '.git'));
   if (present && !leftover) {
     const s = await lstat(path); inode = `${s.dev}:${s.ino}`;
-    const ownCommon = (await workspaceGit(path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], signal)).trim();
+    // One Git process per checkout identity. Never reuse it across activity or removal guards.
+    const fields = (await workspaceGit(path, ['rev-parse', '--path-format=absolute', '--git-common-dir',
+      '--show-toplevel', 'HEAD', '--abbrev-ref', 'HEAD'], signal)).split('\n');
+    const [ownCommon, top, commit, ref] = fields;
+    if (fields.length !== 5 || fields[4] || !ownCommon || !top || !commit || !ref)
+      throw cleanupError('check-failed', 'Ambiguous worktree identity');
     common = await realpath(ownCommon);
-    if (common !== await realpath((await workspaceGit(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'], signal)).trim())) throw cleanupError('check-failed', 'Worktree belongs to another repository');
-    if (canonicalPath((await workspaceGit(path, ['rev-parse', '--show-toplevel'], signal)).trim()) !== path) throw cleanupError('check-failed', 'Path is not a worktree root');
-    head = (await workspaceGit(path, ['rev-parse', 'HEAD'], signal)).trim(); branch = (await workspaceGit(path, ['rev-parse', '--abbrev-ref', 'HEAD'], signal)).trim();
+    if (common !== await realpath((await workspaceGit(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'], signal)).replace(/\n$/, ''))) throw cleanupError('check-failed', 'Worktree belongs to another repository');
+    if (canonicalPath(top) !== path) throw cleanupError('check-failed', 'Path is not a worktree root');
+    head = commit; branch = ref;
     status = await workspaceGit(path, ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'], signal);
     const entries = status.split('\0');
     for (let i = 0; i < entries.length; i++) {

@@ -33,13 +33,36 @@ final class RailNavigationTests: XCTestCase {
     }
 
     @MainActor
+    private func waitForElement(_ element: XCUIElement) {
+        // Check immediately and on the same short cadence as other UI state changes.
+        waitUntil("appearance of \(element)") { element.exists }
+    }
+
+    @MainActor
+    private func tap(_ element: XCUIElement) {
+        var frame = CGRect.null
+        var changed = Date.distantPast
+        waitUntil("a stable tap target for \(element), last enabled frame \(frame)") {
+            guard element.exists, element.isEnabled else { frame = .null; return false }
+            let current = element.frame
+            if current != frame {
+                frame = current
+                changed = Date()
+                return false
+            }
+            return !current.isEmpty && Date().timeIntervalSince(changed) >= 0.25 && element.isHittable
+        }
+        element.tap()
+    }
+
+    @MainActor
     func testColdLaunchReopensTheLastPageWithItsQuery() {
         let page = "runs/link-last?projects=p&q=upload"
         app.open(URL(string: "factory://" + page)!)
-        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(app.webViews.staticTexts["/" + page].firstMatch)
         stopApp()
         app.launch()
-        XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(app.webViews.staticTexts["/" + page].firstMatch)
     }
 
     @MainActor
@@ -47,13 +70,13 @@ final class RailNavigationTests: XCTestCase {
         let first = "runs/link-first?ticket=APP-12"
         app.open(URL(string: "factory://" + first)!)
         let retry = app.buttons["Retry connection"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(retry)
         try await fixture("serve")
-        retry.tap()
-        XCTAssertTrue(app.webViews.staticTexts["/" + first].firstMatch.waitForExistence(timeout: Self.waitTimeout))
+        tap(retry)
+        waitForElement(app.webViews.staticTexts["/" + first].firstMatch)
         let next = "runs/link-second?ticket=APP-13"
         XCUIDevice.shared.system.open(URL(string: "factory://" + next)!)
-        XCTAssertTrue(app.webViews.staticTexts["/" + next].firstMatch.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(app.webViews.staticTexts["/" + next].firstMatch)
     }
 
     @MainActor
@@ -95,21 +118,6 @@ final class RailNavigationTests: XCTestCase {
         // The system prompt cannot appear until the cold web view has requested native handoff.
         try await fixture("auth-requested")
         let queue = app.buttons["Queue"]
-        func tap(_ element: XCUIElement) {
-            var frame = CGRect.null
-            var changed = Date.distantPast
-            waitUntil("a stable tap target for \(element), last enabled frame \(frame)") {
-                guard element.exists, element.isEnabled else { frame = .null; return false }
-                let current = element.frame
-                if current != frame {
-                    frame = current
-                    changed = Date()
-                    return false
-                }
-                return !current.isEmpty && Date().timeIntervalSince(changed) >= 0.25 && element.isHittable
-            }
-            element.tap()
-        }
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let consent = system.alerts.buttons["Continue"]
         let appConsent = app.alerts.buttons["Continue"]
@@ -123,13 +131,13 @@ final class RailNavigationTests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.waitTimeout))
         try await fixture("signed-in")
         // Serving HTML precedes the rail message. Queue appears when the app installs the signed-in tabs.
-        XCTAssertTrue(queue.waitForExistence(timeout: Self.waitTimeout), "Missing native Queue after sign-in")
+        waitForElement(queue)
         let start = app.toolbars.buttons["Start a run"].firstMatch
         tap(start)
-        XCTAssertTrue(app.webViews.textFields["Ticket number"].firstMatch.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(app.webViews.textFields["Ticket number"].firstMatch)
         XCTAssertTrue(app.webViews.buttons["Start next eligible ticket"].firstMatch.isEnabled)
         tap(app.buttons["Back"].firstMatch)
-        XCTAssertTrue(start.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(start)
         tap(queue)
         let options = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start options")).firstMatch
         // The page owns its start options; the app's toolbar draws no button for them.
@@ -143,7 +151,7 @@ final class RailNavigationTests: XCTestCase {
         XCTAssertEqual(app.webViews.firstMatch.frame.maxY, app.windows.firstMatch.frame.maxY, accuracy: 0.5)
         tap(app.buttons["Filter"].firstMatch)
         let search = app.textFields["Find a ticket"].firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(search)
         XCTAssertFalse(app.webViews.textFields["Find a ticket"].exists)
         try auditContrast(in: app, title: "Filters")
         let excluded = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Without tags")).firstMatch
@@ -151,13 +159,13 @@ final class RailNavigationTests: XCTestCase {
         // ScreenViewTests owns editing and clearing the draft. Keep the dashboard handoff here.
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project")).firstMatch)
         let example = app.buttons["Example"].firstMatch
-        XCTAssertTrue(example.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(example)
         try auditContrast(in: app, title: "Project")
-        example.tap()
+        tap(example)
         tap(app.buttons["BackButton"].firstMatch)
         tap(app.buttons["Apply filters"].firstMatch)
         tap(app.buttons["Filter"].firstMatch)
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Project", "Example")).firstMatch.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Project", "Example")).firstMatch)
         tap(app.buttons["Cancel"].firstMatch)
         let ticket = app.links.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic ticket APP-1")).firstMatch
         waitUntil("the filter sheet to close") { !search.exists }
@@ -166,11 +174,11 @@ final class RailNavigationTests: XCTestCase {
         tap(app.staticTexts["A finished blocker"].firstMatch)
 
         let back = app.buttons["Back"].firstMatch
-        XCTAssertTrue(app.webViews.staticTexts["Synthetic ticket APP-90"].firstMatch.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(app.webViews.staticTexts["Synthetic ticket APP-90"].firstMatch)
         tap(back)
-        XCTAssertTrue(app.webViews.staticTexts["Synthetic ticket APP-1"].firstMatch.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(app.webViews.staticTexts["Synthetic ticket APP-1"].firstMatch)
         tap(back)
-        XCTAssertTrue(ticket.waitForExistence(timeout: Self.waitTimeout))
+        waitForElement(ticket)
         XCTAssertTrue(queue.isSelected)
     }
 }

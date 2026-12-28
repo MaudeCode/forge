@@ -364,6 +364,8 @@ with tempfile.TemporaryDirectory() as directory:
         if hosted or (not os.getenv("GITHUB_ACTIONS") and "FACTORY_SIMULATOR" not in env
                       and platform.machine() == "arm64"):
             common.append("ARCHS=arm64")
+        products = Path(args.derivedDataPath).resolve() / "Build" / "Products"
+        fresh = not products.exists()
         start = monotonic()
         with ThreadPoolExecutor(max_workers=1) as pool:
             tool = env.get("FACTORY_SIMSLIM")
@@ -379,14 +381,30 @@ with tempfile.TemporaryDirectory() as directory:
         # Preserve diagnostics for failed cases after removing the disposable site.
         results = Path(args.derivedDataPath).resolve() / "Logs" / "Test"
         results.mkdir(parents=True, exist_ok=True)
-        bundle = results / ("Rail-" + secrets.token_hex(6) + ".xcresult")
-        print(f"Results: {bundle}", flush=True)
+        # A clean build has one matching test manifest. Use it directly rather
+        # than resolving the project again. Never guess among incremental products.
+        manifests = list(products.glob("Factory_*.xctestrun")) if fresh else []
+        test_command = ["xcodebuild", "-quiet", "-xctestrun", manifests[0]] if len(manifests) == 1 else common
+        # A failed PR should publish its hosted failures before paying for system launches.
+        # Both phases reuse the same products, fixture and hosted runner destination.
+        batches = [args.only_testing]
+        if (env.get("GITHUB_ACTIONS") == "true" and env.get("GITHUB_EVENT_NAME") == "pull_request"
+                and set(args.only_testing) == {"HostedTests", "FactoryUITests"}):
+            batches = [["HostedTests"], ["FactoryUITests"]]
         try:
-            run = subprocess.run([*common, "-parallel-testing-enabled", "NO", "-destination", device,
-                                  "-resultBundlePath", bundle, "test-without-building",
-                                  *(["-test-iterations", str(args.test_iterations)] if args.test_iterations is not None else []),
-                                  *["-only-testing:" + item for item in args.only_testing]], env=env)
+            for batch in batches:
+                expected = selected if len(batches) == 1 else {case for case in selected if case.startswith(batch[0] + "/")}
+                bundle = results / ("Rail-" + secrets.token_hex(6) + ".xcresult")
+                print(f"Results: {bundle}", flush=True)
+                launched = monotonic()
+                run = subprocess.run([*test_command, "-parallel-testing-enabled", "NO", "-destination", device,
+                                      "-resultBundlePath", bundle, "test-without-building",
+                                      *(["-test-iterations", str(args.test_iterations)] if args.test_iterations is not None else []),
+                                      *["-only-testing:" + item for item in batch]], env=env)
+                finished = monotonic()
+                rows = list(xcode_rows(bundle))
+                print(f"XCTest {finished - launched:.2f}s, result read {monotonic() - finished:.2f}s", flush=True)
+                report(expected, rows, run.returncode, monotonic() - start)
         finally:
             SignInFixture.release.set()
             server.shutdown()
-        report(selected, xcode_rows(bundle), run.returncode, monotonic() - start)

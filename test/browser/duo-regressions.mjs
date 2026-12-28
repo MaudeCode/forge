@@ -1,7 +1,7 @@
 // Drives the fixtures with real touch and keyboard input at the foldable widths, in Chromium and WebKit.
 // FACTORY_FIXTURE_URL optionally names a server to load the fixtures from.
 import assert from "node:assert/strict";
-import { engines, runCases, serveFixtures } from "./fixtures.mjs";
+import { runBrowsers, runCases, serveFixtures } from "./fixtures.mjs";
 
 await using fixtures = await serveFixtures(process.env.FACTORY_FIXTURE_URL);
 async function installRail(page) {
@@ -39,9 +39,7 @@ async function countedButton(button) {
   assert.match(await button.textContent(), /^\d+$/);
   assert(gap >= 4, `${button} has only ${gap}px between its icon and count`);
 }
-for (const [name, engine] of engines) {
-  const browser = await engine.launch();
-  try {
+await runBrowsers(async (browser, name) => {
     const cases = [
       ["row context menu keeps the ticket's guards and focus", "session-tickets", "sessionTests", 594, async page => {
         const row = page.locator('[data-anchor="WEB-9"] .next-ticket'), menu = page.getByRole("menu");
@@ -960,7 +958,4 @@ for (const [name, engine] of engines) {
       "workspace project selection", "projects", "projectsTests", width, page => page.evaluate(() => projectsTests.workspaces()), height,
     ]);
     await runCases(browser, name, fixtures.origin, cases.map(([test, fixture, , width, run, height = 800, hasTouch = true]) => ({ test, fixture, width, height, hasTouch, run })));
-  } finally {
-    await browser.close();
-  }
-}
+});

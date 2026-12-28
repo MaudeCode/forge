@@ -18,6 +18,16 @@ test('shared dashboard inputs reach native verification', () => {
   }
 });
 
+test('a native-only edit pays for its suite and a mixed edit retains every consumer', () => {
+  for (const path of ['ios/HostedTests/Recovery.swift', 'ios/FactoryUITests/Links.swift', 'ios/Factory/View.swift']) {
+    assert.deepEqual(select(config, [path]).selected, ['ios'], path);
+    assert.deepEqual(new Set(select(config, [path, 'src/store.ts']).selected), new Set(['core', 'ios']));
+  }
+  for (const path of ['ios/FactoryCore/Sources/FactoryCore/Dashboard.swift', 'ios/release-inputs']) {
+    assert.deepEqual(new Set(select(config, [path]).selected), new Set(['core', 'ios']));
+  }
+});
+
 test('Apple failure on a mixed commit cannot block the server tag', () => {
   const { jobs } = workflow('release');
   const tag = Object.values(jobs).find(job => job.steps?.some(step => step.uses?.startsWith('MaudeCode/.github/actions/release-tag@')));
