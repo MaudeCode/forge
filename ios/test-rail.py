@@ -8,6 +8,7 @@ import hashlib
 from html import escape
 import json
 import os
+import platform
 from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import secrets
@@ -288,7 +289,10 @@ with tempfile.TemporaryDirectory() as directory:
         device = os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=latest")
         hosted = (env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
                   and env.get("RUNNER_ARCH") == "ARM64" and "FACTORY_SIMULATOR" not in env)
-        if hosted:
+        # A default local run uses a native simulator on this Mac. An explicit
+        # destination may request another architecture, so leave it to Xcode.
+        if hosted or (not os.getenv("GITHUB_ACTIONS") and "FACTORY_SIMULATOR" not in env
+                      and platform.machine() == "arm64"):
             common.append("ARCHS=arm64")
         start = monotonic()
         with ThreadPoolExecutor(max_workers=1) as pool:

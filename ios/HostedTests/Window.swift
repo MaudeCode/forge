@@ -93,8 +93,14 @@ extension XCTestCase {
                 delivered = true
             }
         }
-        _ = try await rendered("confirmation dismissed", scene: scene) {
-            delivered && window.rootViewController?.presentedViewController == nil ? true : nil
+        // UIKit clears presentedViewController before SwiftUI commits the cleared
+        // alert binding. Only return to the next action after that render.
+        var detached = false
+        let _: Bool = try await rendered("confirmation dismissed", scene: scene) {
+            guard delivered, window.rootViewController?.presentedViewController == nil,
+                  alert.viewIfLoaded?.window == nil, alert.transitionCoordinator == nil else { return nil }
+            defer { detached = true }
+            return detached ? true : nil
         }
     }
 

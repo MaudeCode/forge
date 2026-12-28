@@ -73,6 +73,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `ios/HostedTests/Window.swift` | Mounted SwiftUI windows, control lookup and local text input for hosted tests | `ios/HostedTests/ScreenViewTests.swift`, `ios/HostedTests/RecoveryTests.swift` |
 | `.github/workflows/release.yml`, `.github/workflows/testflight.yml` | Server tag dependencies and independent TestFlight dispatch | `test/ios-ci.test.ts` |
 | `scripts/testflight.ts`, `ios/release-inputs` | [TestFlight](ios-client.md#independent-testflight-publication) selection, packaged input fingerprint, native CI proof and processed build receipts | `test/testflight.test.ts`, `test/version.test.ts` |
+| `package.json`, `scripts/test-core.sh`, `test/test-env.ts` | Core test process setup, compilation caches and synthetic configuration events | `npm test`, `test/test-env.test.ts`, `test/realtime-service.test.ts`, `test/session-tickets.test.ts` |
 | `prompts/` | Prompts that ship with the code: inbox triage, CI repair and reconcile runs | `test/prompts.test.ts` |
 | `scripts/`, `deploy/` | macOS installation, the source checks, vendoring, and the optional proxy launcher | `test/check-hygiene.test.ts`, `test/vendor-web.test.ts`, `test/deploy.test.ts`, `test/launchd.test.ts`, `test/names.test.ts` |
 
