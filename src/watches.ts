@@ -49,7 +49,11 @@ export function releaseState(project: Project, watched: Watched, store: Store, j
   if (candidate?.base !== reviewed) candidate = undefined;
   // A candidate that already had a review, even one dismissed by settling it, is never dispatched again.
   const due = project.enabled && !reviewing && !!candidate && !owned.some(j => j.upstream!.candidate === candidate.candidate);
-  return { reviewing, reviewed, latest, candidate, due };
+  // A confirmation is good for just this owner, watch and verified commit pair.
+  const reviewId = due && candidate ? stableRequestId(JSON.stringify([project.trackerProjectId, project.runtimeProjectId,
+    project.githubRepo, watched.repo, watched.firstBase, watched.prereleases, candidate.base, candidate.baseCommit,
+    candidate.candidate, candidate.candidateCommit])) : undefined;
+  return { reviewing, reviewed, latest, candidate, due, reviewId };
 }
 export async function pendingReviews(c: Config, store: Store, jobs: Job[], now = Date.now(), refresh = true): Promise<PendingReview[]> {
   const watched = c.projects.filter(project => project.enabled).flatMap(project => project.upstreams.map(watched => ({ project, watched })));
@@ -210,10 +214,10 @@ export async function pendingRepairs(c: Config, store: Store, jobs: RepairJobs, 
 export function upstreamRows(c: Config, store: Store) {
   const jobs = store.jobSummaries('upstream');
   return c.projects.flatMap(p => p.upstreams.map(u => {
-    const { reviewing, reviewed, latest, candidate, due } = releaseState(p, u, store, jobs), checked = Number(store.get(`upstreamCheckedAt:${u.repo}`) ?? 0);
+    const { reviewing, reviewed, latest, candidate, due, reviewId } = releaseState(p, u, store, jobs), checked = Number(store.get(`upstreamCheckedAt:${u.repo}`) ?? 0);
     // A verified candidate is what Review now starts, even when a newer release sits behind the watermark.
     return { project: p.name, name: u.name, repo: u.repo, prereleases: u.prereleases, reviewed, latest: candidate?.candidate ?? latest, checkedAt: checked ? new Date(checked).toISOString() : null,
-      checkError: store.get(`upstreamCheckError:${u.repo}`) || null, reviewing, pending: due };
+      checkError: store.get(`upstreamCheckError:${u.repo}`) || null, reviewing, reviewId, pending: due };
   }));
 }
 

@@ -442,6 +442,12 @@ export function safeLink(url) {
     return "";
   }
 }
+export const milestoneFeeds = {
+  "thread.needs_input": "Questions and approvals",
+  "thread.input_resolved": "Input resolutions",
+  "thread.run_settled": "Turn outcomes",
+  "pr.watch_wake": "PR watch wakes",
+};
 export const trackerLink = (config, ...parts) =>
   safeLink(`${config.tracker.url}/${parts.map(encodeURIComponent).join("/")}`);
 export const ticketLink = (config, job) => (job.taskId ? trackerLink(config, "projects", job.projectId, "tickets", job.taskId) : "");

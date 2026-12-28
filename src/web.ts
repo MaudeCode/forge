@@ -45,6 +45,7 @@ const dispatchSchema = z
     // The owner's answer to this ticket's hold, with the hold the dialog showed.
     answer: holdAnswerSchema.required({ holdReason: true, automationReady: true }).optional(),
     ticketKeyRevision: z.string().min(1).optional(),
+    reviewId: z.uuid().optional(),
     upstream: z.string().trim().regex(githubRepoPattern).transform(repo => repo.toLowerCase()).optional(),
     epic: epicId.optional(),
     afterPlanId: epicId.optional(),

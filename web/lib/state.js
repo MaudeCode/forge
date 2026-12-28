@@ -2,7 +2,7 @@
 import { signal, computed, batch } from "./h.js";
 import { api } from "./api.js";
 import { config, providers, sources, syncDraft } from "./config-draft.js";
-import { nowSections, issueProblems, operationText, PROVIDERS } from "./format.js";
+import { milestoneFeeds, nowSections, issueProblems, operationText, PROVIDERS } from "./format.js";
 
 // The running build: its release tag, else its short commit SHA.
 export const version = signal("");
@@ -127,12 +127,7 @@ const startProblem = (op) => {
   const title = d?.reason === "blocked-ticket-plan-required" ? `${key} waits on other tickets` : op.state === "uncertain" ? `Couldn't confirm ${key} started` : `Couldn't start ${key}`;
   return { title, cause: operationText(op), subjects: [], raw: [], op };
 };
-export const milestoneFeeds = {
-  "thread.needs_input": "Questions and approvals",
-  "thread.input_resolved": "Input resolutions",
-  "thread.run_settled": "Turn outcomes",
-  "pr.watch_wake": "PR watch wakes",
-};
+export { milestoneFeeds };
 // Problems listed by the top bar's notification area, each with the page it affects.
 export const issues = computed(() => {
   const failed = (origin) => {

@@ -279,7 +279,7 @@ for (const model of ['auto', 'sol']) test(`manual upstream dispatch: ${model} st
   assert.equal(f.launches.length, 1);
 });
 
-for (const scenario of ['unknown', 'current', 'behind', 'disabled', 'candidate-owned', 'fresh-change', 'exhausted', 'waiting-cap'] as const) test(`manual upstream guards: ${scenario}`, async t => {
+for (const scenario of ['unknown', 'current', 'behind', 'disabled', 'candidate-owned', 'retagged', 'fresh-change', 'exhausted', 'waiting-cap'] as const) test(`manual upstream guards: ${scenario}`, async t => {
   const f = dispatchFixture(t), { c, store } = f;
   c.upstream = { enabled: false, promptFile: c.factorySkill, checkMinutes: 60 };
   c.projects[0].upstreams = [{ name: 'Stable', repo: 'up/stable', firstBase: 'v1', prereleases: false }];
@@ -288,6 +288,10 @@ for (const scenario of ['unknown', 'current', 'behind', 'disabled', 'candidate-o
   // behind: an older scheduler cached the newest published release, v1, which the reviewed v2 already contains.
   if (scenario === 'behind') { store.set('upstreamReviewed:up/stable', 'v2'); store.set('upstreamLatest:up/stable', 'v1'); }
   else if (scenario !== 'current') verified(store, 'up/stable', 'v1', 'v2');
+  const reviewId = scenario === 'retagged' ? upstreamRows(c, store)[0].reviewId : undefined;
+  if (scenario === 'retagged') store.set('upstreamCandidate:up/stable', JSON.stringify({
+    base: 'v1', candidate: 'v2', baseCommit: 'v1-commit', candidateCommit: 'replacement',
+  }));
   if (scenario === 'candidate-owned') store.save(job({ projectId: 'FIX', state: 'complete', upstream: { name: 'Stable', repo: 'up/stable', base: 'v1', candidate: 'v2' } }));
   if (scenario === 'fresh-change') f.hooks.shell = async final => { if (final) store.set('upstreamReviewed:up/stable', 'v2'); };
   if (scenario === 'exhausted') t.mock.method(f.t3, 'provider', async () => { const p = f.provider(); p.usageLimits.windows[0].usedPercent = 100; return p; });
@@ -297,8 +301,8 @@ for (const scenario of ['unknown', 'current', 'behind', 'disabled', 'candidate-o
     f.threads.push(v2Thread({ id: 'waiting-thread', projectId: 'FIX', status: 'waiting', pendingRuntimeRequest: { kind: 'approval' } }));
   }
   writeFileSync(process.env.FORGE_CONFIG!, JSON.stringify(c));
-  const result = await cycle(configSchema.parse(c), store, { manual: true, model: 'sol', upstream: scenario === 'unknown' ? 'up/unknown' : 'up/stable', overrideLimits: true }, { runtime: f.t3, tracker: f.kanvil });
-  assert.equal(result.reason, scenario === 'fresh-change' ? 'upstream-changed-before-dispatch' : scenario === 'exhausted' ? 'codex-quota-exhausted' : scenario === 'waiting-cap' ? 'waiting-cap' : 'upstream-not-due');
+  const result = await cycle(configSchema.parse(c), store, { manual: true, model: 'sol', reviewId, upstream: scenario === 'unknown' ? 'up/unknown' : 'up/stable', overrideLimits: true }, { runtime: f.t3, tracker: f.kanvil });
+  assert.equal(result.reason, scenario === 'fresh-change' || scenario === 'retagged' ? 'upstream-changed-before-dispatch' : scenario === 'exhausted' ? 'codex-quota-exhausted' : scenario === 'waiting-cap' ? 'waiting-cap' : 'upstream-not-due');
   assert.equal(f.launches.length, 0, 'a refused review never falls back to ticket or discovery');
 });
 

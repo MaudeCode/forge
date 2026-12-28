@@ -1,7 +1,7 @@
 // The paths entry points directly at the JS implementation, bypassing this sibling
 // declaration. Keep literal values, code unions and already typed helpers there.
 export {
-  STATES, ORDERS, WINDOW_NAMES, PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, NOTIFICATIONS, DELIVERY_HINT, OVERRIDES, TICKET_STATUSES,
+  milestoneFeeds, STATES, ORDERS, WINDOW_NAMES, PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, NOTIFICATIONS, DELIVERY_HINT, OVERRIDES, TICKET_STATUSES,
   STREAM_REASONS, QUOTA_HOLDS, HOLD_REASONS, CLEANUP_CODES, optionValues, isHoldCode,
   githubRepoPattern, ticketKeyPattern, boundedTicketKeyPattern,
   cleanupOutcomePresentation, cleanupTextCode, firstCleanupCode,
@@ -16,6 +16,7 @@ export function operationText(op: import("../../src/operations.ts").Operation): 
 export function parseTicketInput(text: string, keys?: string[]): { project?: string; number: string };
 export function modelStatus(preset: { id: string; automatic: boolean }, quota?: { factoryRouting?: { modelId?: string } | null } | null, reason?: string): { text: string; next?: boolean; working?: boolean };
 export function projectLink(config: { tracker: { url: string } }, id: string): string;
+export function releaseLink(repo: string, tag: string): string;
 export function repoLink(repo: string): string;
 export function ticketKey(value?: string | null): string;
 export function repoFromDescription(description?: string | null): string | null;

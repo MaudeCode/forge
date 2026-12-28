@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "queue.v1"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "sources.v1", "repair.v1", "queue.v1"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
@@ -35,9 +35,9 @@ public struct Screen: Decodable, Sendable {
         public let values: [String: String]?
         public var id: String { intent + (target.map { ":" + $0 } ?? "") }
         public var supported: Bool {
-            if intent == "stopJob" {
+            if intent == "stopJob" || intent == "reviewRelease" {
                 return verb == "submit" && confirmation == "required" && result?.kind == "operation"
-                    && subjectId != nil && revision != nil && destructive == true
+                    && subjectId != nil && revision != nil && (intent == "reviewRelease" || destructive == true)
             }
             return verb == nil && confirmation == nil && (destructive != true || dialog != nil) &&
                 ["open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",

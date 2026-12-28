@@ -1,3 +1,4 @@
+import Combine
 import FactoryCore
 import SwiftUI
 
@@ -5,7 +6,15 @@ struct SettingsView: View {
     typealias Group = Screen.Settings.Group
     @ObservedObject var draft: SettingsDraft
     var tokens: TokenAccess?
+    var live: LiveStore?
+    var address: String?
+    var copyLink: (String) -> Void = { _ in }
     let open: (String) -> Void
+    @State private var expanded: Set<String> = []
+    @State private var review: LiveStore.ActionConfirmation?
+    @State private var receipt: AnyCancellable?
+    @State private var submitting = false
+    @State private var result: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selected: [String: String] = [:]
@@ -18,6 +27,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             ScreenHeader(heading: title, actions: header)
             Form {
+                if let result { ScreenView.notice(result).accessibilityAddTraits(.updatesFrequently) }
                 if let message = draft.message { ScreenView.notice(message).accessibilityAddTraits(.updatesFrequently) }
                 if let page = draft.page {
                     Picker("Section", selection: $draft.tab) {
@@ -33,7 +43,7 @@ struct SettingsView: View {
                     ContentUnavailableView("Settings unavailable", systemImage: "gearshape")
                 }
             }
-            .disabled(draft.busy)
+            .disabled(draft.busy || submitting)
             .scrollDismissesKeyboard(.interactively)
             .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
                 Button("Keep draft and close") { dismiss() }
@@ -49,7 +59,13 @@ struct SettingsView: View {
             } message: { command in Text(verbatim: command.dialog?.message ?? "") }
         }
         .interactiveDismissDisabled(draft.busy || draft.changes > 0)
-        .task { if draft.page == nil || draft.changes == 0 { await draft.perform() } }
+        .task { await draft.open(address) }
+        .onDisappear { receipt = nil }
+        .alert(review?.title ?? "", isPresented: Binding(get: { review != nil },
+            set: { if !$0 { review = nil } }), presenting: review) { offer in
+            Button("Review now") { submit(offer) }
+            Button("Cancel", role: .cancel) {}
+        } message: { offer in Text(verbatim: offer.consequence) }
     }
 
     private var title: some View {
@@ -71,7 +87,7 @@ struct SettingsView: View {
             Button("Close settings", systemImage: "xmark") {
                 if draft.changes > 0 { leaving = true } else { dismiss() }
             }.frame(minWidth: 44, minHeight: 44).help("Close settings")
-        }.labelStyle(.iconOnly).disabled(draft.busy)
+        }.labelStyle(.iconOnly).disabled(draft.busy || submitting)
     }
 
     private func run(_ operation: SettingsDraft.Operation) {
@@ -105,16 +121,28 @@ struct SettingsView: View {
 
     @ViewBuilder private func group(_ group: Group) -> some View {
         Section {
-            if let detail = group.detail { Text(verbatim: detail).foregroundStyle(.secondary) }
-            ForEach(group.dates ?? []) { stamp in
+            if let detail = group.detail {
+                Text(verbatim: detail).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .screenMenu(group.menu) { menu, _ in commands(menu) }
+            }
+            ForEach(group.dates ?? [], id: \.text) { stamp in
                 if let date = Date.forgeTimestamp(stamp.value) {
                     LabeledContent(stamp.text) { Text(date.formatted(date: .abbreviated, time: .shortened)) }
                 }
             }
-            ForEach(group.fields.filter { $0.visible(draft.values) }) { field in
-                control(field)
+            if let editor = group.editor {
+                DisclosureGroup(editor, isExpanded: Binding(get: { expanded.contains(group.id) },
+                    set: { if $0 { expanded.insert(group.id) } else { expanded.remove(group.id) } })) {
+                    fields(group)
+                }
+            } else { fields(group) }
+            if !group.actions.isEmpty {
+                HStack {
+                    Spacer()
+                    commands(group.actions)
+                }.buttonStyle(.borderless).labelStyle(.iconOnly)
             }
-            if !group.actions.isEmpty { commands(group.actions) }
         } header: {
             HStack {
                 Text(verbatim: group.text)
@@ -127,6 +155,10 @@ struct SettingsView: View {
                 if group.parent != nil && group.order != nil { handle(group) }
             }.screenMenu(group.head ?? group.menu) { menu, _ in commands(menu) }
         }
+    }
+
+    private func fields(_ group: Group) -> some View {
+        ForEach(group.fields.filter { $0.visible(draft.values) }) { field in control(field) }
     }
 
     private func handle(_ row: Group) -> some View {
@@ -145,14 +177,14 @@ struct SettingsView: View {
 
     @ViewBuilder private func control(_ field: Screen.Form.Field) -> some View {
         let values = Binding(get: { draft.values }, set: { next in
-            if field.immediate == "repair" { run(.repair(next[field.id] == "true")) }
+            if let key = field.immediate { run(.toggle(key, next[field.id] == "true")) }
             else {
                 draft.update(next)
                 if field.refresh == true { run(.refresh) }
             }
         })
         VStack(alignment: .leading, spacing: 6) {
-            if field.control == "text" || (field.control == "segment" && !typeSize.isAccessibilitySize &&
+            if (field.control == "text" && !(draft.values[field.id] ?? "").isEmpty) || (field.control == "segment" && !typeSize.isAccessibilitySize &&
                 field.choices(draft.values).count <= 3) {
                 Text(verbatim: field.text).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -168,7 +200,28 @@ struct SettingsView: View {
             Button(command.denial ?? command.text, systemImage: ScreenView.symbol(command.symbol),
                    role: command.destructive == true ? .destructive : nil) {
                 if command.dialog != nil { confirm = command } else { invoke(command) }
-            }.disabled(command.available == false || draft.busy).help(command.text)
+            }.frame(minWidth: 44, minHeight: 44).disabled(command.available == false || draft.busy).help(command.text)
+        }
+    }
+
+    private func submit(_ offer: LiveStore.ActionConfirmation) {
+        guard let live, !submitting else { return }
+        submitting = true
+        Task {
+            defer { submitting = false }
+            do {
+                try await live.confirmAction(offer)
+                receipt = live.receipt(offer.id).sink { operation in
+                    if operation.needsAttention {
+                        result = "Check review · " + (operation.reason ?? "Outcome unknown")
+                    } else if operation.state == .done {
+                        result = "Review started. Check Runs for progress."
+                        run(.status)
+                    } else { result = "Requesting review…" }
+                }
+            } catch LiveError.rejected {
+                result = "This release changed. Refresh and review it again."
+            } catch { result = "Couldn’t confirm the review. Check Runs before retrying." }
         }
     }
 
@@ -178,6 +231,19 @@ struct SettingsView: View {
         case "choose": selected[draft.tab] = key
         case "testNotification": run(.testNotification)
         case "external": open(key)
+        case "copyLink": copyLink(key)
+        case "section": draft.tab = key
+        case "edit": expanded.insert(key)
+        case "reviewRelease":
+            guard let live, !submitting else { return }
+            submitting = true
+            receipt = nil
+            result = nil
+            Task {
+                defer { submitting = false }
+                do { review = try await live.reviewAction(command, route: "/settings") }
+                catch { result = "Review unavailable. Refresh the watched releases." }
+            }
         case "apply":
             let tab = draft.tab
             let rows = draft.page?.tabs.first { $0.id == tab }?.groups.filter { $0.parent == nil && $0.order != nil } ?? []

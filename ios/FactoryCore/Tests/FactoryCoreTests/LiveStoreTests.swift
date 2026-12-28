@@ -461,16 +461,16 @@ extension LiveStoreTests {
             """.utf8)
         }
         store.dashboardConnection(true)
-        let stop = try await store.reviewStop(command, route: "/runs")
+        let stop = try await store.reviewAction(command, route: "/runs")
         XCTAssertEqual(stop.consequence, "Run ends.")
         XCTAssertTrue(store.operations.isEmpty)
         store.dashboardConnection(false)
         do {
-            try await store.confirmStop(stop)
+            try await store.confirmAction(stop)
             XCTFail("A stale dashboard cannot submit")
         } catch LiveError.readOnly {}
         store.dashboardConnection(true)
-        try await store.confirmStop(stop)
+        try await store.confirmAction(stop)
         let id = try XCTUnwrap(reviewed)
         XCTAssertEqual(try LiveCache.read(file).operations[id]?.state, .done)
         XCTAssertEqual(peer.requests.count, 2)
@@ -478,6 +478,30 @@ extension LiveStoreTests {
 }
 
 extension LiveStoreTests {
+    func testReturningToRepairRefreshesStatusWithoutReplacingUnsentChoices() async throws {
+        let peer = Peer(), draft = SettingsDraft(transport: peer)
+        var result = "Following 10"
+        peer.read = { request in
+            guard case .screen = request else { throw LiveError.invalid }
+            return Data("""
+            {"version":1,"presentation":"native","route":"/settings","requires":["settings.v1"],
+             "base":"\(String(repeating: "a", count: 64))","changes":0,"tabs":[
+             {"id":"repair","text":"Repair","paths":["/settings/repair"],"groups":[
+              {"id":"app","text":"App","fields":[{"id":"choices","text":"Workflows","control":"chips","value":"ci,build",
+               "options":[{"value":"ci","text":"CI"},{"value":"build","text":"Build"}]}],"menu":[],"actions":[]},
+              {"id":"app.ci","text":"CI","detail":"\(result)","fields":[],"menu":[],"actions":[]}]}]}
+            """.utf8)
+        }
+        await draft.open("/settings/repair")
+        XCTAssertEqual(draft.values["choices"], "ci,build")
+        draft.update(["choices": "ci"])
+        result = "Passed 10"
+        await draft.open("/settings/repair")
+        XCTAssertEqual(draft.page?.tabs.first?.groups.last?.detail, "Passed 10")
+        XCTAssertEqual(draft.values["choices"], "ci")
+        XCTAssertEqual(draft.changes, 1)
+    }
+
     func testSettingsKeepUnsentChangesAcrossRemovedFieldsAndSaveFailure() async throws {
         let peer = Peer(), store = try LiveStore(file: directory().appending(path: "state"), transport: peer)
         let draft = store.settings

@@ -58,7 +58,9 @@
     return { id, revision, width: split ? pane.getBoundingClientRect().width / pane.parentElement.getBoundingClientRect().width : 1,
       hidden: !!(obscured || dirty?.value || unavailable?.value || document.querySelector("dialog:modal, :popover-open")) };
   }
-  let queued = false, listRevision = 0;
+  let queued = false, listRevision = 0, settingsRevision = 0;
+  for (const key of ["repairs", "upstreams", "discovery", "sessionTickets", "milestones"])
+    statusSection?.(key).subscribe(() => { settingsRevision++; refresh(); });
   for (const source of [jobs, archive, ...["pinnedEpics", "plans", "recent", "upNext", "ticketKeyRevision"].map(key => statusSection?.(key))])
     source?.subscribe(() => { listRevision++; refresh(); });
   statusSection?.("journal").subscribe(refresh);
@@ -88,6 +90,7 @@
         connected: !unavailable?.value && ["live", "polling"].includes(connection?.value),
         storage: path === "/cleanup",
         cleanupStates: path === "/cleanup" ? operations?.value.filter(op => op.kind === "cleanup").map(op => op.state) : undefined,
+        settingsRevision: path === "/sources" || path === "/controls" || path.startsWith("/settings") ? settingsRevision : undefined,
         listRevision: path === "/runs" || path === "/cleanup" ? listRevision : undefined,
         detail: detailState(runDetail && router.route.value.param, split, ticket || epic, ticket),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),

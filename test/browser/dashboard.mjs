@@ -144,7 +144,7 @@ export const surfaces = {
   "/settings/sources": surface(411, "test/browser/settings.js", "sourceSettings", {
     inspect: "milestone-feeds unhealthy disabled last-run inbox", edit: "promotion-cap prompt discovery-cooldown upstream-interval unconfigured",
   }),
-  "/settings/repair": surface(412, "test/browser/settings.js", "repair", {
+  "/settings/repair": surface(411, "test/browser/settings.js", "repair", {
     configure: "absent immediate-switch prompt cooldown poll project-workflows removed",
     inspect: "branch finished following suppressed last-repair history",
   }),
@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "b9d5794401d2f413cb7d54751dfd92aad4f12ab97bcbf592c270d4d34d59cf8c",
+  reviewed: "b4c304ca860d4079207c18f261d2d5756c13c232f8f66113afdcd299de7e24b9",
   default: "legacy",
   installed: null,
   builds: {},
