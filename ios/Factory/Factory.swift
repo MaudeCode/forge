@@ -89,6 +89,19 @@ private final class DashboardHost: UIHostingController<AnyView> {
     weak var primary: PageToolbar.Bridge?
     weak var companion: PageToolbar.Bridge?
 
+    // Publish after the SwiftUI update. Installing observable UIKit items
+    // synchronously here can feed layout changes back into the same update.
+    private var toolbarPending = false
+    func scheduleToolbar() {
+        guard !toolbarPending else { return }
+        toolbarPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            toolbarPending = false
+            (tabBarController as? FactoryController)?.updateNativeToolbar(self)
+        }
+    }
+
     func scrollToTop() {
         // A hosting controller can have a header before its List. Prefer
         // UIKit's nominated scroll view, then find the visible vertical list.
@@ -130,7 +143,7 @@ struct PageToolbar: UIViewControllerRepresentable {
         func install() {
             guard let page = parent as? DashboardHost else { return }
             if companion { page.companion = self } else { page.primary = self }
-            (page.tabBarController as? FactoryController)?.updateNativeToolbar(page)
+            page.scheduleToolbar()
         }
     }
 
@@ -144,7 +157,26 @@ struct PageToolbar: UIViewControllerRepresentable {
         guard let page = controller.parent as? DashboardHost else { return }
         if page.companion === controller { page.companion = nil }
         if page.primary === controller { page.primary = nil }
-        (page.tabBarController as? FactoryController)?.updateNativeToolbar(page)
+        page.scheduleToolbar()
+    }
+
+    // Pack after joining both panes. Keep menu buttons directly accessible
+    // and leave the original commands intact for hardware shortcuts.
+    static func visibleItems(_ items: [UIBarButtonItem]) -> [UIBarButtonItem] {
+        guard items.count > 3 else { return items }
+        let menus = items.filter { $0.menu != nil }
+        let actions = items.filter { $0.menu == nil }
+        let direct = max(0, 2 - menus.count)
+        let overflow = actions.dropFirst(direct).compactMap { item -> UIAction? in
+            guard let action = item.primaryAction else { return nil }
+            if !item.isEnabled { action.attributes.insert(.disabled) }
+            return action
+        }
+        let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: overflow))
+        menu.title = "More actions"
+        menu.accessibilityLabel = "More actions"
+        let visible = actions.prefix(direct)
+        return items.filter { $0.menu != nil || visible.contains($0) } + [menu]
     }
 
     // Keep key equivalents with their live actions when UIKit moves the buttons
@@ -671,7 +703,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     fileprivate func updateNativeToolbar(_ page: DashboardHost) {
         guard let nav = page.navigationController, nav.topViewController === page else { return }
-        place(page.commands, on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
+        place(PageToolbar.visibleItems(page.commands), on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
     }
 
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
@@ -727,8 +759,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             if adaptive { content.navigationItem.rightBarButtonItems = nil }
             content.setToolbarItems(items, animated: false)
         }
-        nav.setToolbarHidden(above || items.isEmpty, animated: false)
-        nav.setNavigationBarHidden(adaptive && !back && !above, animated: false)
+        // Even setting the same visibility can synchronously lay out the Duo
+        // tab bar and re-enter this bridge while a section menu is dismissing.
+        let hideToolbar = above || items.isEmpty
+        let hideNavigation = adaptive && !back && !above
+        if nav.isToolbarHidden != hideToolbar { nav.setToolbarHidden(hideToolbar, animated: false) }
+        if nav.isNavigationBarHidden != hideNavigation { nav.setNavigationBarHidden(hideNavigation, animated: false) }
     }
 
     private func removeDetail() {
@@ -875,7 +911,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             screen.initialStart = initial
             screen.opening = subject.flatMap { live.summary(for: $0) }
             screen.standalone = true
-            screen.back = !push && nav.viewControllers.count == 1 && (subject != nil || base != currentTab)
+            screen.back = !push && nav.viewControllers.count == 1 &&
+                (subject != nil || base != currentTab || base == "/queue" && value("epic") != nil)
             screen.systemBars = true
             if base == "/start" || base == "/start/new" {
                 screen.start = live

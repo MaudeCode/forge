@@ -57,6 +57,42 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    func testDuoToolbarOpensStartChoicesAndKeepsRunActionsFlat() async throws {
+        try await mount("runs", size: CGSize(width: 390, height: 665), style: .dark,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            @MainActor func items() throws -> [UIBarButtonItem] {
+                let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
+                let root = try XCTUnwrap(nav.topViewController)
+                return (root.toolbarItems ?? []) + (root.navigationItem.rightBarButtonItems ?? [])
+            }
+            _ = try await self.element("Recent work", window, scene)
+            let runs = try items()
+            XCTAssertLessThanOrEqual(runs.count, 3, "Prevent UIKit from overflowing a More menu into a second menu")
+            XCTAssertTrue(runs.contains { $0.accessibilityLabel == "Filter runs" })
+            let more = try XCTUnwrap(runs.first { $0.menu != nil }?.menu)
+            XCTAssertTrue(more.children.allSatisfy { $0 is UIAction })
+            XCTAssertTrue(Set(more.children.map(\.title)).isSuperset(of: ["Refresh", "Copy page link", "Run summary"]))
+
+            controller.openLink(URL(string: "factory://queue")!)
+            _ = try await self.element("Queue on", window, scene)
+            let queue = try items()
+            XCTAssertFalse(queue.contains { $0.accessibilityLabel == "Select tickets" }, "Do not waste a slot on unavailable selection")
+            let options = try XCTUnwrap(queue.first { $0.accessibilityLabel == "Start options" }?.menu,
+                                        "Start options must open directly from the system bar")
+            let fields = options.children.compactMap { $0 as? UIMenu }
+            XCTAssertEqual(fields.map(\.title), ["Model preset", "Override limits"])
+            let limits = try XCTUnwrap(fields.last).children.compactMap { $0 as? UIAction }
+            XCTAssertEqual(limits.filter { $0.state == .on }.map(\.title), ["Idle time"])
+            UIControl().sendAction(try XCTUnwrap(limits.last))
+            let _: Bool = try await self.rendered("updated start preferences", scene: scene) {
+                guard let menu = try? items().first(where: { $0.accessibilityLabel == "Start options" })?.menu,
+                      let group = menu.children.last as? UIMenu else { return nil }
+                return group.children.compactMap { $0 as? UIAction }.filter { $0.state == .on }.count == 2 ? true : nil
+            }
+            XCTAssertNil(self.visibleElement("Override limits", in: window))
+        }
+    }
+
     private func shortcut(_ input: String, in controller: FactoryController) -> UIKeyCommand? {
         let modifiers: UIKeyModifierFlags = input == UIKeyCommand.inputEscape ? [] : .command
         return controller.keyCommands?.first { $0.input == input && $0.modifierFlags == modifiers }

@@ -195,15 +195,20 @@ extension ScreenViewTests {
 }
 
 extension ScreenViewTests {
-    func testCleanupSelectionRequiresDistinctConfirmation() async throws {
+    private func connectedStore() throws -> LiveStore {
         let origin = try XCTUnwrap(URL(string: "https://example.test"))
         let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:
             ["Set-Cookie": "factory_session=fixture; HttpOnly; Secure; Path=/"], for: origin).first)
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let live = try LiveStore(dashboard: Dashboard(origin: origin), cookie: cookie, directory: directory)
         live.dashboardConnection(true)
-        defer { live.logout() }
+        addTeardownBlock { @MainActor in live.logout() }
+        return live
+    }
+
+    func testCleanupSelectionRequiresDistinctConfirmation() async throws {
+        let live = try connectedStore()
         try await withWindow(CGSize(width: 669, height: 867), style: .dark, category: .large) { window, scene in
             var sent = 0
             let view = ScreenView(title: "Storage", load: { input in
@@ -274,6 +279,7 @@ extension ScreenViewTests {
         {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
          "layout":"list","state":"ready","panel":{"text":"Queue"},"sections":[],
          "views":[{"id":"next","text":"Up next","address":"","count":32},
+                  {"id":"inbox","text":"Inbox","address":"origin=inbox","count":0},
                   {"id":"sessions","text":"Sessions","address":"origin=sessions","count":24},
                   {"id":"reports","text":"Reports","address":"origin=reports","count":12},
                   {"id":"epics","text":"Epics","address":"view=epics","count":10}]}
@@ -282,18 +288,47 @@ extension ScreenViewTests {
             let view = ScreenView(title: "Queue", load: { _ in page }, follow: { _, _ in }, close: {})
             window.rootViewController = UIHostingController(rootView: view)
             window.makeKeyAndVisible()
-            _ = try await element("Up next · 32", window, scene)
-            for destination in try XCTUnwrap(page.views) {
-                let label = destination.text + " · " + String(try XCTUnwrap(destination.count))
-                let item = try XCTUnwrap(visibleElement(label, in: window), label)
-                XCTAssertLessThanOrEqual(window.convert(item.accessibilityFrame, from: nil).maxX, window.bounds.maxX, label)
-                XCTAssertTrue(item.accessibilityTraits.contains(.button))
-            }
+            let current = try await element("Up next · 32", window, scene)
+            let actions = current.accessibilityCustomActions ?? []
+            let choices = try XCTUnwrap(page.views).dropFirst().map { $0.text + " · " + String($0.count!) }
+            XCTAssertTrue(Set(actions.map(\.name)).isSuperset(of: choices), "Every destination must be available from the title")
+            XCTAssertNil(visibleElement("More sections", in: window))
+            let reports = try XCTUnwrap(actions.first { $0.name == "Reports · 12" })
+            XCTAssertTrue(try XCTUnwrap(reports.actionHandler)(reports))
+            let selected = try await element("Reports · 12", window, scene)
+            XCTAssertTrue(selected.accessibilityTraits.contains(.button))
+            XCTAssertLessThanOrEqual(window.convert(selected.accessibilityFrame, from: nil).maxX, window.bounds.maxX)
         }
     }
 }
 
 extension ScreenViewTests {
+    func testEpicExecutionIsDistinctFromTrackerState() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Audit security and privacy before release"},
+         "head":{"id":"audit","text":"todo · high","detail":"Running · 13 of 18 complete · codex"},
+         "sections":[{"id":"members","rows":[
+           {"id":"audit:a","key":"APP-1","text":"APP-1 · Close settings","detail":"Done",
+            "link":{"route":"/ticket","presentation":"native","input":{"id":"APP-1"}}},
+           {"id":"audit:b","key":"APP-2","text":"APP-2 · Share a link","detail":"Running · Outside this Epic",
+            "link":{"route":"/ticket","presentation":"native","input":{"id":"APP-2"}}}]}]}
+        """.utf8), route: "/queue")
+        try await withWindow(CGSize(width: 370, height: 666), style: .dark, category: .large) { window, scene in
+            let view = ScreenView(title: "Queue", load: { _ in page }, follow: { _, _ in }, close: {},
+                                  address: "/queue?epic=audit", queue: true, live: try connectedStore())
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let done = try await element("APP-1 · Close settings", window, scene)
+            let running = try await element("APP-2 · Share a link", window, scene)
+            XCTAssertEqual(done.accessibilityValue, "Done")
+            XCTAssertEqual(running.accessibilityValue, "Running · Outside this Epic")
+            let progress = try XCTUnwrap(visibleElement("Epic progress", in: window))
+            XCTAssertEqual(progress.accessibilityValue, "Running, 13 of 18 complete")
+            XCTAssertNotNil(visibleElement("Tracker · todo · high", in: window))
+        }
+    }
+
     func testNowOpensTheSelectedEpicInContext() async throws {
         let page = try Screen.decode(Data("""
         {"route":"/","version":1,"presentation":"native","requires":["controls"],"revision":"now",

@@ -36,13 +36,11 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader(heading: title, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems)
-            if !sections.isEmpty {
-                ForgeSections(items: sections, selected: draft.tab, title: { $0.text }) { tab in
-                    if sources, tab.id == "triage" { open("/sources") }
-                    else { draft.tab = tab.id }
-                }
+            let heading = ForgeSections(heading: title, items: sections, selected: draft.tab, title: { $0.text }) { tab in
+                if sources, tab.id == "triage" { open("/sources") }
+                else { draft.tab = tab.id }
             }
+            ScreenHeader(heading: heading, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems)
             List {
                 if let result { ScreenView.notice(result).accessibilityAddTraits(.updatesFrequently) }
                 if let message = draft.message { ScreenView.notice(message).accessibilityAddTraits(.updatesFrequently) }

@@ -140,6 +140,12 @@ extension FilterSheet {
 
 // The sheet's search and selection rows also render server-owned drafts.
 extension FilterSheet {
+    static func toggle(_ id: String, in field: Screen.Form.Field, draft: Binding<[String: String]>) {
+        var ids = (draft.wrappedValue[field.id] ?? field.initial).split(separator: ",").map(String.init)
+        if ids.contains(id) { ids.removeAll { $0 == id } } else { ids.append(id) }
+        draft.wrappedValue[field.id] = ids.joined(separator: ",")
+    }
+
     @ViewBuilder
     static func control(_ field: Screen.Form.Field, draft: Binding<[String: String]>, largeText: Bool) -> some View {
         let value = Binding(get: { draft.wrappedValue[field.id] ?? field.initial },
@@ -167,7 +173,7 @@ extension FilterSheet {
                 let ids = value.wrappedValue.split(separator: ",").map(String.init)
                 let selected = ids.contains(option.id)
                 choice(option.text, selected: selected) {
-                    value.wrappedValue = (selected ? ids.filter { $0 != option.id } : ids + [option.id]).joined(separator: ",")
+                    toggle(option.id, in: field, draft: draft)
                 }.buttonStyle(.borderless)
             }
         case "datetime":
