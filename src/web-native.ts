@@ -1,12 +1,13 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
-import { runsList, STATES, stateLabel, toneOf } from "../web/lib/format.js";
+import { runsList, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, TABS, tabBadge } from "../web/lib/router.js";
+import { nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-actions.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
 
 // A client advertises its installed vocabulary. Only the server can opt a
 // surface in. A link to a rolled-back surface still opens the dashboard.
 const requirements = {
+  "/start": ["rail", "controls", "composer", "actions", "picker"],
   "/runs": ["rail", "controls", "lists", "runs", "segment"],
   "/runs/:id": ["rail", "controls", "lists", "runDetail"],
 };
@@ -18,8 +19,7 @@ const request = z.strictObject({
   route,
   input: z.unknown().optional(),
 });
-const id = z.string().regex(/^[\w-]{1,128}$/);
-const detailInput = z.strictObject({ id });
+const detailInput = z.strictObject({ id: subjectId });
 const states = ["open", "waiting", "all"] as const;
 const maxLength = 120;
 const filters = z.strictObject({
@@ -32,11 +32,6 @@ const filters = z.strictObject({
 // Strip everything outside the projection, including configuration, raw
 // diagnostics and thread metadata. No descriptor accepts a transport or URL.
 const text = z.string().min(1).max(1024);
-const jobSchema = z.object({
-  id, label: text, title: z.string().max(4096).nullish().transform(value => value ?? undefined),
-  state: z.enum(STATES), createdAt: z.iso.datetime({ offset: true }), historyOnly: z.boolean().optional(),
-});
-const jobs = z.object({ jobs: z.array(jobSchema) });
 const tabRoute = route.refine(path => match(path).path === path);
 const tabs = z.array(z.tuple([tabRoute, text, z.string(), z.string().regex(/^[\w.]{1,80}$/)]));
 const actions = {
@@ -49,20 +44,22 @@ const actions = {
 type Intent = keyof typeof actions;
 // Rows, links, headings, detail heads and panel bars all use this contract.
 // Menu order is independent of the visible controls.
-function commands(menu: Intent[], buttons?: Intent[]) {
+function commands<T extends { available: boolean }>(menu: Intent[], buttons?: Intent[], action?: T) {
   const describe = (intent: Intent) => ({ intent, ...actions[intent] });
-  return { menu: menu.map(describe), buttons: buttons?.map(describe) };
+  return {
+    menu: [...menu.map(describe), ...(action?.available ? [action] : [])],
+    buttons: buttons && [...buttons.map(describe), ...(action ? [action] : [])],
+  };
 }
 const legacy = (reason: "disabled" | "capability" | "version" | "unavailable") => ({ presentation: "legacy", reason } as const);
 
 export function nativeScreen(body: unknown, readState: WebStreamOptions["readState"]) {
   const client = request.parse(body);
   if (!client.versions.includes(1)) return legacy("version");
-  const enabled = new Set(process.env.FORGE_NATIVE_PREVIEW?.split(","));
   const supports = (capability: string) => client.capabilities.includes(capability);
   function fallback(path: string) {
     if (!Object.hasOwn(requirements, path)) return legacy("unavailable");
-    if (!enabled.has(path)) return legacy("disabled");
+    if (!previewEnabled(path)) return legacy("disabled");
     if (!requirements[path as Surface].every(supports)) return legacy("capability");
   }
   const blocked = fallback(client.route);
@@ -73,7 +70,8 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
   if (hasQuery && !supports("search")) return legacy("capability");
 
   const rail = tabs.safeParse(TABS);
-  const source = jobs.safeParse(readState().status);
+  const status = readState().status;
+  const source = nativeJobs.safeParse(status);
   if (!rail.success || !source.success) return legacy("unavailable");
   const { all, list, counts } = runsList(null, source.data.jobs, "id" in input ? {} : input);
   function link(path: string) {
@@ -97,12 +95,23 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
       status: { text: stateLabel(job.state), tone: toneOf(job.state) || "neutral" },
     };
   }
+  if (surface === "/start" && "id" in input) {
+    const start = startOffer(status, source.data.jobs, input.id);
+    if (!start) return legacy("unavailable");
+    const { action, target } = start;
+    return versioned({
+      ...common, layout: "detail", input, state: "ready", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision"],
+      panel: { ...common.panel, text: "Start a run", symbol: "play" },
+      head: { id: target.id, text: target.key, detail: target.title, ...commands([], [], action) }, sections: [],
+    });
+  }
+  const stop = (job: typeof all[number]) => supports("actions") ? stopOffer(job) : undefined;
   if ("id" in input) {
     const job = all.find(item => item.id === input.id);
     return versioned({
       ...common, layout: "detail", input,
       ...(job ? {
-        state: "ready", head: { ...describe(job), ...commands(["copyLink", "refresh"]) },
+        state: "ready", head: { ...describe(job), ...commands(["copyLink", "refresh"], supports("actions") ? [] : undefined, stop(job)) },
         sections: [{
           id: "timing", heading: { text: "Timing", ...commands(["refresh"]) },
           rows: [{ id: "created", text: "Created", detail: job.createdAt, ...commands(["copyLink"]) }],
@@ -115,7 +124,7 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
   const rows = list.slice(offset, offset + limit).map(job => ({
     ...describe(job),
     link: { ...link("/runs/:id"), input: { id: job.id } },
-    ...commands(["open", "copyLink"], []),
+    ...commands(["open", "copyLink"], [], stop(job)),
   }));
   return versioned({
     ...common, layout: "list", input,
@@ -131,10 +140,4 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
     pagination: { offset, limit, total: list.length, next: offset + limit < list.length ? offset + limit : null },
     sections: [{ id: "runs", heading: { text: panel.text, ...commands(["refresh"]) }, rows }],
   });
-}
-
-// Hash only the rendered document. A server-only copy or control change
-// invalidates it, but a clock tick or a private setting change cannot.
-function versioned<const T extends object>(screen: T) {
-  return { ...screen, revision: createHash("sha256").update(JSON.stringify(screen)).digest("hex") };
 }

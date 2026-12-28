@@ -43,14 +43,14 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { jobs: [] as object[], time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
     secret,
     dataDir: dir,
     ticketKeyRevision: () => f.ticketKeyRevision,
-    readState: () => ({ config: { enabled: false }, status: { jobs: f.jobs, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
+    readState: () => ({ config: { enabled: false }, status: { jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
@@ -134,6 +134,111 @@ async function nativeFixture(t: TestContext, preview: string | undefined) {
   });
   return { f, screen };
 }
+
+async function actionFixture(t: TestContext, start = false) {
+  const { f, screen } = await nativeFixture(t, "/runs,/runs/:id,/start");
+  const ticket = { id: "ticket-8", key: "APP-8", title: "Check the build", projectId: "app", automationReady: true, after: [] };
+  f.upNext = { tickets: [ticket] };
+  f.ticketKeyRevision = "keys-1";
+  f.models = [{ id: "small", name: "Small", model: { model: "original", instanceId: "private" } }];
+  Object.assign(f.jobs[0], { threadId: "other-thread" });
+  const job = Object.assign(f.jobs[1], { threadId: "private-thread" });
+  const route = start ? "/start" : "/runs/:id", subjectId = start ? ticket.id : native.row.id;
+  const capabilities = [...native.request.capabilities, "actions", "composer", "picker"];
+  const read = async () => (await screen({ route, input: { id: subjectId }, capabilities })).json();
+  const page = await read();
+  const action = page.head?.buttons?.[0];
+  assert.equal(action?.intent, start ? "startRun" : "stopJob", "expected a server-defined action on the detail head");
+  assert.equal(action.subjectId, subjectId);
+  assert.equal(action.available, true);
+  assert.equal(action.verb, "submit");
+  assert.equal(action.result.kind, "operation");
+  assert.doesNotMatch(JSON.stringify(page), /private|https?:|\bcommand\b/);
+  const id = randomUUID();
+  const input = { route, subjectId, intent: action.intent, revision: action.revision, parameters: start ? { model: "small" } : {} };
+  const send = (changes: object = {}, key = id, cookie = f.cookie) => f.request("/api/native/action", {
+    method: "POST", headers: { Cookie: cookie, "Idempotency-Key": key }, body: JSON.stringify({ ...input, ...changes }),
+  });
+  const prompt = await (await send()).json();
+  assert.ok(prompt.confirmation.token);
+  assert.equal(f.calls.length, 0);
+  const submit = (changes: object = {}, key = id, cookie = f.cookie) => send({ confirmation: prompt.confirmation, ...changes }, key, cookie);
+  const recover = () => f.request("/api/operations/" + id, { headers: { Cookie: f.cookie } });
+  return { f, job, ticket, action, prompt, read, submit, recover, id };
+}
+
+test("native action recovers a lost start reply and deduplicates an in-flight delivery", async t => {
+  const { f, action, submit, recover, id } = await actionFixture(t, true);
+  assert.deepEqual(action.parameters[0].options.map((o: { value: string }) => o.value), ["auto", "small"]);
+  try {
+    assert.equal((await submit()).status, 202); // Discard the receipt. Only the original key survives.
+    assert.equal((await submit()).status, 200);
+    assert.equal((await (await recover()).json()).state, "running");
+    assert.deepEqual(f.calls, [{ args: ["dispatch", "-"], input: { manual: true, requestId: id, ticket: "APP-8", model: "small" } }]);
+  } finally { f.finish({ code: 0, data: { reason: "dispatched", jobId: "new-run" } }); }
+  const saved = await (await recover()).json();
+  assert.equal(saved.state, "done");
+  assert.equal(saved.result.data.jobId, "new-run");
+  assert.equal(saved.input.ticketKeyRevision, "keys-1");
+  assert.equal((await submit({}, randomUUID())).status, 409);
+  assert.equal(f.calls.length, 1);
+});
+
+test("native action confirms only the displayed run and never replays a stop", async t => {
+  const { f, action, prompt, submit, recover } = await actionFixture(t);
+  assert.match(action.consequence, /worktree/);
+  assert.match(prompt.title, /APP-1/);
+  for (const bad of [{ parameters: { url: "https://example.test" } }, { intent: "shell" }, { command: "stop" }])
+    assert.equal((await submit(bad)).status, 400);
+  assert.equal((await submit({ subjectId: native.jobs[0].id })).status, 409);
+  assert.equal(f.calls.length, 0);
+  assert.equal((await submit()).status, 202);
+  assert.equal((await (await recover()).json()).result.data.ok, true);
+  assert.equal((await submit()).status, 200);
+  assert.deepEqual(f.calls.map(c => c.args), [["job-stop", native.row.id]]);
+});
+
+test("native action rejects a changed thread, a finished run and a rolled-back surface", async t => {
+  const { f, job, read, submit, recover } = await actionFixture(t);
+  job.threadId = "replacement";
+  assert.equal((await (await submit()).json()).reason, "action-changed");
+  Object.assign(job, { state: "complete" });
+  const { head } = await read();
+  assert.equal(head.buttons[0].available, false);
+  assert.match(head.buttons[0].denial, /active/);
+  assert.equal((await (await submit()).json()).reason, "action-unavailable");
+  Object.assign(job, { state: "waiting", threadId: "private-thread" });
+  process.env.FORGE_NATIVE_PREVIEW = "/runs";
+  assert.equal((await (await submit()).json()).reason, "action-unavailable");
+  assert.equal((await recover()).status, 404);
+  assert.equal(f.calls.length, 0);
+});
+
+test("native action rechecks the catalog, hold, ticket numbering and chosen parameters", async t => {
+  const { f, ticket, submit, recover } = await actionFixture(t, true);
+  assert.equal((await submit({ parameters: { model: "unknown" } })).status, 400);
+  assert.equal((await (await submit({ parameters: { model: "auto" } })).json()).reason, "confirmation-invalid");
+  f.ticketKeyRevision = "keys-2";
+  assert.equal((await (await submit()).json()).reason, "action-changed");
+  f.ticketKeyRevision = "keys-1";
+  Object.assign(f.models[0], { model: { model: "replacement", instanceId: "private" } });
+  assert.equal((await (await submit()).json()).reason, "action-changed");
+  Object.assign(f.models[0], { model: { model: "original", instanceId: "private" } });
+  Object.assign(ticket, { automationReady: false, holdReason: "Needs a decision" });
+  assert.equal((await (await submit()).json()).reason, "action-unavailable");
+  assert.equal((await recover()).status, 404);
+  assert.equal(f.calls.length, 0);
+});
+
+test("native action requires the original live session and an unexpired confirmation", async t => {
+  const { f, submit, prompt } = await actionFixture(t);
+  assert.equal((await submit({}, undefined, "")).status, 401);
+  f.time = Date.parse(prompt.confirmation.expiresAt);
+  assert.equal((await (await submit()).json()).reason, "confirmation-expired");
+  f.time += 31 * 86_400_000;
+  assert.equal((await submit()).status, 401);
+  assert.equal(f.calls.length, 0);
+});
 
 test("native v1 projects a signed-in Runs page without exposing dashboard state", async t => {
   const { f, screen } = await nativeFixture(t, "/runs,/runs/:id");

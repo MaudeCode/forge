@@ -8,6 +8,7 @@ import { buildDispatchCommand, callControl, type ControlCommand } from "./contro
 import { overrideLimitsSchema, dispatchProviderSchema } from "./config.ts";
 import { body, createWebAuth, json, type WebAuthOptions } from "./web-auth.ts";
 import { nativeScreen } from "./web-native.ts";
+import { createNativeActions } from "./web-native-actions.ts";
 import { createStaticHandler } from "./web-static.ts";
 import { createWebStream, ON_DEMAND, sectionSet, shown, type WebStreamOptions } from "./web-stream.ts";
 import { spawn } from "node:child_process";
@@ -195,6 +196,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
     const state = options.readState();
     return epicPins ? { ...state, status: { ...state.status, pinnedEpics: epicPins.pinnedEpics() } } : state;
   };
+  const nativeAction = createNativeActions(readState, now);
   const stream = createWebStream({ ...options, readState });
   const serveStatic = createStaticHandler(options.assetDir);
   for (const saved of savedOperations(dataDir, true)) {
@@ -403,11 +405,18 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         }
         const reconcilePath = path.match(/^\/api\/tickets\/([^/]+)\/reconcile$/)?.[1] ?? "";
         const reconcileKey = boundedTicketKeyPattern.test(reconcilePath) ? reconcilePath : undefined;
-        if ((path === "/api/dispatch" || reconcileKey || path === "/api/cleanup/actions") && req.method === "POST") {
-          const id = requestId.parse(req.headers["idempotency-key"]),
-            input = path === "/api/cleanup/actions" ? cleanupRequestSchema.parse({ ...z.record(z.string(), z.unknown()).parse(await body(req)), id })
-              : dispatchSchema.parse(reconcileKey ? { ...z.record(z.string(), z.unknown()).parse(await body(req)), ticket: reconcileKey, reconcile: true } : await body(req));
-          const cleanup = "type" in input;
+        const isNativeAction = path === "/api/native/action";
+        if ((path === "/api/dispatch" || reconcileKey || path === "/api/cleanup/actions" || isNativeAction) && req.method === "POST") {
+          const id = requestId.parse(req.headers["idempotency-key"]);
+          const payload = await body(req);
+          // The session could have expired or been revoked while receiving the body.
+          if (isNativeAction && !await auth.requireSession(req, res)) return;
+          const native = isNativeAction ? nativeAction(payload, id, auth.operator(req)) : undefined;
+          if (native?.status !== undefined) return json(res, native.status, native.data);
+          const input = native?.stop ?? (path === "/api/cleanup/actions"
+            ? cleanupRequestSchema.parse({ ...z.record(z.string(), z.unknown()).parse(payload), id })
+            : dispatchSchema.parse(reconcileKey ? { ...z.record(z.string(), z.unknown()).parse(payload), ticket: reconcileKey, reconcile: true } : native ? native.dispatch : payload));
+          const cleanup = "type" in input && input.type !== "job-stop";
           if (cleanup && !["retry", "remove", "force"].includes(input.type)) return json(res, 400, { message: "Expected a cleanup action" });
           const previous = readOperation(dataDir, id);
           if (previous) {
@@ -423,15 +432,17 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             state: "running",
             createdAt: new Date(now()).toISOString(),
           };
-          const revision = !cleanup && input.ticket ? options.ticketKeyRevision?.() : undefined;
-          if (!cleanup && revision && input.ticketKeyRevision !== revision) {
+          const dispatch = !("type" in input);
+          const revision = dispatch && input.ticket ? options.ticketKeyRevision?.() : undefined;
+          if (dispatch && revision && input.ticketKeyRevision !== revision) {
             operation.state = "done";
             operation.result = { code: 1, data: { reason: "ticket-keys-changed", notLaunched: true, message: "Ticket numbers changed. Reload Forge and select the ticket again." } };
             saveOperation(dataDir, operation);
             return json(res, 202, operation);
           }
           saveOperation(dataDir, operation, true);
-          const started = control(cleanup ? { type: "cleanup", operator: auth.operator(req), input } : webDispatch(input, id));
+          const started = control(dispatch ? webDispatch(input, id)
+            : input.type === "job-stop" ? input : { type: "cleanup", operator: auth.operator(req), input });
           const finish = (result: Result) => {
             const current = readOperation(dataDir, id) ?? operation;
             // A lost control response can precede the scheduler's eventual result. Never overwrite that result.

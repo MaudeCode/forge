@@ -56,6 +56,9 @@ export const surfaces = {
     dispatch: "single bulk captured-order answer-hold investigate excluded refused partial-failure duplicate",
     chain: "first all cancel blocked excluded waiting no-runnable",
   }),
+  "shell/actions": surface(394, "test/web.test.ts", "actions", {
+    submit: "confirm cancel denied typed-parameters stale-target stale-catalog hold revoked expired duplicate recover",
+  }, "package"),
   "shell/requests": surface(400, "test/web-ui.test.ts", "requestQueue", {
     restore: "queued running poll uncertain interrupted revision-mismatch no-replay",
     retry: "not-received same-id denied", dismissOperation: "failed refused uncertain choice-handled pending-denied",
@@ -164,7 +167,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "8835ebd4e61b2e2f9a9e9101d8ec2f12b7f23862643a30b7140773e8c2cbcb33",
+  reviewed: "a2ed646d4a1f69bb57b0a43e31d237d1e8cda1f8bfe3db8968142584effbede9",
   default: "legacy",
   installed: null,
   builds: {},
