@@ -39,12 +39,25 @@ struct LiveHTTP: LiveTransport {
     let transport: SessionTransport
     let cookie: HTTPCookie
 
-    private func validate(_ response: URLResponse, for request: URLRequest) throws {
+    static func validate(_ response: URLResponse, for request: URLRequest, data: Data? = nil) throws {
         guard let http = response as? HTTPURLResponse, http.url == request.url else { throw LiveError.invalid }
         switch http.statusCode {
         case 200, 202: return
         case 401, 403: throw LiveError.revoked
         case 404: throw LiveError.missing
+        case 400, 409:
+            // Only pre-admission errors release the subject. An idempotency-key collision
+            // also returns 409 but requires looking up the original operation.
+            if request.httpMethod == "POST", request.url?.path == "/api/native/action", let data,
+               let response = try? JSONDecoder().decode(LiveValue.self, from: data) {
+                if http.statusCode == 400, response["message"]?.text != nil {
+                    throw LiveError.rejected(response["reason"]?.text ?? "invalid-input")
+                }
+                if response["recovery"]?.text == "refresh", let reason = response["reason"]?.text {
+                    throw LiveError.rejected(reason)
+                }
+            }
+            throw LiveError.unavailable
         default: throw LiveError.unavailable
         }
     }
@@ -54,7 +67,7 @@ struct LiveHTTP: LiveTransport {
         let session = transport.session()
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request, delegate: transport)
-        try validate(response, for: request)
+        try Self.validate(response, for: request, data: data)
         return data
     }
 
@@ -63,7 +76,7 @@ struct LiveHTTP: LiveTransport {
         let session = transport.session()
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request, delegate: transport)
-        try validate(response, for: request)
+        try Self.validate(response, for: request)
         guard response.mimeType == "text/event-stream" else { throw LiveError.invalid }
         // Pull one frame at a time. Never enqueue an unbounded task or discard an intermediate delta.
         var stream = LiveStream(), buffer = Data()

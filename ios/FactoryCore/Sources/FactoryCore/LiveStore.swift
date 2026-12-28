@@ -158,6 +158,7 @@ public final class LiveStore: ObservableObject {
         let previous = state.ticketKeyRevision
         try state.apply(frame)
         if connection != source { connection = source }
+        if selection.history { history.mergeLive(frame.status["jobs"]) }
         if case .array(let jobs) = frame.status["jobs"] {
             var next = cache
             next.update(jobs)
@@ -188,6 +189,8 @@ public final class LiveStore: ObservableObject {
                         let data = try await transport.send(.history(history.cursor))
                         guard selectionVersion == token else { return }
                         try history.merge(data)
+                        // The stream can have advanced while this history page was in flight.
+                        history.mergeLive(state.status["jobs"])
                     } catch { failedRead(error, token) }
                 }
                 if selectionVersion == token, dirtyReport, let id = selection.report {
@@ -226,6 +229,12 @@ public final class LiveStore: ObservableObject {
         do {
             let receipt = try await transport.send(.action(id, body))
             try record(receipt, id)
+        } catch LiveError.rejected(let reason) {
+            if operations[id] != nil {
+                cache.operations[id]?.reject(reason)
+                try cache.save(file)
+            }
+            throw LiveError.rejected(reason)
         } catch {
             if case LiveError.revoked = error { logout() }
             throw error

@@ -6,6 +6,7 @@ public enum LiveSection: String, CaseIterable, Sendable {
 
 public enum LiveError: Error, Equatable {
     case gap, invalid, unavailable, revoked, missing, readOnly
+    case rejected(String)
 }
 
 // Section contents evolve independently of the installed binary. Keep unknown fields inert
@@ -95,6 +96,21 @@ struct LiveStream {
 public struct LiveRun: Decodable, Sendable, Identifiable {
     public let id, state, createdAt: String
     public let completedAt, dismissedAt, label, title, ticketKey, taskId: String?
+    var terminal: Bool { state == "complete" || state == "dismissed" }
+
+    init?(_ job: LiveValue) {
+        guard let id = job["id"]?.text, let state = job["state"]?.text,
+              let createdAt = job["createdAt"]?.text else { return nil }
+        self.id = id
+        self.state = state
+        self.createdAt = createdAt
+        completedAt = job["completedAt"]?.text
+        dismissedAt = job["dismissedAt"]?.text
+        label = job["label"]?.text
+        title = job["title"]?.text
+        ticketKey = job["ticketKey"]?.text
+        taskId = job["taskId"]?.text
+    }
 }
 
 struct RunHistory {
@@ -113,10 +129,24 @@ struct RunHistory {
                 .max().map(dates.string)
         } else {
             let page = try JSONDecoder().decode(Page.self, from: data)
-            var byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-            for row in page.jobs { byID[row.id] = row }
-            rows = byID.values.sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
+            merge(page.jobs)
             cursor = page.cursor
         }
+    }
+
+    // Waiting and running can alternate without changing any cursor timestamp.
+    // Preserve archived rows and never let an older stream snapshot reopen a completed run.
+    mutating func mergeLive(_ section: LiveValue?) {
+        if case .array(let jobs) = section { merge(jobs.compactMap(LiveRun.init)) }
+    }
+
+    private mutating func merge(_ jobs: [LiveRun]) {
+        guard !jobs.isEmpty else { return }
+        var byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for job in jobs {
+            if byID[job.id]?.terminal == true && !job.terminal { continue }
+            byID[job.id] = job
+        }
+        rows = byID.values.sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
     }
 }

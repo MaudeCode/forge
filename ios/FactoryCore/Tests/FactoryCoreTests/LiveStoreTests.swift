@@ -171,6 +171,78 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertNil(store.report)
     }
 
+    func testExpiredConfirmationAllowsFreshDecisionForSameSubject() async throws {
+        let peer = Peer(), file = try directory().appending(path: "saved")
+        let store = try LiveStore(file: file, transport: peer) { _ in throw CancellationError() }
+        defer { store.suspend() }
+        let expired = UUID(), fresh = UUID()
+        func action(_ token: String) -> Data {
+            Data("""
+            {"route":"/runs","intent":"stopJob","subjectId":"job","parameters":{},"revision":"\(String(repeating: "a", count: 64))",
+             "confirmation":{"token":"\(String(repeating: token, count: 43))","expiresAt":"2026-01-01T00:00:00Z"}}
+            """.utf8)
+        }
+        let old = action("a"), new = action("b")
+        peer.read = { request in
+            switch request {
+            case .action(expired, old):
+                let url = URL(string: "https://app.example/api/native/action")!
+                var post = URLRequest(url: url)
+                post.httpMethod = "POST"
+                let response = HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!
+                let body = Data(#"{"reason":"confirmation-expired","message":"Review again","recovery":"refresh"}"#.utf8)
+                try LiveHTTP.validate(response, for: post, data: body)
+                return body
+            case .operation(expired): throw LiveError.missing
+            case .action(fresh, new):
+                return Data("""
+                {"id":"\(fresh)","state":"done","result":{"code":0,"data":{}}}
+                """.utf8)
+            default: throw LiveError.invalid
+            }
+        }
+        try store.apply(JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{}}"#.utf8)), source: .live)
+        do {
+            try await store.submit(id: expired, body: old, ticketKeyRevision: nil)
+            XCTFail("accepted expired confirmation")
+        } catch is LiveError {}
+        await store.reconciliation?.value
+        let saved = try LiveCache.read(file)
+        XCTAssertEqual(saved.operations[expired]?.state, .failed)
+        XCTAssertEqual(saved.operations[expired]?.reason, "confirmation-expired")
+        try await store.submit(id: fresh, body: new, ticketKeyRevision: nil)
+        XCTAssertEqual(store.operations[fresh]?.code, 0)
+        XCTAssertEqual(peer.requests, [.action(expired, old), .action(fresh, new)])
+    }
+
+    func testJobsDeltaUpdatesHistoryBeforeTheCursorWithoutAnotherRead() async throws {
+        let peer = Peer()
+        let store = try LiveStore(file: directory().appending(path: "view"), transport: peer) { _ in throw CancellationError() }
+        defer { store.suspend() }
+        let old = #"{"id":"old","state":"running","createdAt":"2026-01-01T00:00:00.000Z"}"#
+        let completed = #"{"id":"finished","state":"complete","createdAt":"2026-01-02T00:00:00.000Z"}"#
+        let new = #"{"id":"new","state":"running","createdAt":"2026-01-03T00:00:00.000Z"}"#
+        peer.read = { request in
+            guard request == .history(nil) else { throw LiveError.invalid }
+            return Data("[\(completed),\(old)]".utf8)
+        }
+        peer.stream = { [weak store] receive in
+            let first = "{\"status\":{\"jobs\":[\(old),\(completed)]}}"
+            try receive(JSONDecoder().decode(LiveFrame.self, from: Data(first.utf8)))
+            await store?.reads?.value
+            let waiting = old.replacingOccurrences(of: "running", with: "waiting")
+            let change = "{\"delta\":true,\"status\":{\"jobs\":[\(waiting),\(new),\(completed)]}}"
+            try receive(JSONDecoder().decode(LiveFrame.self, from: Data(change.utf8)))
+            await store?.reads?.value
+            store?.suspend()
+        }
+        store.select(.init(history: true))
+        await store.subscription?.value
+        XCTAssertEqual(store.runs.map(\.id), ["new", "finished", "old"])
+        XCTAssertEqual(store.runs.map(\.state), ["running", "complete", "waiting"])
+        XCTAssertEqual(peer.requests, [.events([]), .history(nil)])
+    }
+
     func testLostResponseReconcilesOnlyByIDAcrossRelaunchAndRenumbering() async throws {
         let peer = Peer(), file = try directory().appending(path: "saved")
         let first = try LiveStore(file: file, transport: peer)

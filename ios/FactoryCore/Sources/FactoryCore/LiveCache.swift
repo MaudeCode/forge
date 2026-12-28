@@ -32,6 +32,12 @@ public struct LiveOperation: Codable, Identifiable, Equatable, Sendable {
     mutating func missing() {
         if !settled { state = .uncertain }
     }
+
+    mutating func reject(_ reason: String) {
+        guard !settled else { return }
+        state = .failed
+        self.reason = reason
+    }
 }
 
 struct LiveCache: Codable {
