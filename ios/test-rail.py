@@ -38,6 +38,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
     held = Event()
     retried = Event()
     auth_requested = Event()
+    login_redirected = Event()
     session_verified = Event()
     native_exchange = False
     authenticated_page = Event()
@@ -55,7 +56,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
         with SignInFixture.lock:
             offline = SignInFixture.offline
             mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
-            retried, auth_requested = SignInFixture.retried, SignInFixture.auth_requested
+            retried, auth_requested, redirected = self.retried, self.auth_requested, self.login_redirected
             cookie, verified, authenticated_page = self.cookie, self.session_verified, self.authenticated_page
         if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
             if mode == "fail":
@@ -70,24 +71,21 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return
         if mode == "pairing" and url.path == "/api/state":
             return self.reply(401, b'{"message":"Pair this device"}', **{"Content-Type": "application/json"})
-        if mode == "pairing" and url.path == "/runs/run-1":
+        if mode == "pairing" and url.path in ("/runs/paired", "/runs", "/runs/run-1"):
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
             verified.set()
-            return self.reply(200, b"""<meta name="viewport" content="width=device-width">
-                <link rel="stylesheet" href="/style.css"><div id="root"></div><script type="module">
-                const request = window.fetch.bind(window), path = location.pathname + location.search;
-                await import("/runs.js");
-                await runsTests.show(path);
-                await request("/__paired-ready", {method: "POST"});
-                </script>""", **{"Content-Type": "text/html"})
-        if mode == "pairing" and url.path in ("/runs/paired", "/runs"):
-            if cookie not in self.headers.get("Cookie", "").split("; "):
-                return self.reply(401)
-            verified.set()
-            # Fetch the rail's dependencies together. Serving HTML alone says nothing about
-            # when a cold WebKit process has loaded the modules that publish the first tabs.
-            return self.reply(200, b"""<script type="module">
+            # The browser suite owns rendering the Runs list. Give the real bridge its
+            # measured slots and production CSS without mounting every dashboard page.
+            content = b""
+            if url.path == "/runs/run-1":
+                content = b"""<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+                    <link rel="stylesheet" href="/style.css">
+                    <main id="root"><div class="runs-split has-run">
+                      <div class="runs-list">Runs</div><div class="panel-grip"></div>
+                      <div class="runs-detail" data-run="run-1">Full run</div>
+                    </div></main>"""
+            return self.reply(200, content + b"""<script type="module">
                 import {authenticated} from "/lib/store.js";
                 import "/lib/router.js";
                 import "/lib/theme.js";
@@ -134,7 +132,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
             code = secrets.token_urlsafe(32)
             self.grants[code] = challenge
             callback = "house.thezoo.t3factory://sign-in?" + urlencode({"state": challenge, "code": code})
-            return self.reply(302, Location=callback)
+            self.reply(302, Location=callback)
+            redirected.set()
+            return
         if url.path == "/" and cookie not in self.headers.get("Cookie", "").split("; "):
             # Follow Forge's automatic login navigation with stale page-supplied challenges.
             return self.reply(200, b"""<meta name="viewport" content="width=device-width"><script>
@@ -155,6 +155,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.held = Event()
             cls.retried = Event()
             cls.auth_requested = Event()
+            cls.login_redirected = Event()
             cls.session_verified = Event()
             cls.native_exchange = False
             cls.authenticated_page = Event()
@@ -229,6 +230,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return self.reply(204)
         if self.path == "/__auth-requested":
             return self.reply(204 if SignInFixture.auth_requested.wait(30) else 409)
+        if self.path == "/__login-redirect":
+            return self.reply(204 if self.login_redirected.wait(30) else 409)
         if self.path == "/__signed-in":
             # A verified cookie (or native exchange) and a ready page are distinct milestones.
             # Cold WebKit startup must not consume the module loader's wait.

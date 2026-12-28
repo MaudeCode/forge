@@ -69,8 +69,10 @@ final class RecoveryTests: XCTestCase {
         try await fixture("installed")
         try await mount("runs/run-1", size: CGSize(width: 951, height: 585), style: .dark,
                         category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
-            let web = try XCTUnwrap(window.find(WKWebView.self))
+            // The page can signal readiness while the rail is still moving WebKit
+            // into the selected tab. The native response belongs to that mount.
             _ = try await self.element("Check the build", window, scene)
+            let web = try XCTUnwrap(window.find(WKWebView.self))
             let full = try await self.element("Show full run", window, scene)
             XCTAssertTrue(full.accessibilityTraits.contains(.button))
             let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
@@ -116,9 +118,16 @@ final class RecoveryTests: XCTestCase {
         try await mount("runs/paired?ticket=APP-42", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: store, cookie: cookie) { window, scene, controller, defaults in
             func login(_ state: String) async throws -> SignIn {
-                try await rendered(state, scene: scene) {
+                // The rail first replaces the dashboard. WebKit then clears the
+                // previous session before the same sign-in screen accepts input.
+                let screen: UIHostingController<SignIn> = try await rendered("mount \(state)", scene: scene) {
                     guard let screen = controller.selectedViewController as? UIHostingController<SignIn>,
-                          screen.view.window === window, !screen.rootView.busy else { return nil }
+                          screen.view.window === window else { return nil }
+                    return screen
+                }
+                return try await rendered("finish WebKit cleanup for \(state)", scene: scene) {
+                    guard controller.selectedViewController === screen, screen.view.window === window,
+                          !screen.rootView.busy else { return nil }
                     return screen.rootView
                 }
             }
