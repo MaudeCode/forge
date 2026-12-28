@@ -33,7 +33,8 @@ final class ScreenViewTests: XCTestCase {
     func testCompactPageRefreshesIntoANewDefinition() async throws {
         try await withWindow(CGSize(width: 382, height: 580), style: .light, category: .large) { window, scene in
             var changed = false
-            let view = ScreenView(title: "Work", load: { _ in
+            let view = ScreenView(title: "Work", load: { values in
+                XCTAssertTrue(values.isEmpty, "Cancel must not submit the form")
                 defer { changed = true }
                 return try self.document(changed: changed)
             }, follow: { _, _ in XCTFail("Unexpected link") }, close: { XCTFail("Unexpected dismissal") })
@@ -48,13 +49,12 @@ final class ScreenViewTests: XCTestCase {
             let added = try await element("Waiting", window, scene)
             let updated = try await element("Find runs", window, scene)
             XCTAssertLessThan(added.accessibilityFrame.midY, updated.accessibilityFrame.midY)
-            let apply = try await element("Apply", window, scene)
-            XCTAssertTrue(apply.accessibilityActivate())
-            _ = try await element("Review filters?", window, scene)
-            let cancel = try await element("Cancel", window, scene)
-            XCTAssertTrue(cancel.accessibilityActivate())
-            _ = try await rendered("confirmation dismissed", scene: scene) {
-                window.rootViewController?.presentedViewController == nil ? true : nil
+            // A second presentation proves SwiftUI cleared the pending command after Cancel.
+            for _ in 0..<2 {
+                let apply = try await element("Apply", window, scene)
+                XCTAssertTrue(apply.accessibilityActivate())
+                _ = try await element("Review filters?", window, scene)
+                try await cancelAlert(in: window, scene: scene)
             }
         }
     }

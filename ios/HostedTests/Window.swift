@@ -72,6 +72,32 @@ extension XCTestCase {
         }
     }
 
+    func cancelAlert(in window: UIWindow, scene: UIWindowScene) async throws {
+        let button = try await element("Cancel", window, scene)
+        XCTAssertTrue(button.accessibilityTraits.contains(.button))
+        let alert = try XCTUnwrap(window.rootViewController?.presentedViewController as? UIAlertController)
+        let cancel = try XCTUnwrap(alert.actions.first {
+            $0.style == .cancel && $0.isEnabled && $0.title == button.accessibilityLabel
+        })
+        var delivered = false
+        if #available(iOS 27.2, *) {
+            delivered = button.accessibilityActivate()
+            XCTAssertTrue(delivered)
+        } else {
+            // On 27.1 both accessible views reject activation. Mirror UIKit's order
+            // in the test host: dismiss, then deliver SwiftUI's installed action.
+            typealias Handler = @convention(block) (UIAlertAction) -> Void
+            let handler = try XCTUnwrap(cancel.value(forKey: "handler") as AnyObject?)
+            alert.dismiss(animated: false) {
+                unsafeBitCast(handler, to: Handler.self)(cancel)
+                delivered = true
+            }
+        }
+        _ = try await rendered("confirmation dismissed", scene: scene) {
+            delivered && window.rootViewController?.presentedViewController == nil ? true : nil
+        }
+    }
+
     func visibleElement(_ label: String, in window: UIWindow) -> NSObject? {
         var seen = Set<ObjectIdentifier>()
         @MainActor func find(_ node: NSObject) -> NSObject? {
