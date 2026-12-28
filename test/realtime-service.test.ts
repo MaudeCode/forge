@@ -1,6 +1,6 @@
 import test from 'node:test';
 import fs from 'node:fs';
-import { EventEmitter } from 'node:events';
+import { configNotifications } from './test-env.ts';
 import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -39,14 +39,7 @@ test('duplicate config notifications do not enqueue unchanged scheduler work', a
   const config = loadConfig(new URL('../config.example.jsonc', import.meta.url).pathname);
   config.stateDir = join(dir, 'state');
   const path = join(dir, 'config.jsonc'); writeFileSync(path, JSON.stringify(config));
-  let notify!: (event: string, name: string) => void;
-  const original = fs.watch;
-  t.mock.method(fs, 'watch', ((_directory: unknown, ...args: unknown[]) => {
-    notify = args.at(-1) as typeof notify;
-    return Object.assign(new EventEmitter(), { close() {} });
-  }) as unknown as typeof fs.watch);
-  syncBuiltinESMExports();
-  t.after(() => { fs.watch = original; syncBuiltinESMExports(); });
+  const notify = configNotifications(t, path);
   t.mock.method(T3.prototype, 'subscribe', async (_onItem: unknown, signal: AbortSignal) => {
     if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
   });
@@ -65,16 +58,15 @@ test('duplicate config notifications do not enqueue unchanged scheduler work', a
       assert.equal(reads.mock.calls.filter(call => call.arguments[0] === path).length, 0, 'warm lanes reread config');
       assert.equal(stats.mock.calls.filter(call => call.arguments[0] === path).length, 0, 'warm lanes stat config');
     } finally { reads.mock.restore(); stats.mock.restore(); syncBuiltinESMExports(); }
-    notify('change', 'config.jsonc'); await internal.drainWork();
+    notify(); await internal.drainWork();
     assert.deepEqual(passes, ['start'], 'an unchanged filesystem notification must not become another scheduler pass');
-    writeFileSync(path, JSON.stringify({ ...config, enabled: !config.enabled }));
-    notify('change', 'config.jsonc'); notify('change', 'config.jsonc'); await internal.drainWork();
+    notify(JSON.stringify({ ...config, enabled: !config.enabled }));
+    notify(); await internal.drainWork();
     assert.equal(internal.configure().enabled, !config.enabled);
     assert.deepEqual(passes, ['start', 'config'], 'a real configuration edit still wakes exactly one pass');
-    writeFileSync(path, '{'); notify('change', 'config.jsonc'); await internal.drainWork();
+    notify('{'); await internal.drainWork();
     assert.deepEqual(passes, ['start', 'config', 'config'], 'invalid configuration must still reach the diagnostic pass');
-    writeFileSync(path, JSON.stringify({ ...config, enabled: !config.enabled }));
-    notify('change', 'config.jsonc'); await internal.drainWork();
+    notify(JSON.stringify({ ...config, enabled: !config.enabled })); await internal.drainWork();
     assert.deepEqual(passes, ['start', 'config', 'config', 'config'], 'restoring the previous valid configuration must wake again after an error');
   } finally { await service.stop(); rmSync(dir, { recursive: true, force: true }); }
 });

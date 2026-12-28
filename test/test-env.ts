@@ -2,9 +2,11 @@
 // Each helper undoes itself through `onCleanup`, so a test that fails leaves no directory or environment variable behind.
 import type { TestContext } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import fs, { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { configSchema, type Config } from '../src/config.ts';
 import { gitTemplate } from './git-template.ts';
 
@@ -33,6 +35,24 @@ export function createTempDir(t: TestContext): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'forge-test-')));
   onCleanup(t, () => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+/** Deliver config edits to the service's real watcher callback, independent of OS event coalescing. */
+export function configNotifications(t: TestContext, path: string) {
+  const original = fs.watch;
+  let notify: ((event: string, file: string) => void) | undefined;
+  t.mock.method(fs, 'watch', ((directory: string, ...args: unknown[]) => {
+    if (directory !== dirname(path)) return Reflect.apply(original, fs, [directory, ...args]);
+    notify = args.at(-1) as typeof notify;
+    return Object.assign(new EventEmitter(), { close() { notify = undefined; } });
+  }) as typeof fs.watch);
+  syncBuiltinESMExports();
+  onCleanup(t, () => { fs.watch = original; syncBuiltinESMExports(); });
+  return (contents?: string) => {
+    if (!notify) throw new Error('The service is not watching its configuration');
+    if (contents !== undefined) writeFileSync(path, contents);
+    notify('change', basename(path));
+  };
 }
 
 /** Runs Git in `path` with a fixture identity, whatever `git` a test puts on `PATH`. */

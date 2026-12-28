@@ -10,7 +10,7 @@ import { TicketNotFound } from '../src/tracker.ts';
 import { FactoryService } from '../src/service.ts';
 import { readStatus } from '../src/scheduler.ts';
 import { Store } from '../src/store.ts';
-import { createTempDir, createTestConfig, onCleanup } from './test-env.ts';
+import { configNotifications, createTempDir, createTestConfig, onCleanup } from './test-env.ts';
 import { v2Thread } from './v2-fixture.ts';
 import { ReadContext } from '../src/read-context.ts';
 
@@ -102,14 +102,14 @@ test('Kanvil reconnects invalidate only recoverable session tickets in scope', a
 
 test('settings reload replaces the Kanvil client when a project workspace changes', async t => {
   const f = serviceFixture(t), workspaces: string[] = [];
+  const notify = configNotifications(t, f.path);
   t.mock.method(Kanvil.prototype, 'connect', async function(this: Kanvil) { workspaces.push(this.workspaceId('FIX')); f.changes.emit('change'); });
   const service = new FactoryService(f.path);
   try {
     await service.start();
     await f.until(() => workspaces.includes('workspace'));
     f.c.projects[0].trackerWorkspaceId = 'other';
-    writeFileSync(f.path, JSON.stringify(f.c));
-    service.wake('fixture');
+    notify(JSON.stringify(f.c));
     await f.until(() => workspaces.includes('other'));
     assert(workspaces.includes('other'), 'the running service uses the saved project workspace on its next read');
   } finally { await service.stop(); }
