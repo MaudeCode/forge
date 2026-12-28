@@ -70,12 +70,15 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if mode == "pairing" and url.path == "/runs/paired":
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
-            self.reply(200, b"""<script type="module">
+            # Fetch the rail's dependencies together. Serving HTML alone says nothing about
+            # when a cold WebKit process has loaded the modules that publish the first tabs.
+            return self.reply(200, b"""<script type="module">
                 import {authenticated} from "/lib/store.js";
+                import "/lib/router.js";
+                import "/lib/theme.js";
                 authenticated.value = true;
+                await fetch("/__paired-ready", {method: "POST"});
                 </script>""", **{"Content-Type": "text/html"})
-            authenticated_page.set()
-            return
         if url.path.startswith("/runs/link-"):
             # A unique page and query show which URL the scene actually loaded.
             self.reply(200, f"<p>{escape(self.path)}</p>".encode(), **{"Content-Type": "text/html"})
@@ -140,6 +143,12 @@ class SignInFixture(SimpleHTTPRequestHandler):
                    "Set-Cookie": "factory_session=; HttpOnly; Path=/; Max-Age=0"})
 
     def do_POST(self):
+        if self.path == "/__paired-ready":
+            with SignInFixture.lock:
+                if self.mode != "pairing" or self.cookie not in self.headers.get("Cookie", "").split("; "):
+                    return self.reply(403)
+                self.authenticated_page.set()
+            return self.reply(204)
         if self.path == "/__installed":
             with SignInFixture.lock:
                 SignInFixture.mode = "pairing"

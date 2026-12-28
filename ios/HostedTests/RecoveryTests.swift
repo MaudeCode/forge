@@ -57,7 +57,7 @@ final class RecoveryTests: XCTestCase {
                 XCTAssertNil(target.url)
                 form.submit(String(repeating: "a", count: 32))
             }
-            // Start the layout check only once WebKit has presented its cookie to the fixture.
+            // Start the layout check after the authenticated page has loaded the rail modules.
             try await fixture("signed-in")
             let page: WKWebView = try await rendered("the authenticated run", scene: scene) {
                 guard !controller.isTabBarHidden, let web = window.find(WKWebView.self),
