@@ -72,6 +72,5 @@ jobs:
           TARGETS: ${{ needs.plan.outputs.simulator }}
         run: |
           read -ra targets <<< "$TARGETS"
-          os="$(xcrun --sdk iphonesimulator --show-sdk-version)"
-          export FACTORY_SIMULATOR="platform=iOS Simulator,name=iPhone 17,OS=$os"
+          # Use the runner's Duo destination. Installed runtimes can differ from the build SDK.
           python3 ios/test-rail.py "${targets[@]/#/-only-testing:}"
