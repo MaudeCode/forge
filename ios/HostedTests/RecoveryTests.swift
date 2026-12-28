@@ -33,9 +33,8 @@ final class RecoveryTests: XCTestCase {
     }
 
     func testRunsSummaryFallsBackToTheCachedWaitingCount() async throws {
-        try await fixture("installed")
         try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
-                        category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
+                        category: .large, store: .nonPersistent(), installed: true) { window, scene, controller, _ in
             // Check the online and offline states of the same authenticated Runs page.
             let (page, items): (WKWebView, [UIBarButtonItem]) = try await rendered("Runs toolbar", scene: scene) {
                 guard !controller.isTabBarHidden, let page = window.find(WKWebView.self),
@@ -66,9 +65,8 @@ final class RecoveryTests: XCTestCase {
     }
 
     func testNativeRunFoldsAndReturnsToTheSameDashboard() async throws {
-        try await fixture("installed")
         try await mount("runs/run-1", size: CGSize(width: 951, height: 585), style: .dark,
-                        category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
+                        category: .large, store: .nonPersistent(), installed: true) { window, scene, controller, _ in
             // The page can signal readiness while the rail is still moving WebKit
             // into the selected tab. The native response belongs to that mount.
             _ = try await self.element("Check the build", window, scene)
@@ -105,18 +103,11 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
-    private func installedCookie() throws -> HTTPCookie {
-        try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
-            "Set-Cookie": "factory_session=installed; Path=/; HttpOnly; SameSite=Strict"
-        ], for: URL(string: "http://localhost")!).first)
-    }
-
     private func session(installed: Bool) async throws {
-        try await fixture(installed ? "installed" : "pairing")
+        if !installed { try await fixture("pairing") }
         let store = WKWebsiteDataStore.nonPersistent()
-        let cookie = installed ? try installedCookie() : nil
         try await mount("runs/paired?ticket=APP-42", size: CGSize(width: 390, height: 844), style: .light,
-                        category: .large, store: store, cookie: cookie) { window, scene, controller, defaults in
+                        category: .large, store: store, installed: installed) { window, scene, controller, defaults in
             func login(_ state: String) async throws -> SignIn {
                 // The rail first replaces the dashboard. WebKit then clears the
                 // previous session before the same sign-in screen accepts input.
@@ -168,36 +159,44 @@ final class RecoveryTests: XCTestCase {
     }
 
     private func mount(_ link: String, size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
-                       store: WKWebsiteDataStore, cookie: HTTPCookie? = nil,
+                       store: WKWebsiteDataStore, installed: Bool = false,
                        body: @MainActor (UIWindow, UIWindowScene, FactoryController, UserDefaults) async throws -> Void) async throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         let directory = FileManager.default.temporaryDirectory.appending(path: name)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let controller = FactoryController(defaults: defaults, dataStore: store, network: nil, liveDirectory: directory)
         defer {
-            controller.disconnect()
             defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: directory)
         }
-        controller.openLink(URL(string: "factory://" + link)!)
         try await withWindow(size, style: style, category: category) { window, scene in
             defer { window.find(WKWebView.self)?.stopLoading() }
-            if let cookie {
-                // Seed the installed state before the app probes it, with WebKit already on screen.
+            if installed {
+                // Start with an actual signed-in page. WebKit must send its saved
+                // cookie back before the new controller takes over the store.
                 let configuration = WKWebViewConfiguration()
                 configuration.websiteDataStore = store
                 let previousApp = UIViewController()
-                previousApp.view = WKWebView(frame: window.bounds, configuration: configuration)
+                let previous = WKWebView(frame: window.bounds, configuration: configuration)
+                previousApp.view = previous
                 window.rootViewController = previousApp
                 window.makeKeyAndVisible()
-                await store.httpCookieStore.setCookie(cookie)
+                previous.load(URLRequest(url: try fixtureURL("installed")))
+                try await fixture("installed")
+                let cookies = await store.httpCookieStore.allCookies()
+                let session = try XCTUnwrap(cookies.first { $0.name == "factory_session" && $0.isHTTPOnly })
+                XCTAssertFalse(session.isSessionOnly)
             }
+            // UIKit can load the tab controller's view during setup. Construct it
+            // only after the installed session is available to its first probe.
+            let controller = FactoryController(defaults: defaults, dataStore: store, network: nil, liveDirectory: directory)
+            defer { controller.disconnect() }
+            controller.openLink(URL(string: "factory://" + link)!)
             window.rootViewController = controller
             window.makeKeyAndVisible()
             window.layoutIfNeeded()
             // The cookie store must finish its cold probe before timing the document load.
             try await fixture("auth-requested")
-            if cookie != nil { try await fixture("signed-in") }
+            if installed { try await fixture("signed-in") }
             try await body(window, scene, controller, defaults)
         }
     }

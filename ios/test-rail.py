@@ -39,6 +39,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
     retried = Event()
     auth_requested = Event()
     login_redirected = Event()
+    installed = Event()
     session_verified = Event()
     native_exchange = False
     authenticated_page = Event()
@@ -51,6 +52,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def session_cookie(self):
+        return self.cookie + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000"
+
     def do_GET(self):
         url = urlsplit(self.path)
         with SignInFixture.lock:
@@ -58,6 +62,11 @@ class SignInFixture(SimpleHTTPRequestHandler):
             mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
             retried, auth_requested, redirected = self.retried, self.auth_requested, self.login_redirected
             cookie, verified, authenticated_page = self.cookie, self.session_verified, self.authenticated_page
+        if url.path == "/__installed":
+            with SignInFixture.lock:
+                SignInFixture.mode = "pairing"
+            return self.reply(200, b'<script>fetch("/__installed-ready", {method:"POST"})</script>',
+                              **{"Content-Type": "text/html", "Set-Cookie": self.session_cookie()})
         if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
             if mode == "fail":
                 self.reply(404)  # The public gateway serves only Apple's association file.
@@ -120,7 +129,11 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if mode in ("serve", "pairing") and self.headers.get("X-Forge-Native") == "session":
                 status["signedIn"] = cookie in self.headers.get("Cookie", "").split("; ")
             self.reply(200, json.dumps(status).encode(), **{"Content-Type": "application/json"})
-            auth_requested.set()
+            # A late probe from the app host cannot acknowledge the installed session.
+            if not self.installed.is_set() or status.get("signedIn"):
+                auth_requested.set()
+            else:
+                print("Auth probe without the installed session", flush=True)
             return
         if url.path == "/auth/login":
             query = parse_qs(url.query, keep_blank_values=True)
@@ -156,6 +169,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.retried = Event()
             cls.auth_requested = Event()
             cls.login_redirected = Event()
+            cls.installed = Event()
             cls.session_verified = Event()
             cls.native_exchange = False
             cls.authenticated_page = Event()
@@ -189,17 +203,18 @@ class SignInFixture(SimpleHTTPRequestHandler):
                         "head": {"id": "run-1", "text": "APP-1", "detail": "Check the build"},
                         "sections": [{"id": "timing", "rows": [{"id": "created", "text": "Created", "detail": "Monday"}]}]}
             return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
-        if self.path == "/__paired-ready":
+        if self.path in ("/__installed-ready", "/__paired-ready"):
             with SignInFixture.lock:
                 if self.mode != "pairing" or self.cookie not in self.headers.get("Cookie", "").split("; "):
                     return self.reply(403)
-                self.authenticated_page.set()
+                if self.path == "/__installed-ready":
+                    SignInFixture.auth_requested = Event()
+                    self.installed.set()
+                else:
+                    self.authenticated_page.set()
             return self.reply(204)
         if self.path == "/__installed":
-            with SignInFixture.lock:
-                SignInFixture.mode = "pairing"
-                SignInFixture.cookie = "factory_session=installed"
-            return self.reply(204)
+            return self.reply(204 if self.installed.wait(30) else 409)
         if self.path == "/__pairing":
             with SignInFixture.lock:
                 SignInFixture.mode = "pairing"
@@ -213,7 +228,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     return self.reply(401)
                 SignInFixture.pairing_code = None
             return self.reply(200, b'{"ok":true}', **{"Content-Type": "application/json",
-                              "Set-Cookie": self.cookie + "; Path=/; HttpOnly; SameSite=Strict"})
+                              "Set-Cookie": self.session_cookie()})
         if self.path == "/__reset":
             SignInFixture.reset()
             return self.reply(204)
