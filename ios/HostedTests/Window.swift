@@ -62,7 +62,14 @@ extension XCTestCase {
     }
 
     func element(_ label: String, _ window: UIWindow, _ scene: UIWindowScene) async throws -> NSObject {
-        try await rendered(label, scene: scene) { visibleElement(label, in: window) }
+        try await rendered(label, scene: scene) {
+            // An alert publishes its buttons before UIKit accepts their actions.
+            if let dialog = window.rootViewController?.presentedViewController {
+                guard dialog.viewIfLoaded?.window === window, !dialog.isBeingPresented,
+                      !dialog.isBeingDismissed, dialog.transitionCoordinator == nil else { return nil }
+            }
+            return visibleElement(label, in: window)
+        }
     }
 
     func visibleElement(_ label: String, in window: UIWindow) -> NSObject? {
