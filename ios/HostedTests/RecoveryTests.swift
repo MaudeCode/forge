@@ -37,14 +37,11 @@ final class RecoveryTests: XCTestCase {
         try await fixture("reset")
         try await fixture(installed ? "installed" : "pairing")
         let store = WKWebsiteDataStore.nonPersistent()
-        if installed {
-            let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+        let cookie = installed ? try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
                 "Set-Cookie": "factory_session=installed; Path=/; HttpOnly; SameSite=Strict"
-            ], for: URL(string: "http://localhost")!).first)
-            await store.httpCookieStore.setCookie(cookie)
-        }
+            ], for: URL(string: "http://localhost")!).first) : nil
         try await mount("runs/paired?ticket=APP-42", size: CGSize(width: 390, height: 844), style: .light,
-                        category: .large, store: store) { window, scene, controller, defaults in
+                        category: .large, store: store, cookie: cookie) { window, scene, controller, defaults in
             func login(_ state: String) async throws -> SignIn {
                 try await rendered(state, scene: scene) {
                     guard let screen = controller.selectedViewController as? UIHostingController<SignIn>,
@@ -55,8 +52,13 @@ final class RecoveryTests: XCTestCase {
             if !installed {
                 let form = try await login("pairing")
                 XCTAssertTrue(form.pairing)
+                let target = try XCTUnwrap(window.find(WKWebView.self), "WebKit must stay mounted for the cookie handoff")
+                XCTAssertTrue(target.configuration.websiteDataStore === store)
+                XCTAssertNil(target.url)
                 form.submit(String(repeating: "a", count: 32))
             }
+            // Start the layout check only once WebKit has presented its cookie to the fixture.
+            try await fixture("signed-in")
             let page: WKWebView = try await rendered("the authenticated run", scene: scene) {
                 guard !controller.isTabBarHidden, let web = window.find(WKWebView.self),
                       web.url?.path == "/runs/paired", !web.isLoading else { return nil }
@@ -73,6 +75,9 @@ final class RecoveryTests: XCTestCase {
                 """, arguments: ["expired": installed], in: nil, contentWorld: .page)
             let signedOut = try await login("a fresh login after the session ends")
             XCTAssertTrue(signedOut.pairing)
+            let next = try XCTUnwrap(window.find(WKWebView.self))
+            XCTAssertFalse(next === page)
+            XCTAssertNil(next.url)
             XCTAssertNil(defaults.string(forKey: FactoryScene.lastPageKey))
             let cookies = await store.httpCookieStore.allCookies()
             XCTAssertTrue(cookies.isEmpty)
@@ -82,7 +87,7 @@ final class RecoveryTests: XCTestCase {
     }
 
     private func mount(_ link: String, size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
-                       store: WKWebsiteDataStore,
+                       store: WKWebsiteDataStore, cookie: HTTPCookie? = nil,
                        body: @MainActor (UIWindow, UIWindowScene, FactoryController, UserDefaults) async throws -> Void) async throws {
         // Publish UIKit's accessibility tree for the mount and restore the simulator setting afterwards.
         let library = try XCTUnwrap(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
@@ -112,6 +117,16 @@ final class RecoveryTests: XCTestCase {
         window.frame = CGRect(origin: .zero, size: size)
         window.overrideUserInterfaceStyle = style
         window.traitOverrides.preferredContentSizeCategory = category
+        if let cookie {
+            // Seed the installed state before the app probes it, with WebKit already on screen.
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = store
+            let previousApp = UIViewController()
+            previousApp.view = WKWebView(frame: window.bounds, configuration: configuration)
+            window.rootViewController = previousApp
+            window.makeKeyAndVisible()
+            await store.httpCookieStore.setCookie(cookie)
+        }
         window.rootViewController = controller
         window.makeKeyAndVisible()
         window.layoutIfNeeded()

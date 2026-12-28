@@ -183,6 +183,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         view.backgroundColor = FactoryScene.canvas
         delegate = self
         prepareWeb()
+        showLogin()
         checkSession()
         network?.pathUpdateHandler = { [weak self] path in self?.routeChanged(path) }
         network?.start(queue: .main)
@@ -208,7 +209,6 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         // Scroll room for the bars the page runs under, so its last row can rise above the floating toolbar and tab bar.
         web.scrollView.contentInsetAdjustmentBehavior = .always
         web.translatesAutoresizingMaskIntoConstraints = false
-        showLogin()
     }
 
     private func checkSession() {
@@ -243,13 +243,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         // A settled 401 or completed logout ends this document. Its history, pending work and
         // local storage must not become the next account's starting state.
         filterSheet?.dismiss(animated: false)
-        web.navigationDelegate = nil
-        web.stopLoading()
-        web.configuration.userContentController.removeScriptMessageHandler(forName: "factoryRail")
-        themeObservation = nil
-        pageObservation = nil
-        web.removeFromSuperview()
-        web = nil
+        if web.url != nil || web.isLoading {
+            web.navigationDelegate = nil
+            web.stopLoading()
+            web.configuration.userContentController.removeScriptMessageHandler(forName: "factoryRail")
+            web.removeFromSuperview()
+            prepareWeb()
+        }
         rail = nil
         defaults.removeObject(forKey: FactoryScene.lastPageKey)
         defaults.set(true, forKey: manualKey)
@@ -281,6 +281,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             loginScreen = screen
             setViewControllers([screen], animated: false)
             setTabBarHidden(true, animated: false)
+            // WebKit can suspend cookie work without a view in a window. Keep the blank
+            // destination mounted behind sign-in until it can load the authenticated page.
+            web.accessibilityElementsHidden = true
+            mountWeb(in: view)
         }
     }
 
@@ -319,6 +323,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func showLogin() {
+        web.accessibilityElementsHidden = false
         setViewControllers([page()], animated: false)
         setTabBarHidden(true, animated: false)
         attach(nil)
@@ -331,6 +336,16 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         (selectedViewController as? UINavigationController)?.topViewController?.view.backgroundColor = color
     }
 
+    private func mountWeb(in container: UIView) {
+        web.removeFromSuperview()
+        container.insertSubview(web, at: 0)
+        let area = container.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([web.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: area.trailingAnchor), web.topAnchor.constraint(equalTo: area.topAnchor),
+            // Run under the toolbar and tab bar so they float over the page.
+            web.bottomAnchor.constraint(equalTo: container.bottomAnchor)])
+    }
+
     private func attach(_ next: RailState?) {
         guard let nav = selectedViewController as? UINavigationController, let content = nav.topViewController else { return }
         // Each tab owns its bars. Only reuse state applied to this same page.
@@ -338,13 +353,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         rail = next
         if web.superview !== content.view {
             updateCanvas()
-            web.removeFromSuperview()
-            content.view.addSubview(web)
-            let area = content.view.safeAreaLayoutGuide
-            NSLayoutConstraint.activate([web.leadingAnchor.constraint(equalTo: area.leadingAnchor),
-                web.trailingAnchor.constraint(equalTo: area.trailingAnchor), web.topAnchor.constraint(equalTo: area.topAnchor),
-                // Run under the toolbar and tab bar so they float over the page.
-                web.bottomAnchor.constraint(equalTo: content.view.bottomAnchor)])
+            mountWeb(in: content.view)
         }
         guard let rail else { return }
         let hasControls = rail.tabs.contains { $0.path == "/controls" }
@@ -532,7 +541,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             defaults.removeObject(forKey: manualKey)
             if loginScreen != nil {
                 loginScreen = nil
-                prepareWeb()
+                showLogin()
             }
             loadPage(launchURL ?? dashboard.returnPath(destination).flatMap(dashboard.localPage) ?? origin)
             launchURL = nil

@@ -70,17 +70,19 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if mode == "pairing" and url.path == "/runs/paired":
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
-            return self.reply(200, b"""<script type="module">
+            self.reply(200, b"""<script type="module">
                 import {authenticated} from "/lib/store.js";
                 authenticated.value = true;
                 </script>""", **{"Content-Type": "text/html"})
+            authenticated_page.set()
+            return
         if url.path.startswith("/runs/link-"):
             # A unique page and query show which URL the scene actually loaded.
             self.reply(200, f"<p>{escape(self.path)}</p>".encode(), **{"Content-Type": "text/html"})
             if url.path == "/runs/link-held" and mode == "serve":
                 retried.set()
             return
-        if url.path == "/" and mode == "fail":
+        if url.path == "/" and mode != "serve":
             return self.reply(503)
         if url.path == "/api/auth":
             auth_requested.set()
@@ -177,6 +179,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
             # The browser callback and the cookie-authenticated WebKit navigation are separate requests.
             with SignInFixture.lock:
                 verified, page = self.exchange_verified, self.authenticated_page
+                pairing = self.mode == "pairing"
+            if pairing:
+                return self.reply(204 if page.wait(30) else 409)
             if not verified.wait(30) or not page.wait(30):
                 return self.reply(409)
             if not SignInFixture.native_exchange:
