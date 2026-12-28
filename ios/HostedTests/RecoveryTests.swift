@@ -203,13 +203,12 @@ final class RecoveryTests: XCTestCase {
             let replacement = try await retry("Reconnecting")
             replacement.sendActions(for: .primaryActionTriggered)
             try await fixture("retried")
-            let page: WKWebView = try await rendered("the replacement page", scene: scene) {
+            let page: WKWebView = try await rendered("the replacement document /" + held, scene: scene) {
                 guard window.find(UIContentUnavailableView.self) == nil,
-                      let web = window.find(WKWebView.self), !web.isLoading else { return nil }
+                      let web = window.find(WKWebView.self), !web.isLoading,
+                      web.title == "/" + held else { return nil }
                 return web
             }
-            let body = try await page.evaluateJavaScript("document.body.innerText")
-            XCTAssertEqual(body as? String, "/" + held)
             XCTAssertEqual(page.convert(page.bounds, to: window).maxY, window.bounds.maxY, accuracy: 0.5)
         }
     }

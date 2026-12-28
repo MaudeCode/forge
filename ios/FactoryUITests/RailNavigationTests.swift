@@ -4,11 +4,22 @@ import XCTest
 final class RailNavigationTests: XCTestCase {
     // A first launch on a freshly booted simulator can take longer than a warm one.
     private static let waitTimeout: TimeInterval = 30
+    @MainActor private lazy var app = XCUIApplication()
+
+    @MainActor
+    private func stopApp() {
+        if app.state != .notRunning {
+            app.terminate()
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: Self.waitTimeout), "Previous app process still running")
+        }
+    }
 
     @MainActor
     override func setUp() async throws {
-        // An app left running would keep loading pages into the next test.
-        XCUIApplication().terminate()
+        continueAfterFailure = false
+        // Avoid mirroring the accessibility tree to the runner on every WebKit query.
+        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+        stopApp()
         try await fixture("reset")
     }
 
@@ -23,18 +34,16 @@ final class RailNavigationTests: XCTestCase {
 
     @MainActor
     func testColdLaunchReopensTheLastPageWithItsQuery() {
-        let app = XCUIApplication()
         let page = "runs/link-last?projects=p&q=upload"
         app.open(URL(string: "factory://" + page)!)
         XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: Self.waitTimeout))
-        app.terminate()
+        stopApp()
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts["/" + page].firstMatch.waitForExistence(timeout: Self.waitTimeout))
     }
 
     @MainActor
     func testRunLinksReachTheRequestedPageOnLaunchAndWhileRunning() async throws {
-        let app = XCUIApplication()
         let first = "runs/link-first?ticket=APP-12"
         app.open(URL(string: "factory://" + first)!)
         let retry = app.buttons["Retry connection"].firstMatch
@@ -78,12 +87,8 @@ final class RailNavigationTests: XCTestCase {
 
     @MainActor
     func testSystemSignInThenBackRetracesRelatedTicketToQueue() async throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
         // Start from Now, whatever page an earlier test left saved.
         app.launchArguments = ["-factoryLastPage", ""]
-        // Avoid mirroring the entire accessibility tree to the runner for every WebKit query.
-        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
         // The retry tests own offline recovery. Automatic reconnection can dismiss Retry during a tap.
         try await fixture("serve")
         app.launch()

@@ -138,6 +138,8 @@ For a native consumer, call `select` with the current set of sections (`epics`, 
 
 Run the cheapest owner of each contract. The package has no simulator dependency. For simulator work use the local Simlock-backed Xcode wrapper. It leases one iPhone Duo for the selected targets and releases it when XCTest exits.
 
+System journeys share one app handle per test and confirm the old process has stopped before resetting the fixture or relaunching. Both the test host and launched app disable activity mirroring. For recovery tests, the replacement response releases the held request before acknowledging the retry. The page copies its rendered text into its title so the existing bounded render wait can verify the exact path and query without another JavaScript round trip.
+
 | Owner | Check | Evidence for shell links |
 | --- | --- | --- |
 | FactoryCore | `python3 ios/test_results.py` runs `swift test --package-path ios/FactoryCore` | `LinkTests` preserves encoded filters, rejects non-dashboard links and skips composer restoration. The web router comparison remains in `test/web-ui.test.ts`. |

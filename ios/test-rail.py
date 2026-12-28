@@ -82,8 +82,15 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 </script>""", **{"Content-Type": "text/html"})
         if url.path.startswith("/runs/link-"):
             # A unique page and query show which URL the scene actually loaded.
-            self.reply(200, f"<p>{escape(self.path)}</p>".encode(), **{"Content-Type": "text/html"})
-            if url.path == "/runs/link-held" and mode == "serve":
+            body = f"<p>{escape(self.path)}</p>".encode()
+            replacement = url.path == "/runs/link-held" and mode == "serve"
+            if replacement:
+                # Publish the rendered text through WKWebView.title during the load.
+                body += b"<script>document.title = document.body.innerText</script>"
+            self.reply(200, body, **{"Content-Type": "text/html"})
+            if replacement:
+                # Keep the old load hung through the retry, never through teardown.
+                release.set()
                 retried.set()
             return
         if url.path == "/" and mode != "serve":
@@ -274,7 +281,8 @@ with tempfile.TemporaryDirectory() as directory:
         common = ["xcodebuild", "-quiet", "-project", str(ios / "Factory.xcodeproj"),
                   "-scheme", "Factory", "-configuration", "Debug", "-derivedDataPath", args.derivedDataPath,
                   "FACTORY_HOST=" + host]
-        env = {**os.environ, "TEST_RUNNER_FACTORY_HOST": host, "TEST_POOL_HOST": "local"}
+        env = {**os.environ, "TEST_RUNNER_FACTORY_HOST": host, "TEST_POOL_HOST": "local",
+               "TEST_RUNNER_OS_ACTIVITY_DT_MODE": "NO"}
         start = monotonic()
         subprocess.run([*common, "-destination", "generic/platform=iOS Simulator", "build-for-testing"],
                        check=True, env=env)
