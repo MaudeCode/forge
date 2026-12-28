@@ -35,7 +35,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
     held = Event()
     retried = Event()
     auth_requested = Event()
-    exchange_verified = Event()
+    session_verified = Event()
     native_exchange = False
     authenticated_page = Event()
     release = Event()
@@ -53,7 +53,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             offline = SignInFixture.offline
             mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
             retried, auth_requested = SignInFixture.retried, SignInFixture.auth_requested
-            cookie, authenticated_page = self.cookie, self.authenticated_page
+            cookie, verified, authenticated_page = self.cookie, self.session_verified, self.authenticated_page
         if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
             if mode == "fail":
                 self.reply(404)  # The public gateway serves only Apple's association file.
@@ -70,6 +70,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if mode == "pairing" and url.path == "/runs/paired":
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
+            verified.set()
             # Fetch the rail's dependencies together. Serving HTML alone says nothing about
             # when a cold WebKit process has loaded the modules that publish the first tabs.
             return self.reply(200, b"""<script type="module">
@@ -126,7 +127,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.held = Event()
             cls.retried = Event()
             cls.auth_requested = Event()
-            cls.exchange_verified = Event()
+            cls.session_verified = Event()
             cls.native_exchange = False
             cls.authenticated_page = Event()
             cls.mode = "fail"
@@ -185,15 +186,18 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if self.path == "/__auth-requested":
             return self.reply(204 if SignInFixture.auth_requested.wait(30) else 409)
         if self.path == "/__signed-in":
-            # The browser callback and the cookie-authenticated WebKit navigation are separate requests.
+            # A verified cookie (or native exchange) and a ready page are distinct milestones.
+            # Cold WebKit startup must not consume the module loader's wait.
             with SignInFixture.lock:
-                verified, page = self.exchange_verified, self.authenticated_page
+                verified, page = self.session_verified, self.authenticated_page
                 pairing = self.mode == "pairing"
-            if pairing:
-                return self.reply(204 if page.wait(30) else 409)
-            if not verified.wait(30) or not page.wait(30):
+            if not verified.wait(30):
+                print("Session was not verified", flush=True)
                 return self.reply(409)
-            if not SignInFixture.native_exchange:
+            if not page.wait(30):
+                print("Authenticated page did not become ready", flush=True)
+                return self.reply(409)
+            if not pairing and not SignInFixture.native_exchange:
                 print("WebKit redeemed the grant instead of the native session transport", flush=True)
                 return self.reply(422)
             return self.reply(204)
@@ -207,10 +211,10 @@ class SignInFixture(SimpleHTTPRequestHandler):
             SignInFixture.native_exchange = (self.headers.get("X-Forge-Native") == "session"
                                              and self.headers.get("Origin") == "http://" + self.headers["Host"])
             verified = self.grants.pop(body["code"], None) == challenge
-            exchange_verified, cookie = self.exchange_verified, self.cookie
+            session_verified, cookie = self.session_verified, self.cookie
         if not verified:
             return self.reply(403)
-        exchange_verified.set()
+        session_verified.set()
         self.reply(200, b'{"returnTo":"/"}', **{"Content-Type": "application/json",
                   "Set-Cookie": cookie + "; Path=/; HttpOnly; SameSite=Lax"})
 
