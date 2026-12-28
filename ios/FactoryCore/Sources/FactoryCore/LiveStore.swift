@@ -74,6 +74,19 @@ public final class LiveStore: ObservableObject {
         try? cache.save(file)
     }
 
+    public func screen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
+        guard entry.valid, connection != .signedOut else { throw LiveError.invalid }
+        let body = try JSONSerialization.data(withJSONObject: [
+            "route": entry.route, "versions": [1], "capabilities": Screen.capabilities, "input": input,
+        ] as [String: Any])
+        let data = try await transport.send(.screen(body))
+        try Task.checkCancellation()
+        guard connection != .signedOut else { throw LiveError.revoked }
+        // A legacy or incompatible projection returns to the mounted dashboard.
+        guard let page = try? Screen.decode(data, route: entry.route) else { throw LiveError.missing }
+        return page
+    }
+
     private func cancelReads() {
         selectionVersion += 1
         reads?.cancel()

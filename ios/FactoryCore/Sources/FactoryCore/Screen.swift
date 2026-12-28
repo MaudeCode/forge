@@ -1,0 +1,143 @@
+import Foundation
+
+/// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
+public struct Screen: Decodable, Sendable {
+    static let byteLimit = 512 * 1024
+    public static let capabilities = ["controls", "screen.v1"]
+    public struct Entry: Decodable, Sendable {
+        public let route, text: String
+        public let symbol: String?
+        public var valid: Bool {
+            route.utf8.count <= 128 && route.wholeMatch(of: #//[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)*/#) != nil
+                && !text.isEmpty && text.count <= 128
+        }
+    }
+    public struct Condition: Decodable, Sendable {
+        public let field, equals: String
+        public func matches(_ draft: [String: String]) -> Bool { draft[field] == equals }
+    }
+    public struct Command: Decodable, Sendable, Identifiable {
+        public struct Dialog: Decodable, Sendable {
+            public let title, message, confirm: String
+        }
+        public let intent, text: String
+        public let symbol, verb, confirmation: String?
+        public let available, required: Bool?
+        public let dialog: Dialog?
+        public var id: String { intent }
+        public var supported: Bool {
+            verb == nil && confirmation == nil && ["open", "copyLink", "refresh", "apply"].contains(intent)
+        }
+    }
+    public struct Link: Decodable, Sendable {
+        let route, presentation: String
+        let available: Bool?
+        let input: [String: String]?
+        public var path: String? {
+            guard available != false, presentation == "legacy" else { return nil }
+            if route == "/runs/:id", let id = input?["id"], input?.count == 1,
+               id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil { return "/runs/" + id }
+            return input == nil && Dashboard.isPagePath(route) ? route : nil
+        }
+    }
+    public struct Row: Decodable, Sendable, Identifiable {
+        public struct Status: Decodable, Sendable { public let text, tone: String }
+        public let id, text: String
+        public let kind, detail, metadata, symbol, tone: String?
+        public let value, total: Int?
+        public let required: Bool?
+        public let status: Status?
+        public let link: Link?
+        public let buttons, menu: [Command]?
+        public var supported: Bool {
+            ["row", "metadata", "count", "timeline", "markdown", "meter", "notice", "link"].contains(kind ?? "row")
+        }
+    }
+    public struct Heading: Decodable, Sendable {
+        public let text: String
+        public let symbol: String?
+        public let buttons, menu: [Command]?
+    }
+    public struct Section: Decodable, Sendable, Identifiable {
+        public let id: String
+        public let heading: Heading?
+        public let when: Condition?
+        public let rows: [Row]
+    }
+
+    public let version: Int
+    public let route, presentation, revision, layout, state: String
+    public let requires: [String]
+    public let panel: Heading
+    public let message: String?
+    public let form: Form?
+    public let head: Row?
+    public let sections: [Section]
+
+    public static func decode(_ data: Data, route: String) throws -> Self {
+        guard data.count <= byteLimit else { throw LiveError.invalid }
+        // Bound even ignored extensions before decoding typed children. A structural key
+        // in the wrong container is malformed, not an ignorable future leaf property.
+        func check(_ value: Any, _ path: String = "", depth: Int = 0) throws {
+            guard depth <= 12 else { throw LiveError.invalid }
+            if let object = value as? [String: Any] {
+                for (key, child) in object {
+                    switch key {
+                    case "sections", "form", "head": guard path.isEmpty else { throw LiveError.invalid }
+                    case "rows": guard path == "sections" else { throw LiveError.invalid }
+                    case "fields": guard path == "form" else { throw LiveError.invalid }
+                    case "options": guard path == "fields" else { throw LiveError.invalid }
+                    default: break
+                    }
+                    try check(child, key, depth: depth + 1)
+                }
+            } else if let array = value as? [Any] {
+                guard array.count <= 100 else { throw LiveError.invalid }
+                for child in array { try check(child, path, depth: depth + 1) }
+            } else if let string = value as? String, string.utf16.count > 4096 { throw LiveError.invalid }
+        }
+        let object = try JSONSerialization.jsonObject(with: data)
+        if (object as? [String: Any])?["presentation"] as? String == "legacy" { throw LiveError.missing }
+        try check(object)
+        let page = try JSONDecoder().decode(Self.self, from: data)
+        guard page.presentation == "native", page.route == route, page.version == 1, !page.revision.isEmpty,
+              page.requires.allSatisfy(capabilities.contains), ["list","detail"].contains(page.layout),
+              ["ready","empty","error"].contains(page.state), !page.panel.text.isEmpty,
+              page.sections.count <= 32, unique(page.sections) else { throw LiveError.invalid }
+        func commands(_ items: [Command]?, form: Bool = false) throws {
+            guard let items else { return }
+            guard items.count <= 12, unique(items), items.allSatisfy({
+                !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    ($0.intent != "apply" || form) && ($0.required != true || $0.supported)
+            }) else { throw LiveError.invalid }
+        }
+        func heading(_ value: Heading?) throws {
+            try commands(value?.buttons)
+            try commands(value?.menu)
+        }
+        try heading(page.panel)
+        if let form = page.form {
+            try form.validate()
+            try commands(form.buttons, form: true)
+        }
+        for section in page.sections {
+            guard unique(section.rows) else { throw LiveError.invalid }
+            if let condition = section.when, page.form?.accepts(condition) != true { throw LiveError.invalid }
+            try heading(section.heading)
+        }
+        for row in page.sections.flatMap(\.rows) + [page.head].compactMap({ $0 }) {
+            guard row.required != true || row.supported else { throw LiveError.invalid }
+            if row.kind == "meter" || row.kind == "count" {
+                guard let value = row.value, value >= 0, row.kind == "count" || (row.total ?? -1) >= value
+                    else { throw LiveError.invalid }
+            }
+            try commands(row.buttons)
+            try commands(row.menu)
+        }
+        return page
+    }
+
+    static func unique<T: Identifiable>(_ items: [T]) -> Bool where T.ID == String {
+        items.allSatisfy { !$0.id.isEmpty && $0.id.utf8.count <= 128 } && Set(items.map(\.id)).count == items.count
+    }
+}

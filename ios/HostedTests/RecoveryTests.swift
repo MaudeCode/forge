@@ -17,6 +17,16 @@ private extension UIView {
 
 @MainActor
 final class RecoveryTests: XCTestCase {
+    override func setUp() async throws {
+        // The host launches a real controller with standard defaults. Stop its session
+        // probe before it can consume a test response and persist a manual sign-in.
+        for scene in UIApplication.shared.connectedScenes {
+            let root = (scene.delegate as? FactoryScene)?.window?.rootViewController
+            (root as? FactoryController)?.disconnect()
+        }
+        try await fixture("reset")
+    }
+
     func testRetryReplacesALoadThatHangs() async throws {
         try await recover(size: CGSize(width: 390, height: 844), style: .light, category: .large, newLink: false)
     }
@@ -33,16 +43,21 @@ final class RecoveryTests: XCTestCase {
         try await session(installed: true)
     }
 
-    func testOfflinePageShowsLastKnownWaitingCount() async throws {
-        try await fixture("reset")
+    func testRunsSummaryFallsBackToTheCachedWaitingCount() async throws {
         try await fixture("installed")
-        try await mount("runs/paired", size: CGSize(width: 390, height: 844), style: .light,
+        try await mount("runs", size: CGSize(width: 390, height: 844), style: .light,
                         category: .large, store: .nonPersistent(), cookie: installedCookie()) { window, scene, controller, _ in
-            try await fixture("signed-in")
-            let page: WKWebView = try await rendered("signed-in dashboard", scene: scene) {
-                guard !controller.isTabBarHidden else { return nil }
-                return window.find(WKWebView.self)
+            // Check the online and offline states of the same authenticated Runs page.
+            let (page, items): (WKWebView, [UIBarButtonItem]) = try await rendered("Runs toolbar", scene: scene) {
+                guard !controller.isTabBarHidden, let page = window.find(WKWebView.self),
+                      let nav = controller.selectedViewController as? UINavigationController,
+                      !nav.isToolbarHidden, let items = nav.topViewController?.toolbarItems,
+                      items.contains(where: { $0.accessibilityLabel == "Start a run" }) else { return nil }
+                return (page, items)
             }
+            let entry = try XCTUnwrap(items.first { $0.accessibilityLabel == "Run summary" })
+            XCTAssertTrue(entry.isEnabled)
+            XCTAssertNotNil(entry.image)
             _ = try await page.callAsyncJavaScript("""
                 const { applyState } = await import("/lib/store.js")
                 applyState({status:{jobs:[{id:"a", state:"waiting"},{id:"b", state:"waiting"}]}})
@@ -51,6 +66,7 @@ final class RecoveryTests: XCTestCase {
                 controller.tabBar.items?.first { $0.badgeValue == "2" }
             }
             controller.openLink(URL(string: "factory://")!)
+            try await fixture("offline")
             let screen: UIContentUnavailableView = try await rendered("unreachable dashboard", scene: scene) {
                 guard let screen = window.find(UIContentUnavailableView.self),
                       screen.find(UILabel.self, where: { $0.text == "Forge is unreachable" }) != nil else { return nil }
@@ -67,7 +83,6 @@ final class RecoveryTests: XCTestCase {
     }
 
     private func session(installed: Bool) async throws {
-        try await fixture("reset")
         try await fixture(installed ? "installed" : "pairing")
         let store = WKWebsiteDataStore.nonPersistent()
         let cookie = installed ? try installedCookie() : nil
@@ -87,9 +102,8 @@ final class RecoveryTests: XCTestCase {
                 XCTAssertTrue(target.configuration.websiteDataStore === store)
                 XCTAssertNil(target.url)
                 form.submit(String(repeating: "a", count: 32))
+                try await fixture("signed-in")
             }
-            // Start the layout check after the authenticated page has loaded the rail modules.
-            try await fixture("signed-in")
             let page: WKWebView = try await rendered("the authenticated run", scene: scene) {
                 guard !controller.isTabBarHidden, let web = window.find(WKWebView.self),
                       web.url?.path == "/runs/paired", !web.isLoading else { return nil }
@@ -120,55 +134,40 @@ final class RecoveryTests: XCTestCase {
     private func mount(_ link: String, size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
                        store: WKWebsiteDataStore, cookie: HTTPCookie? = nil,
                        body: @MainActor (UIWindow, UIWindowScene, FactoryController, UserDefaults) async throws -> Void) async throws {
-        // Publish UIKit's accessibility tree for the mount and restore the simulator setting afterwards.
-        let library = try XCTUnwrap(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
-        defer { dlclose(library) }
-        let read = unsafeBitCast(try XCTUnwrap(dlsym(library, "_AXSAutomationEnabled")),
-                                 to: (@convention(c) () -> Int32).self)
-        let set = unsafeBitCast(try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled")),
-                                to: (@convention(c) (Int32) -> Void).self)
-        let saved = read()
-        set(1)
-        defer { set(saved) }
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         let directory = FileManager.default.temporaryDirectory.appending(path: name)
         defer { try? FileManager.default.removeItem(at: directory) }
         let controller = FactoryController(defaults: defaults, dataStore: store, network: nil, liveDirectory: directory)
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
         defer {
-            window.find(WKWebView.self)?.stopLoading()
             controller.disconnect()
-            window.isHidden = true
-            window.rootViewController = nil
-            previous?.makeKey()
             defaults.removePersistentDomain(forName: name)
         }
         controller.openLink(URL(string: "factory://" + link)!)
-        window.frame = CGRect(origin: .zero, size: size)
-        window.overrideUserInterfaceStyle = style
-        window.traitOverrides.preferredContentSizeCategory = category
-        if let cookie {
-            // Seed the installed state before the app probes it, with WebKit already on screen.
-            let configuration = WKWebViewConfiguration()
-            configuration.websiteDataStore = store
-            let previousApp = UIViewController()
-            previousApp.view = WKWebView(frame: window.bounds, configuration: configuration)
-            window.rootViewController = previousApp
+        try await withWindow(size, style: style, category: category) { window, scene in
+            defer { window.find(WKWebView.self)?.stopLoading() }
+            if let cookie {
+                // Seed the installed state before the app probes it, with WebKit already on screen.
+                let configuration = WKWebViewConfiguration()
+                configuration.websiteDataStore = store
+                let previousApp = UIViewController()
+                previousApp.view = WKWebView(frame: window.bounds, configuration: configuration)
+                window.rootViewController = previousApp
+                window.makeKeyAndVisible()
+                await store.httpCookieStore.setCookie(cookie)
+            }
+            window.rootViewController = controller
             window.makeKeyAndVisible()
-            await store.httpCookieStore.setCookie(cookie)
+            window.layoutIfNeeded()
+            // The cookie store must finish its cold probe before timing the document load.
+            try await fixture("auth-requested")
+            if cookie != nil { try await fixture("signed-in") }
+            try await body(window, scene, controller, defaults)
         }
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        window.layoutIfNeeded()
-        try await body(window, scene, controller, defaults)
     }
 
     private func recover(size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
                          newLink: Bool) async throws {
-        try await fixture("reset")
         let held = "runs/link-held?ticket=APP-13"
         try await mount(newLink ? "runs/link-first" : held, size: size, style: style, category: category, store: .nonPersistent()) {
             window, scene, controller, _ in
@@ -213,26 +212,5 @@ final class RecoveryTests: XCTestCase {
             XCTAssertEqual(body as? String, "/" + held)
             XCTAssertEqual(page.convert(page.bounds, to: window).maxY, window.bounds.maxY, accuracy: 0.5)
         }
-    }
-
-    private func rendered<T>(_ state: String, scene: UIWindowScene, read: @MainActor () -> T?) async throws -> T {
-        let deadline = ContinuousClock.now + .seconds(10)
-        repeat {
-            if let result = read() { return result }
-            let frame = XCTestExpectation(description: state)
-            let link = UIUpdateLink(windowScene: scene)
-            link.addAction(to: .afterCATransactionCommit) { link, _ in
-                link.isEnabled = false
-                frame.fulfill()
-            }
-            link.requiresContinuousUpdates = true
-            link.isEnabled = true
-            defer { link.isEnabled = false }
-            let left = ContinuousClock.now.duration(to: deadline).components
-            let timeout = Double(left.seconds) + Double(left.attoseconds) / 1e18
-            if timeout <= 0 { break }
-            if await XCTWaiter().fulfillment(of: [frame], timeout: timeout) != .completed { break }
-        } while ContinuousClock.now < deadline
-        return try XCTUnwrap(read(), "Waiting for \(state)")
     }
 }

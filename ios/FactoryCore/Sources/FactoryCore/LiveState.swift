@@ -113,6 +113,14 @@ public struct LiveRun: Decodable, Sendable, Identifiable {
     }
 }
 
+extension Date {
+    // JavaScript serializes milliseconds. Older projections can omit the fraction.
+    public static func forgeTimestamp(_ value: String) -> Date? {
+        value.wholeMatch(of: Date.ISO8601FormatStyle(includingFractionalSeconds: true))?.output
+            ?? value.wholeMatch(of: Date.ISO8601FormatStyle())?.output
+    }
+}
+
 struct RunHistory {
     private(set) var rows = [LiveRun]()
     private(set) var cursor: String?
@@ -123,9 +131,8 @@ struct RunHistory {
             rows = try JSONDecoder().decode([LiveRun].self, from: data)
             let dates = ISO8601DateFormatter()
             dates.formatOptions.insert(.withFractionalSeconds)
-            let plain = ISO8601DateFormatter()
             cursor = rows.flatMap { [$0.createdAt, $0.completedAt, $0.dismissedAt] }
-                .compactMap { $0 }.compactMap { dates.date(from: $0) ?? plain.date(from: $0) }
+                .compactMap { $0 }.compactMap(Date.forgeTimestamp)
                 .max().map(dates.string)
         } else {
             let page = try JSONDecoder().decode(Page.self, from: data)

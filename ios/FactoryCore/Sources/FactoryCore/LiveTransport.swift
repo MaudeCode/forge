@@ -2,7 +2,7 @@ import Foundation
 
 enum LiveRequest: Equatable, Sendable {
     case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
-    case operation(UUID), action(UUID, Data)
+    case operation(UUID), action(UUID, Data), screen(Data)
 
     func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
         var request: URLRequest
@@ -21,6 +21,8 @@ enum LiveRequest: Equatable, Sendable {
             request = transport.request("api/jobs/\(id)/report", cookies: [cookie])
         case .operation(let id):
             request = transport.request("api/operations/\(id.uuidString.lowercased())", cookies: [cookie])
+        case .screen(let body):
+            request = transport.request("api/native/screen", cookies: [cookie], body: body)
         case .action(let id, let body):
             request = transport.request("api/native/action", cookies: [cookie], body: body)
             request.setValue(id.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
@@ -66,6 +68,17 @@ struct LiveHTTP: LiveTransport {
         let request = try route.request(using: transport, cookie: cookie)
         let session = transport.session()
         defer { session.finishTasksAndInvalidate() }
+        if case .screen = route {
+            let (bytes, response) = try await session.bytes(for: request, delegate: transport)
+            defer { bytes.task.cancel() }
+            try Self.validate(response, for: request)
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < Screen.byteLimit else { throw LiveError.invalid }
+                data.append(byte)
+            }
+            return data
+        }
         let (data, response) = try await session.data(for: request, delegate: transport)
         try Self.validate(response, for: request, data: data)
         return data

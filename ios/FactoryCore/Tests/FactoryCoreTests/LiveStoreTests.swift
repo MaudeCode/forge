@@ -11,6 +11,25 @@ final class LiveStoreTests: XCTestCase {
         return url
     }
 
+    func testScreenRollbackReturnsToDashboardWithoutReplayingAnAction() async throws {
+        let peer = Peer(), store = try LiveStore(file: directory().appending(path: "saved"), transport: peer)
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/work","text":"Work"}"#.utf8))
+        let input = ["state":"waiting"]
+        peer.read = { request in
+            guard case .screen(let body) = request,
+                  let fields = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  fields["route"] as? String == entry.route, fields["input"] as? [String: String] == input,
+                  (fields["capabilities"] as? [String])?.contains("screen.v1") == true else { throw LiveError.invalid }
+            return Data(#"{"presentation":"legacy","reason":"disabled"}"#.utf8)
+        }
+        do {
+            _ = try await store.screen(entry, input: input)
+            XCTFail("Rolled-back screen was still available")
+        } catch LiveError.missing {}
+        XCTAssertEqual(peer.requests.count, 1)
+        XCTAssertTrue(store.operations.isEmpty)
+    }
+
     func testGapAndMissedLastDeltaRequireFreshSnapshot() throws {
         for event in ["state", "heartbeat"] {
             var stream = LiveStream()

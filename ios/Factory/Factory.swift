@@ -121,6 +121,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private let host = Bundle.main.object(forInfoDictionaryKey: "FactoryHost") as! String
     private lazy var transport = SessionTransport(dashboard: dashboard)
     private var live: LiveStore?
+    private var screenEntry: Screen.Entry?
+    private weak var screenSheet: UIViewController?
     private let liveDirectory: URL
     private var checking = true
     private var nativeMode: String?
@@ -176,6 +178,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
             signInTask?.cancel()
             authentication?.cancel()
             filterSheet?.dismiss(animated: false)
+            screenSheet?.dismiss(animated: false)
             if unavailableView != nil {
                 retryURL = destination
                 retryUnavailable()
@@ -237,6 +240,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 if let signedIn = status.signedIn,
                    status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
                     nativeMode = status.mode
+                    screenEntry = status.screen
                     if !signedIn {
                         let expired = cookies.contains(where: dashboard.isSession)
                         await endSession(automatic: !expired && !defaults.bool(forKey: manualKey))
@@ -254,6 +258,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func clearLiveState() {
+        screenSheet?.dismiss(animated: false)
         live?.logout()
         live = nil
     }
@@ -394,10 +399,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 }) : nil
             content.navigationItem.leftBarButtonItem?.accessibilityLabel = "Back"
         }
-        if previous == nil || previous?.actions != rail.actions {
-            let items = (rail.actions ?? []).map(toolbarItem)
-            content.setToolbarItems(items, animated: false)
-            nav.setToolbarHidden(items.isEmpty, animated: false)
+        if previous == nil || previous?.actions != rail.actions || previous?.tab != rail.tab {
+            updateToolbar(rail, in: nav)
         }
         if !hasControls, previous?.more != rail.more {
             let actions = rail.more.map { destination in
@@ -409,21 +412,65 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
     }
 
+    private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
+        var items = (rail.actions ?? []).map(toolbarItem)
+        if rail.tab == "/runs", !items.isEmpty, let entry = screenEntry, entry.valid, live != nil {
+            items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
+        }
+        nav.topViewController?.setToolbarItems(items, animated: false)
+        nav.setToolbarHidden(items.isEmpty, animated: false)
+    }
+
+    private func openScreen(_ entry: Screen.Entry) {
+        guard presentedViewController == nil, unavailableView == nil, rail?.signedIn == true,
+              isFactory(web.url), let live else { return }
+        let screen = ScreenView(title: entry.text, load: { [weak self] input in
+            do { return try await live.screen(entry, input: input) }
+            catch LiveError.missing {
+                if let self, self.live === live, !Task.isCancelled, let rail = self.rail,
+                   let nav = self.selectedViewController as? UINavigationController {
+                    self.screenEntry = nil
+                    self.updateToolbar(rail, in: nav)
+                }
+                throw LiveError.missing
+            } catch LiveError.revoked {
+                if let self, self.live === live, !Task.isCancelled { await self.endSession() }
+                throw LiveError.revoked
+            }
+        }, follow: { [weak self] path, copy in
+            guard let self, self.live === live, let url = self.dashboard.localPage(path) else { return }
+            if copy { UIPasteboard.general.url = url }
+            else {
+                self.screenSheet?.dismiss(animated: true)
+                self.command("openPage", path: path)
+            }
+        }, close: { [weak self] in self?.screenSheet?.dismiss(animated: true) })
+        let sheet = UIHostingController(rootView: screen)
+        screenSheet = sheet
+        present(sheet, animated: true)
+    }
+
+    private func iconItem(_ name: String, symbol: String?, invoke: @escaping () -> Void) -> UIBarButtonItem {
+        let item = UIBarButtonItem(image: UIImage(systemName: ScreenView.symbol(symbol)),
+                                   primaryAction: UIAction(title: name) { _ in invoke() })
+        item.accessibilityLabel = name
+        return item
+    }
+
     private func toolbarItem(_ action: Destination) -> UIBarButtonItem {
-        let item = UIBarButtonItem(image: UIImage(systemName: action.icon), primaryAction: UIAction(title: action.name) { [weak self] _ in
+        let item = iconItem(action.name, symbol: action.symbol) { [weak self] in
             if action.nativeFilters == true {
                 self?.openFilters(action.path)
             } else {
                 self?.command("openAction", path: action.path)
             }
-        })
+        }
         if let value = action.value {
             item.image = nil
             item.title = value
         }
         item.isEnabled = action.disabled != true
         if let count = action.badge, count > 0 { item.badge = .count(count) }
-        item.accessibilityLabel = action.name
         return item
     }
 
@@ -479,6 +526,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if let filterSheet, !next.signedIn || next.actions?.contains(where: { $0.path == filterPath && $0.nativeFilters == true }) != true {
             filterSheet.dismiss(animated: true)
         }
+        if !next.signedIn || next.tab != "/runs" { screenSheet?.dismiss(animated: false) }
         if next.signedOut == true { clearLiveState() }
         if next.signedOut == true, nativeMode != nil {
             guard signInTask == nil else { return }
@@ -658,6 +706,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func unavailable(_ url: URL?, message: String? = nil) {
         filterSheet?.dismiss(animated: true)
+        screenSheet?.dismiss(animated: true)
         // Retry only a page GET. Action requests and sign-in callbacks belong to their original attempts.
         if let url, isFactory(url), !url.path.hasPrefix("/api/"), !url.path.hasPrefix("/auth/") {
             retryURL = url
