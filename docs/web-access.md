@@ -29,6 +29,8 @@ OIDC mode disables pairing endpoints and rejects old pairing cookies. An incompl
 
 ### Returning from a system browser
 
+The iOS app sends `X-Forge-Native: session` on its startup `GET /api/auth`. With `shell/session` in `FORGE_NATIVE_PREVIEW`, Forge includes a `signedIn` boolean using the same session and membership checks as the API. Verification failures during an outage remain retryable. Ordinary browser requests and disabled previews omit the field. See [Session preview](ios-client.md#session-preview).
+
 In OIDC mode, `GET /api/auth` advertises `nativeHandoff: true`. A client can start the usual `/auth/login` flow in the system browser with a `native_challenge`. The challenge is the unpadded base64url SHA-256 digest of a fresh 43-character base64url verifier generated from 32 random bytes. The client keeps the verifier private and replaces any existing `native_challenge` before opening the browser. Forge rejects repeated challenges.
 
 After the provider and group checks pass, Forge redirects to its fixed `house.thezoo.t3factory://sign-in` callback with the challenge as `state` and a one-use `code`. The client checks the callback and state, then posts `{"code":"…","verifier":"…"}` as JSON to `/api/auth/native/exchange` from the configured Forge origin. Success sets the usual HttpOnly session cookie and returns the original `returnTo` path. The first exchange consumes the code even if the verifier is wrong. Unused codes expire after 60 seconds. Restarting Forge clears pending handoffs.

@@ -19,7 +19,8 @@ final class LinkTests: XCTestCase {
 
     func testRestoreSkipsComposerWithoutDiscardingItsParent() {
         XCTAssertTrue(dashboard.keepsPage(URL(string: "https://app.example/queue?q=a")!))
-        for path in ["/start", "/start/new?ticket=APP-1", "/auth/login"] {
+        for path in ["/start", "/start/new?ticket=APP-1", "/auth/login", "/queue#pair=private",
+                     "/runs?%63ode=private", "/?verifier=private", "/queue?pair=private"] {
             XCTAssertFalse(dashboard.keepsPage(URL(string: "https://app.example" + path)!), path)
         }
     }

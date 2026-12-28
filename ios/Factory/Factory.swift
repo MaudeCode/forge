@@ -1,5 +1,4 @@
 import AuthenticationServices
-import CryptoKit
 import FactoryCore
 import Network
 import SwiftUI
@@ -83,6 +82,7 @@ private struct Destination: Decodable, Equatable {
 
 private struct RailState: Decodable, Equatable {
     let signedIn: Bool
+    let signedOut: Bool?
     let tabs: [Destination]
     let actions: [Destination]?
     let more: [Destination]
@@ -115,6 +115,11 @@ private final class FactoryWebView: WKWebView {
 
 final class FactoryController: UITabBarController, UITabBarControllerDelegate, WKNavigationDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     private let host = Bundle.main.object(forInfoDictionaryKey: "FactoryHost") as! String
+    private lazy var transport = SessionTransport(dashboard: dashboard)
+    private var checking = true
+    private var nativeMode: String?
+    private var loginScreen: UIHostingController<SignIn>?
+    private var manualKey: String { "factoryManualSignIn." + host }
     private var signInTask: Task<Void, Never>?
     private var authentication: ASWebAuthenticationSession?
     private var origin: URL {
@@ -156,8 +161,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     func openLink(_ url: URL) {
         guard let destination = dashboard.destination(url) else { return }
-        if web == nil {
+        if checking || loginScreen != nil || web == nil {
             launchURL = destination
+            if checking && unavailableView != nil { retryUnavailable() }
         } else {
             signInTask?.cancel()
             authentication?.cancel()
@@ -176,6 +182,14 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         super.viewDidLoad()
         view.backgroundColor = FactoryScene.canvas
         delegate = self
+        prepareWeb()
+        showLogin()
+        checkSession()
+        network?.pathUpdateHandler = { [weak self] path in self?.routeChanged(path) }
+        network?.start(queue: .main)
+    }
+
+    private func prepareWeb() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         configuration.userContentController.add(WeakScriptMessageHandler(self), name: "factoryRail")
@@ -195,11 +209,83 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         // Scroll room for the bars the page runs under, so its last row can rise above the floating toolbar and tab bar.
         web.scrollView.contentInsetAdjustmentBehavior = .always
         web.translatesAutoresizingMaskIntoConstraints = false
-        showLogin()
-        loadPage(launchURL ?? lastPage ?? origin)
-        launchURL = nil
-        network?.pathUpdateHandler = { [weak self] path in self?.routeChanged(path) }
-        network?.start(queue: .main)
+    }
+
+    private func checkSession() {
+        signInTask?.cancel()
+        signInTask = Task { @MainActor in
+            defer { if !Task.isCancelled { signInTask = nil } }
+            do {
+                // WebKit can crash resolving cookies(for:) on cold launch. Filter the installed jar by exact host instead.
+                let cookies = await dataStore.httpCookieStore.allCookies()
+                let status = try await transport.status(cookies)
+                try Task.checkCancellation()
+                checking = false
+                if let signedIn = status.signedIn,
+                   status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
+                    nativeMode = status.mode
+                    if !signedIn {
+                        let expired = cookies.contains(where: dashboard.isSession)
+                        await endSession(automatic: !expired && !defaults.bool(forKey: manualKey))
+                        return
+                    }
+                }
+                loadPage(launchURL ?? lastPage ?? origin)
+                launchURL = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                unavailable(launchURL ?? lastPage ?? origin)
+            }
+        }
+    }
+
+    private func endSession(automatic: Bool = false) async {
+        // A settled 401 or completed logout ends this document. Its history, pending work and
+        // local storage must not become the next account's starting state.
+        filterSheet?.dismiss(animated: false)
+        if web.url != nil || web.isLoading {
+            web.navigationDelegate = nil
+            web.stopLoading()
+            web.configuration.userContentController.removeScriptMessageHandler(forName: "factoryRail")
+            web.removeFromSuperview()
+            prepareWeb()
+        }
+        rail = nil
+        defaults.removeObject(forKey: FactoryScene.lastPageKey)
+        defaults.set(true, forKey: manualKey)
+        unavailableView?.removeFromSuperview()
+        unavailableView = nil
+        retryURL = nil
+        showSignIn(busy: true)
+        for cookie in await dataStore.httpCookieStore.allCookies() where dashboard.isSession(cookie) {
+            await dataStore.httpCookieStore.deleteCookie(cookie)
+        }
+        let privateData = WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeCookies])
+        await dataStore.removeData(ofTypes: privateData, modifiedSince: .distantPast)
+        guard !Task.isCancelled else { return }
+        if automatic && nativeMode == "oidc" {
+            await authenticate("")
+        } else {
+            showSignIn()
+        }
+    }
+
+    private func showSignIn(busy: Bool = false, message: String? = nil) {
+        let login = SignIn(host: host, pairing: nativeMode == "pairing", busy: busy, message: message) { [weak self] input in
+            self?.startSignIn(input)
+        }
+        if let loginScreen {
+            loginScreen.rootView = login
+        } else {
+            let screen = UIHostingController(rootView: login)
+            loginScreen = screen
+            setViewControllers([screen], animated: false)
+            setTabBarHidden(true, animated: false)
+            // WebKit can suspend cookie work without a view in a window. Keep the blank
+            // destination mounted behind sign-in until it can load the authenticated page.
+            web.accessibilityElementsHidden = true
+            mountWeb(in: view)
+        }
     }
 
     // A new route (Wi-Fi, cellular, a VPN coming up) can reach Forge now, so recover at once instead of waiting
@@ -207,7 +293,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private func routeChanged(_ path: NWPath) {
         defer { route = path }
         guard let route, route != path, path.status == .satisfied, UIApplication.shared.applicationState != .background else { return }
-        if unavailableView != nil { retryUnavailable() } else { command("reconnect") }
+        if unavailableView != nil { retryUnavailable() } else if loginScreen == nil { command("reconnect") }
     }
 
     private var lastPage: URL? {
@@ -215,7 +301,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func rememberPage(_ url: URL?) {
-        guard let url, dashboard.keepsPage(url) else { return }
+        guard loginScreen == nil, let url, dashboard.keepsPage(url) else { return }
         defaults.set(url.absoluteString, forKey: FactoryScene.lastPageKey)
     }
 
@@ -237,6 +323,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func showLogin() {
+        web.accessibilityElementsHidden = false
         setViewControllers([page()], animated: false)
         setTabBarHidden(true, animated: false)
         attach(nil)
@@ -249,6 +336,16 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         (selectedViewController as? UINavigationController)?.topViewController?.view.backgroundColor = color
     }
 
+    private func mountWeb(in container: UIView) {
+        web.removeFromSuperview()
+        container.insertSubview(web, at: 0)
+        let area = container.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([web.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: area.trailingAnchor), web.topAnchor.constraint(equalTo: area.topAnchor),
+            // Run under the toolbar and tab bar so they float over the page.
+            web.bottomAnchor.constraint(equalTo: container.bottomAnchor)])
+    }
+
     private func attach(_ next: RailState?) {
         guard let nav = selectedViewController as? UINavigationController, let content = nav.topViewController else { return }
         // Each tab owns its bars. Only reuse state applied to this same page.
@@ -256,13 +353,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         rail = next
         if web.superview !== content.view {
             updateCanvas()
-            web.removeFromSuperview()
-            content.view.addSubview(web)
-            let area = content.view.safeAreaLayoutGuide
-            NSLayoutConstraint.activate([web.leadingAnchor.constraint(equalTo: area.leadingAnchor),
-                web.trailingAnchor.constraint(equalTo: area.trailingAnchor), web.topAnchor.constraint(equalTo: area.topAnchor),
-                // Run under the toolbar and tab bar so they float over the page.
-                web.bottomAnchor.constraint(equalTo: content.view.bottomAnchor)])
+            mountWeb(in: content.view)
         }
         guard let rail else { return }
         let hasControls = rail.tabs.contains { $0.path == "/controls" }
@@ -309,7 +400,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func readFilters(_ path: String, draft: [String: Any]) async throws -> FilterForm {
-        guard isFactory(web.url), unavailableView == nil,
+        guard isFactory(web?.url), unavailableView == nil,
               rail?.actions?.contains(where: { $0.path == path && $0.nativeFilters == true }) == true else {
             throw CancellationError()
         }
@@ -337,7 +428,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     }
 
     private func command(_ name: String, path: String = "") {
-        guard isFactory(web.url) else { return }
+        guard isFactory(web?.url) else { return }
         web.callAsyncJavaScript("window.factoryRail[action](path)", arguments: ["action": name, "path": path], in: nil, in: .page, completionHandler: nil)
     }
 
@@ -349,7 +440,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         let source = message.frameInfo.securityOrigin
-        guard message.frameInfo.isMainFrame, source.protocol == origin.scheme, source.host == origin.host,
+        guard message.webView === web, loginScreen == nil, message.frameInfo.isMainFrame, source.protocol == origin.scheme, source.host == origin.host,
               source.port == (origin.port ?? 0) || (origin.port == nil && source.port == 443),
               let data = try? JSONSerialization.data(withJSONObject: message.body),
               let next = try? JSONDecoder().decode(RailState.self, from: data) else { return }
@@ -359,6 +450,14 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         view.window?.overrideUserInterfaceStyle = FactoryScene.style(for: next.appearance)
         if let filterSheet, !next.signedIn || next.actions?.contains(where: { $0.path == filterPath && $0.nativeFilters == true }) != true {
             filterSheet.dismiss(animated: true)
+        }
+        if next.signedOut == true, nativeMode != nil {
+            guard signInTask == nil else { return }
+            signInTask = Task { @MainActor in
+                defer { signInTask = nil }
+                await endSession()
+            }
+            return
         }
         guard next.signedIn, !next.tabs.isEmpty else {
             if rail != nil || (selectedViewController as? UINavigationController)?.isNavigationBarHidden == false { showLogin() }
@@ -387,7 +486,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
         if isFactory(url), url.path == "/auth/login", action.targetFrame?.isMainFrame == true {
             decisionHandler(.cancel)
-            startSignIn(url)
+            if nativeMode == nil { startSignIn("") }
             return
         }
         if isFactory(url), action.targetFrame != nil { decisionHandler(.allow); return }
@@ -411,58 +510,61 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         view.window ?? ASPresentationAnchor()
     }
 
-    private func startSignIn(_ login: URL) {
+    private func startSignIn(_ input: String) {
         guard signInTask == nil, view.window != nil else { return }
         signInTask = Task { @MainActor in
             defer { signInTask = nil }
-            do {
-                let status = origin.appendingPathComponent("api/auth")
-                let (data, response) = try await URLSession.shared.data(from: status)
-                let supported = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["nativeHandoff"] as? Bool
-                guard isFactory(response.url), supported == true else {
-                    throw SignInError.serverUpdate
+            await authenticate(input)
+        }
+    }
+
+    private func authenticate(_ input: String) async {
+        let pairing = nativeMode == "pairing"
+        if loginScreen != nil { showSignIn(busy: true) }
+        do {
+            let destination = launchURL ?? (nativeMode == nil ? web?.url : nil) ?? origin
+            let cookie: HTTPCookie
+            if pairing {
+                cookie = try await transport.pair(input)
+            } else {
+                if nativeMode == nil {
+                    guard try await transport.status([]).nativeHandoff == true else { throw SessionError.updateRequired }
                 }
+                let login = try Handoff(dashboard: dashboard, returnTo: dashboard.returnPath(destination) ?? "/")
+                let callback = try await systemSignIn(login.start)
                 try Task.checkCancellation()
-                let verifier = Self.base64URL(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
-                let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
-                guard var components = URLComponents(url: login, resolvingAgainstBaseURL: false) else {
-                    throw SignInError.denied
-                }
-                // Keep the exact encoding of returnTo while replacing any challenge supplied by the page.
-                var items = components.percentEncodedQueryItems ?? []
-                items.removeAll { $0.name.removingPercentEncoding == "native_challenge" }
-                items.append(URLQueryItem(name: "native_challenge", value: challenge))
-                components.percentEncodedQueryItems = items
-                guard let start = components.url else { throw SignInError.denied }
-                let callback = try await systemSignIn(start)
-                try Task.checkCancellation()
-                guard let fields = URLComponents(url: callback, resolvingAgainstBaseURL: false),
-                      fields.scheme == Self.callbackScheme, fields.host == "sign-in", fields.path.isEmpty,
-                      fields.queryItems?.first(where: { $0.name == "state" })?.value == challenge,
-                      let code = fields.queryItems?.first(where: { $0.name == "code" })?.value,
-                      isFactory(web.url) else { throw SignInError.denied }
-                // The POST runs in WebKit's cookie store. Only Forge sets the HttpOnly session cookie.
-                _ = try await web.callAsyncJavaScript("""
-                    const res = await fetch("/api/auth/native/exchange", {
-                      method: "POST", credentials: "same-origin", redirect: "error",
-                      headers: {"Content-Type": "application/json"}, body: JSON.stringify({code, verifier})
-                    });
-                    if (!res.ok) throw new Error("Sign-in expired");
-                    const destination = new URL((await res.json()).returnTo, location.origin);
-                    if (destination.origin !== location.origin) throw new Error("Invalid destination");
-                    location.replace(destination.href);
-                    """, arguments: ["code": code, "verifier": verifier], in: nil, contentWorld: .defaultClient)
-            } catch {
-                if Task.isCancelled || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return }
-                let message = (error as? SignInError)?.errorDescription ?? "Return to Forge and try signing in again."
+                cookie = try await transport.redeem(login, callback: callback)
+            }
+            try Task.checkCancellation()
+            await dataStore.httpCookieStore.setCookie(cookie)
+            try Task.checkCancellation()
+            defaults.removeObject(forKey: manualKey)
+            if loginScreen != nil {
+                loginScreen = nil
+                showLogin()
+            }
+            loadPage(launchURL ?? dashboard.returnPath(destination).flatMap(dashboard.localPage) ?? origin)
+            launchURL = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+            let message: String
+            switch error {
+            case SessionError.updateRequired: message = "This Forge server needs an update to support iPhone sign-in."
+            case SessionError.rejected, SignInError.denied:
+                message = pairing ? "Invalid or expired code. Create another on your Mac." : "Access denied or expired. Sign in again."
+            case SignInError.presentation: message = "iOS couldn’t open the sign-in sheet. Try again."
+            default: message = "Couldn’t reach Forge. Check your connection and try again."
+            }
+            if loginScreen != nil {
+                showSignIn(message: cancelled ? nil : message)
+            } else if !cancelled {
                 let alert = UIAlertController(title: "Couldn’t sign in", message: message, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "OK", style: .default))
                 present(alert, animated: true)
             }
         }
     }
-
-    private static let callbackScheme = "house.thezoo.t3factory"
 
     private func systemSignIn(_ url: URL) async throws -> URL {
         // A cold launch can reach the login redirect before the scene can present the sheet.
@@ -477,7 +579,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         return try await withCheckedThrowingContinuation { continuation in
             // A failed start can also call the completion handler. Serialize both paths on the main actor.
             var pending: CheckedContinuation<URL, Error>? = continuation
-            let session = ASWebAuthenticationSession(url: url, callback: .customScheme(Self.callbackScheme)) { result, error in
+            let session = ASWebAuthenticationSession(url: url, callback: .customScheme(Handoff.scheme)) { result, error in
                 Task { @MainActor in
                     guard let reply = pending else { return }
                     pending = nil
@@ -494,21 +596,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
     }
 
-    private static func base64URL(_ bytes: Data) -> String {
-        bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
-
-    private enum SignInError: LocalizedError {
-        case serverUpdate, denied, presentation
-        var errorDescription: String? {
-            switch self {
-            case .serverUpdate: "This Forge server needs an update to support iPhone sign-in."
-            case .denied: "Pocket ID sign-in was denied or expired."
-            case .presentation: "iOS couldn’t open the sign-in sheet. Try again."
-            }
-        }
-    }
+    private enum SignInError: Error { case denied, presentation }
 
     private func loadPage(_ url: URL) {
         web.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 15))
@@ -519,7 +607,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         guard let url = retryURL, let unavailableView else { return }
         web.stopLoading()
         unavailableView.configuration = unavailableScreen(retrying: true)
-        loadPage(url)
+        if checking { checkSession() } else { loadPage(url) }
     }
 
     // Retry stays available while retrying, so an attempt that hangs can be replaced.

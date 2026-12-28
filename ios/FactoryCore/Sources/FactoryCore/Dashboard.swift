@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Dashboard {
+public struct Dashboard: Sendable {
     let origin: URL
 
     public init(origin: URL) {
@@ -20,9 +20,18 @@ public struct Dashboard {
         path.wholeMatch(of: #//(?:runs(?:/[A-Za-z0-9_-]+)?|settings(?:/(?:projects|models|limits|notifications|sources|repair|tokens))?|start(?:/new)?|queue|sources|activity|cleanup|controls|session-tickets|triage|upstream|projects|models|capacity)?/#) != nil
     }
 
-    public func destination(_ url: URL) -> URL? {
+    private func page(_ url: URL) -> URLComponents? {
         guard let link = URLComponents(url: url, resolvingAgainstBaseURL: false),
               link.user == nil, link.password == nil, (link.fragment ?? "").isEmpty,
+              !(link.queryItems ?? []).contains(where: {
+                  ["pair", "code", "verifier", "native_challenge", "token", "access_token", "id_token",
+                   "refresh_token", "factory_session", "__host-factory_session"].contains($0.name.lowercased())
+              }) else { return nil }
+        return link
+    }
+
+    public func destination(_ url: URL) -> URL? {
+        guard let link = page(url),
               var target = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return nil }
         var path = link.percentEncodedPath
         if link.scheme?.lowercased() == "factory", link.port == nil {
@@ -35,9 +44,22 @@ public struct Dashboard {
         return target.url
     }
 
+    public func localPage(_ route: String) -> URL? {
+        guard route.hasPrefix("/"), !route.hasPrefix("//"), !route.contains("\\"),
+              let url = URL(string: route, relativeTo: origin)?.absoluteURL, returnPath(url) == route else { return nil }
+        return url
+    }
+
+    public func returnPath(_ url: URL) -> String? {
+        guard isFactory(url), let link = page(url) else { return nil }
+        let path = link.percentEncodedPath.isEmpty ? "/" : link.percentEncodedPath
+        guard Self.isPagePath(path) else { return nil }
+        return path + (link.percentEncodedQuery.map { "?" + $0 } ?? "")
+    }
+
     // A cold launch reopens the page last shown, filters and open panel included. A link opens as supplied.
     // The composer holds a draft, so its parent page is kept instead.
     public func keepsPage(_ url: URL) -> Bool {
-        isFactory(url) && Self.isPagePath(url.path) && !url.path.hasPrefix("/start")
+        returnPath(url) != nil && !url.path.hasPrefix("/start")
     }
 }

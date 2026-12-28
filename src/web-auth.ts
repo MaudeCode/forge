@@ -9,6 +9,7 @@ import { runtimeMilestones } from "./runtimes.ts";
 import { cookie, equalSecret, oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
 import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
+import { previewEnabled } from "./web-native-actions.ts";
 
 const privateAddress = (host: string) =>
   /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) &&
@@ -137,8 +138,9 @@ export function createWebAuth(options: WebAuthOptions) {
     );
   };
 
+  const signedIn = (req: IncomingMessage) => options.oidc ? options.oidc.authenticated(req) : authenticated(req);
   const requireSession = async (req: IncomingMessage, res: ServerResponse) => {
-    if (options.oidc ? await options.oidc.authenticated(req) : authenticated(req)) return true;
+    if (await signedIn(req)) return true;
     json(res, 401, { message: options.oidc ? "Sign in to control Forge" : "Pair this device to control Forge" });
     return false;
   };
@@ -187,6 +189,8 @@ export function createWebAuth(options: WebAuthOptions) {
         mode: options.oidc ? "oidc" : "pairing",
         loginUrl: `${origin}/auth/login`,
         nativeHandoff: Boolean(options.oidc),
+        ...(req.headers["x-forge-native"] === "session" && previewEnabled("shell/session")
+          ? { signedIn: await signedIn(req) } : {}),
       });
     if (options.oidc && path === "/auth/login" && req.method === "GET")
       return await options.oidc.login(req, res);

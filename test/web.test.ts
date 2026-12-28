@@ -357,6 +357,21 @@ test("pairing caps failures across clients until the oldest failures expire", as
   assert.equal(await attempt(61), 401);
 });
 
+test("native session negotiation recognizes an installed cookie only while valid and opted in", async (t) => {
+  setEnv(t, "FORGE_NATIVE_PREVIEW", "/runs");
+  const f = await signedIn(t);
+  const probe = async (native = true) => (await f.request("/api/auth", {
+    headers: { Cookie: f.cookie, ...(native && { "X-Forge-Native": "session" }) },
+  })).json();
+  assert.equal((await probe()).signedIn, undefined);
+  process.env.FORGE_NATIVE_PREVIEW = "shell/session";
+  assert.equal((await probe(false)).signedIn, undefined);
+  assert.equal((await probe()).signedIn, true);
+  f.time += 31 * 86_400_000;
+  assert.equal((await probe()).signedIn, false);
+  assert.deepEqual(f.calls, []);
+});
+
 test("a pairing code signs in once, with a cookie no other site or script can use", async (t) => {
   const { request, secret } = await webFixture(t);
   const pair = await (
