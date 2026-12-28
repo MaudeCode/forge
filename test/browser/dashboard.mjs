@@ -148,7 +148,7 @@ export const surfaces = {
     configure: "absent immediate-switch prompt cooldown poll project-workflows removed",
     inspect: "branch finished following suppressed last-repair history",
   }),
-  "/settings/tokens": surface(414, "test/browser/settings.js", "tokens", {
+  "/settings/tokens": surface(407, "test/browser/settings.js", "tokens", {
     list: "empty configured error retry permissions", create: "invalid denied empty-permissions one-time-copy clear-on-dismiss",
     edit: "rename permissions cancel", regenerate: "confirm stale cancel transient-secret", revoke: "confirm cancel refused",
   }),

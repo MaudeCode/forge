@@ -479,7 +479,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if rail.tab == "/controls", let entry = settingsEntry, entry.valid, entry.route == "/settings", let live {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in
                 guard let self, self.live === live else { return }
-                let view = SettingsView(draft: live.settings) { [weak self] path in
+                let view = SettingsView(draft: live.settings, tokens: live.tokens) { [weak self] path in
                     guard let self, self.live === live, let url = self.dashboard.localPage(path) ?? Screen.webURL(path) else { return }
                     UIApplication.shared.open(url)
                 }

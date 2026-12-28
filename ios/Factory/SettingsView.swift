@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     typealias Group = Screen.Settings.Group
     @ObservedObject var draft: SettingsDraft
+    var tokens: TokenAccess?
     let open: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -76,6 +77,7 @@ struct SettingsView: View {
     @ViewBuilder private func content(_ tab: Screen.Settings.Tab) -> some View {
         let rows = tab.groups.filter { $0.parent == nil && $0.order != nil }
         let active = rows.first { $0.id == selected[tab.id] } ?? rows.first
+        if tab.id == "tokens", let tokens { TokenPanel(access: tokens) }
         if tab.groups.isEmpty { Text("No settings available").foregroundStyle(.secondary) }
         ForEach(tab.groups.filter { $0.parent == nil && $0.order == nil }) { group($0) }
         if !rows.isEmpty {
@@ -187,5 +189,136 @@ struct SettingsView: View {
             }
         default: break
         }
+    }
+}
+
+private struct TokenPanel: View {
+    @ObservedObject var access: TokenAccess
+    @Environment(\.scenePhase) private var phase
+    @State private var editor = false
+    @State private var selected: TokenAccess.Item?
+    @State private var pending: Screen.Command?
+    @State private var values = [String: String]()
+
+    var body: some View {
+        Section {
+            if let message = access.message { ScreenView.notice(message) }
+            if access.busy { ProgressView("Updating tokens") }
+            if let catalog = access.catalog {
+                if editor {
+                    ForEach(catalog.fields) { field in
+                        FilterSheet.control(field, draft: $values, largeText: false)
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    }
+                    HStack {
+                        Button("Cancel", systemImage: "xmark") { cancel() }.help("Cancel")
+                        Spacer()
+                        Button(selected == nil ? "Create token" : "Save token", systemImage: "checkmark") {
+                            Task {
+                                if await access.perform(selected == nil ? .create : .edit, item: selected, values: values) { cancel() }
+                            }
+                        }.help("Save token")
+                        .disabled(!catalog.fields.allSatisfy { $0.accepts(values[$0.id] ?? "", draft: values) })
+                    }.buttonStyle(.borderless)
+                } else {
+                    Button(catalog.create.text, systemImage: ScreenView.symbol(catalog.create.symbol)) {
+                        edit(nil)
+                    }.disabled(catalog.create.available == false).help(catalog.create.text)
+                    if catalog.tokens.isEmpty { Text("No tokens").foregroundStyle(.secondary) }
+                    ForEach(catalog.tokens) { token in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: token.name)
+                                let labels = token.permissions.map { id in catalog.permissions.first { $0.id == id }?.label ?? id }
+                                Text(labels.isEmpty ? "No permissions" : labels.joined(separator: ", "))
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Menu("Actions for " + token.name, systemImage: "ellipsis.circle") {
+                                commands(token.menu, token)
+                            }.labelStyle(.iconOnly).help("Actions for " + token.name)
+                        }.screenMenu(token.menu) { menu, _ in commands(menu, token) }
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Text("MCP clients")
+                Spacer()
+                Button("Refresh tokens", systemImage: "arrow.clockwise") {
+                    Task { await access.perform(.list) }
+                }.labelStyle(.iconOnly).help("Refresh tokens").disabled(editor)
+            }
+        }
+        .disabled(access.busy)
+        .task { await access.perform(.list) }
+        .alert(pending?.dialog?.title ?? "", isPresented: Binding(get: { pending != nil },
+            set: { if !$0 { pending = nil } }), presenting: pending) { command in
+            Button(command.dialog?.confirm ?? command.text, role: .destructive) {
+                guard let action = TokenAccess.Action(rawValue: command.intent) else { return }
+                Task { await access.perform(action, item: selected) }
+            }
+            Button("Cancel", role: .cancel) { cancel() }
+        } message: { command in Text(verbatim: command.dialog?.message ?? "") }
+        .fullScreenCover(isPresented: Binding(get: { access.disclosure != nil },
+            set: { if !$0 { access.clearDisclosure() } })) { TokenDisclosure(access: access) }
+        .onChange(of: phase) { _, next in if next != .active { access.clearDisclosure() } }
+        .onDisappear { if access.disclosure == nil { access.clearDisclosure() } }
+    }
+
+    private func edit(_ item: TokenAccess.Item?) {
+        selected = item
+        values = ["name": item?.name ?? "", "permissions": item?.permissions.joined(separator: ",") ?? ""]
+        editor = true
+    }
+
+    private func cancel() {
+        editor = false
+        selected = nil
+        values = [:]
+    }
+
+    private func commands(_ commands: [Screen.Command], _ item: TokenAccess.Item) -> some View {
+        ForEach(commands) { command in
+            Button(command.text, systemImage: ScreenView.symbol(command.symbol),
+                   role: command.destructive == true ? .destructive : nil) {
+                if command.intent == "edit" { edit(item) }
+                else if ["regenerate", "revoke"].contains(command.intent), command.dialog != nil {
+                    selected = item
+                    pending = command
+                }
+            }.disabled(command.available == false)
+        }
+    }
+}
+
+private struct TokenDisclosure: View {
+    @ObservedObject var access: TokenAccess
+    @Environment(\.scenePhase) private var phase
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if phase == .active, let secret = access.disclosure {
+                    Text("Copy the token now. It won’t be shown again.")
+                    Text(verbatim: secret).font(.body.monospaced()).privacySensitive().accessibilityHidden(true)
+                    Button(copied ? "Copied" : "Copy token", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                        guard let value = access.disclosure else { return }
+                        UIPasteboard.general.setItems([["public.utf8-plain-text": value]],
+                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                        copied = true
+                    }.help("Copy token")
+                }
+            }
+            .navigationTitle("New token")
+            .toolbar {
+                Button("Done", systemImage: "checkmark") { access.clearDisclosure() }.help("Done")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            access.clearDisclosure()
+        }
+        .onDisappear { access.clearDisclosure() }
     }
 }

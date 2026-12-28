@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { COWTAIL_DELIVERY, DELIVERY_HINT, NOTIFICATIONS, DIFFICULTIES, PROVIDERS, WINDOW_NAMES, isOpen, modelStatus, projectLink, repoLink } from "../web/lib/format.js";
+import type { Token } from "./tokens.ts";
 import type { Config } from "./config.ts";
 import { previewEnabled, versioned } from "./web-native-offers.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
@@ -423,7 +424,7 @@ function describe(c: Config, ctx: Context) {
   r.text(repair, "repair.promptFile", "Prompt file", c.repair.promptFile, v => c.repair.promptFile = v);
   r.number(repair, "repair.cooldownMinutes", "Cooldown in minutes", c.repair.cooldownMinutes, n => c.repair.cooldownMinutes = n, 15, 1440, 15);
   r.number(repair, "repair.checkMinutes", "Check interval in minutes", c.repair.checkMinutes, n => c.repair.checkMinutes = n, 5, 240, 5);
-  r.tab("tokens", "Tokens");
+  r.tab("tokens", "Tokens")("access", "API tokens", "Clients with no permissions can list tools but cannot call them.");
   return r;
 }
 
@@ -481,4 +482,26 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
   const screen = versioned({ version: 1, route: settings.route, presentation: "native", requires,
     base: stamp, changes: differences(base, config), tabs: registry.tabs });
   return { screen, payload: { base, config } };
+}
+
+// Only the token list uses these descriptors. Issuance replies bypass screens.
+export function tokenControls(tokens: (Token & { revision: string })[], permissions: { id: string; label: string; tools: string[] }[]) {
+  return {
+    create: { intent: "create", text: "Create token", symbol: "plus" },
+    fields: [
+      { id: "name", control: "text", text: "Name", required: true, maxLength: 100 },
+      { id: "permissions", control: "chips", text: "Permissions", options: permissions.map(p => option(p.id, p.label)) },
+    ],
+    permissions,
+    tokens: tokens.map(({ id, name, revision, permissions }) => ({
+      id, name, revision, permissions,
+      menu: [
+        { intent: "edit", text: "Edit " + name, symbol: "pencil" },
+        { intent: "regenerate", text: "Regenerate " + name, symbol: "arrow.triangle.2.circlepath", destructive: true,
+          dialog: { title: "Regenerate " + name + "?", message: "Its current secret stops working at once. Clients using it need the new one.", confirm: "Regenerate" } },
+        { intent: "revoke", text: "Revoke " + name, symbol: "trash", destructive: true,
+          dialog: { title: "Revoke " + name + "?", message: "Clients using it are refused at once. Its name can be used again.", confirm: "Revoke" } },
+      ],
+    })),
+  };
 }

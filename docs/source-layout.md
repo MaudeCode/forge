@@ -56,7 +56,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/web-stream.ts` | Live snapshots, filtered deltas, shared watch, heartbeats and native subscription revisions, session checks and backpressure | `test/web-live.test.ts`, `test/web.test.ts` |
 | `src/web-static.ts` | Static assets, cache headers, ETags and stylesheet versioning | `test/web.test.ts` |
 | `src/mcp.ts` | Shared Forge tools and their stdio and Streamable HTTP transports | `test/mcp.test.ts` |
-| `src/tokens.ts` | Forge API tokens for `/mcp`: hashes, permissions and last use | `test/mcp.test.ts` |
+| `src/tokens.ts` | Forge API tokens for `/mcp`: hashes, permissions, last use and conditional owner writes | `test/mcp.test.ts` |
 | `web/lib/store.js` | Public exports shared by the web app, the iPhone rail and the browser fixtures | `test/web-ui.test.ts` |
 | `web/lib/state.js` | Shared signals, status snapshots and deltas, on-demand sections and run history | `test/web-ui.test.ts`, `test/web-live.test.ts` |
 | `web/lib/config-draft.js` | Saved and editable settings, change counts, model options and project edits | `test/web-ui.test.ts` |
@@ -73,6 +73,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `ios/Factory/`, `ios/FactoryCore/`, `ios/Factory.xcodeproj` | iPhone app, dashboard link resolution, native detail placement, session transport and test targets | [Package, hosted and system tests](ios-client.md#tests), `test/web-ui.test.ts` |
 | `ios/FactoryCore/Sources/FactoryCore/Screen*.swift`, `ios/Factory/ScreenView.swift`, `ios/Factory/FilterSheet.swift` | [Shared SwiftUI controls](ios-client.md#shared-swiftui-controls), bounded descriptors, drafts, selection, saved positions, accessible menus, swipes, Start and cleanup review | `ios/FactoryCore/Tests/FactoryCoreTests/ScreenTests.swift`, `ios/HostedTests/ScreenViewTests.swift`, `ios/HostedTests/RecoveryTests.swift` |
 | `ios/FactoryCore/Sources/FactoryCore/Live*.swift` | [Native live state](ios-client.md#native-live-state), event and HTTP transport, session cache, history, reports, inspection cancellation, stop review, serial Start requests and durable receipts | `ios/FactoryCore/Tests/FactoryCoreTests/LiveStoreTests.swift`, `ios/HostedTests/RecoveryTests.swift` |
+| `ios/FactoryCore/Sources/FactoryCore/TokenAccess.swift`, `ios/Factory/SettingsView.swift` | Owner requests, permission forms, confirmations and one-time disclosure | `ios/FactoryCore/Tests/FactoryCoreTests/LiveStoreTests.swift`, `ios/HostedTests/SettingsTests.swift`, `test/mcp.test.ts` |
 | `ios/Fixture.swift`, `ios/test-rail.py` | Loopback session, native toolbar, ticket traversal, Start, run detail and recovery fixtures and simulator execution | `ios/HostedTests/RecoveryTests.swift`, `ios/FactoryUITests/RailNavigationTests.swift` |
 | `ios/test_plan.py`, `ios/test_results.py`, `.github/ui-tests.json`, `.github/ci-suites.json`, `.github/workflows/ci.yml`, `.github/workflows/ios-verify.yml` | Selection, journey budget, execution results and CI gate | `ios/test_tooling.py`, `test/ios-ci.test.ts`, [CI](testing.md#ci) |
 | `ios/ci_simulator.py`, `ios/test-rail.py`, `.github/workflows/ios-verify.yml` | Hosted Duo selection, startup and native simulator build | `ios/test_tooling.py`, [iOS CI](testing.md#ci) |

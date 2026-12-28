@@ -16,6 +16,7 @@ import type { Config } from '../src/config.ts';
 import { createFactoryWeb, webSettings } from '../src/web.ts';
 import { PERMISSIONS, Tokens } from '../src/tokens.ts';
 import { log, readStatus, safeError } from '../src/scheduler.ts';
+import { setEnv } from './test-env.ts';
 import { dispatchFixture, serviceFixture } from './dispatch-fixture.ts';
 
 const call = (stateDir: string, name: string, args: unknown, config?: Config) => handleMcp(stateDir, { id: 1, method: 'tools/call', params: { name, arguments: args } }, () => config!) as Promise<{ result: { isError?: true; content: { text: string }[] } }>;
@@ -351,6 +352,32 @@ test('a token lists every tool and calls only the tools its permissions grant', 
     }
   }
   assert.deepEqual(f.seen.map(command => command.type), ['ticket', 'dispatch', 'job-phase', 'job-stop', 'job-dismiss', 'plan-cancel', 'plan-dismiss', 'plan-order']);
+});
+
+test('native rotation cannot replace a token that changed after review', async t => {
+  setEnv(t, 'FORGE_NATIVE_PREVIEW', '/settings');
+  const call = await (await httpEndpoint(t)).owner();
+  const headers = { 'X-Forge-Native': 'settings.v1' };
+  const { token } = await (await call('/api/tokens', 'POST', { name: 'fixture', permissions: [] }, headers)).json();
+  const list = async () => {
+    const page = await (await call('/api/tokens', 'GET', undefined, headers)).json();
+    return page.tokens.find((item: { id: string }) => item.id === token.id);
+  };
+  const page = await list();
+  assert.equal(page.menu?.[1].dialog?.confirm, 'Regenerate');
+  const path = '/api/tokens/' + token.id;
+  const reviewed = { ...headers, 'If-Match': page.revision };
+  assert.equal((await call(path, 'PUT', { name: 'fixture', permissions: ['invalid'] }, reviewed)).status, 400);
+  const result = await call(path + '/regenerate', 'POST', {}, reviewed);
+  assert.equal(result.status, 200);
+  const { secret } = await result.json();
+  const next = await list();
+  assert.equal(JSON.stringify(next).includes(secret), false);
+  assert.notEqual(next.revision, reviewed['If-Match']);
+  assert.equal((await call(path + '/regenerate', 'POST', {}, reviewed)).status, 409);
+  assert.equal((await call(path, 'DELETE', undefined, reviewed)).status, 409);
+  assert.equal((await call(path, 'DELETE', undefined, { ...headers, 'If-Match': next.revision })).status, 204);
+  assert.equal(await list(), undefined);
 });
 
 test('owner changes to a token apply on its next request', async t => {

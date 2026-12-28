@@ -486,3 +486,33 @@ extension LiveStoreTests {
         XCTAssertTrue(draft.values.isEmpty)
     }
 }
+
+extension LiveStoreTests {
+    func testDisclosureIsNotRestoredByListReadsAndEndsOnLogout() async throws {
+        let peer = Peer(), store = try LiveStore(file: directory().appending(path: "state"), transport: peer)
+        let access = store.tokens
+        peer.read = { request in
+            switch request {
+            case .tokens(.list, nil, nil, nil):
+                return Data(#"{"tokens":[],"create":{"intent":"create","text":"Create"},"fields":[{"id":"name","control":"text","text":"Name","required":true}],"permissions":[]}"#.utf8)
+            case .tokens(.create, nil, nil, let body):
+                let value = try JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any]
+                XCTAssertEqual(value?["permissions"] as? [String], [])
+                return Data(#"{"secret":"synthetic-only"}"#.utf8)
+            default: throw LiveError.invalid
+            }
+        }
+        await access.perform(.list)
+        await access.perform(.create, values: ["name":"fixture"])
+        XCTAssertEqual(access.disclosure, "synthetic-only")
+        XCTAssertTrue(store.settings.values.isEmpty)
+        access.clearDisclosure()
+        await access.perform(.list)
+        XCTAssertNil(access.disclosure)
+        await access.perform(.create, values: ["name":"second"])
+        XCTAssertNotNil(access.disclosure)
+        store.logout()
+        XCTAssertNil(access.disclosure)
+        XCTAssertNil(access.catalog)
+    }
+}

@@ -5,13 +5,23 @@ import XCTest
 
 @MainActor
 private final class SettingsPeer: LiveTransport {
+    var tab = "new"
     var groups = ""
     var failure = false
     func send(_ request: LiveRequest) async throws -> Data {
+        if case .tokens(.list, nil, nil, nil) = request {
+            return Data("""
+            {"create":{"intent":"create","text":"Create token"},"fields":[],"permissions":[],
+             "tokens":[{"id":"device","name":"Build monitor","permissions":[],"revision":"reviewed","menu":[
+              {"intent":"regenerate","text":"Regenerate monitor","destructive":true,
+               "dialog":{"title":"Rotate monitor?","message":"Clients must update.","confirm":"Regenerate"}}]}]}
+            """.utf8)
+        }
+        if case .tokens = request { XCTFail("Cancelled action reached token service") }
         guard case .screen = request, !failure else { throw LiveError.unavailable }
         return Data("""
         {"version":1,"route":"/settings","presentation":"native","base":"\(String(repeating: "a", count: 64))",
-         "requires":["settings.v1"],"changes":0,"tabs":[{"id":"new","text":"Operations","groups":[\(groups)]}]}
+         "requires":["settings.v1"],"changes":0,"tabs":[{"id":"\(tab)","text":"Operations","groups":[\(groups)]}]}
         """.utf8)
     }
     func events(_ sections: Set<LiveSection>, receive: @MainActor @Sendable (LiveFrame) throws -> Void) async throws {
@@ -40,6 +50,25 @@ final class SettingsTests: XCTestCase {
             XCTAssertEqual(draft.values["file"], "/tmp/prompt")
             try await activateToolbar("Close settings", in: window, scene: scene)
             _ = try await element("Keep draft and close", window, scene)
+        }
+    }
+
+    func testTokenMenuCancellationLeavesTheReviewedItemIntact() async throws {
+        let peer = SettingsPeer()
+        peer.tab = "tokens"
+        let draft = SettingsDraft(transport: peer), tokens = TokenAccess(transport: peer)
+        try await withWindow(CGSize(width: 669, height: 867), style: .light, category: .large) { window, scene in
+            let view = SettingsView(draft: draft, tokens: tokens) { _ in XCTFail() }
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let row = try await element("Build monitor", window, scene)
+            let action = try XCTUnwrap(row.accessibilityCustomActions?.first { $0.name == "Regenerate monitor" })
+            let invoke = try XCTUnwrap(action.actionHandler)
+            XCTAssertTrue(invoke(action))
+            _ = try await element("Rotate monitor?", window, scene)
+            try await cancelAlert(in: window, scene: scene)
+            _ = try await element("Build monitor", window, scene)
+            XCTAssertNil(tokens.disclosure)
         }
     }
 

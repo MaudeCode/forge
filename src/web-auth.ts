@@ -8,8 +8,8 @@ import type { Config } from "./config.ts";
 import { runtimeMilestones } from "./runtimes.ts";
 import { cookie, equalSecret, oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
-import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
-import { settings } from "./web-native-settings.ts";
+import { isTokenBearer, TokenChanged, TokenError, type Tokens } from "./tokens.ts";
+import { settings, tokenControls } from "./web-native-settings.ts";
 import { previewEnabled } from "./web-native-offers.ts";
 import { storage } from "./web-native-storage.ts";
 import { composer, ticketPanel, detail, summary, runList, destinations } from "./web-native.ts";
@@ -302,17 +302,23 @@ export function createWebAuth(options: WebAuthOptions) {
         if (req.method !== "GET" && !admin && !allowedOrigins.includes(req.headers.origin ?? ""))
           return json(res, 403, { message: "Origin is not allowed" });
         try {
-          if (!id && req.method === "GET") return json(res, 200, { tokens: tokens.list(), permissions: permissionCatalog() });
+          const native = req.headers["x-forge-native"] === "settings.v1";
+          if (native && !previewEnabled(settings.route)) return json(res, 404, { message: "Settings disabled" });
+          const match = native ? req.headers["if-match"] ?? "" : undefined;
+          if (!id && req.method === "GET") return json(res, 200, native
+            ? tokenControls(tokens.reviewed(), permissionCatalog())
+            : { tokens: tokens.list(), permissions: permissionCatalog() });
           if (!id && req.method === "POST") return json(res, 201, tokens.create(await body(req)));
           const missing = () => json(res, 404, { message: "Token not found" });
-          if (id && regenerate && req.method === "POST") { const made = tokens.regenerate(id); return made ? json(res, 200, made) : missing(); }
-          if (id && !regenerate && req.method === "PUT") { const token = tokens.update(id, await body(req)); return token ? json(res, 200, { token }) : missing(); }
+          if (id && regenerate && req.method === "POST") { const made = tokens.regenerate(id, match); return made ? json(res, 200, made) : missing(); }
+          if (id && !regenerate && req.method === "PUT") { const token = tokens.update(id, await body(req), match); return token ? json(res, 200, { token }) : missing(); }
           if (id && !regenerate && req.method === "DELETE") {
-            if (!tokens.revoke(id)) return missing();
+            if (!tokens.revoke(id, match)) return missing();
             res.writeHead(204);
             return void res.end();
           }
         } catch (error) {
+          if (error instanceof TokenChanged) return json(res, 409, { message: "Token changed. Refresh before trying again." });
           if (error instanceof TokenError) return json(res, 400, { message: error.message, fields: error.fields });
           throw error;
         }
