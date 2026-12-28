@@ -417,6 +417,13 @@ test("native surfaces stay off unless the server and installed controls agree", 
   assert.equal(run.head.text, native.row.text);
   assert.equal(run.head.menu[0].intent, "copyLink");
   assert.equal((await result({ ...detail, input: { id: "gone" } })).state, "error");
+  process.env.FORGE_NATIVE_PREVIEW = "/controls";
+  const controls = { route: "/controls", input: {} };
+  assert.equal((await result(controls)).reason, "capability");
+  const destinations = await result({ ...controls, capabilities: ["controls", "rail", "listActions"] });
+  const settings = destinations.sections[0].rows.find((row: { id: string }) => row.id === "/settings");
+  assert.equal(settings.link.route, "/settings");
+  assert.deepEqual(settings.menu.map((item: { intent: string }) => item.intent), ["open", "openNew", "copyLink"]);
 });
 
 test("native navigation offers only supported run details and rolls back without losing the address", async t => {
@@ -1085,3 +1092,47 @@ test("an unchanged static file is served from memory and a changed one is read a
     assert.notEqual(changed.headers.etag, first.headers.etag);
     assert.equal((await get("/app.js", { "If-None-Match": changed.headers.etag })).status, 304);
   }));
+
+test("native list menus keep the nested PR address and filter before selecting matches", async t => {
+  const { f, screen } = await nativeFixture(t, "shell/session,/runs,/runs/:id");
+  const href = "https://github.com/example/app/pull/42";
+  Object.assign(f.jobs[1], { projectId: "app", ticketKey: "APP-1", labels: ["ui", "a,b"], providerDriver: "codex",
+    difficulty: "high", priority: "medium", threadId: "private-thread", prUrls: [href, "javascript:bad()"] });
+  Object.assign(f.jobs[0], { projectId: "other", labels: ["ui", "hidden"], providerDriver: "codex" });
+  const capabilities = [...native.request.capabilities, "listActions", "actions"];
+  const read = async (address = "") => (await screen({ capabilities, input: address ? { address } : {} })).json();
+  const first = await read();
+  const row = first.sections[0].rows[0];
+  assert.equal(row.links?.[0]?.href, href, "the PR must own a separate link target");
+  assert.equal(row.links.length, 1);
+  assert.deepEqual(row.links[0].menu.map((item: any) => item.intent), ["openNew", "copyLink"]);
+  assert.deepEqual(row.menu.filter((item: any) => item.swipe).map((item: any) => item.intent), ["external", "session", "stopJob"]);
+  assert.equal(row.menu.find((item: any) => item.intent === "stopJob").confirmation, "required");
+  assert.equal(JSON.stringify(first).includes("private-thread"), false);
+  const address = "state=all&order=oldest&projects=app&projects=other&providers=codex&tags=ui&tags=a%2Cb&tagMode=and";
+  assert.deepEqual((await read(address)).selection.matches.flat(), ["run-1"]);
+  assert.deepEqual((await read(address.replace("and", "or"))).selection.matches.flat(), ["run-1", "run-2"]);
+  const empty = await read(address + "&tagsNot=ui&tags=gone");
+  assert.equal(empty.state, "empty");
+  assert.ok(empty.filters.fields.find((field: any) => field.key === "tags").options
+    .some((item: any) => item.id === "gone" && item.title.includes("missing")));
+  assert.deepEqual(f.calls, []);
+});
+
+test("native filter catalogs keep every project and tag within the array bounds", async t => {
+  const { f, screen } = await nativeFixture(t, "/runs");
+  const ids = Array.from({ length: 101 }, (_, i) => "p" + i);
+  f.jobs = ids.map(id => ({ ...native.jobs[0], id, projectId: id, labels: [id] }));
+  const capabilities = [...native.request.capabilities, "listActions"];
+  const input = { address: ids.map(id => "projects=" + id).join("&") };
+  const page = await (await screen({ capabilities: [...capabilities, "filterPages"], input })).json();
+  for (const key of ["projects", "tags", "tagsNot"]) {
+    const field = page.filters.fields.find((item: { key: string }) => item.key === key);
+    const groups = [field.options, ...field.optionPages ?? []];
+    assert.deepEqual(groups.map(group => group.length), [100, 1], key);
+    assert.deepEqual(new Set(groups.flat().map(option => option.id)), new Set(ids));
+    if (key === "projects") assert.deepEqual([...field.selected, ...field.selectedPages.flat()], ids);
+  }
+  assert.equal(page.pagination.total, 101);
+  assert.equal((await (await screen({ capabilities, input })).json()).presentation, "legacy");
+});

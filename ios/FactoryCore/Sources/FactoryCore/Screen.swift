@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "start.v1"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
@@ -20,14 +20,28 @@ public struct Screen: Decodable, Sendable {
         public struct Dialog: Decodable, Sendable {
             public let title, message, confirm: String
         }
+        public struct Alternate: Decodable, Sendable {
+            public let text, symbol: String
+        }
+        public struct Result: Decodable, Sendable { public let kind: String }
+        public let result: Result?
+        public let alternate: Alternate?
         public let intent, text: String
+        public let target, denial, revision, subjectId: String?
+        public let destructive, swipe: Bool?
         public let symbol, verb, confirmation: String?
         public let available, required: Bool?
         public let dialog: Dialog?
         public let values: [String: String]?
-        public var id: String { intent }
+        public var id: String { intent + (target.map { ":" + $0 } ?? "") }
         public var supported: Bool {
-            verb == nil && confirmation == nil && ["open", "copyLink", "refresh", "apply", "choose", "chain", "investigate"].contains(intent)
+            if intent == "stopJob" {
+                return verb == "submit" && confirmation == "required" && result?.kind == "operation"
+                    && subjectId != nil && revision != nil && destructive == true
+            }
+            return verb == nil && confirmation == nil && (destructive != true || dialog != nil) &&
+                ["open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",
+                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "choose", "chain", "investigate"].contains(intent)
         }
     }
     public struct Link: Decodable, Sendable {
@@ -43,6 +57,19 @@ public struct Screen: Decodable, Sendable {
             return input == nil && Dashboard.isPagePath(route) ? route : nil
         }
     }
+    public struct WebLink: Decodable, Sendable, Identifiable {
+        public let id, text, href: String
+        public let symbol: String?
+        public let menu: [Command]
+        public var url: URL? { Screen.webURL(href) }
+    }
+
+    public static func webURL(_ href: String) -> URL? {
+        guard let url = URL(string: href), url.scheme == "https", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, !href.contains("\\") else { return nil }
+        return url
+    }
+
     public struct Row: Decodable, Sendable, Identifiable {
         public struct Status: Decodable, Sendable { public let text, tone: String }
         public let id, text: String
@@ -51,6 +78,8 @@ public struct Screen: Decodable, Sendable {
         public let required: Bool?
         public let status: Status?
         public let link: Link?
+        public let links: [WebLink]?
+        public let key: String?
         public let buttons, menu: [Command]?
         public var supported: Bool {
             ["row", "metadata", "count", "timeline", "markdown", "meter", "notice", "link"].contains(kind ?? "row")
@@ -87,6 +116,9 @@ public struct Screen: Decodable, Sendable {
     public let panel: Heading
     public let message: String?
     public let form: Form?
+    public let filters: FilterForm?
+    public let selection: Selection?
+    public let pagination: Pagination?
     public let head: Row?
     public let sections: [Section]
 
@@ -101,7 +133,7 @@ public struct Screen: Decodable, Sendable {
                     switch key {
                     case "sections", "form", "head": guard path.isEmpty else { throw LiveError.invalid }
                     case "rows": guard path == "sections" else { throw LiveError.invalid }
-                    case "fields": guard path == "form" else { throw LiveError.invalid }
+                    case "fields": guard path == "form" || path == "filters" else { throw LiveError.invalid }
                     case "options": guard path == "fields" else { throw LiveError.invalid }
                     default: break
                     }
@@ -133,7 +165,7 @@ public struct Screen: Decodable, Sendable {
         }
         func commands(_ items: [Command]?, form: Bool = false) throws {
             guard let items else { return }
-            guard items.count <= 12, unique(items), items.allSatisfy({
+            guard items.count <= 32, unique(items), items.allSatisfy({
                 !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                     ($0.intent != "apply" || form) && ($0.required != true || $0.supported)
             }) else { throw LiveError.invalid }
@@ -143,6 +175,17 @@ public struct Screen: Decodable, Sendable {
             try commands(value?.menu)
         }
         try heading(page.panel)
+        try page.filters?.validate()
+        if let selection = page.selection {
+            try commands(selection.menu)
+            let ids = selection.ids
+            guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 }),
+                  unique(page.sections.flatMap(\.rows)) else { throw LiveError.invalid }
+        }
+        if let window = page.pagination {
+            guard window.offset >= 0, window.total >= 0, window.offset <= window.total, (1...100).contains(window.limit),
+                  window.next.map({ $0 > window.offset && $0 < window.total }) ?? true else { throw LiveError.invalid }
+        }
         if let form = page.form {
             try form.validate()
             try commands(form.buttons, form: true)
@@ -157,6 +200,10 @@ public struct Screen: Decodable, Sendable {
             if row.kind == "meter" || row.kind == "count" {
                 guard let value = row.value, value >= 0, row.kind == "count" || (row.total ?? -1) >= value
                     else { throw LiveError.invalid }
+            }
+            if let links = row.links {
+                guard unique(links) else { throw LiveError.invalid }
+                for link in links { try commands(link.menu) }
             }
             try commands(row.buttons)
             try commands(row.menu)

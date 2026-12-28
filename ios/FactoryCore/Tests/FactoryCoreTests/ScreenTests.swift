@@ -92,7 +92,69 @@ final class ScreenTests: XCTestCase {
             rows.append(#"{"text":"Run","id":"\#(id)","link":{"route":"/runs/:id","presentation":"legacy","input":{"id":"\#(id)"}}}"#)
         }
         rows.append(#"{"text":"Detail","id":"selected","link":{"route":"/runs/:id","presentation":"native","input":{"id":"run-2"}}}"#)
+        XCTAssertNotNil(Screen.webURL("https://example.test/build"))
+        for href in ["http://example.test", "https://user:pass@example.test", "file:///tmp/private", "javascript:alert(1)"] {
+            XCTAssertNil(Screen.webURL(href))
+        }
         let screen = try page([mode], rows: rows.joined(separator: ","))
         XCTAssertEqual(screen.sections[0].rows.compactMap { $0.link?.path }, ["/queue", "/runs/run-1", "/runs/run-2"])
+    }
+}
+
+extension ScreenTests {
+    func testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews() throws {
+        func list(_ ids: [String], visible: String) throws -> Screen {
+            let matches = String(decoding: try JSONEncoder().encode([ids]), as: UTF8.self)
+            return try Screen.decode(Data("""
+            {"version":1,"presentation":"native","route":"/runs","requires":["listActions"],"revision":"one",
+             "layout":"list","state":"ready","panel":{"text":"Runs"},"selection":{"matches":\(matches),"menu":[]},
+             "sections":[{"id":"recent","rows":[{"id":"\(visible)","text":"Same label"}]}]}
+            """.utf8), route: "/runs")
+        }
+        var state = Screen.ListState()
+        let first = try list(["a","b"], visible: "a")
+        state.reconcile(first, address: "state=open")
+        state.toggleAll(try XCTUnwrap(first.selection).ids)
+        state.anchor = "a"
+        state.folded = ["recent"]
+        state.reconcile(try list(["a","b","c"], visible: "a"), address: "state=open")
+        XCTAssertEqual(state.selected, ["a","b"])
+        XCTAssertEqual(state.anchor, "a")
+        let next = try list(["b","c"], visible: "b")
+        state.reconcile(next, address: "state=open")
+        XCTAssertEqual(state.selected, ["b"])
+        XCTAssertNil(state.anchor)
+        XCTAssertEqual(state.folded, ["recent"])
+        state.reconcile(next, address: "state=all")
+        XCTAssertFalse(state.selecting)
+        XCTAssertTrue(state.selected.isEmpty)
+        XCTAssertTrue(state.folded.isEmpty)
+    }
+
+    func testFilterAddressPreservesRepeatedValuesAndComposedSearchWithoutChangingTheDraft() throws {
+        let form = try JSONDecoder().decode(FilterForm.self, from: Data("""
+        {"searchLabel":"Search","text":"old","fields":[{"key":"tags","label":"Tags","multiple":true,
+         "selected":["a,b"],"reset":[],"options":[{"id":"a,b","title":"First"},{"id":"c+d","title":"Second"}]}]}
+        """.utf8))
+        let query = try form.address(values: ["tags":["a,b","c+d"],"token":["secret"]], search: "東京 & +")
+        XCTAssertEqual(query, "tags=a,b&tags=c%2Bd&q=%E6%9D%B1%E4%BA%AC%20%26%20%2B")
+        XCTAssertEqual(form.values, ["tags":["a,b"]])
+        XCTAssertEqual(form.text, "old")
+        XCTAssertThrowsError(try form.address(values: ["tags":["unknown"]], search: ""))
+    }
+}
+
+extension ScreenTests {
+    func testFilterPagesPreserveChoicesAndSelections() throws {
+        let page = try Screen.decode(Data("""
+        {"version":1,"presentation":"native","route":"/runs","requires":["listActions"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Runs"},"sections":[],
+         "filters":{"text":"","searchLabel":"Search","fields":[
+          {"key":"tags","label":"Tags","multiple":true,"selected":["ios"],"selectedPages":[["docs"]],"reset":[],
+           "options":[{"id":"ios","title":"iOS"}],"optionPages":[[{"id":"docs","title":"Docs"}]]}]}}
+        """.utf8), route: "/runs")
+        let form = try XCTUnwrap(page.filters)
+        XCTAssertEqual(form.fields.first?.options.map(\.title), ["iOS", "Docs"])
+        XCTAssertEqual(try form.address(values: form.values, search: ""), "tags=ios&tags=docs")
     }
 }

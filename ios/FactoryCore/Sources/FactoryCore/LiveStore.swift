@@ -71,6 +71,11 @@ public final class LiveStore: ObservableObject {
 
     // During migration WebKit already owns the stream. Share its signed-in projection without
     // fetching another copy of the dashboard or persisting a page, report or settings.
+    public func dashboardConnection(_ connected: Bool) {
+        guard subscription == nil, connection != .signedOut else { return }
+        connection = connected ? .polling : .stale
+    }
+
     public func rememberWaiting(_ count: Int) {
         guard connection != .signedOut, count >= 0, cache.waiting != count else { return }
         cache.waiting = count
@@ -239,6 +244,39 @@ public final class LiveStore: ObservableObject {
         guard selectionVersion == token else { return }
         if case LiveError.revoked = error { logout() }
         else { readFailed = true }
+    }
+
+    // The dashboard owns the event stream during preview. A fresh challenge
+    // authenticates this exact offer independently of the cached live state.
+    public struct StopConfirmation: Sendable {
+        public let title, consequence: String
+        fileprivate let id: UUID
+        fileprivate let body: Data
+        fileprivate let numbering: String?
+    }
+
+    public func reviewStop(_ command: Screen.Command, route: String) async throws -> StopConfirmation {
+        guard canWrite else { throw LiveError.readOnly }
+        guard command.intent == "stopJob", command.supported, command.available == true,
+              let subject = command.subjectId, let revision = command.revision,
+              ["/runs", "/runs/:id"].contains(route),
+              !operations.values.contains(where: { !$0.settled && $0.subjectID == subject }) else { throw LiveError.invalid }
+        let id = UUID(), numbering = state.ticketKeyRevision
+        var request: [String: Any] = ["route": route, "intent": command.intent, "subjectId": subject,
+                                      "revision": revision, "parameters": [String: String]()]
+        let data = try await transport.send(.action(id, JSONSerialization.data(withJSONObject: request)))
+        try Task.checkCancellation()
+        guard canWrite, let response = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let title = response["title"] as? String, let consequence = response["consequence"] as? String,
+              let proof = response["confirmation"] as? [String: String], proof["token"]?.count == 43,
+              proof["expiresAt"] != nil else { throw LiveError.invalid }
+        request["confirmation"] = proof
+        return StopConfirmation(title: title, consequence: consequence, id: id,
+                                body: try JSONSerialization.data(withJSONObject: request), numbering: numbering)
+    }
+
+    public func confirmStop(_ stop: StopConfirmation) async throws {
+        try await submit(id: stop.id, body: stop.body, ticketKeyRevision: stop.numbering)
     }
 
     /// Send an already confirmed native action once. Persist its ID before crossing the network.

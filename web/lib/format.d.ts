@@ -1,7 +1,7 @@
 // The paths entry points directly at the JS implementation, bypassing this sibling
 // declaration. Keep literal values, code unions and already typed helpers there.
 export {
-  STATES, PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, OVERRIDES, TICKET_STATUSES,
+  STATES, ORDERS, PROVIDERS, DIFFICULTIES, PRIORITIES, CLOSE_REASONS, COWTAIL_DELIVERY, OVERRIDES, TICKET_STATUSES,
   STREAM_REASONS, QUOTA_HOLDS, HOLD_REASONS, CLEANUP_CODES, optionValues, isHoldCode,
   githubRepoPattern, ticketKeyPattern, boundedTicketKeyPattern,
   cleanupOutcomePresentation, cleanupTextCode, firstCleanupCode,
@@ -89,6 +89,9 @@ export function toneOf(state: string): string;
 export function runsList<T extends Run>(history: readonly T[] | null, jobs: readonly T[], options?: {
   state?: string; filters?: RunFilters; query?: string; order?: string;
 }): { all: T[]; counts: Record<string, number>; list: T[] };
+export function safeLink(url: string): string;
+export function prLabel(url: string): string;
+export function ticketLink(config: { tracker: { url: string } }, job: { taskId: string; projectId: string }): string;
 export function threadLink(job: Partial<Pick<Job, 'threadId'>>): string;
 
 export function holdNote(hold: string | { reason: string; code?: string; slot?: string }): string;

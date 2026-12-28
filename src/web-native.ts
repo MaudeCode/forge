@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { runsList, stateLabel, toneOf } from "../web/lib/format.js";
-import { match, TABS, tabBadge } from "../web/lib/router.js";
+import { DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, stateLabel, toneOf } from "../web/lib/format.js";
+import { match, MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
 import { nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
 import { composeScreen, startContext } from "./web-native-start.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
@@ -8,11 +8,13 @@ import type { WebStreamOptions } from "./web-stream.ts";
 // A client advertises its installed vocabulary. Only the server can opt a
 // surface in. A link to a rolled-back surface still opens the dashboard.
 export const summary = { route: "/run-summary", text: "Run summary", symbol: "chart.bar" } as const;
+export const destinations = { route: "/controls", text: "Destinations", symbol: "list.bullet" } as const;
 export const detail = { route: "/runs/:id", text: "Run" } as const;
 export const composer = ["/start/new", "/start"].map(route => ({ route, text: "Start a run", symbol: "play.fill" }));
 const startRequirements = ["rail", "controls", "screen.v1", "start.v1"];
 const requirements = {
   "/start/new": startRequirements,
+  [destinations.route]: ["rail", "controls", "listActions"],
   [summary.route]: ["controls", "screen.v1"],
   "/start": ["rail", "controls", "composer", "actions", "picker"],
   "/runs": ["rail", "controls", "lists", "runs", "segment"],
@@ -41,7 +43,7 @@ const filters = summaryFilters.extend({
 }).prefault({});
 
 // Strip everything outside the projection, including configuration, raw
-// diagnostics and thread metadata. No descriptor accepts a transport or URL.
+// diagnostics and thread metadata. Only explicit HTTPS link fields are navigable.
 const text = z.string().min(1).max(1024);
 const tabRoute = route.refine(path => match(path).path === path);
 const tabs = z.array(z.tuple([tabRoute, text, z.string(), z.string().regex(/^[\w.]{1,80}$/)]));
@@ -63,6 +65,105 @@ function commands<T extends { available: boolean }>(menu: Intent[], buttons?: In
   };
 }
 const legacy = (reason: "disabled" | "capability" | "version" | "unavailable") => ({ presentation: "legacy", reason } as const);
+
+export const runList = { route: "/runs", text: "Browse runs", symbol: "list.bullet" } as const;
+const listInput = z.strictObject({
+  address: z.string().max(4096).default(""),
+  offset: z.string().regex(/^\d{1,6}$/).default("0").transform(Number),
+}).prefault({});
+const listConfig = z.object({
+  tracker: z.object({ url: z.string() }).optional(),
+  projects: z.array(z.object({ name: text, trackerProjectId: text })).optional(),
+});
+type NativeJob = z.infer<typeof nativeJobs>["jobs"][number];
+const browser = { intent: "openNew", text: "Open in browser", symbol: "safari" };
+const webMenu = [browser, { intent: "copyLink", ...actions.copyLink }];
+const collapse = { intent: "collapse", text: "Collapse section", symbol: "chevron.up",
+  alternate: { text: "Expand section", symbol: "chevron.down" } };
+
+function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop: boolean, head = false) {
+  const links: { id: string; text: string; href: string; symbol: string; menu: typeof webMenu }[] = [];
+  function add(id: string, raw: string, text: string, symbol: string) {
+    const href = safeLink(raw);
+    if (!href || new URL(href).username || new URL(href).password || links.some(item => item.href === href)) return;
+    links.push({ id, text, href, symbol, menu: webMenu });
+  }
+  if (config.tracker && job.taskId && job.projectId)
+    add("ticket", ticketLink({ tracker: config.tracker }, { taskId: job.taskId, projectId: job.projectId }),
+      head ? "Ticket" : "Open ticket " + job.label, "tag");
+  for (const url of job.prUrls ?? []) add("pr-" + links.length, url, prLabel(url), "arrow.triangle.pull");
+  const secondary: object[] = links.map(({ id, text, symbol }) => ({ intent: "external", target: id, text, symbol, swipe: true }));
+  if (job.threadId) secondary.push({ intent: "session", text: head ? "Open in T3 Code" : "Open " + job.label + " in T3 Code",
+    symbol: "bubble.left.and.bubble.right", swipe: true });
+  const stop = canStop ? stopOffer(job) : undefined;
+  if (stop && isOpen(job)) secondary.push({ ...stop, text: head ? stop.text : "Stop run " + job.label,
+    symbol: "nosign", destructive: true, swipe: true });
+  const key = ticketKey(job.ticketKey ?? job.label);
+  const menu = head ? secondary : [
+    { intent: "open", ...actions.open }, ...secondary,
+    { intent: "select", text: "Select " + job.label, symbol: "checkmark", alternate: { text: "Deselect " + job.label, symbol: "minus" } },
+    ...(key ? [{ intent: "copyKey", text: "Copy ticket key", symbol: "doc.on.doc" }] : []),
+  ];
+  return { links, key, menu: [...menu, ...webMenu] };
+}
+
+// The screen grammar bounds every array, including nested arrays, at 100.
+function groups<T>(items: T[]) {
+  const pages: T[][] = [];
+  for (let i = 0; i < items.length; i += 100) pages.push(items.slice(i, i + 100));
+  return pages;
+}
+
+function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, input: z.infer<typeof listInput>) {
+  const params = new URLSearchParams(input.address);
+  const fields: object[] = [];
+  let paged = false, tooLarge = false;
+  function field(key: string, label: string, values: readonly (readonly string[])[], fallback?: string) {
+    const choices = new Map(values.map(([id, title]) => [id, title]));
+    const requested = [...new Set(params.getAll(key).filter(Boolean))];
+    const selected = fallback ? [choices.has(requested[0]) ? requested[0] : fallback] : requested;
+    for (const id of selected) if (!choices.has(id)) choices.set(id, id + " (missing)");
+    const [options = [], ...optionPages] = groups([...choices].map(([id, title]) => ({ id, title })));
+    const [initial = [], ...selectedPages] = groups(selected);
+    paged ||= optionPages.length > 0 || selectedPages.length > 0;
+    tooLarge ||= optionPages.length > 100 || selectedPages.length > 100;
+    fields.push({ key, label, multiple: !fallback, selected: initial, reset: fallback ? [fallback] : [], options,
+      ...(optionPages.length && { optionPages }), ...(selectedPages.length && { selectedPages }) });
+    return selected;
+  }
+  const [state] = field("state", "State", [["open", "Open"], ["waiting", "Needs you"], ["complete", "Finished"],
+    ["dismissed", "Settled"], ["all", "All"]], "open");
+  const [order] = field("order", "Start order", [["newest", ORDERS.newest[0]], ["oldest", ORDERS.oldest[0]]], "newest");
+  const tags = params.getAll("tags"), tagsNot = params.getAll("tagsNot");
+  const tagMode = params.get("tagMode") === "and" ? "and" : "or";
+  const projects = new Map((config.projects ?? []).map(p => [p.trackerProjectId, p.name]));
+  for (const job of jobs) if (job.projectId && !projects.has(job.projectId)) projects.set(job.projectId, job.projectId);
+  const picked = field("projects", "Project", [...projects].filter(([id]) => !tags.length || params.getAll("projects").includes(id) ||
+    jobs.some(job => job.projectId === id && matchesRunFilters(job, { tags, tagsNot, tagMode }))));
+  const catalog = [...new Set(jobs.filter(job => matchesRunFilters(job, { projects: picked }))
+    .flatMap(job => job.labels ?? []))].sort().map(tag => [tag, tag]);
+  const filters = {
+    projects: picked, tags: field("tags", "Tags", catalog), tagsNot: field("tagsNot", "Without tags", catalog),
+    tagMode: field("tagMode", "Match tags", [["or", "ANY"], ["and", "ALL"]], "or")[0] === "and" ? "and" as const : "or" as const,
+    difficulties: field("difficulties", "Difficulty", DIFFICULTIES), priorities: field("priorities", "Priority", PRIORITIES),
+    providers: field("providers", "Provider", PROVIDERS.map(p => [p.driver, p.name])),
+  };
+  const query = z.string().max(maxLength).parse(params.get("q") ?? "");
+  const { list } = runsList(null, jobs, { state, order, query, filters });
+  const limit = 25, offset = Math.min(Math.floor(input.offset / limit), Math.max(0, Math.ceil(list.length / limit) - 1)) * limit;
+  const matches = groups(list.map(job => job.id));
+  return {
+    paged, tooLarge: tooLarge || matches.length > 100,
+    rows: list.slice(offset, offset + limit),
+    filters: { fields, text: query, searchLabel: "Search runs", maxLength },
+    selection: { matches, menu: [
+      { intent: "selectAll", text: "Select all matching runs", symbol: "checklist", alternate: { text: "Clear selection", symbol: "checklist" } },
+      { intent: "copySelected", text: "Copy selected links", symbol: "link" },
+      { intent: "done", text: "Done selecting runs", symbol: "checkmark" },
+    ] },
+    pagination: { offset, limit, total: list.length, next: offset + limit < list.length ? offset + limit : null },
+  };
+}
 
 export function nativeScreen(body: unknown, readState: WebStreamOptions["readState"], dataDir: string) {
   const client = request.parse(body);
@@ -87,13 +188,28 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
   const blocked = fallback(client.route);
   if (blocked) return blocked;
   const surface = client.route as Exclude<Surface, "/start/new">;
+  const pageLink = { intent: "copyLink", text: "Copy page link", symbol: "link" };
+  if (surface === destinations.route) {
+    z.strictObject({}).parse(client.input ?? {});
+    const rows = tabs.parse(MORE_PAGES).map(([route, text, , symbol]) => ({
+      id: route, text, symbol, link: { route, presentation: "legacy" },
+      menu: [{ intent: "open", text: "Open " + text, symbol: "arrow.right" }, ...webMenu],
+    }));
+    return versioned({ version: 1, route: surface, presentation: "native", layout: "list", state: "ready",
+      requires: requirements[surface], invalidateOn: [], panel: { text: "Controls", menu: [pageLink] },
+      sections: [{ id: "destinations", rows }] });
+  }
+  const enhanced = supports("listActions");
+  const browse = enhanced && surface === "/runs";
+  if (browse && !supports("search")) return legacy("capability");
   const input = surface === summary.route ? { ...summaryFilters.parse(client.input === undefined ? {} : client.input), offset: 0, limit: 10 }
-    : surface === "/runs" ? filters.parse(client.input) : detailInput.parse(client.input);
+    : surface === "/runs" ? filters.parse(browse ? {} : client.input) : detailInput.parse(client.input);
   const hasQuery = surface === "/runs" && "query" in input && input.query;
   if (hasQuery && !supports("search")) return legacy("capability");
 
   const rail = tabs.safeParse(TABS);
-  const status = readState().status;
+  const { status, config } = readState();
+  const catalog = listConfig.safeParse(config).data ?? {};
   const source = nativeJobs.safeParse(status);
   if (!rail.success || !source.success) return legacy("unavailable");
   const { all, list, counts } = runsList(null, source.data.jobs, "id" in input ? {} : input);
@@ -165,15 +281,35 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
       head: { id: target.id, text: target.key, detail: target.title, ...commands([], [], action) }, sections: [],
     });
   }
+  if (browse) {
+    const input = listInput.parse(client.input);
+    const { rows, paged, tooLarge, ...controls } = listProjection(all, catalog, input);
+    if (tooLarge) return legacy("unavailable");
+    if (paged && !supports("filterPages")) return legacy("capability");
+    const menu = [pageLink,
+      { intent: "filter", text: "Filter runs", symbol: "line.3.horizontal.decrease" }];
+    const page = versioned({
+      ...common, layout: "list", input, ...controls,
+      requires: [...common.requires, "listActions", "search", ...(paged ? ["filterPages"] : [])],
+      panel: { ...common.panel, menu },
+      ...(rows.length ? { state: "ready" } : { state: "empty", message: "No runs match." }),
+      sections: [{ id: "runs", heading: { text: panel.text, menu: [collapse] }, rows: rows.map(job => ({
+        ...describe(job), link: { ...link(detail.route), input: { id: job.id } },
+        ...runCommands(job, catalog, supports("actions")),
+      })) }],
+    });
+    return Buffer.byteLength(JSON.stringify(page)) <= 512 * 1024 ? page : legacy("unavailable");
+  }
   const stop = (job: typeof all[number]) => supports("actions") ? stopOffer(job) : undefined;
   if ("id" in input) {
     const job = all.find(item => item.id === input.id);
     return versioned({
-      ...common, layout: "detail", input, panel: { ...common.panel, text: detail.text },
+      ...common, layout: "detail", input, panel: { ...common.panel, text: detail.text,
+        ...(enhanced && { menu: [pageLink] }) },
       ...(job ? {
-        state: "ready", head: { ...describe(job), ...commands(["copyLink", "refresh"], supports("actions") ? [] : undefined, stop(job)) },
+        state: "ready", head: { ...describe(job), ...(enhanced ? runCommands(job, catalog, supports("actions"), true) : commands(["copyLink", "refresh"], supports("actions") ? [] : undefined, stop(job))) },
         sections: [{
-          id: "timing", heading: { text: "Timing", ...commands(["refresh"]) },
+          id: "timing", heading: { text: "Timing", ...(enhanced ? { menu: [collapse] } : commands(["refresh"])) },
           rows: [{ id: "created", text: "Created", detail: job.createdAt, ...commands(["copyLink"]) }],
         }],
       } : { state: "error", message: "Run unavailable.", sections: [] }),
