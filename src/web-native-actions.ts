@@ -29,7 +29,7 @@ export function createNativeActions(readState: WebStreamOptions["readState"], no
     const job = request.intent === "stopJob" ? jobs?.find(job => job.id === subjectId) : undefined;
     const context = request.intent === "compose" && startContext(state, dataDir);
     const composed = context && request.intent === "compose" ? composeItem(context, request.parameters) : undefined;
-    if (request.intent === "compose" && request.route !== "/queue" && request.parameters.plan)
+    if (request.intent === "compose" && request.route !== "/queue" && (request.parameters.plan || request.parameters.epic))
       return { status: 400, data: { message: "Review this ticket in Queue." } } as const;
     const action = job ? stopOffer(job) : start?.action ?? composed?.action;
     const conflict = (reason: string, message: string) => ({ status: 409, data: { reason, message, recovery: "refresh" } } as const);

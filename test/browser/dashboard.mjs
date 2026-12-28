@@ -84,12 +84,12 @@ export const surfaces = {
     planProvider: "queued chain active-epic future-only", planOverrides: "change preserve-running",
     cancelPlan: "queued chain epic confirm decline", dismissPlanTicket: "blocked excluded multiple-plans",
   }),
-  "/queue?view=epics": surface(404, "test/browser/queue.js", "epics", {
+  "/queue?view=epics": surface(403, "test/browser/queue.js", "epics", {
     group: "pinned running queued ready blocked finished cancelled project-order folds filter open-once",
     pinEpic: "pin unpin shared denied", importEpicPins: "legacy retry remove-after-success",
     members: "expand collapse done outside excluded restricted waiting dismissed launch-blocked",
   }),
-  "?epic=:id": surface(404, "test/browser/queue.js", "epicDetail", {
+  "?epic=:id": surface(403, "test/browser/queue.js", "epicDetail", {
     open: "direct ticket-over-epic return tracker canonical-state plan notes discussion missing restricted retry",
     start: "eligible resume now after-plan stale pending predecessor-cancelled blocked provider overrides cancel",
   }),

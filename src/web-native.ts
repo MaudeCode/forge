@@ -161,6 +161,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
   catalog: Catalog;
   storage: StorageRead;
   archive: () => NativeJob[]; report?: (id: string) => unknown;
+  epic: (id: string) => Promise<unknown>;
   ticket: (key: string) => Promise<{ code: number; data?: unknown }>;
   history?: (after?: number, taskId?: string) => unknown;
 }) {
@@ -192,7 +193,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
   if (client.route === "/queue") {
     const context = startContext(readState(), dataDir);
     if (!context) return legacy("unavailable");
-    const page = queueScreen(context, client.input);
+    const page = await queueScreen(context, client.input, reads.epic);
     if (!page) return legacy("unavailable");
     const document = versioned({ version: 1, presentation: "native", route: "/queue", requires: requirements["/queue"],
       layout: "list", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision"], ...page });

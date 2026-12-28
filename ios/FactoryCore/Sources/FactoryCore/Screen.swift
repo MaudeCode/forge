@@ -131,6 +131,11 @@ public struct Screen: Decodable, Sendable {
         public var targets: [Item] { items + (pages ?? []).flatMap { $0 } }
     }
     public let cleanup: Cleanup?
+    public struct Destination: Decodable, Sendable, Identifiable {
+        public let id, text, address: String
+        public let count: Int?
+    }
+    public let views: [Destination]?
     public let decision: Decision?
     public let numbering, hold: String?
 
@@ -196,7 +201,8 @@ public struct Screen: Decodable, Sendable {
                   Set(decision.items.map(\.subjectId)).count == decision.items.count,
                   decision.items.allSatisfy({ item in
                       item.revision.wholeMatch(of: #/[a-f0-9]{64}/#) != nil &&
-                      item.subjectId == (item.parameters["ticket"] == "" ? "next" : item.parameters["ticket"])
+                      item.subjectId == (item.parameters["epic"].map { "epic-" + $0 } ??
+                          (item.parameters["ticket"] == "" ? "next" : item.parameters["ticket"]))
                   }) else { throw LiveError.invalid }
         }
         func commands(_ items: [Command]?, form: Bool = false) throws {

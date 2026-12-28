@@ -96,6 +96,7 @@ extension Screen {
         public private(set) var address: String?
         public private(set) var selected = Set<String>()
         public private(set) var selecting = false
+        public var expanded = Set<String>()
         public var folded = Set<String>()
         public var anchor: String?
         public var offset = 0

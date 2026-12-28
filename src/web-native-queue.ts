@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, stateLabel, isOpen } from "../web/lib/format.js";
+import { DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
 import { planTickets, type Plan, type PlanTicket } from "./store.ts";
 import { dispatchProviderSchema } from "./config.ts";
 import { filterFields, groups, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
@@ -12,10 +12,11 @@ const inputSchema = z.strictObject({
   model: modelId, provider: z.string().max(64), limits: z.string().max(128),
   project: z.string().max(32), tickets: z.string().max(2048), investigate: z.string(), source: z.uuid(), choice: z.string(), plan: id,
   review: z.literal("yes"), answer: z.string().max(4000), hold: z.string().max(64), restore: z.uuid(),
+  expanded: z.string().max(4096), epic: id, afterPlanId: z.union([id, z.literal("none")]),
   edit: id, field: z.enum(["provider", "overrides"]),
 }).partial().prefault({});
 const mutation = z.strictObject({
-  action: z.enum(["pause", "resume", "move", "cancel", "dismiss", "provider", "overrides"]),
+  action: z.enum(["pin", "unpin", "pause", "resume", "move", "cancel", "dismiss", "provider", "overrides"]),
   revision: z.string().length(64), plan: id.optional(), target: id.optional(),
   model: modelId.optional(), provider: z.string().optional(), limits: z.string().optional(),
 });
@@ -34,6 +35,12 @@ export function queueChange(ctx: Context, raw: unknown) {
     if (revision === stamp([enabled(ctx)]) && enabled(ctx) === (action === "pause"))
       return { type: "queue-switch", enabled: action === "resume" } as const;
     return;
+  }
+  if ((action === "pin" || action === "unpin") && target) {
+    const pinned = ctx.status.pinnedEpics?.includes(target) ?? false;
+    if (revision !== stamp([target, pinned]) || pinned !== (action === "unpin") ||
+        !epicItems(ctx).some(e => e.id === target && (!e.finished || pinned))) return;
+    return { type: "epic-pin", id: target, pinned: !pinned } as const;
   }
   const p = ctx.plans.find(p => p.id === plan);
   if (!p) return;
@@ -119,12 +126,13 @@ function personalQueue(ctx: Context, pending: Set<string>) {
   return ctx.plans.flatMap(plan => {
     const members = planTickets(plan), target = plan.target, key = target?.key;
     const menu = [
+      ...plan.epic ? [openEpic] : [],
       ...key ? [open] : [],
       ...plan.queued && target && memberAccess(ctx, plan, target).start && !pending.has(target.key)
         ? [review(target.key, "Start now", plan.id)] : [],
       ...planCommands(ctx, plan), ...key ? [copyKey] : [],
     ];
-    const row = { id: "plan:" + plan.id, key, link: key ? ticketLink(key) : undefined, menu,
+    const row = { id: "plan:" + plan.id, key, link: plan.epic ? epicLink(plan.epic.id) : key ? ticketLink(key) : undefined, menu,
       drag: ctx.plans.length > 1 ? { plan: plan.id, revision: stamp(order(ctx)) } : undefined,
       text: plan.epic?.title ?? (plan.queued ? key + " · " + target?.title : "Chain to " + key),
       detail: [plan.provider ?? plan.model, plan.queued ? target?.note : members.filter(t => t.done).length + " of " + members.length + " done",
@@ -133,7 +141,7 @@ function personalQueue(ctx: Context, pending: Set<string>) {
   });
 }
 
-export function queueScreen(ctx: Context, raw: unknown) {
+export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: string) => Promise<unknown>) {
   const input = inputSchema.parse(raw ?? {}), params = new URLSearchParams(input.address);
   const pending = new Set(input.pending?.split(","));
   const receipts = receiptRows(ctx, z.array(z.uuid()).max(100).parse(input.receipts?.split(",") ?? []));
@@ -150,17 +158,21 @@ export function queueScreen(ctx: Context, raw: unknown) {
         buttons: [command("apply", "Save", "checkmark", { action: input.field!, plan: p.id, revision: planStamp(p) })] } };
   }
   const { field, fields } = filterFields(params);
+  const epicId = id.safeParse(params.get("epic")).data;
+  const epicView = params.get("view") === "epics" || !!epicId;
   const up = ctx.data.upNext, all = [...ctx.rows, ...ctx.waiting];
+  const candidates = epicView ? epicItems(ctx).flatMap(row => row.tickets) : all;
   const names = new Map(ctx.config.projects.map(p => [p.trackerProjectId, p.name ?? p.key]));
-  const projects = [...new Set(all.map(t => t.projectId).filter((p): p is string => !!p))];
-  const tags = [...new Set(all.flatMap(t => t.labels ?? []))].sort().map(tag => [tag, tag]);
-  const [sort] = field("order", "Order", (["queue","priority","newest","oldest"] as const).map(k => [k, ORDERS[k][0]]), "queue");
+  const projects = [...new Set(candidates.map(t => t.projectId).filter((p): p is string => !!p))];
+  const tags = [...new Set(candidates.flatMap(t => t.labels ?? []))].sort().map(tag => [tag, tag]);
+  const defaultOrder = epicView ? "project" : "queue";
+  const [sort] = field("order", "Order", ([defaultOrder,"priority","newest","oldest"] as const).map(k => [k, ORDERS[k][0]]), defaultOrder);
   const filters = {
     projects: field("projects", "Project", projects.map(p => [p, names.get(p) ?? p])),
     tags: field("tags", "Tags", tags), tagsNot: field("tagsNot", "Without tags", tags),
     tagMode: field("tagMode", "Match tags", [["or","Any"],["and","All"]], "or")[0] === "and" ? "and" as const : "or" as const,
     difficulties: field("difficulties", "Difficulty", DIFFICULTIES), priorities: field("priorities", "Priority", PRIORITIES),
-    epicTickets: field("epicTickets", "Epic tickets", [["show","Include Epic members"]]),
+    epicTickets: epicView ? [] : field("epicTickets", "Epic tickets", [["show","Include Epic members"]]),
   };
   const query = params.get("q") ?? "";
   const matches = (t: typeof all[number]) => !ctx.active({ id: t.id ?? "", key: t.key }) && matchesRunFilters(t, filters, query);
@@ -185,7 +197,11 @@ export function queueScreen(ctx: Context, raw: unknown) {
     { action: active ? "pause" : "resume", revision: stamp([active]) }, "Running work will be unchanged.");
   const form = { id: "options", trigger: "submit", buttons: [],
     fields: startFields(ctx, input.model ?? "auto", input.provider ?? "auto", input.limits ?? limits.join(",")) };
-  const page = { ...base, sections, state: sections.some(s => s.rows.length) ? "ready" : "empty",
+  const views = [
+    { id: "next", text: "Up next", address: "", count: ctx.status.queueCounts?.next },
+    { id: "epics", text: "Epics", address: "view=epics", count: ctx.status.queueCounts?.epics },
+  ];
+  const normal = { ...base, views, sections, state: sections.some(s => s.rows.length) ? "ready" : "empty",
     message: !up ? "The queue has not been read yet." : !next.length && !manual.length ? "No ready tickets match." : undefined,
     panel: { text: "Queue", buttons: [toggle], menu: [command("filter", "Filter queue", "line.3.horizontal.decrease")] },
     head: { id: "summary", text: [active ? "Queue on" : "Queue held", schedule?.offAt && "Holds " + schedule.offAt,
@@ -197,9 +213,14 @@ export function queueScreen(ctx: Context, raw: unknown) {
       command("runSelected", "Run selected", "play.fill"), command("done", "Done", "checkmark"),
     ] },
   };
+  const page = epicView ? { ...normal,
+    ...await epicPage(ctx, input, params, pending, filters, query, sort, epicId, readEpic),
+  } : normal;
   if (!input.review && !input.restore) return page;
-  const { address, offset, edit, field: editing, ...draft } = input;
-  if (!draft.source && !draft.restore && !draft.investigate && !draft.tickets?.trim()) return page;
+  const { address, offset, edit, expanded, field: editing, ...draft } = input;
+  if (draft.afterPlanId === "none" || !draft.epic) delete draft.afterPlanId;
+  if (draft.epic && (draft.epic !== epicId && draft.afterPlanId || draft.tickets || draft.plan || draft.source)) return page;
+  if (!draft.epic && !draft.source && !draft.restore && !draft.investigate && !draft.tickets?.trim()) return page;
   if (!draft.plan && !draft.source && draft.tickets && draft.tickets.split(",").some(key => !all.some(t => t.key === key)))
     return { ...page, message: "A ticket left the queue. Refresh the selection." };
   const reviewPage = composeScreen(ctx, draft, false);
@@ -207,4 +228,108 @@ export function queueScreen(ctx: Context, raw: unknown) {
     return { ...reviewPage, panel: { text: "Answer and start" }, sections: [] };
   return { ...page, state: "ready", decision: "decision" in reviewPage ? reviewPage.decision : undefined,
     message: "message" in reviewPage ? reviewPage.message : page.message };
+}
+
+const openEpic = command("open", "Open Epic", "arrow.right");
+const epicLink = (epic: string) => ({ route: "/epic", presentation: "native", input: { id: epic } });
+const detailSchema = z.object({
+  id, title: z.string(), status: z.string().nullish(), priority: z.string().nullish(), assignee: z.string().nullish(),
+  archived: z.boolean().optional(), description: z.string().nullish(), acceptanceCriteria: z.string().nullish(),
+  url: z.string().optional(), comments: z.array(z.object({ id, author: z.string(), body: z.string(), createdAt: z.string() })).default([]),
+});
+
+// An active plan replaces its catalog row. Only the latest run of an absent Epic is history.
+function epicItems(ctx: Context) {
+  const rows = new Map<string, { id: string; title: string; tickets: PlanTicket[]; restrictedCount?: number;
+    plan?: Plan; finished?: boolean; denial?: string }>();
+  for (const entry of ctx.status.epics ?? []) rows.set(entry.id, { ...entry, denial: entry.startBlock?.message });
+  for (const plan of ctx.status.plans ?? []) {
+    if (!plan.epic) continue;
+    const { id, title, restrictedCount } = plan.epic;
+    const finished = plan.state !== "active", previous = rows.get(id);
+    if (finished && previous && (!previous.finished || previous.plan!.createdAt >= plan.createdAt)) continue;
+    rows.set(id, { id, title, tickets: plan.tickets, restrictedCount, plan, finished, denial: plan.epic.error });
+  }
+  return [...rows.values()];
+}
+
+async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params: URLSearchParams, pending: Set<string>,
+  filters: NonNullable<Parameters<typeof matchesRunFilters>[1]>, query: string, sort: string, selected: string | undefined,
+  readEpic: (id: string) => Promise<unknown>) {
+  const expanded = new Set(input.expanded?.split(",") ?? params.getAll("open").slice(0, 1));
+  const projects = ctx.config.projects.map(p => p.trackerProjectId);
+  const catalog = epicItems(ctx);
+  const items = catalog.flatMap(e => {
+    if (selected && selected !== e.id) return [];
+    const { id, title, tickets, plan, finished } = e;
+    const filter = title.toLowerCase().includes(query.trim().toLowerCase()) ? "" : query;
+    const shown = selected ? tickets : tickets.filter(t => matchesRunFilters(t, filters, filter));
+    if (!selected && !shown.length && (filter || filters.projects?.length || filters.tags?.length ||
+      filters.tagsNot?.length || filters.priorities?.length || filters.difficulties?.length)) return [];
+    const pinned = ctx.status.pinnedEpics?.includes(id) ?? false;
+    const after = plan?.epic?.after;
+    const state = finished ? plan?.state === "done" ? "Finished" : "Cancelled" : after ? after.cancelled ? "Blocked" : "Queued"
+      : plan ? "Running" : e.denial ? "Can’t start" : "Ready";
+    const label = pinned ? "Pinned" : state;
+    const rank = ["Pinned", "Running", "Queued", "Ready", "Can’t start", "Blocked"].indexOf(label);
+    const counts = projects.map(project => tickets.filter(t => !t.outside && t.projectId === project).length);
+    const project = counts.some(Boolean) ? counts.indexOf(Math.max(...counts)) : projects.length;
+    const group = finished ? "Finished" : sort === "project" ? ctx.config.projects[project]?.name ?? "No project" : label;
+    const progress = tickets.filter(t => t.done || plan?.dismissed?.includes(t.id)).length;
+    const detail = [pinned && "Pinned", state, progress + " of " + tickets.length + " complete",
+      shown.length < tickets.length && shown.length + " matching", plan?.provider ?? plan?.model,
+      after && (after.cancelled ? after.title + " was cancelled. Cancel this Epic and queue it again." : "After " + after.title),
+      e.restrictedCount && e.restrictedCount + " restricted", e.denial, pending.has("epic-" + id) && "Request pending"]
+      .filter(Boolean).join(" · ");
+    const visible = expanded.has(id);
+    const menu = [
+      ...selected ? [command("copyLink", "Copy link", "link")] : [openEpic],
+      ...!finished || pinned ? [change(pinned ? "Unpin" : "Pin", pinned ? "pin.slash" : "pin",
+        { action: pinned ? "unpin" : "pin", target: id, revision: stamp([id, pinned]) })] : [],
+      ...selected ? [] : [command("expand", visible ? "Hide tickets" : "Show tickets", visible ? "chevron.up" : "chevron.down", { id })],
+      ...!plan && !e.denial && !pending.has("epic-" + id) ? [command("review", "Run Epic", "play.fill", { epic: id, review: "yes" })] : [],
+      ...plan && !finished ? planCommands(ctx, plan) : [],
+    ];
+    const row = { id: "epic:" + id, text: title, detail, link: epicLink(id), menu };
+    const members = (selected || visible) ? shown.map(t => memberRow(ctx, plan ?? {
+      id, tickets, state: "done", createdAt: "", model: "auto", overrideLimits: [],
+    }, t, pending)) : [];
+    const priority = tickets.toSorted(orderBy("priority"))[0]?.priority;
+    const createdAt = tickets.map(t => t.createdAt).sort().at(-1);
+    return [{ project, group, rank, row, members, finished, priority, createdAt, number: Number(title.match(/^\s*\d+/)?.[0] ?? Infinity) }];
+  });
+  if (selected) {
+    const data = detailSchema.safeParse(await readEpic(selected)).data;
+    const item = items[0];
+    if (!data || data.id !== selected)
+      return { state: "error", message: "Epic unavailable. Refresh to try again.", sections: [], selection: undefined, filters: undefined,
+        panel: { text: "Epic", buttons: [command("refresh", "Refresh", "arrow.clockwise")] }, form: undefined, head: undefined };
+    const href = data.url && safeLink(data.url);
+    const info = [data.description, data.acceptanceCriteria].flatMap((body, i) => body
+      ? [{ id: "notes" + i, text: i ? "Acceptance" : "Description", detail: body.slice(0,4096) }] : []);
+    const discussion = data.comments.map(c => ({ id: c.id, text: c.author, metadata: c.createdAt, detail: c.body.slice(0,4096) }));
+    const choices = ctx.plans.filter(p => p.epic && p.epic.id !== selected);
+    const menu = item?.row.menu ?? [];
+    const canStart = !data.archived && menu.some(c => c.intent === "review");
+    const fields: object[] = startFields(ctx, input.model ?? "auto", input.provider ?? "auto", input.limits ?? limits.join(","));
+    if (choices.length) fields.unshift({ id: "afterPlanId", control: "picker", text: "Start after", value: input.afterPlanId ?? "none",
+      required: true, options: [{ value: "none", text: "No wait" }, ...choices.map(p => ({ value: p.id, text: p.epic!.title }))] });
+    return { state: "ready", filters: undefined, selection: undefined, message: undefined,
+      panel: { text: data.title, menu: menu.filter(c => canStart || c.intent !== "review") },
+      head: { id: selected, text: [data.status, data.priority, data.assignee, data.archived && "Archived"].filter(Boolean).join(" · ") || data.title,
+        detail: item?.row.detail ?? "No plan available", links: href ? [{ id: "tracker", text: "Open in tracker", href, menu: [
+          command("openNew", "Open in tracker", "safari"), command("copyLink", "Copy link", "link")] }] : [] },
+      form: canStart ? { id: "epic", trigger: "submit", fields, buttons: menu.filter(c => c.intent === "review") } : undefined,
+      sections: [section("members", "Tickets", item?.members ?? []), section("notes", "Notes", info), section("discussion", "Discussion", discussion)] };
+  }
+  items.sort((a,b) => Number(!!a.finished) - Number(!!b.finished) || (sort === "project"
+    ? a.project - b.project || a.rank - b.rank || a.number - b.number
+    : a.rank - b.rank || orderBy(sort)(a, b)));
+  const grouped = Map.groupBy(items, item => item.group);
+  const sections = [...grouped].map(([group, rows]) => ({
+    id: "group-" + group, heading: { text: group + " · " + rows.length, menu: [fold] },
+    rows: rows.flatMap(({ row, members }) => [row, ...members]),
+  }));
+  return { sections, state: sections.length ? "ready" : "empty", selection: undefined,
+    message: ctx.status.epicsError ? "Epic list unavailable. Pull to refresh." : !sections.length ? "No matching Epics." : undefined };
 }

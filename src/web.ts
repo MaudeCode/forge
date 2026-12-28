@@ -249,14 +249,16 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           return json(res, result.code ? 409 : 200, result.data);
         };
         let queueSwitch: boolean | undefined;
+        let pin: { id: string; pinned: boolean } | undefined;
         if (path === "/api/native/queue" && req.method === "POST") {
           const payload = await body(req);
           if (!await auth.requireSession(req, res)) return;
           const ctx = startContext(readState(), dataDir);
           const change = ctx && queueChange(ctx, payload);
           if (!change) return json(res, 409, { message: "Queue changed. Refresh and review it again." });
-          if (change.type !== "queue-switch") return await apply(change);
-          queueSwitch = change.enabled;
+          if (change.type === "epic-pin") pin = { id: change.id, pinned: change.pinned };
+          else if (change.type === "queue-switch") queueSwitch = change.enabled;
+          else return await apply(change);
         }
         if (path === "/api/native/screen" && req.method === "POST")
           return json(res, 200, await nativeScreen(await body(req), readState, dataDir, {
@@ -266,6 +268,10 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
               const result = await cleanupRead(input);
               if (result.code) throw new Error("Cleanup read unavailable");
               return result.data;
+            },
+            epic: async id => {
+              const result = await control({ type: "epic", id });
+              return result.code ? undefined : result.data;
             },
             ticket: key => control({ type: "ticket", key }), history: options.history, archive, report: options.report,
           }));
@@ -303,8 +309,8 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         if (job && job[2] === "stop" && req.method === "POST") {
           return await apply({ type: "job-stop", jobId: job[1] });
         }
-        if (path === "/api/epic-pins" && req.method === "POST" && epicPins) {
-          const change = epicPinSchema.parse(await body(req));
+        if ((pin || path === "/api/epic-pins") && req.method === "POST" && epicPins) {
+          const change = epicPinSchema.parse(pin ?? await body(req));
           if ("import" in change) epicPins.importEpicPins(change.import);
           else epicPins.setEpicPin(change.id, change.pinned);
           // SQLite's data_version only reports writes from other connections.

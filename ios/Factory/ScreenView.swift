@@ -45,6 +45,7 @@ struct ScreenView: View {
     @State private var showingFilters = false
     @State private var editing = false
     @State private var optionsOpen = false
+    @State private var queueParent: Screen.ListState?
     @State private var queueDraft = [String: String]()
     @State private var moving: String?
     @State private var dropTarget: String?
@@ -63,6 +64,7 @@ struct ScreenView: View {
     private var store: LiveStore? { queue ? live : start }
 
     private var pagePath: String? {
+        if queue, let query = applied["address"] { return "/queue" + (query.isEmpty ? "" : "?" + query) }
         guard let page, page.filters != nil else { return address ?? page.flatMap { Dashboard.isPagePath($0.route) ? $0.route : nil } }
         let query = list.address ?? ""
         return page.route + (query.isEmpty ? "" : "?" + query)
@@ -119,7 +121,7 @@ struct ScreenView: View {
                 guard let page, page.decision?.id == decision.id, let start = store else { return }
                 do {
                     try start.enqueue(page)
-                    if queue { applied = ["address": list.address ?? ""]; list.finish() }
+                    if queue { applied = ["address": applied["address"] ?? ""]; list.finish() }
                     else if link == nil { draft["tickets"] = "" }
                     draft["answer"] = nil
                     reload()
@@ -152,18 +154,22 @@ struct ScreenView: View {
         .onChange(of: revision) { _, _ in if inspection == nil { reload() } }
         .onDisappear {
             cancelInspection()
-            if page?.filters != nil || queue { save(list, false) }
+            if page?.filters != nil || queue { save(queueParent ?? list, false) }
         }
         .task(id: request) {
             do {
                 if request == 0, let address, !inline {
                     let query = URLComponents(string: address)?.percentEncodedQuery ?? ""
                     if saved.address == query { list = saved }
+                    if queue, let id = queryValue("open", in: query) { list.expanded = [id] }
                     applied = ["address": query, "offset": String(list.offset)]
                 }
                 var input = applied
                 let requested = store != nil && input.removeValue(forKey: "review") != nil
-                if queue { input = queueInput(input) }
+                if queue {
+                    input = queueInput(input)
+                    input["expanded"] = list.expanded.sorted().joined(separator: ",")
+                }
                 if let start {
                     input = (draft.isEmpty ? start.startDraft : startInput).merging(input) { _, new in new }
                     if let link {
@@ -194,7 +200,11 @@ struct ScreenView: View {
                 applied["refresh"] = nil
                 draft = result.form?.initial ?? [:]
                 if result.route == "/ticket", let tab { draft["tab"] = tab }
-                if !queue || result.filters != nil { list.reconcile(result, address: applied["address"] ?? "") }
+                if !queue || result.filters != nil {
+                    let query = applied["address"] ?? ""
+                    list.reconcile(result, address: query)
+                    if queue, request == 0, let id = queryValue("open", in: query) { list.expanded = [id] }
+                }
                 page = result
                 if requested && store != nil { review = result.decision }
             } catch {
@@ -208,6 +218,7 @@ struct ScreenView: View {
 
     private func contents(_ page: Screen) -> some View {
         List {
+            if let views = page.views, !showingEpic { destinations(views) }
             if let filters = page.filters { chips(filters) }
             if let head = page.head, head.supported { row(head) }
             if let problem {
@@ -272,17 +283,53 @@ struct ScreenView: View {
         .id([list.address ?? "", String(list.offset)])
     }
 
+    private func queryValue(_ key: String, in address: String?) -> String? {
+        URLComponents(string: "/queue?" + (address ?? ""))?.queryItems?.first(where: { $0.name == key })?.value
+    }
+
+    private var showingEpic: Bool { queue && queryValue("epic", in: applied["address"]) != nil }
+
+    private func destinations(_ views: [Screen.Destination]) -> some View {
+        let current = queryValue("origin", in: list.address) ?? queryValue("view", in: list.address) ?? "next"
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                ForEach(views) { view in
+                    Button(view.text + (view.count.map { " · " + String($0) } ?? "")) {
+                        applied = ["address": view.address]
+                        list = Screen.ListState()
+                        reload()
+                    }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .tint(current == view.id ? Color.accentColor : Color.secondary)
+                    .accessibilityAddTraits(current == view.id ? .isSelected : [])
+                }
+            }
+        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+    }
+
+    private func navigate(_ path: String) {
+        if queue, path.hasPrefix("/queue?epic=") {
+            queueParent = list
+            applied = ["address": "view=epics&" + String(path.dropFirst("/queue?".count))]
+            reload()
+        } else if queue, path.hasPrefix("/queue?ticket=") {
+            let query = applied["address"] ?? ""
+            follow(query.isEmpty ? path : "/queue?" + query + "&" + path.dropFirst("/queue?".count), false)
+        } else { follow(path, false) }
+    }
+
     private var editingQueue: Bool { queue && (page?.form?.id == "plan" || page?.form?.id == "start") }
 
     private func queueInput(_ values: [String: String]) -> [String: String] {
-        let options = (page?.form?.id == "options" ? draft : live?.startDraft ?? [:])
-            .filter { ["model", "provider", "limits"].contains($0.key) }
+        let options = (["options", "epic"].contains(page?.form?.id ?? "") ? draft : live?.startDraft ?? [:])
+            .filter { ["model", "provider", "limits", "afterPlanId"].contains($0.key) }
         return options.merging(values) { _, n in n }
     }
 
     private func requestQueue(_ values: [String: String]) {
+        let address = applied["address"] ?? list.address ?? ""
         applied = values
-        applied["address"] = list.address ?? ""
+        applied["address"] = address
         applied["numbering"] = page?.numbering
         reload()
     }
@@ -294,7 +341,7 @@ struct ScreenView: View {
             defer { reviewing = false }
             do {
                 try await live.changeQueue(values)
-                applied = ["address": list.address ?? ""]
+                applied = ["address": applied["address"] ?? ""]
                 reload()
             } catch {
                 reload()
@@ -340,7 +387,14 @@ struct ScreenView: View {
         guard !editing else { throw LiveError.invalid }
         editing = true
         defer { editing = false }
-        let query = try form.address(values: values, search: search, searchKey: page?.route == "/cleanup" ? "query" : "q")
+        var query = try form.address(values: values, search: search, searchKey: page?.route == "/cleanup" ? "query" : "q")
+        if queue {
+            for key in ["view", "origin"] {
+                if let value = queryValue(key, in: list.address), ["epics", "reports", "sessions"].contains(value) {
+                    query = key + "=" + value + (query.isEmpty ? "" : "&" + query)
+                }
+            }
+        }
         let next = try await load(queue ? queueInput(["address": query]) : ["address": query])
         try Task.checkCancellation()
         guard let filters = next.filters else { throw LiveError.missing }
@@ -438,9 +492,17 @@ struct ScreenView: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run") : editingQueue ? "Back" : "Close"
-            Button(exit, systemImage: inline ? "safari" : editingQueue ? "chevron.backward" : "xmark") {
-                if editingQueue { applied = ["address": list.address ?? ""]; reload() } else { close() }
+            let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run") : editingQueue || showingEpic ? "Back" : "Close"
+            Button(exit, systemImage: inline ? "safari" : editingQueue || showingEpic ? "chevron.backward" : "xmark") {
+                if editingQueue {
+                    applied = ["address": applied["address"] ?? ""]
+                    reload()
+                } else if showingEpic {
+                    list = queueParent ?? Screen.ListState()
+                    queueParent = nil
+                    applied = ["address": list.address ?? "view=epics"]
+                    reload()
+                } else { close() }
             }.help(exit)
                 .keyboardShortcut(.cancelAction)
             buttons(page?.panel.buttons, path: pagePath)
@@ -488,6 +550,7 @@ struct ScreenView: View {
         case "check", "delete", "force", "retry", "unused", "selected":
             return page.route == "/cleanup" && inspection == nil && live?.canWrite == true &&
                 (command.intent == "unused" || (command.intent == "selected" ? !list.selected.isEmpty : item != nil))
+        case "expand" where queue: return command.values != nil
         case "stopQueue", "dismissCleanup", "expand", "rescan": return page.route == "/cleanup" && inspection == nil
         case "thread": return page.route == "/cleanup" && command.subjectId != nil
         case "run": return command.subjectId.flatMap(Screen.Link.runPath) != nil
@@ -598,7 +661,7 @@ struct ScreenView: View {
             case "check" where checkingRow != nil: cancelInspection()
             case "check", "delete", "force", "retry", "unused", "selected": inspect(command.intent, item: item)
             case "stopQueue", "dismissCleanup": storageCommand(command.intent)
-            case "expand":
+            case "expand" where !queue:
                 applied["expanded"] = applied["expanded"] == item?.id ? nil : item?.id
                 list.anchor = item?.id
                 reload()
@@ -609,6 +672,11 @@ struct ScreenView: View {
             case "cleanup": if let id = item?.id { follow("/cleanup?query=" + id, false) }
             case "refresh": store?.reconcile(); reload()
             case "queueChange": if let values = command.values { changeQueue(values) }
+            case "expand":
+                if let id = command.values?["id"] {
+                    if !list.expanded.insert(id).inserted { list.expanded.remove(id) }
+                    reload()
+                }
             case "review", "editPlan": requestQueue(command.values ?? [:])
             case "runSelected":
                 requestQueue(["review": "yes", "tickets": ids.filter(list.selected.contains).joined(separator: ",")])
@@ -634,7 +702,7 @@ struct ScreenView: View {
                 reload()
             case "filter": showingFilters = true
             case "open", "copyLink":
-                if let path { follow(path, command.intent == "copyLink") }
+                if let path { if command.intent == "copyLink" { follow(path, true) } else { navigate(path) } }
             case "openNew": if let path { browser(path) }
             case "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic": ticketAction(command)
             case "session": if let id = command.subjectId ?? item?.id { session(id) }
@@ -747,7 +815,7 @@ struct ScreenView: View {
     private func row(_ item: Screen.Row) -> some View {
         let path = item.link == nil ? pagePath : item.link?.path
         let selectable = page?.selection?.ids.contains(item.id) == true
-        let toggle = item.menu?.first { $0.intent == "expand" }
+        let toggle = queue ? nil : item.menu?.first { $0.intent == "expand" }
         let selecting = selectable && list.selecting
         let selected = list.selected.contains(item.id)
         HStack {
@@ -756,7 +824,7 @@ struct ScreenView: View {
                 let main = Button {
                     if selecting { list.toggle(item.id, in: page?.selection?.ids ?? []) }
                     else if let toggle { invoke(toggle, path: path, item: item, section: nil) }
-                    else if let path { follow(path, false) }
+                    else if let path { navigate(path) }
                 } label: {
                     HStack {
                         if selecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }

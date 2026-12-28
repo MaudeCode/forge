@@ -1362,3 +1362,40 @@ test("native queue refuses a move against a replaced plan without sending a comm
   assert.equal((await write(move.values)).status, 409);
   assert.deepEqual(f.calls, []);
 });
+
+test("native Epic opens just the named tree and explains a blocked outside member", async t => {
+  const { f, read } = await queueFixture(t);
+  const member = { id: "m", key: "APP-8", title: "Build", blockedBy: [], outside: true, hold: "Needs approval" };
+  f.queue = { epics: [
+    { id: "one", title: "First", tickets: [{ ...member, key: "APP-9" }] },
+    { id: "two", title: "Second", tickets: [member], startBlock: { message: "APP-8 needs approval." } },
+  ] };
+  const page = await read({ address: "view=epics&open=two" });
+  const rows = page.sections.flatMap((s: any) => s.rows);
+  assert.deepEqual(rows.filter((r: any) => r.key).map((r: any) => r.key), ["APP-8"]);
+  assert.match(rows.find((r: any) => r.key).detail, /Outside this Epic.*Needs approval/);
+  assert.match(rows.find((r: any) => r.text === "Second").detail, /APP-8 needs approval/);
+  assert.equal(rows.find((r: any) => r.text === "Second").menu.some((c: any) => c.text === "Run Epic"), false);
+});
+
+test("native Epic review binds Start after to a live predecessor and never falls back to immediate dispatch", async t => {
+  const { f, read } = await queueFixture(t);
+  const before = { id: "run-1", state: "active", epic: { id: "one", title: "First" }, tickets: [] };
+  const epics = [{ id: "two", title: "Second", tickets: [], restrictedCount: 0 }];
+  f.queue = { epics, plans: [before] };
+  const input = { address: "view=epics&epic=two" };
+  const page = await read(input);
+  assert.equal(page.panel.text, "Fixture Epic");
+  const action = page.panel.menu.find((c: any) => c.text === "Run Epic");
+  const reviewed = await read({ ...input, ...action.values, afterPlanId: "run-1" });
+  const item = reviewed.decision.items[0];
+  assert.equal(item.parameters.afterPlanId, "run-1");
+  const request = { route: "/queue", intent: "compose", ...item }, id = randomUUID();
+  const submit = (confirmation?: object) => f.request("/api/native/action", { method: "POST",
+    headers: { Cookie: f.cookie, "Idempotency-Key": id }, body: JSON.stringify({ ...request, confirmation }) });
+  const prompt = await (await submit()).json();
+  assert.match(prompt.consequence, /First/);
+  f.queue = { epics, plans: [] };
+  assert.equal((await submit(prompt.confirmation)).status, 409);
+  assert.equal(f.calls.some(c => c.args[0] === "dispatch"), false);
+});

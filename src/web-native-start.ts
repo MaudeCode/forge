@@ -67,7 +67,8 @@ const options = {
   model: modelId, provider: z.string().max(64), limits: z.string().max(128),
 };
 export const composeParameters = z.strictObject({
-  ...options, plan: z.string().regex(/^[\w-]{1,64}$/).optional(), ticket: z.union([key, z.literal("")]), answer: z.string().max(4000).optional(),
+  ...options, epic: z.string().regex(/^[\w-]{1,64}$/).optional(), afterPlanId: z.string().regex(/^[\w-]{1,64}$/).optional(),
+  plan: z.string().regex(/^[\w-]{1,64}$/).optional(), ticket: z.union([key, z.literal("")]), answer: z.string().max(4000).optional(),
   choice: choice.optional(), source: z.uuid().optional(),
 });
 type Parameters = z.infer<typeof composeParameters>;
@@ -100,6 +101,7 @@ function target(context: Context, ticket: string) {
 // In particular a client can neither invent a blocker tree nor turn a missing ticket into an investigation.
 export function composeItem(context: Context, parameters: Parameters) {
   const { ticket, model, provider, limits: selection, source, choice, answer } = parameters;
+  if (parameters.afterPlanId && !parameters.epic) return;
   if (ticket && !context.keys.includes(ticket.split("-")[0]!)) return;
   const { row, hold, subject, answerable } = target(context, ticket);
   const prior = source ? context.receipt(source) : undefined;
@@ -132,6 +134,19 @@ export function composeItem(context: Context, parameters: Parameters) {
     reconcile: investigating ? true as const : undefined,
     answer: answering && answer !== undefined ? { text: answer.trim(), holdReason: answering.holdReason ?? null, automationReady: !!answering.automationReady } : undefined,
   };
+  if (parameters.epic) {
+    const { epic, afterPlanId } = parameters;
+    const entry = context.status.epics?.find(e => e.id === epic);
+    const before = context.plans.find(p => p.id === afterPlanId && p.epic);
+    if (!entry || entry.startBlock || context.plans.some(p => p.epic?.id === epic)
+        || ticket || source || choice || answer !== undefined || parameters.plan || afterPlanId && !before) return;
+    const title = (before ? "Queue " : "Run ") + entry.title + "?";
+    const consequence = before ? "Wait until " + before.epic!.title + " finishes. No ticket starts before then."
+      : "Run eligible members and outside blockers as they become ready.";
+    const action = versioned({ subjectId: "epic-" + epic, available: true, denial: undefined, title, consequence, parameters },
+      [entry, preset, before?.epic, dispatch]);
+    return { action, dispatch: { ...dispatch, epic, afterPlanId }, name: preset?.name ?? driver?.name ?? "Auto" };
+  }
   const title = investigating ? `Investigate ${ticket}?` : chain === "first" ? `Run the first blocker of ${ticket}?`
     : chain ? `Run the chain to ${ticket}?` : answering ? `Answer and start ${ticket}?` : `Start ${ticket || "the next eligible ticket"}?`;
   const conflict = access?.blocked?.conflict ?? (prior && prior.refusal || hold)?.conflict;
@@ -150,6 +165,7 @@ const draft = z.strictObject({
   project: z.string().max(32), tickets: z.string().max(2048), ...options,
   answer: z.string().max(4000), hold: z.string().max(64), link: z.string().max(128),
   review: z.literal("yes"), source: z.uuid(), choice, investigate: key,
+  epic: composeParameters.shape.epic, afterPlanId: composeParameters.shape.afterPlanId,
   plan: composeParameters.shape.plan, restore: z.uuid(), pending: z.string().max(4096), receipts: z.string().max(3700), numbering: z.string().max(256),
 }).partial();
 const auto = { value: "auto", text: "Auto" };
@@ -287,7 +303,7 @@ export function composeScreen(context: Context, raw: unknown, linked: boolean) {
     const action = input.investigate ? "investigate" : input.choice;
     const chosen = prior?.input ? captured(prior.input) : { model: preset, provider, limits: selection };
     const parameters = composeParameters.parse({
-      ticket, ...chosen, plan: input.plan, limits: input.plan || action === "investigate" ? limits.join(",") : chosen.limits,
+      ticket, ...chosen, epic: input.epic, afterPlanId: input.afterPlanId, plan: input.plan, limits: input.plan || action === "investigate" ? limits.join(",") : chosen.limits,
       choice: action, source: input.source, answer: holding ? answer : undefined,
     });
     const offer = composeItem(context, parameters);
@@ -303,7 +319,7 @@ export function composeScreen(context: Context, raw: unknown, linked: boolean) {
   if (!first) return warn(excluded.join("\n"));
   const bypass = first.dispatch.overrideLimits;
   const message = [
-    `${items.map(item => item.parameters.ticket || "Next eligible ticket").join(", ")} · ${first.name}`,
+    `${items.map(item => item.parameters.epic ? first!.action.title : item.parameters.ticket || "Next eligible ticket").join(", ")} · ${first.name}`,
     first.action.consequence,
     bypass.length === limits.length ? "Override all limits, including label limits and providers set to Off."
       : OVERRIDES.map(([id, text]) => bypass.includes(id)
