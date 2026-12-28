@@ -67,6 +67,19 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
+      - name: Prepare the simulator tool on disposable arm64 runners
+        if: runner.environment == 'github-hosted' && runner.arch == 'ARM64'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          if curl -fsSL --max-time 30 -o simslim.tar.gz \
+              https://github.com/mobai-app/simslim/releases/download/v0.18.0/simslim-v0.18.0-macos-arm64.tar.gz; then
+            echo "d161ce938945239bbaaea767969c56235cff4ed7605c0d60324a2646263c0020  simslim.tar.gz" | shasum -a 256 -c -
+            tar -xzf simslim.tar.gz simslim
+            echo "FACTORY_SIMSLIM=$RUNNER_TEMP/simslim" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Could not download simslim. Xcode will boot the stock Duo."
+          fi
       - name: Build once and run selected simulator tests
         env:
           TARGETS: ${{ needs.plan.outputs.simulator }}

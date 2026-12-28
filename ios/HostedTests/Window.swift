@@ -2,6 +2,17 @@ import UIKit
 import XCTest
 
 @MainActor
+extension UIView {
+    func find<T: UIView>(_ type: T.Type, where matches: (T) -> Bool = { _ in true }) -> T? {
+        if let item = self as? T, matches(item) { return item }
+        for child in subviews {
+            if let match = child.find(type, where: matches) { return match }
+        }
+        return nil
+    }
+}
+
+@MainActor
 extension XCTestCase {
     func withWindow(_ size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
                     body: @MainActor (UIWindow, UIWindowScene) async throws -> Void) async throws {
@@ -48,5 +59,71 @@ extension XCTestCase {
             if await XCTWaiter().fulfillment(of: [frame], timeout: timeout) != .completed { break }
         } while ContinuousClock.now < deadline
         return try XCTUnwrap(read(), "Waiting for \(state)")
+    }
+
+    func element(_ label: String, _ window: UIWindow, _ scene: UIWindowScene) async throws -> NSObject {
+        try await rendered(label, scene: scene) {
+            // An alert publishes its buttons before UIKit accepts their actions.
+            if let dialog = window.rootViewController?.presentedViewController {
+                guard dialog.viewIfLoaded?.window === window, !dialog.isBeingPresented,
+                      !dialog.isBeingDismissed, dialog.transitionCoordinator == nil else { return nil }
+            }
+            return visibleElement(label, in: window)
+        }
+    }
+
+    func cancelAlert(in window: UIWindow, scene: UIWindowScene) async throws {
+        let button = try await element("Cancel", window, scene)
+        XCTAssertTrue(button.accessibilityTraits.contains(.button))
+        let alert = try XCTUnwrap(window.rootViewController?.presentedViewController as? UIAlertController)
+        let cancel = try XCTUnwrap(alert.actions.first {
+            $0.style == .cancel && $0.isEnabled && $0.title == button.accessibilityLabel
+        })
+        var delivered = false
+        if #available(iOS 27.2, *) {
+            delivered = button.accessibilityActivate()
+            XCTAssertTrue(delivered)
+        } else {
+            // On 27.1 both accessible views reject activation. Mirror UIKit's order
+            // in the test host: dismiss, then deliver SwiftUI's installed action.
+            typealias Handler = @convention(block) (UIAlertAction) -> Void
+            let handler = try XCTUnwrap(cancel.value(forKey: "handler") as AnyObject?)
+            alert.dismiss(animated: false) {
+                unsafeBitCast(handler, to: Handler.self)(cancel)
+                delivered = true
+            }
+        }
+        _ = try await rendered("confirmation dismissed", scene: scene) {
+            delivered && window.rootViewController?.presentedViewController == nil ? true : nil
+        }
+    }
+
+    func visibleElement(_ label: String, in window: UIWindow) -> NSObject? {
+        var seen = Set<ObjectIdentifier>()
+        @MainActor func find(_ node: NSObject) -> NSObject? {
+            guard seen.insert(ObjectIdentifier(node)).inserted else { return nil }
+            if node.accessibilityLabel == label, !node.accessibilityFrame.isEmpty,
+               window.bounds.intersects(window.convert(node.accessibilityFrame, from: nil)) { return node }
+            for case let child as NSObject in node.accessibilityElements ?? [] {
+                if let result = find(child) { return result }
+            }
+            for child in (node as? UIView)?.subviews ?? [] {
+                if let result = find(child) { return result }
+            }
+            return nil
+        }
+        return find(window)
+    }
+
+    func enterText(_ text: String, in field: UITextField) {
+        // Exercise UIKit editing and the SwiftUI binding without presenting the system keyboard.
+        let original = field.inputView
+        field.inputView = UIView(frame: .zero)
+        defer {
+            field.resignFirstResponder()
+            field.inputView = original
+        }
+        guard field.becomeFirstResponder() else { return XCTFail("Could not focus the mounted field") }
+        field.insertText(text)
     }
 }

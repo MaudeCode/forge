@@ -5,17 +5,6 @@ import XCTest
 @testable import Factory
 
 @MainActor
-private extension UIView {
-    func find<T: UIView>(_ type: T.Type, where matches: (T) -> Bool = { _ in true }) -> T? {
-        if let item = self as? T, matches(item) { return item }
-        for child in subviews {
-            if let match = child.find(type, where: matches) { return match }
-        }
-        return nil
-    }
-}
-
-@MainActor
 final class RecoveryTests: XCTestCase {
     override func setUp() async throws {
         // The host launches a real controller with standard defaults. Stop its session

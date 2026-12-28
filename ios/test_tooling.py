@@ -34,6 +34,20 @@ class JourneyBudget(unittest.TestCase):
 
 
 class Selection(unittest.TestCase):
+    def test_hosted_duo_uses_latest_available_ios_without_touching_running_devices(self):
+        from ci_simulator import hosted_duo
+
+        duo = {"name": "iPhone Duo", "state": "Shutdown", "udid": "older"}
+        devices = {
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [duo],
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-10": [{**duo, "udid": "latest"}],
+            "com.apple.CoreSimulator.SimRuntime.iOS-28-0": [{**duo, "name": "iPhone 17"}],
+        }
+        self.assertEqual(hosted_duo(devices), "latest")
+        devices["com.apple.CoreSimulator.SimRuntime.iOS-27-10"][0]["state"] = "Booted"
+        self.assertIsNone(hosted_duo(devices))
+        self.assertIsNone(hosted_duo({}))
+
     def test_direct_changes_combine_and_shared_or_unknown_inputs_widen(self):
         self.assertEqual(affected(["ios/HostedTests/View.swift", "ios/FactoryCore/Tests/Link.swift"]),
                          {"HostedTests", "FactoryCoreTests"})

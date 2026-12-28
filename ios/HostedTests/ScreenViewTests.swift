@@ -5,10 +5,36 @@ import XCTest
 
 @MainActor
 final class ScreenViewTests: XCTestCase {
+    func testClearingFilterSearchRestoresEmptyDraft() async throws {
+        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
+            let form = FilterForm(title: nil, text: "", searchLabel: "Find a ticket", fields: [])
+            let sheet = FilterSheet(form: form) { _, _, _ in
+                XCTFail("Editing the search draft must not submit it")
+                return form
+            }
+            window.rootViewController = UIHostingController(rootView: sheet)
+            window.makeKeyAndVisible()
+            let field: UITextField = try await rendered("filter search field", scene: scene) {
+                window.find(UITextField.self) { $0.isEnabled && !$0.bounds.isEmpty }
+            }
+            enterText("APP-1", in: field)
+            let clear = try await element("Clear search", window, scene)
+            XCTAssertEqual(field.text, "APP-1")
+            XCTAssertTrue(clear.accessibilityTraits.contains(.button))
+            XCTAssertTrue(clear.accessibilityActivate())
+            let _: UITextField = try await rendered("empty search without a Clear button", scene: scene) {
+                guard let current = window.find(UITextField.self), current.text == "",
+                      visibleElement("Clear search", in: window) == nil else { return nil }
+                return current
+            }
+        }
+    }
+
     func testCompactPageRefreshesIntoANewDefinition() async throws {
         try await withWindow(CGSize(width: 382, height: 580), style: .light, category: .large) { window, scene in
             var changed = false
-            let view = ScreenView(title: "Work", load: { _ in
+            let view = ScreenView(title: "Work", load: { values in
+                XCTAssertTrue(values.isEmpty, "Cancel must not submit the form")
                 defer { changed = true }
                 return try self.document(changed: changed)
             }, follow: { _, _ in XCTFail("Unexpected link") }, close: { XCTFail("Unexpected dismissal") })
@@ -23,13 +49,12 @@ final class ScreenViewTests: XCTestCase {
             let added = try await element("Waiting", window, scene)
             let updated = try await element("Find runs", window, scene)
             XCTAssertLessThan(added.accessibilityFrame.midY, updated.accessibilityFrame.midY)
-            let apply = try await element("Apply", window, scene)
-            XCTAssertTrue(apply.accessibilityActivate())
-            _ = try await element("Review filters?", window, scene)
-            let cancel = try await element("Cancel", window, scene)
-            XCTAssertTrue(cancel.accessibilityActivate())
-            _ = try await rendered("confirmation dismissed", scene: scene) {
-                window.rootViewController?.presentedViewController == nil ? true : nil
+            // A second presentation proves SwiftUI cleared the pending command after Cancel.
+            for _ in 0..<2 {
+                let apply = try await element("Apply", window, scene)
+                XCTAssertTrue(apply.accessibilityActivate())
+                _ = try await element("Review filters?", window, scene)
+                try await cancelAlert(in: window, scene: scene)
             }
         }
     }
@@ -72,24 +97,5 @@ final class ScreenViewTests: XCTestCase {
          "layout":"list","panel":{"text":"Work","buttons":[{"intent":"refresh","text":"Refresh","symbol":"missing.symbol"}]},
          "sections":[],\(contents)}
         """.utf8), route: "/work")
-    }
-
-    private func element(_ label: String, _ window: UIWindow, _ scene: UIWindowScene) async throws -> NSObject {
-        try await rendered(label, scene: scene) {
-            var seen = Set<ObjectIdentifier>()
-            @MainActor func find(_ node: NSObject) -> NSObject? {
-                guard seen.insert(ObjectIdentifier(node)).inserted else { return nil }
-                if node.accessibilityLabel == label, !node.accessibilityFrame.isEmpty,
-                   window.bounds.intersects(window.convert(node.accessibilityFrame, from: nil)) { return node }
-                for case let child as NSObject in node.accessibilityElements ?? [] {
-                    if let result = find(child) { return result }
-                }
-                for child in (node as? UIView)?.subviews ?? [] {
-                    if let result = find(child) { return result }
-                }
-                return nil
-            }
-            return find(window)
-        }
     }
 }

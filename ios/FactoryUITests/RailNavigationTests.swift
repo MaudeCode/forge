@@ -144,14 +144,7 @@ final class RailNavigationTests: XCTestCase {
         try auditContrast(in: app, title: "Filters")
         let excluded = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Without tags")).firstMatch
         XCTAssertTrue(excluded.label.contains("None"), excluded.label)
-        search.tap()
-        let emptyValue = search.value as? String
-        search.typeText("APP-1")
-        XCTAssertEqual(search.value as? String, "APP-1")
-        let clearSearch = app.buttons["Clear search"].firstMatch
-        waitUntil("the search clear button") { clearSearch.exists }
-        clearSearch.tap()
-        waitUntil("the empty draft") { !clearSearch.exists && search.value as? String == emptyValue }
+        // ScreenViewTests owns editing and clearing the draft. Keep the dashboard handoff here.
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Project")).firstMatch)
         let example = app.buttons["Example"].firstMatch
         XCTAssertTrue(example.waitForExistence(timeout: Self.waitTimeout))

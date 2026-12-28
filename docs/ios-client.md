@@ -140,6 +140,10 @@ Run the cheapest owner of each contract. The package has no simulator dependency
 
 System journeys share one app handle per test and confirm the old process has stopped before resetting the fixture or relaunching. Both the test host and launched app disable activity mirroring. For recovery tests, the replacement response releases the held request before acknowledging the retry. The page copies its rendered text into its title so the existing bounded render wait can verify the exact path and query without another JavaScript round trip.
 
+For filter editing, `ScreenViewTests` mounts the production sheet and uses the hosted window helper to enter text with a local input view. It activates Clear through accessibility and checks that the draft empties and the button disappears. `RailNavigationTests` opens the native sheet from the signed-in dashboard, applies a project and reopens the sheet to check the selection. Keep text editing in the hosted test so keyboard animations cannot stall each subsequent system tap.
+
+For hosted confirmation alerts, use `cancelAlert(in:scene:)`. It checks the visible button against the enabled Cancel action. On iOS 27.1, UIKit exposes the button but rejects accessibility activation, so the test host dismisses the alert and calls its installed handler. Later runtimes use accessibility activation. The compact screen test opens the confirmation again to verify cancellation cleared the pending command without submitting.
+
 | Owner | Check | Evidence for shell links |
 | --- | --- | --- |
 | FactoryCore | `python3 ios/test_results.py` runs `swift test --package-path ios/FactoryCore` | `LinkTests` preserves encoded filters, rejects non-dashboard links and skips composer restoration. The web router comparison remains in `test/web-ui.test.ts`. |
