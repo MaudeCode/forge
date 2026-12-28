@@ -1,0 +1,22 @@
+{
+  "suites": {
+    "core": { "prePush": ["npm run check"] },
+    "browser": {},
+    "ios": {}
+  },
+  "rules": [
+    { "paths": [".github/workflows/ci.yml", "package.json", "package-lock.json", ".node-version"], "suites": "*" },
+    { "paths": ["web/lib/**", "ios/Factory/FactoryRail.js", "test/browser/ticket.*"], "suites": "*" },
+    { "paths": [".github/ci-suites.json", ".github/workflows/core-verify.yml"], "suites": ["core"] },
+    { "paths": [".github/workflows/browser-verify.yml"], "suites": ["browser"] },
+    { "paths": [".github/workflows/ios-verify.yml"], "suites": ["ios"] },
+    { "paths": [".github/workflows/release.yml", ".github/workflows/release-freeze.yml", ".githooks/**"], "suites": [] },
+    { "paths": ["**/*.md"], "suites": ["core"] },
+    { "paths": ["web/**", "test/browser/**"], "suites": ["core", "browser"] },
+    { "paths": ["ios/**", "design/**"], "suites": ["core", "ios"] },
+    {
+      "paths": ["src/**", "test/**", "tsconfig.json", "scripts/**", "deploy/**", "config.example.jsonc", "install-release", "LICENSE", ".env.example", ".gitignore"],
+      "suites": ["core"]
+    }
+  ]
+}

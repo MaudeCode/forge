@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@lobehub/icons-static-svg": "^1.95.1",
+    "@maudecode/ci": "github:MaudeCode/.github#45b696213cee0945442d2ca8d73e3160a0c4f5b7",
     "@preact/signals": "2.11.3",
     "@primer/octicons": "19.40.0",
     "@types/node": "24.10.1",

@@ -41,8 +41,7 @@ jobs:
           tag: ${{ inputs.tag }}
           sha: ${{ inputs.sha }}
           checks: |
-            ci.yml: Checks (*
-            ci.yml: Browser (*
+            ci.yml: CI Gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.check.outputs.sha }}
@@ -78,17 +77,31 @@ jobs:
         uses: MaudeCode/.github/actions/release-freeze@43447a6baf6a39d3d09d166c09e04e47cdb5fba1 # main, 2026-12-22
         with: { mode: end }
 
-  # Runs only when the commit's push run has not already passed CI.
-  verify:
+  # Every suite runs, but only when the commit's push run has not already passed CI.
+  verify-core:
     needs: preflight
     if: needs.preflight.outputs.verified != 'true'
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/core-verify.yml
+    with:
+      sha: ${{ needs.preflight.outputs.sha }}
+
+  verify-browser:
+    needs: preflight
+    if: needs.preflight.outputs.verified != 'true'
+    uses: ./.github/workflows/browser-verify.yml
+    with:
+      sha: ${{ needs.preflight.outputs.sha }}
+
+  verify-ios:
+    needs: preflight
+    if: needs.preflight.outputs.verified != 'true'
+    uses: ./.github/workflows/ios-verify.yml
     with:
       sha: ${{ needs.preflight.outputs.sha }}
 
   publish-ios:
     name: Publish changed iOS client
-    needs: [preflight, freeze, verify]
+    needs: [preflight, freeze, verify-core, verify-browser, verify-ios]
     if: ${{ !failure() && !cancelled() && needs.preflight.outputs.ios_changed == 'true' }}
     runs-on: xcode-27
     environment: testflight
@@ -157,8 +170,8 @@ jobs:
 
   release:
     name: Tag and create GitHub release
-    needs: [preflight, freeze, verify, publish-ios]
-    # A skipped verify is a pass; a failed one stops the release.
+    needs: [preflight, freeze, verify-core, verify-browser, verify-ios, publish-ios]
+    # A skipped suite is a pass; a failed one stops the release.
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

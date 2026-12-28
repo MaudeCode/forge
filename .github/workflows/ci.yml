@@ -1,55 +1,100 @@
 name: CI
 
+# CI.md in MaudeCode/.github: the router selects the suites a change reaches from .github/ci-suites.json, each suite
+# runs its verify workflow, and CI Gate, a required check, passes when every selected suite passed.
 on:
-  # The release runs these checks on the commit it releases when its push run has not passed them.
-  workflow_call:
-    inputs:
-      sha:
-        description: The commit to check; empty checks the run's commit.
-        type: string
-        default: ""
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push replaces a pull request's run. Each commit on main keeps its own: a release reuses its checks, and GitHub
-# would cancel a run left waiting in a shared group.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A push to main queues behind the one before it. Every other run stands alone: a pull request's first attempt
+  # cancels the runs it replaces in `supersede`, and never waits for them to stop.
+  group: >-
+    ci-${{ github.event_name == 'push' && github.run_attempt == '1' && github.ref
+    || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: false
 
 jobs:
-  checks:
-    name: Checks (ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  supersede:
+    name: Supersede
+    if: github.event_name == 'pull_request' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true # a fork's token cannot cancel
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this pull request's older runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          BRANCH: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          workflow="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .workflow_id)"
+          # The branch can hold URL-significant characters, so it goes as a query field. Another pull request from
+          # the same branch, to another base, keeps its runs.
+          gh api --method GET --paginate "repos/$REPO/actions/workflows/$workflow/runs" \
+            -f event=pull_request -f branch="$BRANCH" -F per_page=100 \
+            --jq ".workflow_runs[] | select(.id < $RUN_ID and .status != \"completed\"
+              and any(.pull_requests[]; .number == $PR)) | .id" |
+            while read -r id; do
+              gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null && echo "Cancelled run $id"
+            done
+
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # a push compares with the last commit this workflow passed on
+    outputs:
+      suites: ${{ steps.suites.outputs.suites }}
+      core: ${{ steps.suites.outputs.core }}
+      browser: ${{ steps.suites.outputs.browser }}
+      ios: ${{ steps.suites.outputs.ios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: suites
+        uses: MaudeCode/.github/actions/ci-suites@45b696213cee0945442d2ca8d73e3160a0c4f5b7 # main, 2026-12-26
+
+  core:
+    name: core
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    uses: ./.github/workflows/core-verify.yml
 
   browser:
-    name: Browser (ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: browser
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    uses: ./.github/workflows/browser-verify.yml
+
+  ios:
+    name: ios
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    uses: ./.github/workflows/ios-verify.yml
+
+  gate:
+    name: CI Gate
+    needs: [changes, core, browser, ios]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: MaudeCode/.github/actions/ci-gate@45b696213cee0945442d2ca8d73e3160a0c4f5b7 # main, 2026-12-26
         with:
-          ref: ${{ inputs.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps --only-shell chromium webkit
-      - run: npm run test:browser
+          needs: ${{ toJSON(needs) }}
+          selected: ${{ needs.changes.outputs.suites }}

@@ -1,0 +1,65 @@
+# Testing
+
+Run the narrowest check that covers the change while working, then `npm run check` before pushing. CI runs the rest.
+
+| To check | Run |
+| --- | --- |
+| One unit test file | `node --test test/policy.test.ts` |
+| One unit test | `node --test --test-name-pattern="quota" test/policy.test.ts` |
+| One browser check, in both browsers | `FIXTURE_TEST=queue.reorder npm run test:browser` |
+| The same check in one browser | `FIXTURE_BROWSER=webkit FIXTURE_TEST=queue.reorder npm run test:browser` |
+| Types, source checks and vendored files | `npm run check` |
+| Every unit test | `npm test` |
+| Every browser check | `npm run test:browser` |
+
+[Source layout](source-layout.md) names the tests that cover each source file. A `FIXTURE_TEST` that matches no case passes without running one, so check that its result lines appear.
+
+## CI
+
+`.github/ci-suites.json` routes each changed path to the suites it can break, and `ci.yml` runs only those. `CI Gate` passes when every selected suite passed. It follows the shared [CI contract](https://github.com/MaudeCode/.github/blob/main/CI.md).
+
+| Suite | Runs | Reached by |
+| --- | --- | --- |
+| `core` | `npm run check` and `npm test` | Everything but the other suites' workflows, the release workflows and the hook |
+| `browser` | The fixtures, one job for each runner and browser | `web/` and `test/browser/` |
+| `ios` | A compile of the client and its UI test bundle | `ios/`, `design/`, `web/lib/` and the ticket fixture |
+
+- A path no rule names runs every suite, as do `ci.yml`, the package files and `.node-version`. When a suite starts reading a new directory, add the directory to that suite's rule.
+- `node_modules/.bin/maudecode-ci suites --base origin/main --merge-base --explain` shows what a branch would run and why.
+- A new push cancels the pull request's older run. Runs on `main` queue, and each compares with the last commit that passed there.
+- CI uses fixture-owned temporary state and never deploys or reads production credentials.
+
+`git config core.hooksPath .githooks` turns on the pre-push hook, which runs `npm run check` for a branch that reaches `core`. Every worktree of the clone shares the setting.
+
+## Source checks
+
+`npm run check` also runs:
+
+- `scripts/check-hygiene.ts`, which refuses a test that races its result against a timer (await the operation while the work it must not wait for stays held) or sleeps for a fixed time, anywhere under `test/`. A file that must poll on a real timer is listed there with its reason. It flags rail action assertions that wait only for Back, which can appear before the selected run loads. It also rejects loopback probes that release a port before handing it to the server. Listen on port zero or hand over the bound listener as in `test/web-listener.ts`. It also refuses browser JavaScript that does not parse or that imports a file that is not there.
+- `scripts/vendor-web.ts --check`, which refuses `web/vendor/` files, or an `icons.js` version in `web/ui/primitives.js`, that differ from what the installed packages give.
+
+Tests use fixtures and temporary state. They cover quota policy, provider routing, ownership, manual dispatch, monitoring, reopened tickets, merge approval, the journal, web authentication, the web app's live stream, and the Inbox triage sandbox. They do not require production credentials or prove compatibility with a live T3 build.
+
+- CI repair tests (`test/repair.test.ts`) put a fake `gh` on `PATH` that answers workflow-run lists, run jobs and pull request reads by workflow, run and number, and fails any other call; each rule that holds a failed run back has a test that fails without it.
+- Upstream review tests (`test/upstream.test.ts`) put `test/fixtures/upstream-gh.cjs` on `PATH` as `gh`; it lists releases and answers the GraphQL release comparison from a synthetic commit graph, including releases behind, identical to or diverged from the watermark, lists no open pull requests for the project, and fails any other call.
+- Browser fixtures under `test/browser` mount the real pages with synthetic data, and `npm run test:browser` runs them all. [Browser fixtures](#browser-fixtures) covers the runners, and each page's section in the web guides names its fixture and checks.
+- [Triage tests](triage-internals.md#triage-tests) never run a live model.
+- `npm test` runs test files side by side but the tests inside a file one after another, so give a slow area its own file. A fixture that needs a Git repository builds it once per file with `gitTemplate` (`test/git-template.ts`) and copies it for each test.
+- Set up a scheduler test with the helpers in `test/test-env.ts`, which `test/dispatch-fixture.ts` re-exports: `createTempDir`, `createTempGitRepo`, `createTestConfig`, `installTestConfig`, `installFakeGh`, `setEnv` and `quotaWindows`. Each undoes itself when the test ends, passed or failed. Close a store or service with `onCleanup` instead of `t.after`, so it closes before its directory is removed. A new required setting needs its test default only in `createTestConfig`.
+- `test/runtime-boundary.test.ts` checks for cycles of relative imports in `src/**/*.ts` and `web/**/*.js`, including re-exports and literal dynamic imports. Only the registry and adapter may import T3 protocol code.
+- `test/docs.test.ts` checks every relative link and heading anchor in the root and `docs/` Markdown files, that every test file a guide names exists, and that `config.example.jsonc` shows every setting and stays valid.
+
+When two stores open a rollback-journal database together, SQLite can refuse a lock upgrade immediately. Forge retries the switch to WAL on `SQLITE_BUSY` for up to 60 seconds. The [state store](scheduler-internals.md#state-store) tests in `test/store.test.ts` force this collision with a real writer lock.
+
+## Browser fixtures
+
+`npm run test:browser` runs every fixture in `test/browser` in Chromium and WebKit and fails when any check fails. Fixtures use synthetic data and never dispatch real tickets. It has two runners, which can also be started alone with `node`:
+
+- `test/browser/runs-regressions.mjs` runs each fixture's own checks at 1280, 390 and 669 px wide, or at the sizes its table names.
+- `test/browser/duo-regressions.mjs` drives the fixtures with real touch and keyboard input at the foldable widths, including native Enter handling.
+
+Both serve the repository root themselves on a free loopback port. `FIXTURE_ORIGIN` and `FACTORY_FIXTURE_URL` point the first and the second at another server instead, `PLAYWRIGHT_MODULE` names another Playwright installation, `FIXTURE_BROWSER` runs only `chromium` or `webkit`, and `FIXTURE_TEST` runs only the cases whose name contains it, such as `FIXTURE_TEST=queue.reorder npm run test:browser`. Add a new check to the runner's table: exporting it from the fixture does not run it.
+
+A fixture never sleeps for a fixed time. `test/browser/search.js` has the two waits. `settle()` returns once no view is loading, no response is being read, no history move is under way and three frames in a row changed nothing. `until()` waits for a named state, such as a request a fixture holds or a product timer. Both fail after thirty seconds and say what they waited for. Notices stay on screen in a fixture, because their real timer would run out during a slow step; `toast.js` checks their lifetime. A fixture's module awaits its first page, because the runners start a check once the module has loaded.
+
+To look at one fixture by hand, serve the repository root with a static HTTP server, open the page its guide names and run its command in the browser console.

@@ -1,24 +1,17 @@
-name: Forge iOS
+name: Verify iOS
+
+# The ios suite: the client and its UI test bundle compile.
+# ci.yml calls it when a change reaches the suite, and release.yml when the released commit has not passed CI.
 on:
-  workflow_dispatch:
-  pull_request:
-    paths: &paths
-      - 'ios/**'
-      - 'design/Factory.icon/**'
-      # FactoryRail.js imports these, and ios/test-rail.py serves the ticket fixture.
-      - 'web/lib/**'
-      - 'test/browser/ticket.*'
-      - '.github/workflows/ios.yml'
-  push:
-    branches: [main]
-    paths: *paths
+  workflow_call:
+    inputs:
+      sha:
+        description: The commit to check; empty checks the run's commit.
+        type: string
+        default: ""
 
 permissions:
   contents: read
-
-concurrency:
-  group: factory-ios-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -26,6 +19,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
       - name: Compile the client and UI test bundle
         env:
           DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer

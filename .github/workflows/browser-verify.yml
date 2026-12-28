@@ -1,0 +1,39 @@
+name: Verify browser
+
+# The browser suite: every fixture, with each runner and browser on a machine of its own.
+# ci.yml calls it when a change reaches the suite, and release.yml when the released commit has not passed CI.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: The commit to check; empty checks the run's commit.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    name: ${{ matrix.runner }} (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false # one run reports every failure
+      matrix:
+        runner: [runs, duo]
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell ${{ matrix.browser }}
+      - run: node test/browser/${{ matrix.runner }}-regressions.mjs
+        env:
+          FIXTURE_BROWSER: ${{ matrix.browser }}
