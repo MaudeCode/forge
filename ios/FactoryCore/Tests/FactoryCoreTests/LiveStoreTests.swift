@@ -450,3 +450,39 @@ extension LiveStoreTests {
         XCTAssertEqual(peer.requests.count, 2)
     }
 }
+
+extension LiveStoreTests {
+    func testSettingsKeepUnsentChangesAcrossRemovedFieldsAndSaveFailure() async throws {
+        let peer = Peer(), store = try LiveStore(file: directory().appending(path: "state"), transport: peer)
+        let draft = store.settings
+        let field = #"{"id":"future","text":"Future option","control":"text","value":"old"}"#
+        func page(_ fields: String) -> Data {
+            Data("""
+            {"version":1,"presentation":"native","route":"/settings","requires":["settings.v1"],
+             "base":"\(String(repeating: "a", count: 64))","changes":0,
+             "tabs":[{"id":"one","text":"One","groups":[{"id":"new","text":"New","fields":[\(fields)],"menu":[],"actions":[]}]},
+                     {"id":"two","text":"Two","groups":[]}]}
+            """.utf8)
+        }
+        peer.read = { _ in page(field) }
+        await draft.perform()
+        XCTAssertEqual(draft.values["future"], "old")
+        draft.update(["future":"edited"])
+        draft.tab = "two"
+        peer.read = { _ in page("") }
+        await draft.perform()
+        XCTAssertNotNil(draft.message)
+        XCTAssertEqual(draft.changes, 1)
+        peer.read = { request in
+            guard case .saveSettings(let body) = request else { XCTFail("Expected a save"); throw LiveError.invalid }
+            XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("edited"))
+            throw LiveError.unavailable
+        }
+        await draft.perform(.save)
+        draft.tab = "one"
+        XCTAssertEqual(store.settings.values["future"], "edited")
+        XCTAssertNotNil(draft.message)
+        store.logout()
+        XCTAssertTrue(draft.values.isEmpty)
+    }
+}

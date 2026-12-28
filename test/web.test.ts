@@ -10,7 +10,7 @@ import { Socket } from "node:net";
 import { createWebStream } from "../src/web-stream.ts";
 import { createFactoryWeb, webConfigSchema } from "../src/web.ts";
 import { TABS } from "../web/lib/router.js";
-import { setEnv } from "./test-env.ts";
+import { createTestConfig, setEnv } from "./test-env.ts";
 import { serveControl, type ControlCommand } from "../src/control.ts";
 
 test("native revisions count only delivered state and heartbeat repeats the last revision", t => {
@@ -71,7 +71,7 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
@@ -81,7 +81,7 @@ async function webFixture(t: TestContext) {
     report: () => f.report,
     history: after => after === undefined ? f.history : { jobs: f.history, cursor: "2026-01-02T00:00:00Z" },
     ticketKeyRevision: () => f.ticketKeyRevision,
-    readState: () => ({ config: { enabled: false, projects: [{ key: "APP" }] }, status: { jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
+    readState: () => ({ config: f.settings ?? { enabled: false, projects: [{ key: "APP" }] }, status: { jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
@@ -166,6 +166,37 @@ async function nativeFixture(t: TestContext, preview: string | undefined) {
   });
   return { f, screen };
 }
+
+async function settingsFixture(t: TestContext) {
+  const { f, screen } = await nativeFixture(t, "shell/session,/settings");
+  const config = createTestConfig(f.dir, f.dir);
+  f.settings = config;
+  const client = { route: "/settings", versions: [1], capabilities: ["controls", "settings.v1"] };
+  const read = async (input: object = {}) => (await screen({ ...client, input })).json();
+  const save = (input: object) => f.request("/api/config", {
+    method: "POST", headers: { Cookie: f.cookie }, body: JSON.stringify({ native: { ...client, input } }),
+  });
+  return { f, config, read, save, screen };
+}
+
+test("native settings bind edits to the offered fields and original configuration", async t => {
+  const { f, config, read, save, screen } = await settingsFixture(t);
+  assert.equal((await (await screen({ route: "/settings" })).json()).presentation, "legacy");
+  const page = await read();
+  assert.equal(page.presentation, "native");
+  assert.equal(page.tabs.length, 7);
+  assert.ok(!JSON.stringify(page).includes(config.runtime.credentialFile));
+  const edit = (values: object) => ({ base: page.base, edits: [{ values }] });
+  const draft = edit({ "discovery.emptyCooldownHours": "48" });
+  assert.equal((await read(draft)).changes, 1);
+  assert.equal((await save(edit({ "runtime.credentialFile": "invalid" }))).status, 409);
+  assert.equal(f.calls.filter(c => c.args[0] === "config-save").length, 0);
+  assert.equal((await save(draft)).status, 200);
+  assert.deepEqual(f.calls.at(-1)?.input, { base: config, config: { ...config, discovery: { ...config.discovery, emptyCooldownHours: 48 } } });
+  config.idleMinutes++;
+  assert.equal((await save(draft)).status, 409);
+  assert.equal(f.calls.filter(c => c.args[0] === "config-save").length, 1);
+});
 
 async function actionFixture(t: TestContext, start = false) {
   const { f, screen } = await nativeFixture(t, "/runs,/runs/:id,/start");

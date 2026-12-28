@@ -136,7 +136,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var live: LiveStore?
     private var starts = [Screen.Entry]()
     private weak var startSheet: UIViewController?
-    private var screenEntry, detailEntry, ticketEntry, listEntry, storageEntry, controlsEntry: Screen.Entry?
+    private var screenEntry, detailEntry, ticketEntry, listEntry, storageEntry, controlsEntry, settingsEntry: Screen.Entry?
     private var savedList = Screen.ListState(), savedStorage = Screen.ListState()
     private var detailHost: UIHostingController<ScreenView>?
     private var detailWidth: NSLayoutConstraint?
@@ -263,6 +263,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                     nativeMode = status.mode
                     screenEntry = status.screen
                     listEntry = status.list
+                    settingsEntry = status.settings
                     controlsEntry = status.controls
                     detailEntry = status.detail
                     ticketEntry = status.ticket
@@ -474,6 +475,19 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
         if rail.tab == "/controls", !rail.back, let entry = controlsEntry, entry.valid, live != nil {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
+        }
+        if rail.tab == "/controls", let entry = settingsEntry, entry.valid, entry.route == "/settings", let live {
+            items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in
+                guard let self, self.live === live else { return }
+                let view = SettingsView(draft: live.settings) { [weak self] path in
+                    guard let self, self.live === live, let url = self.dashboard.localPage(path) ?? Screen.webURL(path) else { return }
+                    UIApplication.shared.open(url)
+                }
+                let sheet = UIHostingController(rootView: view)
+                sheet.modalPresentationStyle = .fullScreen
+                self.screenSheet = sheet
+                self.present(sheet, animated: true)
+            })
         }
         guard let content = nav.topViewController else { return }
         let hasControls = rail.tabs.contains { $0.path == "/controls" }

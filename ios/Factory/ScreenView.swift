@@ -558,10 +558,9 @@ struct ScreenView: View {
     private func target<Content: View>(_ view: Content, _ menu: [Screen.Command]?, path: String? = nil,
                                        item: Screen.Row? = nil, section: String? = nil) -> some View {
         if let menu, !menu.isEmpty {
-            view.contentShape(Rectangle())
-                .contextMenu { buttons(menu, path: path, item: item, section: section, menu: true) }
-                // SwiftUI prepends each action to UIKit's custom actions.
-                .accessibilityActions { buttons(Array(menu.reversed()), path: path, item: item, section: section, menu: true, voice: true) }
+            view.screenMenu(menu) { commands, voice in
+                buttons(commands, path: path, item: item, section: section, menu: true, voice: voice)
+            }
         } else { view }
     }
 
@@ -718,5 +717,18 @@ struct StartScreen: View {
             .onChange(of: phase) { _, next in if next == .active { live.foreground() } }
             .onChange(of: live.connection) { _, next in if next == .signedOut { screen.close() } }
             .onDisappear { live.leaveStart() }
+    }
+}
+
+extension View {
+    @ViewBuilder func screenMenu<Actions: View>(_ menu: [Screen.Command],
+        @ViewBuilder buttons: @escaping ([Screen.Command], Bool) -> Actions) -> some View {
+        if menu.isEmpty { self }
+        else {
+            contentShape(Rectangle())
+                .contextMenu { buttons(menu, false) }
+                // SwiftUI prepends each action to UIKit's custom actions.
+                .accessibilityActions { buttons(Array(menu.reversed()), true) }
+        }
     }
 }

@@ -12,7 +12,8 @@ extension Screen {
         public struct Field: Decodable, Sendable, Identifiable {
             public let id, control, text: String
             public let value: String?
-            public let required, available, unlimited: Bool?
+            public let required, available, unlimited, refresh: Bool?
+            public let immediate: String?
             public let options: [Option]?
             public let when: Condition?
             public let min, max, step, minLength, maxLength: Int?

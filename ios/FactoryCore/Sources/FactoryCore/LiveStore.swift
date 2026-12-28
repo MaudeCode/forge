@@ -34,6 +34,7 @@ public final class LiveStore: ObservableObject {
     }
 
     private let file: URL
+    public let settings: SettingsDraft
     private let transport: any LiveTransport
     private var selection = Selection()
     private var generation = 0
@@ -59,6 +60,7 @@ public final class LiveStore: ObservableObject {
          wait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) throws {
         self.wait = wait
         self.file = file
+        settings = SettingsDraft(transport: transport)
         self.transport = transport
         cache = try LiveCache.read(file)
     }
@@ -124,6 +126,7 @@ public final class LiveStore: ObservableObject {
 
     public func logout() {
         suspend()
+        settings.logout()
         connection = .signedOut
         cache = LiveCache()
         state = LiveState()

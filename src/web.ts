@@ -8,7 +8,8 @@ import { buildDispatchCommand, callControl, type ControlCommand } from "./contro
 import { overrideLimitsSchema, dispatchProviderSchema } from "./config.ts";
 import { body, createWebAuth, json, type WebAuthOptions } from "./web-auth.ts";
 import { nativeHistory } from "./web-native-runs.ts";
-import { nativeScreen } from "./web-native.ts";
+import { settingsDraft } from "./web-native-settings.ts";
+import { nativeScreen, screenRequest } from "./web-native.ts";
 import { createNativeActions } from "./web-native-actions.ts";
 import { createStaticHandler } from "./web-static.ts";
 import { createWebStream, ON_DEMAND, sectionSet, shown, type WebStreamOptions } from "./web-stream.ts";
@@ -378,9 +379,12 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             });
           settingsBusy = true;
           try {
+            const native = path === "/api/config" ? z.object({ native: screenRequest }).safeParse(input).data : undefined;
+            const draft = native && settingsDraft(native.native, readState);
+            if (native && !draft) return json(res, 409, { message: "Settings changed. Review your draft before reloading." });
             const result =
               path === "/api/config"
-                ? await run(["config-save"], input)
+                ? await run(["config-save"], draft?.payload ?? input)
                 : await run([
                     toggles[path][
                       z.object({ enabled: z.boolean() }).strict().parse(input)
@@ -392,6 +396,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
             return json(
               res,
               result.code ? 409 : 200,
+              native ? (result.code ? { message: "Could not save settings. Check the fields and reload if settings changed." } : { ok: true }) :
               result.code ? result.data : { ok: true, config: path === "/api/config" ? result.data : undefined },
             );
           } finally {

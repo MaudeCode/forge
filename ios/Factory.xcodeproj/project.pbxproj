@@ -11,6 +11,7 @@
 		07DEE6E575603F24085576DD /* Factory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331FF79509B5867BA0727862 /* Factory.swift */; };
 		661782417AC54BEAA4678851 /* FilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43076371CC83447487ED743F /* FilterSheet.swift */; };
 		A39700000000000000000001 /* ScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39700000000000000000002 /* ScreenView.swift */; };
+		A40700000000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40700000000000000000002 /* SettingsView.swift */; };
 		A39500000000000000000001 /* SignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39500000000000000000002 /* SignIn.swift */; };
 		2351CD903662F899B905DAB7 /* Factory.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3800861A702B645F2C25C0E2 /* Factory.icon */; };
 		437F5192E8FE4E00E1C2255C /* RailNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07741295A21175D6D7B9006B /* RailNavigationTests.swift */; };
@@ -36,6 +37,7 @@
 		331FF79509B5867BA0727862 /* Factory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Factory.swift; sourceTree = "<group>"; };
 		43076371CC83447487ED743F /* FilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterSheet.swift; sourceTree = "<group>"; };
 		A39700000000000000000002 /* ScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenView.swift; sourceTree = "<group>"; };
+		A40700000000000000000002 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A39500000000000000000002 /* SignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignIn.swift; sourceTree = "<group>"; };
 		3800861A702B645F2C25C0E2 /* Factory.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Factory.icon; sourceTree = "<group>"; };
 		3E6F7FCD4014A6FC8D9AEAD2 /* Factory.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Factory.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -83,6 +85,7 @@
 				331FF79509B5867BA0727862 /* Factory.swift */,
 				43076371CC83447487ED743F /* FilterSheet.swift */,
 				A39700000000000000000002 /* ScreenView.swift */,
+				A40700000000000000000002 /* SettingsView.swift */,
 				A39500000000000000000002 /* SignIn.swift */,
 				66978E7DC06C39670F4DCCD9 /* FactoryRail.js */,
 				46FD1622F79EB4B2696B2261 /* Info.plist */,
@@ -236,6 +239,7 @@
 				07DEE6E575603F24085576DD /* Factory.swift in Sources */,
 				661782417AC54BEAA4678851 /* FilterSheet.swift in Sources */,
 				A39700000000000000000001 /* ScreenView.swift in Sources */,
+				A40700000000000000000001 /* SettingsView.swift in Sources */,
 				A39500000000000000000001 /* SignIn.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

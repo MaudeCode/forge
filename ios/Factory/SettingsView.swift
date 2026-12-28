@@ -1,0 +1,173 @@
+import FactoryCore
+import SwiftUI
+
+struct SettingsView: View {
+    typealias Group = Screen.Settings.Group
+    @ObservedObject var draft: SettingsDraft
+    let open: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var selected: [String: String] = [:]
+    @State private var confirm: Screen.Command?
+    @State private var leaving = false
+    @State private var discarding = false
+    @State private var dragID = UUID().uuidString
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let message = draft.message { Text(verbatim: message).accessibilityAddTraits(.updatesFrequently) }
+                if let page = draft.page {
+                    Picker("Section", selection: $draft.tab) {
+                        ForEach(page.tabs) { Text(verbatim: $0.text).tag($0.id) }
+                    }
+                    .pickerStyle(.menu)
+                    if let tab = page.tabs.first(where: { $0.id == draft.tab }) {
+                        content(tab)
+                    }
+                } else if draft.busy {
+                    ProgressView("Loading settings")
+                } else {
+                    ContentUnavailableView("Settings unavailable", systemImage: "gearshape")
+                }
+            }
+            .disabled(draft.busy)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(draft.changes == 0 ? "Settings" : "Settings · \(draft.changes)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close settings", systemImage: "xmark") {
+                        if draft.changes > 0 { leaving = true } else { dismiss() }
+                    }.disabled(draft.busy).help("Close settings")
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
+                        .help("Refresh settings").disabled(draft.busy)
+                    if draft.changes > 0 {
+                        Button("Discard changes", systemImage: "arrow.uturn.backward") { discarding = true }
+                            .help("Discard changes").disabled(draft.busy)
+                        Button("Save changes", systemImage: "checkmark") { run(.save) }
+                            .help("Save changes").keyboardShortcut("s").disabled(draft.busy)
+                    }
+                }
+            }
+            .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
+                Button("Keep draft and close") { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            }
+            .confirmationDialog("Discard unsaved changes?", isPresented: $discarding, titleVisibility: .visible) {
+                Button("Discard changes", role: .destructive) { selected = [:]; run(.discard) }
+            }
+            .alert(confirm?.dialog?.title ?? "", isPresented: Binding(get: { confirm != nil },
+                set: { if !$0 { confirm = nil } }), presenting: confirm) { command in
+                Button(command.dialog?.confirm ?? command.text, role: .destructive) { invoke(command) }
+                Button("Cancel", role: .cancel) {}
+            } message: { command in Text(verbatim: command.dialog?.message ?? "") }
+        }
+        .interactiveDismissDisabled(draft.busy || draft.changes > 0)
+        .task { if draft.page == nil || draft.changes == 0 { await draft.perform() } }
+    }
+
+    private func run(_ operation: SettingsDraft.Operation) {
+        Task { await draft.perform(operation) }
+    }
+
+    @ViewBuilder private func content(_ tab: Screen.Settings.Tab) -> some View {
+        let rows = tab.groups.filter { $0.parent == nil && $0.order != nil }
+        let active = rows.first { $0.id == selected[tab.id] } ?? rows.first
+        if tab.groups.isEmpty { Text("No settings available").foregroundStyle(.secondary) }
+        ForEach(tab.groups.filter { $0.parent == nil && $0.order == nil }) { group($0) }
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { row in
+                    HStack {
+                        FilterSheet.choice(row.text, selected: row.id == active?.id) { selected[tab.id] = row.id }
+                        if !row.menu.isEmpty { Menu("Actions for " + row.text, systemImage: "ellipsis.circle") {
+                            commands(row.menu)
+                        }.labelStyle(.iconOnly).help("Actions for " + row.text) }
+                        handle(row)
+                    }.screenMenu(row.menu) { menu, _ in commands(menu) }
+                }
+            }
+            if let active {
+                group(active)
+                ForEach(tab.groups.filter { $0.parent == active.id }) { group($0) }
+            }
+        }
+    }
+
+    @ViewBuilder private func group(_ group: Group) -> some View {
+        Section {
+            if let detail = group.detail { Text(verbatim: detail).foregroundStyle(.secondary) }
+            ForEach(group.fields.filter { $0.visible(draft.values) }) { field in
+                control(field)
+            }
+            if !group.actions.isEmpty { commands(group.actions) }
+        } header: {
+            HStack {
+                Text(verbatim: group.text)
+                Spacer()
+                let menu = group.head ?? group.menu
+                if !menu.isEmpty {
+                    Menu("Actions for " + group.text, systemImage: "ellipsis.circle") { commands(menu) }
+                        .labelStyle(.iconOnly).help("Actions for " + group.text)
+                }
+                if group.parent != nil && group.order != nil { handle(group) }
+            }.screenMenu(group.head ?? group.menu) { menu, _ in commands(menu) }
+        }
+    }
+
+    private func handle(_ row: Group) -> some View {
+        Image(systemName: "line.3.horizontal").frame(width: 44, height: 44)
+            .contentShape(Rectangle()).accessibilityLabel("Move " + row.text)
+            .draggable(dragID + row.id)
+            .dropDestination(for: String.self) { values, _ in
+                guard let item = values.first, item.hasPrefix(dragID),
+                      let source = draft.page?.tabs.flatMap(\.groups).first(where: { dragID + $0.id == item }),
+                      source.order == row.order, source.id != row.id else { return false }
+                selected[draft.tab] = row.parent ?? row.id
+                run(.stage(source.id + ":to:" + row.id))
+                return true
+            }
+    }
+
+    @ViewBuilder private func control(_ field: Screen.Form.Field) -> some View {
+        let values = Binding(get: { draft.values }, set: { next in
+            if field.immediate == "repair" { run(.repair(next[field.id] == "true")) }
+            else {
+                draft.update(next)
+                if field.refresh == true { run(.refresh) }
+            }
+        })
+        VStack(alignment: .leading, spacing: 6) {
+            if ["text", "segment"].contains(field.control) {
+                Text(verbatim: field.text).font(.subheadline).foregroundStyle(.secondary)
+            }
+            FilterSheet.control(field, draft: values, largeText: typeSize.isAccessibilitySize)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .disabled(field.available == false)
+            if draft.invalid(field) { Text("Check " + field.text).foregroundStyle(.red).font(.footnote) }
+        }
+    }
+
+    private func commands(_ menu: [Screen.Command]) -> some View {
+        ForEach(menu) { command in
+            Button(command.denial ?? command.text, systemImage: ScreenView.symbol(command.symbol),
+                   role: command.destructive == true ? .destructive : nil) {
+                if command.dialog != nil { confirm = command } else { invoke(command) }
+            }.disabled(command.available == false || draft.busy).help(command.text)
+        }
+    }
+
+    private func invoke(_ command: Screen.Command) {
+        guard let key = command.target, command.available != false else { return }
+        switch command.intent {
+        case "choose": selected[draft.tab] = key
+        case "external": open(key)
+        case "apply": run(.stage(key))
+        default: break
+        }
+    }
+}

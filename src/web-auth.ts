@@ -9,6 +9,7 @@ import { runtimeMilestones } from "./runtimes.ts";
 import { cookie, equalSecret, oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
 import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
+import { settings } from "./web-native-settings.ts";
 import { previewEnabled } from "./web-native-offers.ts";
 import { storage } from "./web-native-storage.ts";
 import { composer, ticketPanel, detail, summary, runList, destinations } from "./web-native.ts";
@@ -193,6 +194,7 @@ export function createWebAuth(options: WebAuthOptions) {
         nativeHandoff: Boolean(options.oidc),
         ...(req.headers["x-forge-native"] === "session" && previewEnabled("shell/session")
           ? { signedIn: await signedIn(req), screen: previewEnabled(summary.route) ? summary : undefined,
+            settings: previewEnabled(settings.route) ? settings : undefined,
             controls: previewEnabled(destinations.route) ? destinations : undefined,
             list: previewEnabled(runList.route) ? runList : undefined,
             storage: previewEnabled(storage.route) ? storage : undefined,

@@ -118,6 +118,12 @@ Set `FORGE_NATIVE_PREVIEW=shell/session,/start/new,/start` on a fixture server. 
 
 **FORGE-400 parity evidence.** For `/start`, `/start/new` and `shell/requests`, `test/web.test.ts` covers scope, next eligible, answer binding, investigation and captured chain options. `test/hold-answer.test.ts` owns interruption and retry through tracker writes. FactoryCore’s `LiveStoreTests` exercises ordered receipts, duplicate prevention, missing replies, recovery and renumbering. Hosted `RecoveryTests` opens the signed-in link and declines the override. `ScreenViewTests` owns loading, failed and empty rendering. These synthetic checks leave installed-build evidence and the default unchanged.
 
+## Native settings preview
+
+Enable `shell/session,/settings` in `FORGE_NATIVE_PREVIEW` to offer the gear in Controls. The installed editor requests `/settings` with `controls` and `settings.v1`. Removing the preview leaves web Settings available. The tabs and their groups come from the server. Add a setting by registering a supported field, its bounds or choices and its writer together. For example, Discovery's cooldown uses the range control without a client property for that setting.
+
+The editor retains one in-memory draft per signed-in session. Close can keep it for a return visit. Refresh replays the ordered edits against the original base. Save posts the same envelope under `native` to `/api/config`. Only registered writers can modify a copy of the current configuration. Existing validation and the on-disk base check still run. Immediate repair switches use the existing switch route and never join the edits. Discard reloads, logout clears the draft, and a failed read or save leaves the unsaved values available.
+
 ## iPhone Duo app
 
 Open `ios/Factory.xcodeproj` with Xcode 27.1 or later. Set `FACTORY_HOST` in a private build configuration to Forge’s HTTPS hostname. Use `DEVELOPMENT_TEAM` from the signing account for device archives. Debug builds also accept a localhost fixture port.
