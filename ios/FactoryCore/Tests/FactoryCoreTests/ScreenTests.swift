@@ -92,12 +92,15 @@ final class ScreenTests: XCTestCase {
             rows.append(#"{"text":"Run","id":"\#(id)","link":{"route":"/runs/:id","presentation":"legacy","input":{"id":"\#(id)"}}}"#)
         }
         rows.append(#"{"text":"Detail","id":"selected","link":{"route":"/runs/:id","presentation":"native","input":{"id":"run-2"}}}"#)
+        for key in ["APP-8", "APP-8&token=bad"] {
+            rows.append(#"{"text":"Related","id":"\#(rows.count)","link":{"route":"/ticket","presentation":"native","input":{"id":"\#(key)"}}}"#)
+        }
         XCTAssertNotNil(Screen.webURL("https://example.test/build"))
         for href in ["http://example.test", "https://user:pass@example.test", "file:///tmp/private", "javascript:alert(1)"] {
             XCTAssertNil(Screen.webURL(href))
         }
         let screen = try page([mode], rows: rows.joined(separator: ","))
-        XCTAssertEqual(screen.sections[0].rows.compactMap { $0.link?.path }, ["/queue", "/runs/run-1", "/runs/run-2"])
+        XCTAssertEqual(screen.sections[0].rows.compactMap { $0.link?.path }, ["/queue", "/runs/run-1", "/runs/run-2", "/queue?ticket=APP-8"])
     }
 }
 

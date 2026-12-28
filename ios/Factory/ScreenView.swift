@@ -11,6 +11,7 @@ struct ScreenView: View {
     var start: LiveStore?
     var operations: [LiveOperation] = []
     var link: String?
+    var investigate = false
     var catalog: [LiveValue?] = []
     var live: LiveStore?
     var revision = 0
@@ -18,6 +19,7 @@ struct ScreenView: View {
     var save: (Screen.ListState, Bool) -> Void = { _, _ in }
     var browser: (String) -> Void = { _ in }
     var session: (String) -> Void = { _ in }
+    var ticketAction: (Screen.Command) -> Void = { _ in }
     var copyLinks: ([String]) -> Void = { _ in }
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -147,6 +149,7 @@ struct ScreenView: View {
                     if let link {
                         if draft.isEmpty { input = input.filter { ["model", "provider", "limits"].contains($0.key) } }
                         input["link"] = link
+                        if investigate { input["investigate"] = link }
                     }
                     input["receipts"] = operations.map { $0.id.uuidString.lowercased() }.joined(separator: ",")
                     input["pending"] = operations.filter { !$0.dismissible || $0.state == .uncertain }
@@ -157,7 +160,9 @@ struct ScreenView: View {
                 let result = try await load(input)
                 try Task.checkCancellation()
                 guard start != nil || input == applied else { return }
+                let tab = draft["tab"]
                 draft = result.form?.initial ?? [:]
+                if result.route == "/ticket", let tab { draft["tab"] = tab }
                 list.reconcile(result, address: applied["address"] ?? "")
                 page = result
                 if requested && start != nil { review = result.decision }
@@ -329,7 +334,7 @@ struct ScreenView: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            let exit = inline ? "Show full run" : "Close"
+            let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run") : "Close"
             Button(exit, systemImage: inline ? "safari" : "xmark", action: close).help(exit)
                 .keyboardShortcut(.cancelAction)
             buttons(page?.panel.buttons, path: pagePath)
@@ -377,7 +382,9 @@ struct ScreenView: View {
         case "collapse": return section != nil
         case "copyKey": return item?.key?.isEmpty == false
         case "external": return item?.links?.contains { $0.id == command.target && $0.url != nil } == true
-        case "session": return item != nil
+        case "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic":
+            return page.route == "/ticket" && command.subjectId != nil && live?.canWrite == true
+        case "session": return item != nil || command.subjectId != nil
         case "select": return item.map { ids.contains($0.id) } ?? false
         case "selectAll": return !ids.isEmpty
         case "done": return list.selecting
@@ -429,7 +436,8 @@ struct ScreenView: View {
             case "open", "copyLink":
                 if let path { follow(path, command.intent == "copyLink") }
             case "openNew": if let path { browser(path) }
-            case "session": if let item { session(item.id) }
+            case "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic": ticketAction(command)
+            case "session": if let id = command.subjectId ?? item?.id { session(id) }
             case "external":
                 if let url = item?.links?.first(where: { $0.id == command.target })?.url { browser(url.absoluteString) }
             case "copyKey": if let key = item?.key { UIPasteboard.general.string = key }

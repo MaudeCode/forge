@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, stateLabel, toneOf } from "../web/lib/format.js";
+import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
 import { nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
 import { composeScreen, startContext } from "./web-native-start.ts";
@@ -9,6 +9,7 @@ import type { WebStreamOptions } from "./web-stream.ts";
 // surface in. A link to a rolled-back surface still opens the dashboard.
 export const summary = { route: "/run-summary", text: "Run summary", symbol: "chart.bar" } as const;
 export const destinations = { route: "/controls", text: "Destinations", symbol: "list.bullet" } as const;
+export const ticketPanel = { route: "/ticket", text: "Ticket" } as const;
 export const detail = { route: "/runs/:id", text: "Run" } as const;
 export const composer = ["/start/new", "/start"].map(route => ({ route, text: "Start a run", symbol: "play.fill" }));
 const startRequirements = ["rail", "controls", "screen.v1", "start.v1"];
@@ -18,6 +19,7 @@ const requirements = {
   [summary.route]: ["controls", "screen.v1"],
   "/start": ["rail", "controls", "composer", "actions", "picker"],
   "/runs": ["rail", "controls", "lists", "runs", "segment"],
+  [ticketPanel.route]: ["rail", "controls", "ticket", "segment", "listActions"],
   [detail.route]: ["rail", "controls", "lists", "runDetail"],
 };
 type Surface = keyof typeof requirements;
@@ -81,7 +83,7 @@ const webMenu = [browser, { intent: "copyLink", ...actions.copyLink }];
 const collapse = { intent: "collapse", text: "Collapse section", symbol: "chevron.up",
   alternate: { text: "Expand section", symbol: "chevron.down" } };
 
-function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop: boolean, head = false) {
+function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop: boolean, head = false, selectable = true) {
   const links: { id: string; text: string; href: string; symbol: string; menu: typeof webMenu }[] = [];
   function add(id: string, raw: string, text: string, symbol: string) {
     const href = safeLink(raw);
@@ -101,7 +103,7 @@ function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop
   const key = ticketKey(job.ticketKey ?? job.label);
   const menu = head ? secondary : [
     { intent: "open", ...actions.open }, ...secondary,
-    { intent: "select", text: "Select " + job.label, symbol: "checkmark", alternate: { text: "Deselect " + job.label, symbol: "minus" } },
+    ...selectable ? [{ intent: "select", text: "Select " + job.label, symbol: "checkmark", alternate: { text: "Deselect " + job.label, symbol: "minus" } }] : [],
     ...(key ? [{ intent: "copyKey", text: "Copy ticket key", symbol: "doc.on.doc" }] : []),
   ];
   return { links, key, menu: [...menu, ...webMenu] };
@@ -165,7 +167,17 @@ function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, i
   };
 }
 
-export function nativeScreen(body: unknown, readState: WebStreamOptions["readState"], dataDir: string) {
+function historyRows(value: unknown) {
+  return Array.isArray(value) ? value.flatMap(row => {
+    const job = nativeJobs.shape.jobs.element.safeParse(row);
+    return job.success ? [job.data] : [];
+  }) : [];
+}
+
+export async function nativeScreen(body: unknown, readState: WebStreamOptions["readState"], dataDir: string, reads: {
+  ticket: (key: string) => Promise<{ code: number; data?: unknown }>;
+  history?: (after?: number, taskId?: string) => unknown;
+}) {
   const client = request.parse(body);
   if (!client.versions.includes(1)) return legacy("version");
   const supports = (capability: string) => client.capabilities.includes(capability);
@@ -189,6 +201,103 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
   if (blocked) return blocked;
   const surface = client.route as Exclude<Surface, "/start/new">;
   const pageLink = { intent: "copyLink", text: "Copy page link", symbol: "link" };
+  if (surface === ticketPanel.route) {
+    const { id } = z.strictObject({ id: z.string().regex(boundedTicketKeyPattern).transform(key => key.toUpperCase()) }).parse(client.input);
+    const record = await reads.ticket(id);
+    const ticket = record.data as Awaited<ReturnType<typeof import("./ticket-detail.ts").ticketDetail>>;
+    const { status, config } = readState();
+    const page = {
+      version: 1, presentation: "native", route: surface, layout: "detail", requires: requirements[surface],
+      invalidateOn: ["jobs", "plans", "upNext", "recent", "pinnedEpics", "triageResults", "ticketKeyRevision"],
+      panel: { text: id, menu: [pageLink], buttons: [{ intent: "refresh", ...actions.refresh }] },
+    };
+    if (record.code || !ticket?.id || ticket.key !== id) return versioned({
+      ...page, state: "error", sections: [], message: (record.data as { notFound?: boolean })?.notFound
+        ? id + " is unavailable in the configured projects." : "Could not read " + id + ". Try again.",
+    });
+    const jobs = nativeJobs.safeParse(status).data?.jobs;
+    if (!jobs) return legacy("unavailable");
+    const history = historyRows(reads.history?.(undefined, ticket.id)).filter(job => job.taskId === ticket.id);
+    const runs = runsList(history, jobs.filter(job => job.taskId === ticket.id), { state: "all" }).list;
+    const catalog = listConfig.safeParse(config).data ?? {};
+    const current = runs.find(isOpen);
+    const state = status as ReturnType<typeof import("./status.ts").readStatus> & { pinnedEpics?: string[] };
+    const up = state.upNext, position = up?.tickets.findIndex((row: { id: string }) => row.id === ticket.id) ?? -1;
+    const plans = (state.plans ?? []).filter(plan => plan.state === "active").flatMap(plan => {
+      const row = [...plan.tickets, plan.target].find(row => row?.id === ticket.id);
+      const block = row && planLaunchBlock(row, plan);
+      return block ? [{ id: plan.id, block }] : [];
+    });
+    const held = [up, up?.manual].flatMap(list => [...list?.held ?? [], ...list?.onHold ?? []]).find(row => row.key === id);
+    const block = plans[0]?.block ?? held;
+    const menu: object[] = [];
+    if (current?.threadId) menu.push({ intent: "session", subjectId: current.id, text: "Open current session", symbol: "bubble.left" });
+    if (!ticket.inbox && !current && !["done", "cancelled"].includes(ticket.status)) {
+      if (previewEnabled("/start") && supports("start.v1")) {
+        menu.push({ intent: "composeTicket", text: ticket.holdReason || !ticket.automationReady ? "Answer and start" : "Run now",
+          symbol: "play.fill", subjectId: id });
+        if (block) menu.push({ intent: "investigateTicket", text: "Investigate", symbol: "magnifyingglass", subjectId: id });
+      }
+      if (plans.length) menu.push({ intent: "dismissPlan", text: "Dismiss from plan", symbol: "xmark", destructive: true,
+        subjectId: ticket.id, values: { plans: plans.map(plan => plan.id).join(",") },
+        dialog: { title: "Dismiss " + id + " from active plans?", message: "Plans skip this ticket. The tracker stays unchanged.", confirm: "Dismiss" } });
+    }
+    const sources = state.sessionTickets?.rows?.find(row => row.taskId === ticket.id)?.sources;
+    if (sources?.length) menu.push({ intent: "dismissSession", text: "Remove from Session tickets", subjectId: ticket.id, symbol: "minus.circle" });
+    menu.push(pageLink);
+    const sections: object[] = [];
+    function section(name: string, text: string, rows: object[], tab = "ticket") {
+      groups(rows).forEach((items, index) => sections.push({ id: index ? name + "-" + index : name,
+        heading: { text, menu: [collapse] }, when: { field: "tab", equals: tab }, rows: items }));
+    }
+    const facts = [
+      position >= 0 ? "Up next · " + (position + 1) + " of " + up.tickets.length :
+        up?.manual?.tickets.some((row: { id: string }) => row.id === ticket.id) ? "Manual start only" : undefined,
+      ticket.inbox ? "Report · managed in Inbox" : ticket.automationReady ? "Automation ready" : "Automation off",
+      ticket.holdReason, ...(ticket.readiness ?? []), block?.reason,
+      ...evidenceLines(block?.evidence).map(parts => parts.join(" · ")),
+      ...(sources ?? []).map(source => source.title), ticket.createdAt,
+    ].filter(Boolean);
+    section("facts", "Status", [...new Set(facts)].map((text, i) => ({ id: "fact-" + i, text, kind: "metadata" })));
+    function related(name: string, text: string, rows: NonNullable<typeof ticket>["blockedBy"]) {
+      section(name, text, rows.map((row, i) => ({
+        id: name + "-" + i, text: row.key, detail: row.title, status: { text: row.done ? "Done" : "Open", tone: row.done ? "ok" : "neutral" },
+        ...boundedTicketKeyPattern.test(row.key) && { link: { route: "/ticket", presentation: "native", input: { id: row.key } },
+          menu: [{ intent: "open", text: name === "source" ? "Open report" : "Open ticket", symbol: "arrow.right" }, { intent: "copyLink", ...actions.copyLink }] },
+      })));
+    }
+    related("waits", "Waits on", ticket.blockedBy ?? []);
+    related("blocks", "Blocks", ticket.blocks ?? []);
+    const source = state.triageResults?.find(row => "promotedTicket" in row && row.promotedTicket?.taskId === ticket.id)?.data.ticket;
+    if (typeof source === "string") related("source", "Source report", [{ key: source, title: "Open report", done: false }]);
+    if (ticket.epic && ticket.epicId) {
+      const pinned = state.pinnedEpics?.includes(ticket.epicId);
+      const pin = pinned || state.epics?.some(row => row.id === ticket.epicId)
+        || state.plans?.some(plan => plan.epic?.id === ticket.epicId && plan.state === "active");
+      section("epic", "Epic", [{ id: "member", text: ticket.epic,
+        link: { route: "/epic", presentation: "legacy", input: { id: ticket.epicId } },
+        menu: [{ intent: "open", text: "Open Epic", symbol: "arrow.right" },
+          ...pin ? [{ intent: pinned ? "unpinEpic" : "pinEpic", text: pinned ? "Unpin Epic" : "Pin Epic",
+            symbol: pinned ? "pin.slash" : "pin", subjectId: ticket.epicId }] : []] }]);
+    }
+    for (const [name, text, value] of [["description", "Description", ticket.description], ["acceptance", "Acceptance", ticket.acceptanceCriteria]]) {
+      // Split on scalar boundaries to preserve long tracker text inside v1's UTF-16 limit.
+      section(name, text, (value?.match(/[\s\S]{1,2048}/gu) ?? []).map((text, i) => ({ id: name + "-" + i, kind: "markdown", text })));
+    }
+    section("runs", "Runs", runs.length ? runs.map(job => ({
+      ...describe(job), metadata: job.createdAt, kind: "timeline", link: { ...link(detail.route), input: { id: job.id } },
+      ...runCommands(job, catalog, supports("actions"), false, false),
+    })) : [{ id: "none", text: ticket.inbox ? "Reports are triaged in Inbox." : "No runs yet.", kind: "notice" }], "runs");
+    const tracker = ticket.url && safeLink(ticket.url);
+    const result = versioned({ ...page, state: "ready", panel: { ...page.panel, menu },
+      head: { id, text: ticket.title, detail: [catalog.projects?.find(p => p.trackerProjectId === ticket.projectId)?.name,
+        ticket.kind, ticket.priority, ticket.difficulty, ...new Set([...ticket.labels ?? [], ...ticket.scopes ?? []])].filter(Boolean).join(" · "),
+        status: { text: TICKET_STATUSES.find(([key]) => key === ticket.status)?.[1] ?? ticket.status, tone: "neutral" },
+        links: tracker ? [{ id: "tracker", text: "Open in tracker", href: tracker, symbol: "arrow.up.right", menu: webMenu }] : [] },
+      form: { id: "ticket", trigger: "submit", buttons: [], fields: [{ id: "tab", text: "Ticket view", control: "segment", value: "ticket",
+        options: [{ value: "ticket", text: "Ticket" }, { value: "runs", text: "Runs" }] }] }, sections });
+    return sections.length <= 32 && Buffer.byteLength(JSON.stringify(result)) <= 512 * 1024 ? result : legacy("unavailable");
+  }
   if (surface === destinations.route) {
     z.strictObject({}).parse(client.input ?? {});
     const rows = tabs.parse(MORE_PAGES).map(([route, text, , symbol]) => ({
@@ -228,7 +337,7 @@ export function nativeScreen(body: unknown, readState: WebStreamOptions["readSta
     invalidateOn: ["jobs"], theme: { background: "canvas", foreground: "primary", accent: "accent" },
     navigation, panel: { text: panel.text, symbol: panel.symbol, ...commands(["refresh"], ["refresh"]) },
   };
-  function describe(job: typeof all[number]) {
+  function describe(job: NativeJob) {
     return {
       id: job.id, text: job.label, detail: job.title,
       status: { text: stateLabel(job.state), tone: toneOf(job.state) || "neutral" },

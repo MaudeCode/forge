@@ -87,6 +87,7 @@ private struct Destination: Decodable, Equatable {
 private struct RailState: Decodable, Equatable {
     struct Detail: Decodable, Equatable {
         let id: String
+        let ticket: Bool?
         let width: CGFloat
         let hidden: Bool
         let revision: Int
@@ -133,7 +134,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
     private var live: LiveStore?
     private var starts = [Screen.Entry]()
     private weak var startSheet: UIViewController?
-    private var screenEntry, detailEntry, listEntry, controlsEntry: Screen.Entry?
+    private var screenEntry, detailEntry, ticketEntry, listEntry, controlsEntry: Screen.Entry?
     private var savedList = Screen.ListState()
     private var detailHost: UIHostingController<ScreenView>?
     private var detailWidth: NSLayoutConstraint?
@@ -262,6 +263,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                     listEntry = status.list
                     controlsEntry = status.controls
                     detailEntry = status.detail
+                    ticketEntry = status.ticket
                     starts = status.starts.filter { $0.valid && ["/start", "/start/new"].contains($0.route) }
                     if !signedIn {
                         let expired = cookies.contains(where: dashboard.isSession)
@@ -487,18 +489,26 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
 
     private func updateDetail(_ detail: RailState.Detail?, previous: RailState.Detail?, in content: UIViewController) {
         if detail?.id != previous?.id { fullRun = nil }
-        guard let detail, let entry = detailEntry, entry.route == "/runs/:id", entry.valid,
+        let ticket = detail?.ticket == true
+        let address = web.url.flatMap(dashboard.returnPath)
+        let key = web.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == "ticket" }?.value
+        guard let detail, let entry = ticket ? ticketEntry : detailEntry,
+              entry.route == (ticket ? "/ticket" : "/runs/:id"), entry.valid,
               let live, detail.id != fullRun, (0.1...1).contains(detail.width),
-              let path = Screen.Link.runPath(detail.id), web.url?.path == path else {
+              let path = ticket ? address : Screen.Link.runPath(detail.id),
+              ticket ? key?.uppercased() == detail.id : web.url?.path == path else {
             removeDetail()
             return
         }
-        if previous?.id != detail.id || previous?.revision != detail.revision || detailHost?.parent !== content {
+        if previous?.id != detail.id || previous?.ticket != detail.ticket || detailHost?.parent !== content {
             removeDetail()
+        } else if previous?.revision != detail.revision {
+            detailHost?.rootView.revision = detail.revision
         }
         if detailHost == nil {
             guard !detail.hidden else { return }
-            let screen = screenView(entry, live: live, run: detail.id, address: path)
+            var screen = screenView(entry, live: live, run: detail.id, address: path)
+            screen.revision = detail.revision
             let host = UIHostingController(rootView: screen)
             detailHost = host
             content.addChild(host)
@@ -534,7 +544,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         return ScreenView(title: entry.text, load: { [weak self] input in
             do {
                 let page = try await live.screen(entry, input: run.map { ["id": $0] } ?? input)
-                if let run, page.layout != "detail" || page.head?.id != run { throw LiveError.missing }
+                if let run, page.layout != "detail" || (page.state != "error" && page.head?.id != run) { throw LiveError.missing }
                 return page
             } catch LiveError.revoked {
                 if let self, self.live === live, !Task.isCancelled { await self.endSession() }
@@ -572,6 +582,18 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }, session: { [weak self] id in
             guard let self, self.live === live else { return }
             self.command("openSession", path: id)
+        }, ticketAction: { [weak self] action in
+            guard let self, self.live === live, let run, self.rail?.detail?.id == run,
+                  let subject = action.subjectId else { return }
+            if ["composeTicket", "investigateTicket"].contains(action.intent) {
+                guard subject == run, let start = self.starts.first(where: { $0.route == "/start" }),
+                      self.presentedViewController == nil else { return }
+                self.openStart(start, live: live, prefill: run, panelAction: action.intent)
+            } else {
+                let payload = ["key": run, "intent": action.intent, "subject": subject, "plans": action.values?["plans"] ?? ""]
+                self.web.callAsyncJavaScript("return await window.factoryRail.ticketAction(payload)", arguments: ["payload": payload],
+                                             in: nil, in: .page, completionHandler: nil)
+            }
         }, copyLinks: { [weak self] paths in
             guard let self, self.live === live else { return }
             UIPasteboard.general.urls = paths.compactMap(self.dashboard.localPage)
@@ -664,7 +686,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if let filterSheet, !next.signedIn || next.actions?.contains(where: { $0.path == filterPath && $0.nativeFilters == true }) != true {
             filterSheet.dismiss(animated: true)
         }
-        if !next.signedIn || rail?.start != next.start || rail?.prefill != next.prefill { startSheet?.dismiss(animated: false) }
+        if !next.signedIn || rail?.detail?.id != next.detail?.id || rail?.start != next.start || rail?.prefill != next.prefill { startSheet?.dismiss(animated: false) }
         if !next.signedIn || next.tab != rail?.tab { screenSheet?.dismiss(animated: false) }
         if next.signedOut == true { clearLiveState() }
         if next.signedOut == true, nativeMode != nil {
@@ -714,7 +736,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         }
     }
 
-    private func openStart(_ entry: Screen.Entry, live: LiveStore, prefill: String?) {
+    private func openStart(_ entry: Screen.Entry, live: LiveStore, prefill: String?, panelAction: String? = nil) {
         let screen = ScreenView(title: entry.text, load: { [weak self] input in
             do { return try await live.screen(entry, input: input) }
             catch LiveError.revoked {
@@ -730,8 +752,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 throw CancellationError()
             }
         }, follow: { _, _ in }, close: { [weak self] in
-            self?.command("back")
-        }, start: live, link: entry.route == "/start" ? prefill ?? "" : nil)
+            if panelAction == nil { self?.command("back") }
+            else { self?.startSheet?.dismiss(animated: true) }
+        }, start: live, link: entry.route == "/start" ? prefill ?? "" : nil, investigate: panelAction == "investigateTicket")
         let sheet = UIHostingController(rootView: StartScreen(live: live, screen: screen))
         sheet.isModalInPresentation = true
         startSheet = sheet

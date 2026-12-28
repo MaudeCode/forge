@@ -61,6 +61,12 @@ Removing the route returns a legacy response on the next read and drops the entr
 
 **FORGE-397 parity evidence.** For `shell/controls`, FactoryCore’s `ScreenTests` covers structure, links, constraints and excluded fields. Hosted `ScreenViewTests` exercises changed definitions, accessibility actions, confirmation and recovery at compact and expanded sizes. `RecoveryTests` checks the authenticated toolbar entry. `test/web.test.ts` owns negotiation, filtered reads and independent rollback. These synthetic checks grant no installed capability or cutover receipt.
 
+### Ticket inspection
+
+On a fixture server enable `shell/session,/ticket,/start,/runs/:id`. The rail measures the existing ticket panel and places the native view over it. Opening a dependency uses the dashboard panel stack, so Back visits each previous ticket without replacing the list. Show dashboard ticket restores the underlying panel. Removing the preview restores the same dashboard address on refresh.
+
+The `ticket` capability reads the same allowlisted scheduler record as the browser. Description and acceptance use the shared safe Markdown renderer. Readiness, hold evidence and source reports come from dashboard state. The tracker link owns comments and attachments that the dashboard does not expose. The Runs tab merges task history with matching live jobs. Start and Investigate open the linked composer and still require review. Inbox reports stay with triage. The native ticket HTTP case, `ScreenTests` link cases and the hosted `RecoveryTests` panel traversal cover FORGE-401. These previews supply no installed-build receipt.
+
 ### Shared native lists
 
 On a fixture server enable `shell/session,/runs,/runs/:id,/controls` in `FORGE_NATIVE_PREVIEW`. Tap **Browse runs** on Runs or **Destinations** on Controls. Each entry is independent. The latter serves the web router’s additional pages, with Open, Open in browser and Copy link. Neither replaces a tab. Remove a route to withdraw its entry and return open previews to the dashboard on their next read.

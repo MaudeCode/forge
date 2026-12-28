@@ -71,12 +71,13 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { ticket: {} as object, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
     secret,
     dataDir: dir,
+    history: () => f.history,
     ticketKeyRevision: () => f.ticketKeyRevision,
     readState: () => ({ config: { enabled: false, projects: [{ key: "APP" }] }, status: { jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
@@ -87,7 +88,7 @@ async function webFixture(t: TestContext) {
           f.finish = resolve;
         });
       if (args[0] === "epic") return args[1] === "epic-404" ? { code: 1, data: { notFound: true } } : args[1] === "epic-500" ? { code: 1, data: { message: "Private diagnostics" } } : { code: 0, data: { id: args[1], title: "Fixture Epic" } };
-      if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { id: "t8", key: args[1], title: "Fixture ticket" } };
+      if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { id: "t8", key: args[1], title: "Fixture ticket", ...f.ticket } };
       return { code: 0, data: { ok: true } };
     },
   });
@@ -1135,4 +1136,28 @@ test("native filter catalogs keep every project and tag within the array bounds"
   }
   assert.equal(page.pagination.total, 101);
   assert.equal((await (await screen({ capabilities, input })).json()).presentation, "legacy");
+});
+
+test("native ticket panel keeps only this ticket's history and maps unreadable records", async t => {
+  const { f, screen } = await nativeFixture(t, "/ticket,/start,/runs/:id");
+  const read = async (id: string) => (await screen({ route: "/ticket", input: { id },
+    capabilities: [...native.request.capabilities, "ticket", "listActions", "actions", "start.v1"] })).json();
+  const description = "**Stable** " + "a".repeat(4090) + "🛠 [untrusted](javascript:bad)";
+  f.ticket = { projectId: "app", status: "todo", automationReady: true, description, acceptanceCriteria: "Keep it",
+    blockedBy: [{ key: "APP-7", title: "First", done: true }], url: "javascript:bad" };
+  f.history = [{ ...native.jobs[0], taskId: "t8", state: "complete" }, native.jobs[1]];
+  const page = await read("APP-8");
+  assert.equal(page.presentation, "native");
+  const rows = (id: string) => page.sections.find((s: any) => s.id === id).rows;
+  assert.equal(rows("description").map((r: any) => r.text).join(""), description);
+  assert.equal(rows("waits")[0].link.input.id, "APP-7");
+  assert.deepEqual(rows("runs").map((r: any) => r.id), ["run-2"]);
+  assert.equal(page.head.links.length, 0);
+  assert.equal(page.panel.menu.filter((m: any) => m.intent === "composeTicket").length, 1);
+  assert.equal(f.calls.filter(c => c.args[0] === "dispatch").length, 0);
+  for (const id of ["APP-404", "APP-500"]) {
+    const unavailable = await read(id);
+    assert.equal(unavailable.state, "error");
+    assert.doesNotMatch(JSON.stringify(unavailable), /connection failed|Fixture ticket/);
+  }
 });

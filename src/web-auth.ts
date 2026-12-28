@@ -10,7 +10,7 @@ import { cookie, equalSecret, oidcSchema, type createOidc } from "./oidc.ts";
 import { handleHttpMcp, permissionCatalog } from "./mcp.ts";
 import { isTokenBearer, TokenError, type Tokens } from "./tokens.ts";
 import { previewEnabled } from "./web-native-offers.ts";
-import { composer, detail, summary, runList, destinations } from "./web-native.ts";
+import { composer, ticketPanel, detail, summary, runList, destinations } from "./web-native.ts";
 
 const privateAddress = (host: string) =>
   /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) &&
@@ -194,6 +194,7 @@ export function createWebAuth(options: WebAuthOptions) {
           ? { signedIn: await signedIn(req), screen: previewEnabled(summary.route) ? summary : undefined,
             controls: previewEnabled(destinations.route) ? destinations : undefined,
             list: previewEnabled(runList.route) ? runList : undefined,
+            ticket: previewEnabled(ticketPanel.route) ? ticketPanel : undefined,
             detail: previewEnabled(detail.route) ? detail : undefined,
             starts: composer.filter(entry => previewEnabled(entry.route)) } : {}),
       });

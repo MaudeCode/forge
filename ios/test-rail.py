@@ -82,13 +82,16 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return self.reply(200, b'{"status":{"jobs":[]}}', **{"Content-Type": "application/json"})
         if mode == "pairing" and url.path == "/api/state":
             return self.reply(401, b'{"message":"Pair this device"}', **{"Content-Type": "application/json"})
-        if mode == "pairing" and url.path in ("/runs/paired", "/runs", "/runs/run-1", "/start"):
+        if mode == "pairing" and url.path in ("/runs/paired", "/runs", "/runs/run-1", "/start", "/queue"):
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
             verified.set()
             # The browser suite owns rendering the Runs list. Give the real bridge its
             # measured slots and production CSS without mounting every dashboard page.
             content = b""
+            if url.path == "/queue":
+                content = b"""<meta name="viewport" content="width=device-width,initial-scale=1">
+                    <main id="root"><dialog open class="ticket-panel">Ticket</dialog></main>"""
             if url.path == "/runs/run-1":
                 content = b"""<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
                     <link rel="stylesheet" href="/style.css">
@@ -127,6 +130,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if mode == "pairing":
                 status = {"mode": "pairing", "nativeHandoff": False,
                           "starts": [{"route": "/start", "text": "Start a run"}],
+                          "ticket": {"route": "/ticket", "text": "Ticket"},
                           "detail": {"route": "/runs/:id", "text": "Run"},
                           "screen": {"route": "/run-summary", "text": "Run summary", "symbol": "chart.bar"}}
             if mode in ("serve", "pairing") and self.headers.get("X-Forge-Native") == "session":
@@ -195,6 +199,22 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if (self.cookie not in self.headers.get("Cookie", "").split("; ")
                     or self.headers.get("Origin") != "http://" + self.headers["Host"]):
                 return self.reply(403)
+            if body.get("route") == "/ticket" and "ticket" in body["capabilities"]:
+                key = body["input"]["id"]
+                number = int(key.split("-")[1])
+                following = f"APP-{number + 1}"
+                page = {"presentation": "native", "route": "/ticket", "version": 1, "requires": ["ticket"],
+                        "layout": "detail", "state": "ready", "revision": key,
+                        "panel": {"text": key, "menu": [{"intent": "copyLink", "text": "Copy link"}]},
+                        "head": {"id": key, "text": f"Check build {number}", "detail": "Example · High priority"},
+                        "form": {"id": "ticket", "trigger": "submit", "buttons": [], "fields": [
+                            {"id": "tab", "text": "Ticket view", "control": "segment", "value": "ticket",
+                             "options": [{"value": "ticket", "text": "Ticket"}, {"value": "runs", "text": "Runs"}]}]},
+                        "sections": [{"id": "waits", "heading": {"text": "Waits on"}, "when": {"field": "tab", "equals": "ticket"},
+                                      "rows": [{"id": "next", "text": following, "detail": "Verify the build",
+                                                "link": {"route": "/ticket", "presentation": "native", "input": {"id": following}},
+                                                "menu": [{"intent": "open", "text": "Open ticket"}, {"intent": "copyLink", "text": "Copy link"}]}]}]}
+                return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
             if body.get("route") == "/start" and "start.v1" in body["capabilities"] and 1 in body["versions"]:
                 values = body["input"]
                 if values.get("link") != "APP-8":
