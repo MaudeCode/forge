@@ -22,6 +22,29 @@ For **verified**, use a record with `stage` set to `verified` and `receipt` poin
 
 Before FORGE-417 enables the native default, run both parity checks and `node scripts/check-dashboard.mjs --cutover`. Change `migration.default` to `native` with the cutover so ordinary CI enforces the same gate. Missing receipts, preview-only surfaces, unproved states and incompatible builds block it. Keep the combined phone review in FORGE-417. Use package tests for state and policy, hosted tests for rendering and gestures, and system journeys only for cold relaunch, system UI, WebKit gestures, the Duo hinge and bounded smoke checks.
 
+## Native screen contract
+
+The installed app still opens the dashboard. A test or simulator server can opt in with `FORGE_NATIVE_PREVIEW=/runs,/runs/:id`. Each entry enables only that exact surface. Remove either entry to roll it back independently or unset the variable to disable all previews. No request can enable a surface. The [v1 fixture](../test/fixtures/native-screen-v1.json) and `test/web.test.ts` prove the server contract for FORGE-393. They grant no installed build or cutover evidence.
+
+Send JSON to `POST /api/native/screen` with the usual Forge session and Origin. The read requires `versions` (integers the client understands), `capabilities` (installed names) and a stable `route`. The optional `input` object depends on that route.
+
+| Route | Required capabilities in v1 | Input |
+| --- | --- | --- |
+| `/runs` | `rail`, `controls`, `lists`, `runs`, `segment` | `state` defaults to `open` and also accepts `waiting` or `all`. `query` defaults to empty, accepts up to 120 UTF-16 units and requires `search` when nonempty. Integer `offset` starts at 0 and `limit` defaults to 25 (1–100). |
+| `/runs/:id` | `rail`, `controls`, `lists`, `runDetail` | Required `id` of 1–128 ASCII letters, digits, underscores or hyphens. |
+
+The server selects v1 when offered. A 200 with `presentation` set to `legacy` explains the fallback in `reason` (`version`, `disabled`, `capability` or `unavailable`). Open the existing dashboard for that destination, also on a pre-contract server's 404 or an unreadable document. A 400 means invalid JSON, envelope or selected input. Respect authentication errors and recover the session on 401. Never treat a fallback as permission to submit an action.
+
+### Reading v1
+
+- A native document names its `version`, `route`, normalized `input`, minimum `requires`, `revision` and `invalidateOn` status keys. Refresh on entry, foreground, explicit refresh or a matching event from `/api/events`. Discard old pages when jobs change. Compare revisions for equality only within one session and request. The revision covers the entire rendered result, including server copy, controls and destination availability.
+- Render `navigation`, `sections`, rows, fields, options and commands in array order. Keep route, section and row identities independent of text. The panel and section headings use plain text. Symbols name SF Symbols and theme and status tones name semantic colors. Treat all text as inert. Never interpret markup, URLs or expressions. A missing badge means no count.
+- `layout` is `list` or `detail`. These previews use the compact jobs in dashboard state, including recent finishes. The server applies the dashboard's ordering, search and counts. A ready detail has a `head`. An empty page or missing run has `state` of `empty` or `error` and a `message`. Follow `pagination.next` as the next offset with the same inputs until null.
+- Edit the filter form as a draft. On its `submit` trigger, `apply` sends the named field values with offset reset to zero. The segment takes one option value. Search takes plain text up to `maxLength` and is omitted without the capability. The server validates input again and rejects unknown fields.
+- Rows, nested links, section headings, detail heads and panel bars each own an ordered `menu` independent of visible `buttons`. Missing lists are empty. A tap invokes a button or opens the row's link. Long press offers the target's menu. `open`, `openNew` and `copyLink` use the target link or current route, built locally from the recognized route and typed input. Honor each destination's own `presentation`. `refresh` repeats the read. These intents have no scheduler side effects.
+
+Extend v1 with optional fields or negotiated capabilities. Ignore unknown optional fields and skip unsupported optional controls. Fall back for an unknown required field type, intent, layout or capability. Keep existing IDs and defaults stable. Changing their meaning or removing a required field needs a new version. Retain the old projection until supported builds can negotiate the replacement, then return the legacy fallback for retired versions.
+
 ## iPhone Duo app
 
 Open `ios/Factory.xcodeproj` with Xcode 27.1 or later. Set `FACTORY_HOST` in a private build configuration to Forge’s HTTPS hostname. Use `DEVELOPMENT_TEAM` from the signing account for device archives. Debug builds also accept a localhost fixture port.
