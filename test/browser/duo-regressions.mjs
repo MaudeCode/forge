@@ -7,7 +7,7 @@ await using fixtures = await serveFixtures(process.env.FACTORY_FIXTURE_URL);
 async function installRail(page) {
   // The production bridge imports /lib/ while the fixtures serve the same modules under /web/lib/.
   await page.addScriptTag({ type: "importmap", content: JSON.stringify({ imports: { "/lib/": "/web/lib/" } }) });
-  await page.evaluate(() => { window.webkit = { messageHandlers: { factoryRail: { postMessage(state) { window.railItems = state.actions; window.railTabs = state.tabs; window.railBack = state.back; } } } }; });
+  await page.evaluate(() => { window.webkit = { messageHandlers: { factoryRail: { postMessage(state) { window.railItems = state.actions; window.railTabs = state.tabs; window.railBack = state.back; window.railDetail = state.detail; } } } }; });
   await page.addScriptTag({ url: "/ios/Factory/FactoryRail.js" });
   await page.waitForFunction(() => !!window.factoryRail);
 }
@@ -663,6 +663,27 @@ for (const [name, engine] of engines) {
         await waitForThread(false);
         assert.deepEqual(await page.evaluate(() => [window.railBack, ...railItems.map(a => a.name)]),
           [false, "Start a run", "Filter", "Open in T3 Code"]);
+        const grip = page.getByRole("separator", { name: /width in pixels/ });
+        assert.equal(await grip.count(), 1, "the split run needs a resizable separator");
+        const pane = page.locator(".runs-detail");
+        const initial = (await pane.boundingBox()).width;
+        // During Duo rotation the window can still report the previous viewport after grid layout.
+        const original = await page.evaluate(() => {
+          window.widthDescriptor = Object.getOwnPropertyDescriptor(window, "innerWidth");
+          Object.defineProperty(window, "innerWidth", { value: 585, configurable: true });
+          return window.railDetail.width;
+        });
+        await grip.press("ArrowRight");
+        await page.waitForFunction(width => window.railDetail?.width !== width, original);
+        const measured = await page.evaluate(() => {
+          if (window.widthDescriptor) Object.defineProperty(window, "innerWidth", window.widthDescriptor);
+          else delete window.innerWidth;
+          return [railDetail.id, Math.round(railDetail.width * document.documentElement.clientWidth)];
+        });
+        assert.deepEqual(measured, ["run-1", Math.round(initial) - 32]);
+        assert.equal(new URL(page.url()).pathname, "/runs/run-1");
+        await grip.dblclick();
+        await page.waitForFunction(width => Math.abs(railDetail.width * innerWidth - width) < 1, initial);
         assert.equal(await page.locator(".runs-list .list-filter").count(), 0);
         await page.evaluate(() => factoryRail.openAction("/start/new"));
         await page.getByRole("heading", { name: "Start a run" }).waitFor();
@@ -672,6 +693,8 @@ for (const [name, engine] of engines) {
         await waitForThread(false);
         await page.setViewportSize({ width: 385, height: 571 });
         await waitForThread(true);
+        assert.deepEqual(await page.evaluate(() => [railDetail.id, railDetail.width]), ["run-1", 1]);
+        assert.equal(await grip.count(), 0);
         assert.deepEqual(await page.evaluate(() => railItems.map(a => a.name)), ["Open in T3 Code"]);
       }, 867],
       ["Duo rail tracks persistent modal dialogs without toggle events", "runs", "runsTests", 382, async page => {
@@ -720,6 +743,9 @@ for (const [name, engine] of engines) {
       ["rail opens the selected run's T3 thread", "runs", "runsTests", 382, async page => {
         await page.evaluate(() => runsTests.show("/runs/run-1"));
         await installRail(page);
+        await page.waitForFunction(() => window.railDetail?.id === "run-1");
+        await page.evaluate(() => factoryRail.coverDetail("run-1"));
+        assert(await page.locator(".runs-detail").evaluate(pane => pane.inert), "the covered page must not take a second tap");
         const opened = page.waitForRequest(req => new URL(req.url()).pathname === "/api/threads/th1/open");
         await page.route("**/api/threads/th1/open", route => route.fulfill({ status: 204 }));
         await tapRail(page, "Open in T3 Code");

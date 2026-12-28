@@ -38,6 +38,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
     held = Event()
     retried = Event()
     auth_requested = Event()
+    login_redirected = Event()
+    installed = False
     session_verified = Event()
     native_exchange = False
     authenticated_page = Event()
@@ -50,13 +52,17 @@ class SignInFixture(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def session_cookie(self):
+        return self.cookie + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000"
+
     def do_GET(self):
         url = urlsplit(self.path)
         with SignInFixture.lock:
             offline = SignInFixture.offline
             mode, held, release = SignInFixture.mode, SignInFixture.held, SignInFixture.release
-            retried, auth_requested = SignInFixture.retried, SignInFixture.auth_requested
+            retried, auth_requested, redirected = self.retried, self.auth_requested, self.login_redirected
             cookie, verified, authenticated_page = self.cookie, self.session_verified, self.authenticated_page
+            installed = self.installed
         if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
             if mode == "fail":
                 self.reply(404)  # The public gateway serves only Apple's association file.
@@ -70,13 +76,21 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return
         if mode == "pairing" and url.path == "/api/state":
             return self.reply(401, b'{"message":"Pair this device"}', **{"Content-Type": "application/json"})
-        if mode == "pairing" and url.path in ("/runs/paired", "/runs"):
+        if mode == "pairing" and url.path in ("/runs/paired", "/runs", "/runs/run-1"):
             if cookie not in self.headers.get("Cookie", "").split("; "):
                 return self.reply(401)
             verified.set()
-            # Fetch the rail's dependencies together. Serving HTML alone says nothing about
-            # when a cold WebKit process has loaded the modules that publish the first tabs.
-            return self.reply(200, b"""<script type="module">
+            # The browser suite owns rendering the Runs list. Give the real bridge its
+            # measured slots and production CSS without mounting every dashboard page.
+            content = b""
+            if url.path == "/runs/run-1":
+                content = b"""<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+                    <link rel="stylesheet" href="/style.css">
+                    <main id="root"><div class="runs-split has-run">
+                      <div class="runs-list">Runs</div><div class="panel-grip"></div>
+                      <div class="runs-detail" data-run="run-1">Full run</div>
+                    </div></main>"""
+            return self.reply(200, content + b"""<script type="module">
                 import {authenticated} from "/lib/store.js";
                 import "/lib/router.js";
                 import "/lib/theme.js";
@@ -106,11 +120,16 @@ class SignInFixture(SimpleHTTPRequestHandler):
             status = {"mode": "oidc", "nativeHandoff": True}
             if mode == "pairing":
                 status = {"mode": "pairing", "nativeHandoff": False,
+                          "detail": {"route": "/runs/:id", "text": "Run"},
                           "screen": {"route": "/run-summary", "text": "Run summary", "symbol": "chart.bar"}}
             if mode in ("serve", "pairing") and self.headers.get("X-Forge-Native") == "session":
                 status["signedIn"] = cookie in self.headers.get("Cookie", "").split("; ")
             self.reply(200, json.dumps(status).encode(), **{"Content-Type": "application/json"})
-            auth_requested.set()
+            # A late probe from the app host cannot acknowledge the installed session.
+            if not installed or status.get("signedIn"):
+                auth_requested.set()
+            else:
+                print("Auth probe without the installed session", flush=True)
             return
         if url.path == "/auth/login":
             query = parse_qs(url.query, keep_blank_values=True)
@@ -122,7 +141,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
             code = secrets.token_urlsafe(32)
             self.grants[code] = challenge
             callback = "house.thezoo.t3factory://sign-in?" + urlencode({"state": challenge, "code": code})
-            return self.reply(302, Location=callback)
+            self.reply(302, Location=callback)
+            redirected.set()
+            return
         if url.path == "/" and cookie not in self.headers.get("Cookie", "").split("; "):
             # Follow Forge's automatic login navigation with stale page-supplied challenges.
             return self.reply(200, b"""<meta name="viewport" content="width=device-width"><script>
@@ -143,6 +164,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.held = Event()
             cls.retried = Event()
             cls.auth_requested = Event()
+            cls.login_redirected = Event()
+            cls.installed = False
             cls.session_verified = Event()
             cls.native_exchange = False
             cls.authenticated_page = Event()
@@ -160,6 +183,22 @@ class SignInFixture(SimpleHTTPRequestHandler):
                    "Set-Cookie": "factory_session=; HttpOnly; Path=/; Max-Age=0"})
 
     def do_POST(self):
+        if self.path == "/api/native/screen" and self.mode == "pairing":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if (self.cookie not in self.headers.get("Cookie", "").split("; ")
+                    or self.headers.get("Origin") != "http://" + self.headers["Host"]):
+                return self.reply(403)
+            if body.get("route") != "/runs/:id" or 1 not in body["versions"]:
+                return self.reply(400)
+            required = ["rail", "controls", "lists", "runDetail"]
+            page = {"presentation": "legacy", "reason": "disabled"}
+            if body["input"] == {"id": "run-1"} and set(required) <= set(body["capabilities"]):
+                page = {"presentation": "native", "route": "/runs/:id", "version": 1, "requires": required,
+                        "input": body["input"], "layout": "detail", "state": "ready", "revision": "first",
+                        "panel": {"text": "Run", "buttons": [{"intent": "refresh", "text": "Refresh", "symbol": "arrow.clockwise"}]},
+                        "head": {"id": "run-1", "text": "APP-1", "detail": "Check the build"},
+                        "sections": [{"id": "timing", "rows": [{"id": "created", "text": "Created", "detail": "Monday"}]}]}
+            return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
         if self.path == "/__paired-ready":
             with SignInFixture.lock:
                 if self.mode != "pairing" or self.cookie not in self.headers.get("Cookie", "").split("; "):
@@ -169,8 +208,10 @@ class SignInFixture(SimpleHTTPRequestHandler):
         if self.path == "/__installed":
             with SignInFixture.lock:
                 SignInFixture.mode = "pairing"
-                SignInFixture.cookie = "factory_session=installed"
-            return self.reply(204)
+                SignInFixture.installed = True
+                SignInFixture.auth_requested = Event()
+                header = self.session_cookie()
+            return self.reply(204, **{"Set-Cookie": header})
         if self.path == "/__pairing":
             with SignInFixture.lock:
                 SignInFixture.mode = "pairing"
@@ -184,7 +225,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     return self.reply(401)
                 SignInFixture.pairing_code = None
             return self.reply(200, b'{"ok":true}', **{"Content-Type": "application/json",
-                              "Set-Cookie": self.cookie + "; Path=/; HttpOnly; SameSite=Strict"})
+                              "Set-Cookie": self.session_cookie()})
         if self.path == "/__reset":
             SignInFixture.reset()
             return self.reply(204)
@@ -201,7 +242,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return self.reply(204)
         if self.path == "/__auth-requested":
             return self.reply(204 if SignInFixture.auth_requested.wait(30) else 409)
-        if self.path == "/__signed-in":
+        if self.path == "/__login-redirect":
+            return self.reply(204 if self.login_redirected.wait(30) else 409)
+        if self.path in ("/__exchange", "/__signed-in"):
             # A verified cookie (or native exchange) and a ready page are distinct milestones.
             # Cold WebKit startup must not consume the module loader's wait.
             with SignInFixture.lock:
@@ -210,12 +253,14 @@ class SignInFixture(SimpleHTTPRequestHandler):
             if not verified.wait(30):
                 print("Session was not verified", flush=True)
                 return self.reply(409)
-            if not page.wait(30):
-                print("Authenticated page did not become ready", flush=True)
-                return self.reply(409)
             if not pairing and not SignInFixture.native_exchange:
                 print("WebKit redeemed the grant instead of the native session transport", flush=True)
                 return self.reply(422)
+            if self.path == "/__exchange":
+                return self.reply(409 if pairing else 204)
+            if not page.wait(30):
+                print("Authenticated page did not become ready", flush=True)
+                return self.reply(409)
             return self.reply(204)
         if self.path == "/__retried":
             return self.reply(204 if SignInFixture.retried.wait(30) else 409)
@@ -230,9 +275,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
             session_verified, cookie = self.session_verified, self.cookie
         if not verified:
             return self.reply(403)
-        session_verified.set()
         self.reply(200, b'{"returnTo":"/"}', **{"Content-Type": "application/json",
                   "Set-Cookie": cookie + "; Path=/; HttpOnly; SameSite=Lax"})
+        session_verified.set()
 
     def log_request(self, code="-", size="-"):
         # Keep callback parameters and session cookies out of the test log.

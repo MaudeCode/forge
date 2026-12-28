@@ -1798,7 +1798,7 @@ dialog.ticket-panel.docked {
   outline: none; /* the bar below lights up for focus */
 }
 
-.docked .panel-grip::after {
+:is(.docked, .runs-split) .panel-grip::after {
   content: "";
   position: absolute;
   left: 6px;
@@ -1809,9 +1809,9 @@ dialog.ticket-panel.docked {
   background: var(--line);
   transition: background var(--fast);
 }
-.docked .panel-grip:hover::after,
-.docked .panel-grip:active::after,
-.docked .panel-grip:focus-visible::after {
+:is(.docked, .runs-split) .panel-grip:hover::after,
+:is(.docked, .runs-split) .panel-grip:active::after,
+:is(.docked, .runs-split) .panel-grip:focus-visible::after {
   background: var(--accent-text);
 }
 

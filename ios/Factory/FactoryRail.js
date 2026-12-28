@@ -2,7 +2,7 @@
 // router and store so switching native tabs keeps one page and one event stream.
 (async () => {
   const router = await import(new URL("/lib/router.js", location.origin).href);
-  const { authenticated, dashboard, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
+  const { authenticated, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, retryConnection } = await import(new URL("/lib/store.js", location.origin).href);
   const { theme } = await import(new URL("/lib/theme.js", location.origin).href);
   const destination = ([path, name, , symbol]) => ({ path, name, symbol });
   const tabs = router.TABS.map(destination);
@@ -23,12 +23,33 @@
     .shell .side-run, .shell.rail .side-run, .shell.rail .auto { flex-direction: row }
     .shell .side-foot { position: static; padding: 0; margin: 0 0 0 auto }
     .shell > .content { flex: 1 }
+    .runs-detail[inert] { visibility: hidden }
   `);
   const pageActions = () => controls && authenticated.value && !unavailable?.value
     && !document.querySelector("dialog:modal")
     ? [...(router.RAIL_ACTIONS?.[router.railPage?.value ?? router.route.value.path] ?? []),
        ...(router.railCommands?.value ?? []).filter(action => action.scope === location.pathname + location.search)]
     : [];
+  // Only a dashboard with a measured, selected detail can host a native pane.
+  // Toolbar and panel ownership stay with the same router, even through a fold.
+  let observed, covered, previousJob, revision = 0;
+  const layout = new ResizeObserver(() => refresh());
+  function detailState(id, split, obscured) {
+    const pane = id && document.querySelector("main:not([hidden]) .runs-detail[data-run]");
+    if (observed !== pane) {
+      layout.disconnect();
+      observed = pane;
+      if (pane) layout.observe(pane);
+    }
+    if (!pane || pane.dataset.run !== id || !pane.clientWidth) return null;
+    const job = jobs?.value.find(item => item.id === id);
+    const key = JSON.stringify([id, job?.state, job?.label, job?.title, job?.createdAt]);
+    if (key !== previousJob) { previousJob = key; revision++; }
+    // During rotation innerWidth can still describe the previous display.
+    // Measure both sides in the same layout pass.
+    return { id, revision, width: split ? pane.getBoundingClientRect().width / pane.parentElement.getBoundingClientRect().width : 1,
+      hidden: !!(obscured || dirty?.value || unavailable?.value || document.querySelector("dialog:modal, :popover-open")) };
+  }
   let queued = false;
   let lastPayload;
   function refresh() {
@@ -49,6 +70,7 @@
       const counts = { needsCount: dashboard?.value.needs.length, waitingCount: waitingCount?.value, issueCount: issueCount?.value };
       const payload = { signedIn: authenticated.value === true, signedOut: authenticated.value === false, more,
         tabs: tabs.map(tab => ({ ...tab, badge: router.tabBadge?.(tab.path, counts) ?? 0 })),
+        detail: detailState(runDetail && router.route.value.param, split, ticket || epic),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
         title: ticket || (epic ? "Epic" : ""),
@@ -62,6 +84,11 @@
     });
   }
   window.factoryRail = {
+    coverDetail(id) {
+      if (covered) covered.inert = false;
+      covered = id && observed?.dataset.run === id ? observed : null;
+      if (covered) covered.inert = true;
+    },
     navigate(path) {
       if ([...tabs, ...more].some(item => item.path === path)) (router.visitTab ?? router.navigate)(path);
     },
@@ -107,5 +134,5 @@
     new MutationObserver(refresh).observe(root, { childList: true });
     new MutationObserver(refresh).observe(root, { subtree: true, attributes: true, attributeFilter: ["open"] });
   }
-  for (const signal of [theme, authenticated, dashboard, waitingCount, issueCount, unavailable, router.railCommands, router.route, router.ticketPanel, router.epicPanel]) signal?.subscribe(refresh);
+  for (const signal of [theme, authenticated, dashboard, jobs, dirty, waitingCount, issueCount, unavailable, router.railCommands, router.route, router.ticketPanel, router.epicPanel]) signal?.subscribe(refresh);
 })();

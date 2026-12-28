@@ -57,6 +57,14 @@ public struct Dashboard: Sendable {
         return path + (link.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 
+    // Scene URLs have already passed destination(). Use the same local-page
+    // policy for restoration, sign-in returns and failed document retries.
+    public func resolve(_ requested: URL?, restoring saved: URL? = nil) -> URL {
+        if let requested, let path = returnPath(requested), let target = localPage(path) { return target }
+        if let saved, keepsPage(saved) { return saved }
+        return origin
+    }
+
     // A cold launch reopens the page last shown, filters and open panel included. A link opens as supplied.
     // The composer holds a draft, so its parent page is kept instead.
     public func keepsPage(_ url: URL) -> Bool {

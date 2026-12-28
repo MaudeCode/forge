@@ -143,6 +143,19 @@ test('addresses of pages that moved into Queue, Sources and Settings land on the
   for (const [path] of [...NAV.flatMap(([, pages]: any) => pages), ...TABS]) assert.equal(match(moved(path)).page, path, `${path} is a page`);
 });
 
+test('upgraded tabs keep filters and aliases but never reopen a saved Start request', async t => {
+  const previous = saved.get('factoryViews');
+  t.after(() => { if (previous == null) saved.delete('factoryViews'); else saved.set('factoryViews', previous); });
+  saved.set('factoryViews', JSON.stringify({ tabs: {
+    '/runs': '/runs?state=waiting&q=a%2Fb', '/queue': '/start?ticket=APP-1', '/sources': '/triage?q=work', '/': '/start/new',
+  } }));
+  const { viewAddress } = await import(new URL('../web/lib/router.js?upgrade', import.meta.url).href);
+  assert.equal(viewAddress('/runs'), '/runs?state=waiting&q=a%2Fb');
+  assert.equal(viewAddress('/queue'), '/queue');
+  assert.equal(viewAddress('/'), '/');
+  assert.equal(viewAddress('/sources'), '/sources?q=work');
+});
+
 test('every internal link leaves a modified or middle click to the browser', async () => {
   const { follow, followRun, backFromRun, ticketClick, epicClick } = await import('../web/lib/router.js');
   for (const [name, click] of Object.entries({ follow, followRun, backFromRun, ticketClick: ticketClick('APP-1'), epicClick: epicClick('epic-1') }))

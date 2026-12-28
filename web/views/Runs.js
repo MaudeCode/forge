@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, html } from "../lib/h.js";
 import { runsList } from "../lib/format.js";
 import { useViewState } from "../lib/router.js";
 import { loadHistory, message, history, jobs } from "../lib/store.js";
-import { Page, Segmented, Empty } from "../ui/index.js";
+import { Page, Segmented, Empty, PanelGrip } from "../ui/index.js";
 import { useListFilters, useListOrder, writeAddress, RunFilters } from "../components/ListFilters.js";
 import { RunList } from "../components/Rows.js";
 import { RunDetail } from "../components/RunDetail.js";
@@ -49,6 +49,7 @@ export function Runs({ id } = {}) {
           ? html`<${RunList} list=${list} selected=${selected ?? ""} limit=${limit} pageSize=${RUNS_PAGE} onMore=${() => setShown({ view, size: limit + RUNS_PAGE })} />`
           : html`<${Empty}>No runs match.<//>`}
   <//></div>
-  <div class="runs-detail">${selected ? html`<${RunDetail} id=${selected} />` : html`<${Page} narrow><${Empty}>No run to show.<//><//>`}</div>
+  <${PanelGrip} runs />
+  <div class="runs-detail" data-run=${id}>${selected ? html`<${RunDetail} id=${selected} />` : html`<${Page} narrow><${Empty}>No run to show.<//><//>`}</div>
   </div>`;
 }

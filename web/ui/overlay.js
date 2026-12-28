@@ -5,6 +5,61 @@ import { ActionRow } from "./popover.js";
 import { Button, Input, Segmented } from "./controls.js";
 import { chooseConfirmation, confirmation, confirmationUnanswered, finishConfirmation } from "../lib/confirmation.js";
 
+// The docked panel's width is the owner's: dragged by its left edge, or stepped with the arrow keys, and kept in this
+// browser. A double click returns it to the default. The stylesheet clamps whatever is stored to the window.
+function panelWidth(key, property) {
+  const set = px => {
+    const root = document.documentElement.style;
+    if (px) root.setProperty(property, `${px}px`); else root.removeProperty(property);
+  };
+  if (typeof document !== "undefined") {
+    try { set(Number(localStorage.getItem(key)) || 0); } catch { /* no stored width */ }
+  }
+  return { set, save(px) {
+    set(px);
+    try { if (px) localStorage.setItem(key, String(px)); else localStorage.removeItem(key); } catch { /* private window */ }
+  } };
+}
+const panel = panelWidth("factoryPanelWidth", "--panel-width"), run = panelWidth("factoryRunWidth", "--run-width");
+export function PanelGrip({ runs = false }) {
+  const width = runs ? run : panel;
+  const pane = () => runs ? ref.current?.nextElementSibling : ref.current?.closest("dialog");
+  const ref = useRef(), [bounds, setBounds] = useState({});
+  useLayoutEffect(() => {
+    const dialog = pane();
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(dialog);
+      setBounds({ width: Math.round(dialog.getBoundingClientRect().width), min: runs ? 285 : parseFloat(style.minWidth),
+        max: runs ? dialog.parentElement.clientWidth - 309 : parseFloat(style.maxWidth) });
+    });
+    observer.observe(dialog);
+    if (runs) observer.observe(dialog.parentElement);
+    return () => observer.disconnect();
+  }, []);
+  // The width the stylesheet settled on, which is what gets stored and announced; nothing once the panel has gone.
+  const measure = () => { const d = pane(); return d ? Math.round(d.getBoundingClientRect().width) : 0; };
+  const settle = () => { const px = measure(); if (px) width.save(px); };
+  const drag = (e) => {
+    if (e.button) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const start = measure();
+    let moved = false;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev) => { moved = true; width.set(Math.round(start + e.clientX - ev.clientX)); };
+    const end = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", end); el.removeEventListener("pointercancel", end); if (moved) settle(); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+  };
+  const key = (e) => {
+    if (e.key === "Enter") return width.save(0);
+    const step = { ArrowLeft: 32, ArrowRight: -32 }[e.key];
+    if (step) { e.preventDefault(); width.set(measure() + step); settle(); }
+  };
+  return html`<div ref=${ref} class="panel-grip" role="separator" tabindex="0" aria-orientation="vertical" aria-valuenow=${bounds.width} aria-valuemin=${bounds.min} aria-valuemax=${bounds.max}
+    aria-label="Panel width in pixels: drag, or use the arrow keys" title="Drag to resize; double-click to reset"
+    onPointerDown=${drag} onKeyDown=${key} onDblClick=${() => width.save(0)}></div>`;
+}
+
 const CONTROLS = "a, button, input, select, textarea, label, summary, [role=button], [role=switch], [tabindex], dialog, [popover], .toast";
 // Native <dialog>; closes on Escape, backdrop click, or its Close button. With `modal` false it opens beside the page
 // instead of over it, and the page stays in use; a tap on the page outside any control closes it. An open dialog follows changes in modal presentation. `head` sits between the title and Close. A dialog without `actions` opens with its body

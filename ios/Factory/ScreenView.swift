@@ -6,6 +6,8 @@ struct ScreenView: View {
     let load: ([String: String]) async throws -> Screen
     let follow: (String, Bool) -> Void
     let close: () -> Void
+    var inline = false
+    var address: String?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -73,6 +75,7 @@ struct ScreenView: View {
                     .listStyle(.insetGrouped)
                     .contentMargins(.top, 8, for: .scrollContent)
                     .scrollDismissesKeyboard(.interactively)
+                    .refreshable { reload() }
                     .id(request)
                 } else if failed {
                     ContentUnavailableView {
@@ -118,7 +121,8 @@ struct ScreenView: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Button("Close", systemImage: "xmark", action: close).help("Close")
+            let exit = inline ? "Show full run" : "Close"
+            Button(exit, systemImage: inline ? "safari" : "xmark", action: close).help(exit)
             buttons(page?.panel.buttons)
             if let menu = page?.panel.menu, !menu.isEmpty {
                 Menu("More", systemImage: "ellipsis.circle") { buttons(menu, menu: true) }.help("More")
@@ -218,9 +222,9 @@ struct ScreenView: View {
     }
 
     private func row(_ item: Screen.Row) -> some View {
-        let path = item.link?.path
+        let path = item.link == nil ? address : item.link?.path
         return HStack {
-            if let path {
+            if let path = item.link?.path {
                 Button { follow(path, false) } label: {
                     HStack {
                         content(item)
