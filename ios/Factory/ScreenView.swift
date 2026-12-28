@@ -14,6 +14,9 @@ struct ScreenView: View {
     let follow: (String, Bool) -> Void
     let close: () -> Void
     var standalone = false
+    var systemBars = false
+    var companion = false
+    var jobs = [String: LiveValue]()
     var back = false
     var compose, summary: (() -> Void)?
     var inline = false
@@ -46,7 +49,6 @@ struct ScreenView: View {
     var ticketAction: (Screen.Command) -> Void = { _ in }
     var copyLinks: ([String]) -> Void = { _ in }
 
-    @Environment(\.horizontalSizeClass) private var horizontalSize
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -99,12 +101,14 @@ struct ScreenView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader(heading: heading, actions: actions)
+            ScreenHeader(heading: heading, actions: actions, scene: page?.route ?? dashboardRoute ?? "",
+                         commands: systemBars ? toolbarItems : nil, companion: companion)
+            if let page, let views = page.views, !showingEpic { destinations(views) }
             if let selection = page?.selection, list.selecting {
                 HStack {
                     target(Text("\(list.selected.count) selected"), selection.menu)
                     Spacer()
-                    buttons(selection.menu)
+                    if !systemBars { buttons(selection.menu) }
                 }
                 .padding(.horizontal)
                 .labelStyle(.iconOnly)
@@ -214,7 +218,7 @@ struct ScreenView: View {
         }
         .task(id: request) {
             do {
-                if request == 0, let address, !inline {
+                if page == nil, request == 0, let address, !inline {
                     let query = URLComponents(string: address)?.percentEncodedQuery ?? ""
                     if saved.address == query { list = saved }
                     if queue, let id = queryValue("open", in: query) { list.expanded = [id] }
@@ -293,7 +297,6 @@ struct ScreenView: View {
 
     private func contents(_ page: Screen) -> some View {
         List {
-            if let views = page.views, !showingEpic { destinations(views) }
             if let filters = page.filters { chips(filters) }
             if let head = page.head, head.supported { row(head) }
             if dashboardRoute == "/controls", let live {
@@ -306,9 +309,9 @@ struct ScreenView: View {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
             if !operations.isEmpty && !editingQueue && !overview { requests(page) }
-            if let form = page.form {
+            if let form = page.form, form.id != "options" || !optionsInToolbar || optionsOpen {
                 Section {
-                    if form.id == "options" {
+                    if form.id == "options", !optionsInToolbar {
                         Button("Start options", systemImage: optionsOpen ? "chevron.up" : "chevron.down") {
                             optionsOpen.toggle()
                         }.buttonStyle(.borderless).help("Start options")
@@ -326,7 +329,7 @@ struct ScreenView: View {
                 Label(message, systemImage: page.state == "error" ? "exclamationmark.triangle" : "magnifyingglass")
                     .foregroundStyle(.secondary)
             }
-            ForEach(page.sections.filter { $0.id != "requests" || store == nil }.filter { ($0.when?.matches(draft) ?? true) && ($0.rows.contains(where: \.supported) || !relatedRequests($0.id).isEmpty) }) { section in
+            ForEach(visibleSections(page)) { section in
                 Section {
                     if !list.folded.contains(section.id) {
                         let related = relatedRequests(section.id)
@@ -336,7 +339,7 @@ struct ScreenView: View {
                 } header: {
                     if let heading = section.heading {
                         HStack {
-                            target(Text(verbatim: heading.text).frame(maxWidth: .infinity, alignment: .leading),
+                            target(sectionTitle(heading, id: section.id),
                                    heading.menu, section: section.id)
                             buttons(heading.buttons, section: section.id)
                             buttons(heading.menu?.filter { $0.intent == "collapse" }, section: section.id)
@@ -358,8 +361,7 @@ struct ScreenView: View {
                 }.labelStyle(.iconOnly).buttonStyle(.borderless)
             }
         }
-        .listStyle(.insetGrouped)
-        .contentMargins(.top, 8, for: .scrollContent)
+        .forgeList()
         .scrollDismissesKeyboard(.interactively)
         .scrollPosition(id: $list.anchor, anchor: .top)
         .refreshable { reload() }
@@ -372,38 +374,49 @@ struct ScreenView: View {
 
     private var showingEpic: Bool { queue && queryValue("epic", in: applied["address"]) != nil }
 
+    private func visibleSections(_ page: Screen) -> [Screen.Section] {
+        let sections = page.sections.filter { section in
+            guard section.id != "requests" || store == nil, section.when?.matches(draft) ?? true else { return false }
+            if !relatedRequests(section.id).isEmpty { return true }
+            return section.rows.contains(where: \.supported)
+        }
+        guard page.route == "/" else { return sections }
+        // These are the dashboard's explicit zero-count placeholders. Do not
+        // suppress errors, pending local work, or other notice rows.
+        return sections.filter { section in
+            section.rows.count != 1 || section.rows.first?.id != section.id + "-empty" ||
+                section.rows.first?.kind != "notice" || !relatedRequests(section.id).isEmpty
+        }
+    }
+
+    private func sectionTitle(_ heading: Screen.Heading, id: String) -> some View {
+        let icons = ["needs": "bell.badge", "working": "waveform.path.ecg", "ci": "arrow.triangle.branch",
+                     "mine": "checklist", "plans": "list.number", "next": "arrow.right.circle",
+                     "epics": "square.stack.3d.up", "capacity": "gauge.with.dots.needle.67percent",
+                     "events": "clock", "issues": "exclamationmark.triangle", "destinations": "wrench.and.screwdriver"]
+        return HStack(spacing: 7) {
+            if let symbol = heading.symbol ?? icons[id] {
+                Image(systemName: Self.symbol(symbol)).foregroundStyle(id == "needs" ? Color.orange : .accentColor)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: heading.text).font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Color.primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
     private func destinations(_ views: [Screen.Destination]) -> some View {
         let sources = page?.route == "/sources"
         let current = sources ? "triage" : queryValue("origin", in: list.address) ?? queryValue("view", in: list.address) ?? "next"
-        let count = typeSize.isAccessibilitySize ? 1 : typeSize > .xLarge ? 2
-            : views.count > 4 && horizontalSize != .regular ? 3 : max(1, views.count)
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: count), spacing: 4) {
-            ForEach(views) { view in
-                let active = current == view.id
-                Button {
-                    if sources {
-                        if !active { follow(view.address, false) }
-                        return
-                    }
-                    applied = ["address": view.address]
-                    list = Screen.ListState()
-                    reload()
-                } label: {
-                    VStack(spacing: 3) {
-                        Text(verbatim: view.text).font(.subheadline.weight(active ? .semibold : .regular))
-                        if let number = view.count { Text(String(number)).font(.caption.monospacedDigit()) }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(active ? Color.accentColor : Color.secondary)
-                    .background(active ? Color.accentColor.opacity(0.14) : Color.clear, in: .rect(cornerRadius: 12))
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(view.text + (view.count.map { " · " + String($0) } ?? ""))
-                .accessibilityAddTraits(active ? .isSelected : [])
-                .buttonStyle(.plain)
+        return ForgeSections(items: views, selected: current, title: { $0.text }, count: { $0.count }) { view in
+            if sources { follow(view.address, false) }
+            else {
+                applied = ["address": view.address]
+                list = Screen.ListState()
+                reload()
             }
-        }.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0)).listRowBackground(Color.clear)
+        }
     }
 
     private func navigate(_ path: String) {
@@ -640,32 +653,73 @@ struct ScreenView: View {
                page?.panel.menu, path: pagePath)
     }
 
+    private func exitPage() {
+        if editingQueue {
+            applied = ["address": applied["address"] ?? ""]
+            reload()
+        } else if showingEpic {
+            list = queueParent ?? Screen.ListState()
+            queueParent = nil
+            applied = ["address": list.address ?? ""]
+            reload()
+        } else { close() }
+    }
+
+    private var optionsInToolbar: Bool {
+        systemBars && page?.panel.menu?.contains { $0.intent == "startOptions" } == true
+    }
+
+    private var toolbarItems: [UIBarButtonItem] {
+        var items = [UIBarButtonItem]()
+        if back || editingQueue || showingEpic {
+            items.append(PageToolbar.button("Back", "chevron.backward", action: exitPage))
+        }
+        if let compose { items.append(PageToolbar.button("Start a run", "play.fill", action: compose)) }
+        if let summary { items.append(PageToolbar.button("Run summary", "chart.bar", action: summary)) }
+        guard let page else { return items }
+        func action(_ command: Screen.Command) -> UIAction {
+            let button = presentation(command, path: pagePath, item: nil, section: nil)
+            var attributes: UIMenuElement.Attributes = button.active ? [] : [.disabled]
+            if button.destructive { attributes.insert(.destructive) }
+            return UIAction(title: button.label, image: UIImage(systemName: button.symbol), attributes: attributes) { _ in
+                invoke(command, path: pagePath, item: nil, section: nil)
+            }
+        }
+        func add(_ commands: [Screen.Command]?) {
+            for command in commands ?? [] {
+                let commandAction = action(command)
+                let item = UIBarButtonItem(primaryAction: commandAction)
+                item.accessibilityLabel = commandAction.title
+                item.isEnabled = !commandAction.attributes.contains(.disabled)
+                items.append(item)
+            }
+        }
+        if list.selecting { add(page.selection?.menu); return items }
+        add(page.panel.buttons)
+        let menu = page.panel.menu ?? []
+        let primary = Set((page.panel.buttons ?? []).map(\.id))
+        let choices = menu.filter { !primary.contains($0.id) }
+        let direct = ["filter", "startOptions", "selectionMode", "thread"]
+        add(choices.filter { direct.contains($0.intent) })
+        let other = choices.filter { !direct.contains($0.intent) }
+        if !other.isEmpty {
+            let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: other.map(action)))
+            item.accessibilityLabel = page.route == "/cleanup" ? "Worktree actions" : "More"
+            items.append(item)
+        }
+        add(page.form?.buttons)
+        return items
+    }
+
     private var actions: some View {
         HStack(spacing: 8) {
-            if let compose {
-                Button("Start a run", systemImage: "play.fill", action: compose).help("Start a run")
-            }
-            if let summary {
-                Button("Run summary", systemImage: "chart.bar", action: summary).help("Run summary")
-            }
-            if standalone && !editingQueue && !showingEpic {
-                if back {
-                    Button("Back", systemImage: "chevron.backward", action: close).help("Back").keyboardShortcut(.cancelAction)
-                }
-            } else {
-                let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run") : editingQueue || showingEpic ? "Back" : "Close"
-                Button(exit, systemImage: inline ? "safari" : editingQueue || showingEpic ? "chevron.backward" : "xmark") {
-                    if editingQueue {
-                        applied = ["address": applied["address"] ?? ""]
-                        reload()
-                    } else if showingEpic {
-                        list = queueParent ?? Screen.ListState()
-                        queueParent = nil
-                        applied = ["address": list.address ?? "view=epics"]
-                        reload()
-                    } else { close() }
-                }.help(exit)
-                    .keyboardShortcut(.cancelAction)
+            if let compose { Button("Start a run", systemImage: "play.fill", action: compose).help("Start a run") }
+            if let summary { Button("Run summary", systemImage: "chart.bar", action: summary).help("Run summary") }
+            if !standalone || back || editingQueue || showingEpic {
+                let exit = inline ? (page?.route == "/ticket" ? "Show dashboard ticket" : "Show full run")
+                    : editingQueue || showingEpic || back ? "Back" : "Close"
+                Button(exit, systemImage: exit == "Back" ? "chevron.backward" : inline ? "safari" : "xmark", action: exitPage)
+                    .help(exit).keyboardShortcut(.cancelAction)
             }
             buttons(page?.panel.buttons, path: pagePath)
             if let menu = page?.panel.menu, !menu.isEmpty {
@@ -955,15 +1009,21 @@ struct ScreenView: View {
         }
     }
 
+    private func presentation(_ command: Screen.Command, path: String?, item: Screen.Row?, section: String?)
+        -> (label: String, symbol: String, active: Bool, destructive: Bool) {
+        let alternate = alternate(command, item, section)
+        let active = enabled(command, path: path, item: item, section: section)
+        let name = alternate?.text ?? command.text
+        let label = !active ? command.denial.map { name + ", " + $0 } ?? name : name
+        let destructive = command.destructive == true || ["delete", "force", "selected", "unused"].contains(command.intent)
+        return (label, Self.symbol(alternate?.symbol ?? command.symbol), active, destructive)
+    }
+
     private func buttons(_ commands: [Screen.Command]?, path: String? = nil, item: Screen.Row? = nil,
                          section: String? = nil, menu: Bool = false, voice: Bool = false) -> some View {
         ForEach(commands ?? []) { command in
-            let alternate = alternate(command, item, section)
-            let active = enabled(command, path: path, item: item, section: section)
-            let name = alternate?.text ?? command.text
-            let label = !active ? command.denial.map { name + ", " + $0 } ?? name : name
-            let button = Button(label, systemImage: Self.symbol(alternate?.symbol ?? command.symbol),
-                                role: command.destructive == true || ["delete", "force", "selected", "unused"].contains(command.intent) ? .destructive : nil) {
+            let (label, symbol, active, destructive) = presentation(command, path: path, item: item, section: section)
+            let button = Button(label, systemImage: symbol, role: destructive ? .destructive : nil) {
                 invoke(command, path: path, item: item, section: section)
             }.disabled(!active && !voice).help(label)
             if !menu && command.intent == "selectAll" {
@@ -984,10 +1044,16 @@ struct ScreenView: View {
         }
     }
 
+    private static let runningColor = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.30, green: 0.72, blue: 0.51, alpha: 1)
+            : UIColor(red: 0.07, green: 0.41, blue: 0.20, alpha: 1)
+    })
+
     private func tint(_ tone: String?) -> Color {
         switch tone {
         case "attention": .orange
-        case "ok": .green
+        case "ok": Self.runningColor
         case "on": .accentColor
         default: .secondary
         }
@@ -1012,16 +1078,63 @@ struct ScreenView: View {
                 let _ = text.link = nil
                 Text(text)
             } else { Text(verbatim: item.text) }
+        case _ where item.id == "summary":
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { summaryText(item).fixedSize() }
+                VStack(alignment: .leading, spacing: 4) { summaryText(item) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case _ where item.link?.path?.hasPrefix("/runs/") == true && item.kind != "timeline":
+            runRow(item)
         default:
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 3) {
                 if let metadata = item.metadata {
                     if item.kind == "timeline", let date = Date.forgeTimestamp(metadata) {
                         Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                     } else { Text(verbatim: metadata).font(.caption).foregroundStyle(.secondary) }
                 }
-                Text(verbatim: item.text).font(.headline)
-                if let detail = item.detail { Text(verbatim: detail).foregroundStyle(.secondary) }
-                if let status = item.status { Text(verbatim: status.text).font(.subheadline).foregroundStyle(tint(status.tone)) }
+                if let key = item.key, item.text.hasPrefix(key + " · ") {
+                    Text("\(Text(verbatim: key).font(.footnote.monospaced().weight(.semibold)).foregroundStyle(.tint))  \(String(item.text.dropFirst(key.count + 3)))")
+                        .font(.subheadline.weight(.medium))
+                } else {
+                    Text(verbatim: item.text).font(.subheadline.weight(.semibold))
+                }
+                if let detail = item.detail { Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary) }
+                if let status = item.status { Text(verbatim: status.text).font(.caption.weight(.medium)).foregroundStyle(tint(status.tone)) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private func summaryText(_ item: Screen.Row) -> some View {
+        Text(verbatim: item.text).font(.subheadline.weight(.semibold).monospacedDigit())
+        if let detail = item.detail { Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary) }
+    }
+
+    private func runRow(_ item: Screen.Row) -> some View {
+        let job = jobs[item.id]
+        let provider = job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text
+        let driver = ["claudeAgent": "claude", "codex": "openai", "antigravity": "antigravity"][provider ?? ""]
+        let active = job?["state"]?.text == "running"
+        let detail = active ? job?["title"]?.text ?? item.detail : item.detail
+        return HStack(alignment: .top, spacing: 10) {
+            Group {
+                if let driver {
+                    Image(driver).resizable().scaledToFit()
+                        .foregroundStyle(driver == "claude" ? Color.orange : .primary)
+                } else { Image(systemName: "play.circle").foregroundStyle(.secondary) }
+            }.frame(width: 18, height: 18).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(verbatim: item.text).font(.subheadline.monospaced().weight(.semibold))
+                    if let status = item.status {
+                        HStack(spacing: 4) {
+                            Circle().frame(width: 6, height: 6)
+                            Text(verbatim: status.text).font(.caption.weight(.medium))
+                        }.foregroundStyle(active ? Self.runningColor : tint(status.tone))
+                    }
+                }
+                if let detail { Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1034,7 +1147,7 @@ struct ScreenView: View {
         let toggle = queue ? nil : item.menu?.first { $0.intent == "expand" }
         let selecting = selectable && list.selecting
         let selected = list.selected.contains(item.id)
-        HStack {
+        HStack(spacing: 6) {
             if let drag = item.drag, let plan = drag["plan"] { handle(plan, item.text, drag) }
             if item.link?.path != nil || selecting || toggle != nil {
                 let main = Button {
@@ -1045,7 +1158,10 @@ struct ScreenView: View {
                     HStack {
                         if selecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }
                         content(item)
-                        if !selecting { Image(systemName: toggle?.symbol ?? "chevron.forward").accessibilityHidden(true) }
+                        if !selecting, toggle != nil || item.menu?.isEmpty != false {
+                            Image(systemName: toggle?.symbol ?? "chevron.forward").font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary).accessibilityHidden(true)
+                        }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(item.text)
                     .accessibilityValue([item.detail, item.status?.text].compactMap { $0 }.joined(separator: ", "))
@@ -1068,6 +1184,8 @@ struct ScreenView: View {
                 }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).help("More actions for " + item.text)
             }
         }
+        .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 10))
+        .listRowBackground(Color(uiColor: FactoryScene.canvas))
         .id(item.id)
         .overlay(alignment: .top) {
             if let plan = item.drag?["plan"], dropTarget == plan { Rectangle().fill(.tint).frame(height: 3) }
@@ -1094,7 +1212,8 @@ struct ScreenView: View {
                     let button = Button(link.text, systemImage: Self.symbol(link.symbol)) { browser(url.absoluteString) }
                         .buttonStyle(.borderless).frame(minHeight: 44).help(link.text)
                     target(button, link.menu, path: url.absoluteString)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 16))
+                        .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                         .listRowSeparator(.hidden, edges: .top)
                         .listRowSeparator(link.id == item.links?.last?.id ? .automatic : .hidden, edges: .bottom)
                 }
@@ -1156,7 +1275,12 @@ struct StartScreen: View {
         let sections = ["models", "upNext", "plans", "ticketKeyRevision"] +
             (queue ? ["jobs", "epics", "pinnedEpics", "sessionTickets", "triageResults", "triageReports", "triageMatches", "triageDecision", "epicDetailsRevision"] : [])
         let overview = screen.dashboardRoute != nil
-        if overview || screen.standalone { view.snapshot = live.state }
+        if overview || screen.standalone {
+            view.snapshot = live.state
+            if case .array(let jobs) = live.state.status["jobs"] {
+                for job in jobs { if let id = job["id"]?.text { view.jobs[id] = job } }
+            }
+        }
         else { view.catalog = sections.map { live.state.status[$0] } + (queue ? [live.state.config] : []) }
         if screen.standalone && screen.address?.hasPrefix("/cleanup") == true {
             view.revision = live.queuedCleanup + live.cleanups.reduce(0) { $0 + ($1.dismissible ? 2 : 1) }
@@ -1187,23 +1311,134 @@ extension View {
     }
 }
 
-struct ScreenHeader<Heading: View, Actions: View>: View {
-    let heading: Heading
-    let actions: Actions
+extension View {
+    func forgeList() -> some View {
+        listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: FactoryScene.canvas))
+            .listSectionSpacing(6)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .environment(\.defaultMinListHeaderHeight, 0)
+            .environment(\.defaultMinListRowHeight, 44)
+            .textCase(nil)
+    }
+}
+
+// Keep navigation out of the scrolling list. On a narrow pane expose the
+// remaining destinations in a native menu instead of drawing under Duo chrome.
+struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
+    let items: [Item]
+    let selected: String
+    let title: (Item) -> String
+    var count: (Item) -> Int? = { _ in nil }
+    let choose: (Item) -> Void
+
+    private func label(_ item: Item) -> String {
+        title(item) + (count(item).map { " · " + String($0) } ?? "")
+    }
+
+    private func strip(_ visible: Int) -> some View {
+        HStack(spacing: 16) {
+            ForEach(items.prefix(visible)) { item in
+                let active = item.id == selected
+                Button {
+                    if !active { choose(item) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: title(item)).font(.subheadline.weight(active ? .semibold : .medium))
+                        if let number = count(item) { Text(String(number)).font(.caption.monospacedDigit()) }
+                    }
+                    .fixedSize().frame(minHeight: 44)
+                    .foregroundStyle(active ? Color.accentColor : .secondary)
+                    .overlay(alignment: .bottom) {
+                        if active { Rectangle().fill(.tint).frame(height: 2) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(label(item)).accessibilityAddTraits(active ? .isSelected : [])
+                .buttonStyle(.plain)
+            }
+            if visible < items.count {
+                let rest = items.dropFirst(visible)
+                let active = rest.first { $0.id == selected }
+                Menu {
+                    ForEach(rest) { item in
+                        Button { choose(item) } label: {
+                            if selected == item.id { Label(label(item), systemImage: "checkmark") }
+                            else { Text(verbatim: label(item)) }
+                        }
+                    }
+                } label: {
+                    if let active {
+                        Label(label(active), systemImage: "chevron.down").font(.subheadline.weight(.semibold))
+                    } else {
+                        Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                    }
+                }
+                .accessibilityLabel(active.map(label) ?? "More sections")
+                .help("Choose section")
+            }
+        }
+        .frame(minHeight: 44)
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack {
-                heading.fixedSize()
-                Spacer()
-                actions
-            }
-            VStack(alignment: .leading) {
-                heading
-                actions
-            }
+            strip(items.count).fixedSize()
+            strip(min(items.count, 3)).fixedSize()
+            strip(min(items.count, 2)).fixedSize()
+            strip(0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .background(Color(uiColor: FactoryScene.canvas))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+struct ScreenHeader<Heading: View, Actions: View>: View {
+    let heading: Heading
+    let actions: Actions
+    var scene = ""
+    var commands: [UIBarButtonItem]?
+    var companion = false
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if let commands {
+            HStack(alignment: .center, spacing: 12) {
+                heading.fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if height != .compact && !typeSize.isAccessibilitySize {
+                    Image(artwork).interpolation(.none).resizable().scaledToFit()
+                        .frame(maxWidth: 220, maxHeight: 48, alignment: .bottomTrailing)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.leading, 16).padding(.trailing, 8)
+            .frame(minHeight: 44)
+            .background(Color(uiColor: FactoryScene.canvas))
+            .overlay(alignment: .bottom) { Divider() }
+            .background { PageToolbar(items: commands, companion: companion).frame(width: 0, height: 0) }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack { heading.fixedSize(); Spacer(); actions }
+                VStack(alignment: .leading) { heading; actions }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
+
+    private var artwork: String {
+        switch scene {
+        case "/queue", "/ticket": "ForgeQueue"
+        case "/start", "/start/new", "/runs", "/runs/:id", "/run-summary": "ForgeRuns"
+        case "/sources", "/controls": "ForgeSources"
+        case "/settings": "ForgeSettings"
+        case "/activity": "ForgeLog"
+        case "/cleanup": "ForgeStorage"
+        default: "ForgeNow"
+        }
     }
 }
