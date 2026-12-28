@@ -28,6 +28,7 @@ export type ControlCommand =
   | { type: 'plan-override'; callerCwd?: string; planId: string; overrideLimits: OverrideLimits }
   | { type: 'plan-provider'; callerCwd?: string; planId: string; provider?: DispatchProvider; model?: string }
   | { type: 'plan-order'; planIds: string[] }
+  | { type: 'plan-move'; planIds: string[]; expected: string[] }
   | { type: 'session-dismiss'; taskId: string }
   | { type: 'triage-run'; ticketId?: string }
   | { type: 'triage-report'; ticketId: string; action: 'retry' | 'close' | 'promote'; confirmation?: Confirmation; override?: true; reason?: CloseReason }
@@ -61,7 +62,9 @@ export function serveControl(stateDir: string, handle: (command: ControlCommand,
       const command = JSON.parse(body.toString('utf8') || '{"type":"health"}') as ControlCommand;
       // A health envelope lets older schedulers ignore the read instead of treating an unknown command as a dispatch.
       const epic = command.type === 'health' && 'epic' in command && command.epic;
-      result = await handle(typeof epic === 'string' ? { type: 'epic', id: epic } : command, receivedAt);
+      const move = command.type === 'health' && 'move' in command
+        ? z.object({ planIds: z.array(z.string()), expected: z.array(z.string()) }).parse(command.move) : undefined;
+      result = await handle(move ? { type: 'plan-move', ...move } : typeof epic === 'string' ? { type: 'epic', id: epic } : command, receivedAt);
     } catch (error) { result = { code: 1, data: { message: String(error instanceof Error ? error.message : error).slice(0, 800) } }; }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(result));
@@ -80,7 +83,8 @@ export async function callControl(stateDir: string, command: ControlCommand, tim
   const uncertain = { code: 1, data: { message: 'The scheduler stopped answering after taking the request. Check Forge status before starting another run.', uncertain: true } };
   const reply = await new Promise<ControlResult | null>(resolve => {
     // An early 413 can break an unfinished upload before 'finish', which would allow local fallback.
-    const body = JSON.stringify(command.type === 'epic' ? { type: 'health', epic: command.id } : command);
+    const body = JSON.stringify(command.type === 'epic' ? { type: 'health', epic: command.id }
+      : command.type === 'plan-move' ? { type: 'health', move: command } : command);
     if (Buffer.byteLength(body) > controlBodyLimit) return resolve(tooLarge());
     let sent = false;
     const req = request({ socketPath, path: '/', method: 'POST', headers: { 'Content-Type': 'application/json' }, timeout: timeoutMs }, res => {
@@ -93,6 +97,7 @@ export async function callControl(stateDir: string, command: ControlCommand, tim
     if (timeoutMs) req.on('timeout', () => { req.destroy(); resolve(uncertain); });
     req.end(body);
   });
+  if (command.type === 'plan-move' && reply?.code === 0 && !Array.isArray((reply.data as { order?: unknown })?.order)) return null;
   if (command.type === 'epic' && reply) {
     const data = reply.data as { ok?: boolean; message?: string; unsupported?: boolean };
     if (data?.ok || data?.unsupported || /^(unsupported|unknown) ((old )?scheduler |control )?command\b/i.test(data?.message ?? '')) return null;

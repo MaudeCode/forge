@@ -474,9 +474,9 @@ export class FactoryService {
       this.wake('plan-provider');
       return { code: 0, data: result };
     }
-    if (command.type === 'plan-order') {
+    if (command.type === 'plan-order' || command.type === 'plan-move') {
       // A pass in flight keeps the order it read; the wake starts one on the new order.
-      const result = await this.enqueue(async () => orderPlans(this.store, command.planIds));
+      const result = await this.enqueue(async () => orderPlans(this.store, command.planIds, command.type === 'plan-move' ? command.expected : undefined));
       this.wake('plan-order');
       return { code: 0, data: result };
     }

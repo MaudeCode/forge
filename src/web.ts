@@ -8,6 +8,8 @@ import { buildDispatchCommand, callControl, type ControlCommand } from "./contro
 import { overrideLimitsSchema, dispatchProviderSchema } from "./config.ts";
 import { body, createWebAuth, json, type WebAuthOptions } from "./web-auth.ts";
 import { nativeHistory } from "./web-native-runs.ts";
+import { queueChange } from "./web-native-queue.ts";
+import { startContext } from "./web-native-start.ts";
 import { settingsDraft } from "./web-native-settings.ts";
 import { nativeScreen, screenRequest } from "./web-native.ts";
 import { createNativeActions } from "./web-native-actions.ts";
@@ -134,7 +136,7 @@ export function runFactory(args: string[], input?: unknown): Promise<Result> {
 // Only commands the web server can issue. A catalog uses health for compatibility with older schedulers.
 type WebCommand =
   | Extract<ControlCommand, { type: "dispatch" | "job-stop" | "session-dismiss" | "ticket" | "epic" | "triage-run" | "triage-report"
-      | "plan-cancel" | "plan-dismiss" | "plan-order" | "plan-override" | "plan-provider" | "cleanup" | "cleanup-cancel" }>
+      | "plan-cancel" | "plan-dismiss" | "plan-order" | "plan-move" | "plan-override" | "plan-provider" | "cleanup" | "cleanup-cancel" }>
   | Required<Extract<ControlCommand, { type: "health" }>>;
 
 type OfflineOwner = (command: Extract<WebCommand, { type: "dispatch" | "plan-override" | "plan-provider" }>) => Promise<Result>;
@@ -166,6 +168,8 @@ export async function runWebControl(dataDir: string, command: WebCommand, run = 
     }
     case "plan-cancel": return run([type, command.planId]);
     case "plan-dismiss": return run([type, command.planId, command.taskId]);
+    // Older schedulers and the CLI cannot compare the observed order. Never downgrade a move.
+    case "plan-move": return { code: 1, data: { message: "Refresh the queue when the scheduler is connected." } };
     case "plan-order": return run([type, ...command.planIds]);
     case "plan-override": return run([type, command.planId, "-"], { overrideLimits: command.overrideLimits });
     case "plan-provider": {
@@ -244,6 +248,18 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           const result = await control(command);
           return json(res, result.code ? 409 : 200, result.data);
         };
+        let queueSwitch: boolean | undefined;
+        let pin: { id: string; pinned: boolean } | undefined;
+        if (path === "/api/native/queue" && req.method === "POST") {
+          const payload = await body(req);
+          if (!await auth.requireSession(req, res)) return;
+          const ctx = startContext(readState(), dataDir);
+          const change = ctx && queueChange(ctx, payload);
+          if (!change) return json(res, 409, { message: "Queue changed. Refresh and review it again." });
+          if (change.type === "epic-pin") pin = { id: change.id, pinned: change.pinned };
+          else if (change.type === "queue-switch") queueSwitch = change.enabled;
+          else return await apply(change);
+        }
         if (path === "/api/native/screen" && req.method === "POST")
           return json(res, 200, await nativeScreen(await body(req), readState, dataDir, {
             catalog,
@@ -252,6 +268,10 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
               const result = await cleanupRead(input);
               if (result.code) throw new Error("Cleanup read unavailable");
               return result.data;
+            },
+            epic: async id => {
+              const result = await control({ type: "epic", id });
+              return result.code ? undefined : result.data;
             },
             ticket: key => control({ type: "ticket", key }), history: options.history, archive, report: options.report,
           }));
@@ -289,8 +309,8 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
         if (job && job[2] === "stop" && req.method === "POST") {
           return await apply({ type: "job-stop", jobId: job[1] });
         }
-        if (path === "/api/epic-pins" && req.method === "POST" && epicPins) {
-          const change = epicPinSchema.parse(await body(req));
+        if ((pin || path === "/api/epic-pins") && req.method === "POST" && epicPins) {
+          const change = epicPinSchema.parse(pin ?? await body(req));
           if ("import" in change) epicPins.importEpicPins(change.import);
           else epicPins.setEpicPin(change.id, change.pinned);
           // SQLite's data_version only reports writes from other connections.
@@ -374,10 +394,10 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           return json(res, result.code ? 503 : 200, result.data);
         }
         if (
-          (path === "/api/config" && req.method === "POST") ||
+          queueSwitch !== undefined || (path === "/api/config" && req.method === "POST") ||
           (Object.hasOwn(toggles, path) && req.method === "POST")
         ) {
-          const input = await body(req);
+          const input = queueSwitch === undefined ? await body(req) : { enabled: queueSwitch };
           if (settingsBusy)
             return json(res, 409, {
               message: "Another settings change is being saved. Try again.",
@@ -392,7 +412,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
               path === "/api/config"
                 ? await run(["config-save"], draft?.payload ?? input)
                 : await run([
-                    toggles[path][
+                    toggles[queueSwitch === undefined ? path : "/api/queue/enabled"][
                       z.object({ enabled: z.boolean() }).strict().parse(input)
                         .enabled
                         ? 1

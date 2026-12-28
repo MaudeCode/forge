@@ -919,6 +919,8 @@ test('the owner\'s order decides which queued run gets the free slot', async t =
   const first = await queue('FIX-1'), second = await queue('FIX-3');
   assert.deepEqual(f.store.plans().map(plan => plan.id), [first, second], 'runs wait in the order they were queued');
   assert.deepEqual(orderPlans(f.store, ['gone', second]).order, [second, first], 'an ID that is not active is dropped and a plan left out keeps its place after the named ones');
+  assert.throws(() => orderPlans(f.store, [first, second], [first, second]), /order changed/i,
+    'a stale drag must not undo the order another device just saved');
   assert.deepEqual(f.store.plans().map(plan => plan.id), [second, first]);
   setConfig(f, () => { f.c.concurrency.codex = 1; });
   await runPlans(f.c, f.store, f.t3, f.kanvil, new Map([['codex', 'codex']]), projectRuns(f.threads));

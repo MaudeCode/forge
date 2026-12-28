@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "queue.v1"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
@@ -41,7 +41,7 @@ public struct Screen: Decodable, Sendable {
             }
             return verb == nil && confirmation == nil && (destructive != true || dialog != nil) &&
                 ["open", "openNew", "copyLink", "refresh", "apply", "external", "session", "copyKey",
-                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "choose", "chain", "investigate",
+                 "select", "selectAll", "clear", "done", "copySelected", "collapse", "filter", "review", "editPlan", "queueChange", "runSelected", "removeSelected", "choose", "chain", "investigate",
                  "stopQueue", "dismissCleanup", "expand", "check", "delete", "force", "retry", "selected", "unused", "rescan", "run", "thread",
                  "ticketPanel", "cleanup", "composeTicket", "investigateTicket", "dismissPlan", "dismissSession", "pinEpic", "unpinEpic"].contains(intent)
         }
@@ -67,6 +67,7 @@ public struct Screen: Decodable, Sendable {
         }
     }
     public struct WebLink: Decodable, Sendable, Identifiable {
+        public let key: String?
         public let id, text, href: String
         public let symbol: String?
         public let menu: [Command]
@@ -82,6 +83,7 @@ public struct Screen: Decodable, Sendable {
     public struct Row: Decodable, Sendable, Identifiable {
         public struct Status: Decodable, Sendable { public let text, tone: String }
         public let id, text: String
+        public let drag: [String: String]?
         public let kind, detail, metadata, symbol, tone: String?
         public let value, total: Int?
         public let required: Bool?
@@ -104,6 +106,16 @@ public struct Screen: Decodable, Sendable {
         public let heading: Heading?
         public let when: Condition?
         public let rows: [Row]
+
+        private enum CodingKeys: CodingKey { case id, heading, when, rows, rowPages }
+
+        public init(from decoder: Decoder) throws {
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            id = try data.decode(String.self, forKey: .id)
+            heading = try data.decodeIfPresent(Heading.self, forKey: .heading)
+            when = try data.decodeIfPresent(Condition.self, forKey: .when)
+            rows = try data.combined(.rows, .rowPages)
+        }
     }
 
     // Only a Start preview can produce a batch. Its entries carry choices, never URLs or tokens.
@@ -129,6 +141,11 @@ public struct Screen: Decodable, Sendable {
         public var targets: [Item] { items + (pages ?? []).flatMap { $0 } }
     }
     public let cleanup: Cleanup?
+    public struct Destination: Decodable, Sendable, Identifiable {
+        public let id, text, address: String
+        public let count: Int?
+    }
+    public let views: [Destination]?
     public let decision: Decision?
     public let numbering, hold: String?
 
@@ -186,14 +203,16 @@ public struct Screen: Decodable, Sendable {
                   }) else { throw LiveError.invalid }
         }
         if let decision = page.decision {
-            guard ["/start", "/start/new"].contains(route), page.requires.contains("start.v1"),
-                  page.state == "ready", page.form?.id == "start", page.numbering != nil,
+            guard (["/start", "/start/new"].contains(route) && page.form?.id == "start" ||
+                   route == "/queue" && page.requires.contains("queue.v1")), page.requires.contains("start.v1"),
+                  page.state == "ready", page.numbering != nil,
                   !decision.title.isEmpty, !decision.message.isEmpty, !decision.confirm.isEmpty,
                   (1...25).contains(decision.items.count),
                   Set(decision.items.map(\.subjectId)).count == decision.items.count,
                   decision.items.allSatisfy({ item in
                       item.revision.wholeMatch(of: #/[a-f0-9]{64}/#) != nil &&
-                      item.subjectId == (item.parameters["ticket"] == "" ? "next" : item.parameters["ticket"])
+                      item.subjectId == (item.parameters["epic"].map { "epic-" + $0 } ??
+                          (item.parameters["ticket"] == "" ? "next" : item.parameters["ticket"]))
                   }) else { throw LiveError.invalid }
         }
         func commands(_ items: [Command]?, form: Bool = false) throws {

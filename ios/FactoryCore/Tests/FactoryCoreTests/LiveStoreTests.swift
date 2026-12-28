@@ -262,16 +262,42 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertEqual(peer.requests, [.events([]), .history(nil)])
     }
 
-    private func reviewed(_ tickets: [String]) throws -> Screen {
+    private func reviewed(_ tickets: [String], origin: String? = nil) throws -> Screen {
+        let route = origin == nil ? "/start/new" : "/queue"
+        let source = origin.map { #""origin":"\#($0)","# } ?? ""
         let items = tickets.map { ticket in
-            #"{"subjectId":"\#(ticket)","revision":"\#(String(repeating: "e", count: 64))","parameters":{"ticket":"\#(ticket)","limits":"idle","model":"small","provider":"auto"}}"#
+            #"{"subjectId":"\#(ticket)","revision":"\#(String(repeating: "e", count: 64))","parameters":{\#(source)"ticket":"\#(ticket)","limits":"idle","model":"small","provider":"auto"}}"#
         }
         return try Screen.decode(Data("""
-        {"version":1,"presentation":"native","route":"/start/new","requires":["start.v1"],"revision":"page",
+        {"version":1,"presentation":"native","route":"\(route)","requires":["start.v1","queue.v1"],"revision":"page",
          "numbering":"one","layout":"list","state":"ready","panel":{"text":"Start"},"sections":[],
          "form":{"id":"start","trigger":"submit","fields":[],"buttons":[{"intent":"apply","text":"Review"}]},
          "decision":{"title":"Start?","confirm":"Start","message":"Override idle","items":[\(items.joined(separator: ","))]}}
-        """.utf8), route: "/start/new")
+        """.utf8), route: route)
+    }
+
+    func testUnansweredOriginChainLeavesLaterTicketsUnsentAndRecoverable() async throws {
+        let peer = Peer(), file = try directory().appending(path: "saved")
+        let store = try LiveStore(file: file, transport: peer)
+        defer { store.suspend() }
+        try store.apply(JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"ticketKeyRevision":"one"}}"#.utf8)), source: .live)
+        let page = try reviewed(["APP-8", "APP-9", "APP-10"], origin: "sessions")
+        try store.enqueue(page)
+        let ids = store.starts.map(\.id)
+        var submitted = [UUID]()
+        peer.read = { request in
+            guard case .action(let id, let body) = request else { throw LiveError.invalid }
+            if try JSONDecoder().decode(LiveValue.self, from: body)["confirmation"] == nil {
+                return Data(#"{"confirmation":{"token":"fixture","expiresAt":"2027-01-01T00:00:00Z"}}"#.utf8)
+            }
+            submitted.append(id)
+            let reason = id == ids[0] ? "dispatched" : "blocked-ticket-plan-required"
+            return Data(#"{"id":"\#(id)","state":"done","result":{"code":\#(id == ids[0] ? 0 : 1),"data":{"reason":"\#(reason)"}}}"#.utf8)
+        }
+        await store.reconciliation?.value
+        XCTAssertEqual(submitted, Array(ids.prefix(2)))
+        let restored = try LiveStore(file: file, transport: peer)
+        XCTAssertEqual(restored.starts.filter(\.retryable).map(\.subjectID), ["APP-10"])
     }
 
     func testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts() async throws {

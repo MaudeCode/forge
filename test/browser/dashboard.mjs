@@ -84,21 +84,21 @@ export const surfaces = {
     planProvider: "queued chain active-epic future-only", planOverrides: "change preserve-running",
     cancelPlan: "queued chain epic confirm decline", dismissPlanTicket: "blocked excluded multiple-plans",
   }),
-  "/queue?view=epics": surface(404, "test/browser/queue.js", "epics", {
+  "/queue?view=epics": surface(403, "test/browser/queue.js", "epics", {
     group: "pinned running queued ready blocked finished cancelled project-order folds filter open-once",
     pinEpic: "pin unpin shared denied", importEpicPins: "legacy retry remove-after-success",
     members: "expand collapse done outside excluded restricted waiting dismissed launch-blocked",
   }),
-  "?epic=:id": surface(404, "test/browser/queue.js", "epicDetail", {
+  "?epic=:id": surface(403, "test/browser/queue.js", "epicDetail", {
     open: "direct ticket-over-epic return tracker canonical-state plan notes discussion missing restricted retry",
     start: "eligible resume now after-plan stale pending predecessor-cancelled blocked provider overrides cancel",
   }),
-  "/queue?origin=sessions": surface(405, "test/browser/session-tickets.js", "sessionTickets", {
+  "/queue?origin=sessions": surface(403, "test/browser/session-tickets.js", "sessionTickets", {
     list: "count sort provenance latest-thread consumed stale unread unavailable held excluded",
     run: "single selected captured-provider overrides partial-success restore-selection unanswered-chain",
     dismissSessionTicket: "single bulk confirm cancel partial-failure",
   }),
-  "/queue?origin=reports": surface(405, "test/browser/triage.js", "promotedReports", {
+  "/queue?origin=reports": surface(403, "test/browser/triage.js", "promotedReports", {
     list: "promoted source-link missing-provenance held excluded", run: "single selected disabled pending refused recover",
   }),
   "/queue?origin=inbox": surface(410, "test/browser/triage.js", "inbox", {
@@ -169,7 +169,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 
 // Empty until the native members supply evidence. A server cannot extend a build's vocabulary.
 export const migration = {
-  reviewed: "27fe41cfc59ed4a6fe469a866543a7e2ba539fb7a1fc0c64af17f56fc58e8567",
+  reviewed: "b9d5794401d2f413cb7d54751dfd92aad4f12ab97bcbf592c270d4d34d59cf8c",
   default: "legacy",
   installed: null,
   builds: {},

@@ -253,8 +253,11 @@ export function setPlanProvider(c: Config, store: Store, id: string, choice: { p
 }
 // The order active plans get free slots in. IDs that are no longer active are dropped and active plans left out keep
 // their place after the named ones, so an order sent just as a plan finishes or starts still applies.
-export function orderPlans(store: Store, ids: string[]) {
+export function orderPlans(store: Store, ids: string[], expected?: string[]) {
   const active = store.plans('active').map(plan => plan.id), named = [...new Set(ids)].filter(id => active.includes(id));
+  if (expected && (expected.length !== active.length || expected.some((id, index) => id !== active[index])
+      || named.length !== active.length || named.length !== ids.length))
+    throw new Error('Queue order changed. Refresh before moving a plan.');
   const order = [...named, ...active.filter(id => !named.includes(id))];
   store.set('planOrder', JSON.stringify(order));
   return { ok: true, order };

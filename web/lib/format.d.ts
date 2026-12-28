@@ -73,7 +73,10 @@ interface RunRow {
   projectId?: string; difficulty?: string; priority?: string; labels?: string[]; epicId?: string | null;
   sources?: { threadId: string }[]; key?: string; label?: string; title?: string;
 }
+export function orderBy<T extends { priority?: string; createdAt?: string }>(order: string): (a: T, b: T) => number;
 export function matchesRunFilters(row: RunRow, filters?: RunFilters, query?: string): boolean;
+export function reportRows(tickets: RunRow[], results: { data: object }[],
+  open: (ticket: { id: string; key: string }) => boolean): unknown[];
 export function queueCounts(status: {
   upNext: { tickets?: RunRow[]; manual?: { tickets?: RunRow[] } } | null;
   epics: { id: string }[]; plans: Plan[]; jobs: Job[]; sessionTickets: { rows: RunRow[] };
