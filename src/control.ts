@@ -156,6 +156,7 @@ const dispatchInput = () => z.object({
   requestId: z.uuid().optional(),
   ticket: z.string().min(1, '--ticket requires a ticket key').optional(),
   reconcile: z.string().toUpperCase().regex(ticketKeyPattern, '--reconcile requires a ticket key').optional(),
+  reviewId: z.uuid().optional(),
   upstream: z.string().toLowerCase().regex(githubRepoPattern, '--upstream requires owner/repo').optional(),
   afterPlanId: z.string().regex(/^[\w-]{1,64}$/).optional(),
   epic: z.string().regex(/^[\w-]{1,64}$/, '--epic requires an Epic ID').optional(),
@@ -170,6 +171,7 @@ const dispatchInput = () => z.object({
   answer: holdAnswerSchema.optional(),
 }).strict()
   .refine(o => !(o.answerFile || o.answer) || o.ticket && !o.chain && !o.agent && !o.dryRun, '--answer-file answers the hold of one ticket: it needs --ticket and starts it')
+  .refine(o => !o.reviewId || !!o.upstream, 'A release confirmation needs a repository')
   .refine(o => !o.upstream || !o.ticket && !o.chain, '--upstream cannot be combined with ticket options')
   .refine(o => !o.afterPlanId || o.epic, '--after-plan requires --epic')
   .refine(o => !o.epic || !o.ticket && !o.chain && !o.upstream, '--epic cannot be combined with ticket, chain or upstream options')

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { boundedTicketKeyPattern, isOpen, openTickets, queueTickets, STATES } from "../web/lib/format.js";
+import { boundedTicketKeyPattern, githubRepoPattern, isOpen, openTickets, queueTickets, STATES } from "../web/lib/format.js";
 
 export const previewEnabled = (route: string) => process.env.FORGE_NATIVE_PREVIEW?.split(",").includes(route);
 export const subjectId = z.string().regex(/^[\w-]{1,128}$/);
@@ -45,6 +45,22 @@ export function versioned<const T extends object>(document: T, binding?: unknown
 // behind an unchanged ticket key, model preset name or run label.
 function offer<const T extends object>(fields: T, denial: string | undefined, binding: unknown) {
   return versioned({ ...fields, verb: "submit", available: !denial, denial, confirmation: "required", result: { kind: "operation" } }, binding);
+}
+
+export const releases = z.array(z.object({
+  repo: z.string().regex(githubRepoPattern), reviewed: z.string(), latest: z.string().nullish(),
+  reviewId: z.uuid().optional(), pending: z.boolean(), reviewing: z.boolean(), checkedAt: z.string().nullish(),
+  checkError: z.string().nullish(),
+}));
+
+export function reviewOffer(row: z.infer<typeof releases>[number]) {
+  if (!row.pending || row.reviewing || !row.reviewId || !row.latest) return;
+  return offer({
+    intent: "reviewRelease", subjectId: row.reviewId, target: row.repo, text: "Review now", symbol: "play",
+    title: "Review " + row.latest + "?",
+    consequence: `Review ${row.repo} from ${row.reviewed} to ${row.latest} once, even while paused. This overrides the usual automatic limits.`,
+    parameters: [],
+  }, undefined, row.reviewId);
 }
 
 export function stopOffer(job: z.infer<typeof jobSchema>) {

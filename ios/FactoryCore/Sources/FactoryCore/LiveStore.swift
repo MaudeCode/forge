@@ -27,6 +27,9 @@ public final class LiveStore: ObservableObject {
     public var runs: [LiveRun] { history.rows }
     public var lastKnownRuns: [String: String] { cache.runs }
     public var operations: [UUID: LiveOperation] { cache.operations }
+    public func receipt(_ id: UUID) -> AnyPublisher<LiveOperation, Never> {
+        $cache.compactMap { $0.operations[id] }.removeDuplicates().eraseToAnyPublisher()
+    }
     public var canWrite: Bool { connection == .live || connection == .polling }
     public var lastKnownStatus: String? {
         guard let count = cache.waiting else { return nil }
@@ -269,18 +272,19 @@ public final class LiveStore: ObservableObject {
 
     // The dashboard owns the event stream during preview. A fresh challenge
     // authenticates this exact offer independently of the cached live state.
-    public struct StopConfirmation: Sendable {
+    public struct ActionConfirmation: Sendable {
         public let title, consequence: String
-        fileprivate let id: UUID
+        public let id: UUID
         fileprivate let body: Data
         fileprivate let numbering: String?
     }
 
-    public func reviewStop(_ command: Screen.Command, route: String) async throws -> StopConfirmation {
+    public func reviewAction(_ command: Screen.Command, route: String) async throws -> ActionConfirmation {
         guard canWrite else { throw LiveError.readOnly }
-        guard command.intent == "stopJob", command.supported, command.available == true,
+        guard command.supported, command.available == true,
               let subject = command.subjectId, let revision = command.revision,
-              ["/runs", "/runs/:id", "/ticket"].contains(route),
+              (command.intent == "stopJob" && ["/runs", "/runs/:id", "/ticket"].contains(route) ||
+               command.intent == "reviewRelease" && route == "/settings"),
               !operations.values.contains(where: { !$0.settled && $0.subjectID == subject }) else { throw LiveError.invalid }
         let id = UUID(), numbering = state.ticketKeyRevision
         var request: [String: Any] = ["route": route, "intent": command.intent, "subjectId": subject,
@@ -292,12 +296,12 @@ public final class LiveStore: ObservableObject {
               let proof = response["confirmation"] as? [String: String], proof["token"]?.count == 43,
               proof["expiresAt"] != nil else { throw LiveError.invalid }
         request["confirmation"] = proof
-        return StopConfirmation(title: title, consequence: consequence, id: id,
+        return ActionConfirmation(title: title, consequence: consequence, id: id,
                                 body: try JSONSerialization.data(withJSONObject: request), numbering: numbering)
     }
 
-    public func confirmStop(_ stop: StopConfirmation) async throws {
-        try await submit(id: stop.id, body: stop.body, ticketKeyRevision: stop.numbering)
+    public func confirmAction(_ action: ActionConfirmation) async throws {
+        try await submit(id: action.id, body: action.body, ticketKeyRevision: action.numbering)
     }
 
     /// Send an already confirmed native action once. Persist its ID before crossing the network.

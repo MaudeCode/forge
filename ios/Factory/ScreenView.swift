@@ -690,20 +690,20 @@ struct ScreenView: View {
         }
     }
 
-    private func reviewStop(_ command: Screen.Command, page: Screen) {
+    private func reviewAction(_ command: Screen.Command, page: Screen) {
         guard let live else { return }
         reviewing = true
         let generation = request
         Task {
             defer { reviewing = false }
             do {
-                let stop = try await live.reviewStop(command, route: page.route)
+                let stop = try await live.reviewAction(command, route: page.route)
                 guard generation == request else { return }
                 pending = Alert(title: Text(verbatim: stop.title), message: Text(verbatim: stop.consequence),
                                 primaryButton: .destructive(Text(verbatim: command.text)) {
                     guard generation == request else { return }
                     Task {
-                        do { try await live.confirmStop(stop); reload() }
+                        do { try await live.confirmAction(stop); reload() }
                         catch { unavailable() }
                     }
                 }, secondaryButton: .cancel())
@@ -777,7 +777,7 @@ struct ScreenView: View {
             case "copySelected": copyLinks(ids.filter(list.selected.contains).compactMap(Screen.Link.runPath))
             case "collapse":
                 if let section, !list.folded.insert(section).inserted { list.folded.remove(section) }
-            case "stopJob": reviewStop(command, page: page)
+            case "stopJob": reviewAction(command, page: page)
             default: break
             }
         }

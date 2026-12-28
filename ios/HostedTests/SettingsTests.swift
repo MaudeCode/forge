@@ -53,6 +53,25 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    func testSessionSummaryOpensQueueWithOriginFromAccessibleMenu() async throws {
+        let peer = SettingsPeer()
+        peer.tab = "sessions"
+        peer.groups = """
+        {"id":"summary","text":"3 tickets not started","detail":"Reported by T3 sessions","fields":[],"actions":[],
+         "menu":[{"intent":"external","text":"Open in Queue","target":"/queue?origin=sessions","symbol":"arrow.right"}]}
+        """
+        let draft = SettingsDraft(transport: peer)
+        var opened: String?
+        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
+            window.rootViewController = UIHostingController(rootView: SettingsView(draft: draft) { opened = $0 })
+            window.makeKeyAndVisible()
+            let row = try await element("Reported by T3 sessions", window, scene)
+            let action = try XCTUnwrap(row.accessibilityCustomActions?.first { $0.name == "Open in Queue" })
+            XCTAssertTrue(try XCTUnwrap(action.actionHandler)(action))
+            XCTAssertEqual(opened, "/queue?origin=sessions")
+        }
+    }
+
     func testTokenMenuCancellationLeavesTheReviewedItemIntact() async throws {
         let peer = SettingsPeer()
         peer.tab = "tokens"

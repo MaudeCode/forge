@@ -6,10 +6,11 @@ extension Screen {
         public struct Tab: Decodable, Identifiable, Sendable {
             public let id, text: String
             public let groups: [Group]
+            public let paths: [String]?
         }
         public struct Group: Decodable, Identifiable, Sendable {
             public let id, text: String
-            public let detail, order, parent: String?
+            public let detail, order, parent, editor: String?
             public let dates: [Form.Option]?
             public let fields: [Form.Field]
             public let menu, actions: [Command]
@@ -78,8 +79,19 @@ public final class SettingsDraft: ObservableObject {
         return (v != field.initial || field.required == true) && !field.accepts(v, draft: values)
     }
 
+    public func open(_ address: String?) async {
+        if page == nil || changes == 0 { await perform() }
+        guard let address, let tabs = page?.tabs else { return }
+        let components = URLComponents(string: address)
+        let view = components?.queryItems?.first { $0.name == "view" }?.value
+        let path = components?.path ?? address
+        let target = view.map { path + "?view=" + $0 } ?? path
+        if let match = tabs.first(where: { $0.paths?.contains(target) == true }) ??
+            tabs.first(where: { $0.paths?.contains(path) == true }) { tab = match.id }
+    }
+
     public enum Operation: Sendable {
-        case refresh, stage(String), save, discard, repair(Bool), testNotification
+        case refresh, stage(String), save, discard, toggle(String, Bool), testNotification
     }
 
     public func perform(_ operation: Operation = .refresh) async {
@@ -99,8 +111,9 @@ public final class SettingsDraft: ObservableObject {
                     ? "Test notification sent." : "Phone notifications are off."
                 return
             case .discard: clear()
-            case .repair(let enabled):
-                _ = try await transport.send(.repair(enabled))
+            case .toggle(let key, let enabled):
+                guard page?.fields.contains(where: { $0.immediate == key && $0.available != false }) == true else { return }
+                _ = try await transport.send(.toggle(key, enabled))
             case .stage(let key): action = key
             case .save: saving = true
             case .refresh: break

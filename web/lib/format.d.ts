@@ -16,6 +16,7 @@ export function operationText(op: import("../../src/operations.ts").Operation): 
 export function parseTicketInput(text: string, keys?: string[]): { project?: string; number: string };
 export function modelStatus(preset: { id: string; automatic: boolean }, quota?: { factoryRouting?: { modelId?: string } | null } | null, reason?: string): { text: string; next?: boolean; working?: boolean };
 export function projectLink(config: { tracker: { url: string } }, id: string): string;
+export function releaseLink(repo: string, tag: string): string;
 export function repoLink(repo: string): string;
 export function ticketKey(value?: string | null): string;
 export function repoFromDescription(description?: string | null): string | null;

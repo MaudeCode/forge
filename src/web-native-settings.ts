@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { COWTAIL_DELIVERY, DELIVERY_HINT, NOTIFICATIONS, DIFFICULTIES, PROVIDERS, WINDOW_NAMES, isOpen, modelStatus, projectLink, repoLink } from "../web/lib/format.js";
+import { COWTAIL_DELIVERY, DELIVERY_HINT, NOTIFICATIONS, DIFFICULTIES, PROVIDERS, WINDOW_NAMES, githubRepoPattern, releaseLink, stateLabel, isOpen, modelStatus, projectLink, repoLink } from "../web/lib/format.js";
 import type { Token } from "./tokens.ts";
 import type { Config } from "./config.ts";
-import { previewEnabled, versioned } from "./web-native-offers.ts";
+import { previewEnabled, releases, reviewOffer, versioned } from "./web-native-offers.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
 
 export const settings = { route: "/settings", text: "Settings", symbol: "gearshape" };
@@ -26,9 +26,9 @@ type Command = {
 };
 type Group = {
   id: string; text: string; detail?: string; fields: Field[]; menu: Command[];
-  actions: Command[]; dates?: Option[]; order?: string; parent?: string; head?: Command[];
+  actions: Command[]; dates?: Option[]; order?: string; parent?: string; head?: Command[]; editor?: string;
 };
-type Tab = { id: string; text: string; groups: Group[] };
+type Tab = { id: string; text: string; groups: Group[]; paths?: string[] };
 
 // The only writable keys are controls offered on this exact draft. The client
 // never gets a config object, an arbitrary path setter or a command endpoint.
@@ -37,8 +37,8 @@ class Registry {
   writes = new Map<string, (value: string) => void>();
   actions = new Map<string, () => void>();
 
-  tab(id: string, text: string) {
-    const tab: Tab = { id, text, groups: [] };
+  tab(id: string, text: string, paths?: string[]) {
+    const tab: Tab = { id, text, groups: [], paths };
     this.tabs.push(tab);
     return (id: string, text: string, detail?: string) => {
       const group: Group = { id, text, detail, fields: [], menu: [], actions: [] };
@@ -73,10 +73,10 @@ class Registry {
     this.field(group, { id, text, value, control, options: choices, refresh, available: options.length > 0 }, write);
   }
 
-  slots(group: Group, id: string, text: string, value: number | null, write: (v: number | null) => void, unlimited = false) {
-    const min = unlimited ? 1 : 0;
+  slots(group: Group, id: string, text: string, value: number | null, write: (v: number | null) => void, unlimited = false,
+        min = unlimited ? 1 : 0, picks = [0, 1, 2, 3, 5, 10, 20]) {
     this.field(group, { id, text, value: String(value ?? "unlimited"), control: "slots", min, max: 1000000,
-      options: [0, 1, 2, 3, 5, 10, 20].filter(n => n >= min).map(n => option(String(n), n ? String(n) : "Off")), unlimited },
+      options: picks.filter(n => n >= min).map(n => option(String(n), n ? String(n) : "Off")), unlimited },
       v => write(v === "unlimited" ? null : Number(v)));
   }
 
@@ -148,11 +148,22 @@ const statusSchema = z.object({
   streams: z.array(z.object({ driver: z.string(), quota: quota.nullish(),
     models: z.array(z.object({ id: z.string(), reason: z.string().optional() })).optional() })).catch([]),
   decision: z.object({ quota: quota.nullish() }).nullish().catch(null),
-  jobs: z.array(z.object({ projectId: z.string().nullish(), state: z.string(), historyOnly: z.boolean().optional() })).optional(),
+  upstreams: releases.catch([]),
+  sessionTickets: z.object({ rows: z.array(z.unknown()).optional(), total: z.number().optional(), at: z.string().nullish(),
+    error: z.object({ message: z.string() }).nullish() }).nullish().catch(null),
+  triageStreams: z.array(z.unknown()).catch([]),
+  triageReports: z.array(z.object({ data: z.object({ stage: z.string() }) })).catch([]),
+  milestones: z.object({ disabled: z.boolean().optional(),
+    feeds: z.record(z.string(), z.object({ mode: z.string(), checkedAt: z.string().optional(), error: z.string().optional() })).optional(),
+    lastEvent: z.object({ name: z.string(), transport: z.string(), jobId: z.string(), label: z.string(), receivedAt: z.string() }).nullish(),
+  }).nullish().catch(null),
+  jobs: z.array(z.object({ id: z.string().optional(), kind: z.string().optional(), label: z.string().optional(), createdAt: z.string().optional(), projectId: z.string().nullish(), state: z.string(), historyOnly: z.boolean().optional() })).optional(),
   discovery: z.array(z.object({ projectId: z.string(), nextAt: z.string().nullish(), lastAt: z.string().nullish() })).catch([]),
 });
 type Project = Config["projects"][number];
-type Context = { providers: z.infer<typeof modelSchema>["providers"]; now: number; sources?: z.infer<typeof sourceSchema>; status: z.infer<typeof statusSchema>; original: Map<Project, string> };
+type Watch = Project["upstreams"][number];
+type Context = { capabilities: string[]; runtime: string; watchIds: Map<Watch, string>; savedWatches: Map<Watch, string>;
+  providers: z.infer<typeof modelSchema>["providers"]; now: number; sources?: z.infer<typeof sourceSchema>; status: z.infer<typeof statusSchema>; original: Map<Project, string> };
 
 function projects(r: Registry, c: Config, { sources, status, original }: Context) {
   const group = r.tab("projects", "Projects"), tracker = sources?.tracker;
@@ -394,6 +405,138 @@ function capacity(r: Registry, c: Config, { status, now }: Context) {
   }
 }
 
+type Section = ReturnType<Registry["tab"]>;
+const switchTab = (text: string, target: string): Command => ({ intent: "section", target, text, symbol: "gearshape" });
+const copy = (target: string): Command => ({ intent: "copyLink", target, text: "Copy link", symbol: "link" });
+const runLink = (id: string, text = "Open run") => link(text, "/runs/" + encodeURIComponent(id));
+const lines = (...values: (string | null | undefined | false)[]) => values.filter(Boolean).join("\n");
+
+function history(section: Section, status: Context["status"], kind: string, title: string) {
+  const runs = status.jobs?.filter(j => j.kind === kind && j.id).sort((a,b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")) ?? [];
+  if (!runs.length) section(kind + ".history", title, "No " + title.toLowerCase() + " yet.");
+  for (const job of runs) {
+    const row = section(kind + ".history." + job.id, job.label || title, stateLabel(job.state));
+    row.menu = [runLink(job.id!)];
+    if (job.createdAt) row.dates = [option(job.createdAt, "Started")];
+  }
+}
+
+function sourceSettings(r: Registry, section: Section, c: Config, { status, runtime }: Context) {
+  const m = status.milestones, feeds = Object.entries(m?.feeds ?? {});
+  const healthy = feeds.filter(([, f]) => !f.error && ["webhook", "polling", "streaming"].includes(f.mode)).length;
+  const names: Record<string, string> = { "thread.needs_input": "Questions and approvals", "thread.input_resolved": "Input resolutions",
+    "thread.run_settled": "Turn outcomes", "pr.watch_wake": "PR watch wakes" };
+  const health = m?.disabled ? "Off" : feeds.length ? healthy + " of " + feeds.length + " healthy" : "Status unavailable";
+  const group = section("milestones", runtime + " session milestones", lines(health,
+    ...feeds.map(([id, feed]) => (names[id] ?? id) + " · " + (feed.error || feed.mode))));
+  group.dates = feeds.flatMap(([id, feed]) => feed.checkedAt ? [option(feed.checkedAt, names[id] ?? id)] : []);
+  const last = m?.lastEvent;
+  if (last) {
+    const event = section("milestone.last", "Last event", lines(last.label, (names[last.name] ?? last.name) + " · " + last.transport));
+    event.dates = [option(last.receivedAt, "Received")];
+    const run = runLink(last.jobId);
+    event.menu = [run, copy(run.target)];
+  } else if (feeds.length) section("milestone.last", "Last event", "Waiting for the first run event.");
+  const triage = c.triage;
+  const inbox = section("triage", "Inbox triage", triage ? undefined : "No inboxes configured.");
+  if (!triage) return;
+  r.text(inbox, "triage.promptFile", "Prompt file", triage.promptFile, v => triage.promptFile = v);
+  c.projects.forEach((p, i) => {
+    const box = p.inbox;
+    if (!box) return;
+    const row = section("inbox." + i, p.name, "Inbox · " + box.label + " label");
+    row.menu = [link("Open inbox", projectLink(c, box.trackerProjectId))];
+    r.slots(row, row.id + ".cap", "Promotions per day", box.maxPromotionsPerDay ?? null,
+      n => box.maxPromotionsPerDay = n, true, 0, [0, 5, 10, 20, 40]);
+  });
+}
+
+function sourceTabs(r: Registry, c: Config, ctx: Context) {
+  const { status, now, runtime } = ctx;
+  const inboxes = c.triage || status.triageStreams.length;
+  if (inboxes) {
+    const owed = status.triageReports.filter(report => report.data.stage === "owner").length;
+    const triage = r.tab("triage", "Inbox triage · " + owed, ["/sources", "/triage"]);
+    triage("reports", "Inbox triage", owed + " awaiting review").actions = [link("Open inbox triage", "/sources"), link("Promoted reports", "/queue?origin=reports")];
+  }
+  const discovery = r.tab("discovery", "Discovery", ["/sources?view=discovery", ...inboxes ? [] : ["/sources", "/triage"]]);
+  for (const [i, p] of c.projects.entries()) {
+    const d = status.discovery.find(d => d.projectId === p.trackerProjectId);
+    const last = status.jobs?.filter(j => j.kind === "discovery" && j.projectId === p.trackerProjectId && j.id)
+      .sort((a,b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0];
+    const resting = d?.nextAt && Date.parse(d.nextAt) > now;
+    const row = discovery("discovery." + i, p.name, lines(!p.enabled ? "Not included in automatic work" :
+      resting ? "Found nothing · cooling down" : d?.lastAt ? "Included" : "Never run", last && "Latest run · " + stateLabel(last.state)));
+    row.dates = [...d?.lastAt ? [option(d.lastAt, "Last checked")] : [], ...p.enabled && resting ? [option(d!.nextAt!, "Next check")] : []];
+    row.menu = [...last ? [runLink(last.id!, "Latest discovery run")] : [], link("Open project", projectLink(c, p.trackerProjectId)),
+      switchTab("Discovery settings", "sources")];
+  }
+  const sessions = status.sessionTickets, count = sessions?.rows?.length ?? sessions?.total ?? 0;
+  const sessionTab = r.tab("sessions", runtime + " sessions · " + count, ["/sources?view=sessions"]);
+  const session = sessionTab("session.summary", count + (count === 1 ? " ticket" : " tickets") + " not started",
+    lines(sessions?.error?.message, sessions?.at ? "Reported by " + runtime + " sessions" : "Sessions have not been read yet."));
+  if (sessions?.at) session.dates = [option(sessions.at, "Sessions read")];
+  session.menu = session.actions = [link("Open in Queue", "/queue?origin=sessions")];
+
+  const due = status.upstreams.filter(row => row.pending).length;
+  const section = r.tab("upstream", "Upstream releases · " + due, ["/sources?view=upstream", "/upstream"]);
+  const upstream = c.upstream;
+  if (!upstream) {
+    section("unconfigured", "Watched releases", "Configure an upstream prompt file to enable reviews.");
+    return;
+  }
+  const watches = c.projects.flatMap((project, i) => project.upstreams.map(watch => ({ project, i, watch })));
+  const head = section("watches", "Watched releases", watches.length ? undefined : "No watched repositories yet.");
+  head.fields.push({ id: "upstream.enabled", immediate: "upstream", text: "Automatic reviews", control: "toggle", value: String(upstream.enabled) });
+  head.actions = [switchTab("Upstream settings", "sources"), r.action("addWatch", "Watch a repository", "plus", () => {
+    (c.projects.find(p => p.enabled) ?? c.projects[0]).upstreams.push({ name: "", repo: "", firstBase: "", prereleases: false });
+  })];
+  for (const { project, i, watch: w } of watches) {
+    if (!ctx.watchIds.has(w)) ctx.watchIds.set(w, "watch." + ctx.watchIds.size);
+    const id = ctx.watchIds.get(w)!;
+    const live = status.upstreams.find(row => row.repo === w.repo);
+    const reviewed = live?.reviewed ?? w.firstBase;
+    const row = section(id, w.name || "New watch", lines([w.repo, project.name + (project.enabled ? "" : " (off)"),
+      w.prereleases && "Pre-releases"].filter(Boolean).join(" · "),
+      live?.reviewing ? "Reviewing" : live?.pending ? "Review due" : live?.latest ? "Up to date" : "Not checked",
+      reviewed && "Reviewed " + reviewed + (live?.latest ? " · Latest " + live.latest : ""), live?.checkError));
+    row.editor = w.repo ? "Edit watch" : undefined;
+    if (live?.checkedAt) {
+      const next = Date.parse(live.checkedAt) + (w.checkMinutes ?? upstream.checkMinutes) * 60_000;
+      row.dates = [option(live.checkedAt, "Checked")];
+      if (next > now) row.dates.push(option(new Date(next).toISOString(), "Next check"));
+      else row.detail += "\nCheck due";
+    }
+    if (githubRepoPattern.test(w.repo)) {
+      row.menu = [link("Open repository", repoLink(w.repo))];
+      if (live?.latest) row.menu.push(link("Open latest release", releaseLink(w.repo, encodeURIComponent(live.latest))));
+      if (reviewed && reviewed !== live?.latest) row.menu.push(link("Open reviewed release", releaseLink(w.repo, encodeURIComponent(reviewed))));
+    }
+    const review = live && reviewOffer(live);
+    if (review && project.enabled && ctx.savedWatches.get(w) === JSON.stringify([project.trackerProjectId, w])) {
+      row.menu.push(review);
+      row.actions.push(review);
+    }
+    if (row.editor) row.menu.push({ intent: "edit", text: row.editor, target: id, symbol: "pencil" });
+    r.choice(row, id + ".project", "Reviewed for", String(i), c.projects.map((p,j) => option(String(j), p.name)), v => {
+      project.upstreams.splice(project.upstreams.indexOf(w), 1);
+      c.projects[Number(v)].upstreams.push(w);
+    }, "picker", false);
+    r.text(row, id + ".repo", "GitHub owner/repo", w.repo, v => w.repo = v.trim().toLowerCase());
+    r.text(row, id + ".name", "Name", w.name, v => w.name = v.trim());
+    r.text(row, id + ".firstBase", "Already reviewed up to", w.firstBase, v => w.firstBase = v.trim());
+    r.field(row, { id: id + ".prereleases", text: "Include pre-releases", control: "toggle", value: String(w.prereleases) },
+      v => w.prereleases = v === "true");
+    r.field(row, { id: id + ".custom", text: "Own check interval", control: "toggle", value: String(w.checkMinutes != null) },
+      v => { if (v === "true") w.checkMinutes ??= upstream.checkMinutes; else delete w.checkMinutes; });
+    r.field(row, { id: id + ".checkMinutes", text: "Check interval in minutes", control: "range", min: 15, max: 2880, step: 15,
+      value: String(w.checkMinutes ?? upstream.checkMinutes), when: { field: id + ".custom", equals: "true" } }, v => w.checkMinutes = Number(v));
+    row.menu.push(r.action(id + ":remove", "Stop watching", "trash", () => project.upstreams.splice(project.upstreams.indexOf(w), 1),
+      undefined, "Remove this watch when you save?"));
+  }
+  history(section, status, "upstream", "Reviews");
+}
+
 function describe(c: Config, ctx: Context) {
   const r = new Registry();
   projects(r, c, ctx);
@@ -410,7 +553,12 @@ function describe(c: Config, ctx: Context) {
         v => events[key] = v as typeof events[typeof key], "segment", false);
     }
   }
-  const sources = r.tab("sources", "Sources");
+  const extended = ctx.capabilities.includes("sources.v1");
+  const sources = r.tab("sources", extended ? "Source settings" : "Sources", ["/settings/sources"]);
+  if (extended) {
+    sourceSettings(r, sources, c, ctx);
+    sourceTabs(r, c, ctx);
+  }
   const discovery = sources("discovery", "Discovery");
   r.text(discovery, "discovery.promptFile", "Prompt file", c.discovery.promptFile, v => c.discovery.promptFile = v);
   r.number(discovery, "discovery.emptyCooldownHours", "Cooldown in hours", c.discovery.emptyCooldownHours, n => c.discovery.emptyCooldownHours = n, 1, 168);
@@ -418,7 +566,7 @@ function describe(c: Config, ctx: Context) {
     const u = c.upstream, group = sources("upstream", "Upstream releases");
     r.text(group, "upstream.promptFile", "Prompt file", u.promptFile, v => u.promptFile = v);
     r.number(group, "upstream.checkMinutes", "Check interval in minutes", u.checkMinutes, n => u.checkMinutes = n, 15, 1440, 15);
-  }
+  } else if (extended) sources("upstream", "Upstream releases", "No upstream prompt configured.");
   const repair = r.tab("repair", "Repair")("repair", "Repair runs");
   repair.fields.push({ id: "repair.enabled", immediate: "repair", text: "CI repairs", control: "toggle", value: String(c.repair.enabled) });
   r.text(repair, "repair.promptFile", "Prompt file", c.repair.promptFile, v => c.repair.promptFile = v);
@@ -445,15 +593,17 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
   const [projects, models] = await Promise.all([catalog("sources").catch(() => null), catalog("model-catalog").catch(() => null)]);
   const sources = sourceSchema.safeParse(projects).data;
   const providers = modelSchema.safeParse(models).data?.providers ?? [];
-  const { config: current, status, now } = read();
+  const { config: current, status, now, runtimeShortName } = read();
   const base = current as Config;
   if (!base?.discovery || !base.repair) return;
   // Immediate actions are never replayed or reverted. The save still passes
   // the full freshly read base to saveSettings for its on-disk race check.
-  const stamp = versioned({ ...base, repair: { ...base.repair, enabled: undefined } }).revision;
+  const stamp = versioned({ ...base, upstream: base.upstream && { ...base.upstream, enabled: undefined }, repair: { ...base.repair, enabled: undefined } }).revision;
   if (data.base !== stamp && (data.base || data.edits.length)) return;
   const config = structuredClone(base);
-  const ctx: Context = { sources, providers, now: now ? Date.parse(now) : Date.now(), status: statusSchema.parse(status ?? {}),
+  const ctx: Context = { capabilities: client.capabilities, runtime: typeof runtimeShortName === "string" ? runtimeShortName : "T3",
+    watchIds: new Map(), savedWatches: new Map(config.projects.flatMap(p => p.upstreams.map(w => [w, JSON.stringify([p.trackerProjectId, w])] as const))),
+    sources, providers, now: now ? Date.parse(now) : Date.now(), status: statusSchema.parse(status ?? {}),
     original: new Map(config.projects.map(p => [p, p.trackerProjectId])) };
   let registry = describe(config, ctx);
   for (const edit of data.edits) {
@@ -462,6 +612,8 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
     const keys = Object.keys(edit.values);
     for (const key of keys) {
       const parent = key.slice(0, key.lastIndexOf(".") + 1);
+      if (key.startsWith("watch.") && key.endsWith(".checkMinutes") &&
+          (edit.values[parent + "custom"] ?? registry.tabs.flatMap(t => t.groups).flatMap(g => g.fields).find(f => f.id === parent + "custom")?.value) !== "true") return;
       if (key.endsWith(".workspace") && Object.hasOwn(edit.values, parent + "tracker")) return;
       if (key.endsWith(".provider") && Object.hasOwn(edit.values, parent + "model")) return;
     }
@@ -491,7 +643,8 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
     }
     registry = describe(config, ctx);
   }
-  const screen = versioned({ version: 1, route: settings.route, presentation: "native", requires,
+  const screen = versioned({ version: 1, route: settings.route, presentation: "native",
+    requires: [...requires, ...client.capabilities.filter(c => c === "sources.v1")],
     base: stamp, changes: differences(base, config), tabs: registry.tabs });
   return { screen, payload: { base, config } };
 }

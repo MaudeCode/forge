@@ -461,16 +461,16 @@ extension LiveStoreTests {
             """.utf8)
         }
         store.dashboardConnection(true)
-        let stop = try await store.reviewStop(command, route: "/runs")
+        let stop = try await store.reviewAction(command, route: "/runs")
         XCTAssertEqual(stop.consequence, "Run ends.")
         XCTAssertTrue(store.operations.isEmpty)
         store.dashboardConnection(false)
         do {
-            try await store.confirmStop(stop)
+            try await store.confirmAction(stop)
             XCTFail("A stale dashboard cannot submit")
         } catch LiveError.readOnly {}
         store.dashboardConnection(true)
-        try await store.confirmStop(stop)
+        try await store.confirmAction(stop)
         let id = try XCTUnwrap(reviewed)
         XCTAssertEqual(try LiveCache.read(file).operations[id]?.state, .done)
         XCTAssertEqual(peer.requests.count, 2)

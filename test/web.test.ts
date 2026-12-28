@@ -168,11 +168,11 @@ async function nativeFixture(t: TestContext, preview: string | undefined) {
   return { f, screen };
 }
 
-async function settingsFixture(t: TestContext) {
+async function settingsFixture(t: TestContext, ...capabilities: string[]) {
   const { f, screen } = await nativeFixture(t, "shell/session,/settings");
   const config = createTestConfig(f.dir, f.dir);
   f.settings = config;
-  const client = { route: "/settings", versions: [1], capabilities: ["controls", "settings.v1"] };
+  const client = { route: "/settings", versions: [1], capabilities: ["controls", "settings.v1", ...capabilities] };
   const read = async (input: object = {}) => (await screen({ ...client, input })).json();
   const save = (input: object) => f.request("/api/config", {
     method: "POST", headers: { Cookie: f.cookie }, body: JSON.stringify({ native: { ...client, input } }),
@@ -197,6 +197,60 @@ test("native settings bind edits to the offered fields and original configuratio
   config.idleMinutes++;
   assert.equal((await save(draft)).status, 409);
   assert.equal(f.calls.filter(c => c.args[0] === "config-save").length, 1);
+});
+
+test("native Sources confirms only the displayed due release while paused", async t => {
+  const { f, config, read } = await settingsFixture(t, "sources.v1");
+  config.upstream = { enabled: false, checkMinutes: 60, promptFile: "/review.md" };
+  const watch = { repo: "up/app", name: "App", firstBase: "v1", prereleases: false };
+  config.projects[0].upstreams = [watch];
+  const row = { ...watch, pending: true, reviewing: false, reviewed: "v1", latest: "v2", reviewId: randomUUID() };
+  f.queue = { upstreams: [row] };
+  const offer = async () => (await read()).tabs.find((tab: any) => tab.id === "upstream")?.groups
+    .flatMap((g: any) => g.menu).find((item: any) => item.intent === "reviewRelease");
+  const action = await offer();
+  assert.equal(action?.text, "Review now");
+  const id = randomUUID();
+  const post = (confirmation?: object) => f.request("/api/native/action", {
+    method: "POST", headers: { Cookie: f.cookie, "Idempotency-Key": id },
+    body: JSON.stringify({ intent: action.intent, route: "/settings", revision: action.revision,
+      subjectId: action.subjectId, parameters: {}, confirmation }),
+  });
+  const prompt = await (await post()).json();
+  assert.match(prompt.consequence, /up\/app.*v1.*v2/);
+  const reviewId = row.reviewId;
+  row.reviewId = randomUUID();
+  assert.equal((await post(prompt.confirmation)).status, 409);
+  assert.ok(!f.calls.some(c => c.args[0] === "dispatch"));
+  row.reviewId = reviewId;
+  assert.equal((await post(prompt.confirmation)).status, 202);
+  assert.equal((await post(prompt.confirmation)).status, 200);
+  assert.deepEqual(f.calls.filter(c => c.args[0] === "dispatch").map(c => c.input),
+    [{ manual: true, requestId: id, model: "auto", upstream: watch.repo, reviewId, overrideLimits: true }]);
+  f.finish({ code: 0, data: {} });
+  row.pending = false;
+  assert.equal(await offer(), undefined);
+});
+
+test("native Sources keeps session origin and watch edits separate from live switches", async t => {
+  const { f, config, read, save } = await settingsFixture(t, "sources.v1");
+  config.upstream = { enabled: true, checkMinutes: 60, promptFile: "/review.md" };
+  f.sessionTickets = { rows: [{ taskId: "t1" }] };
+  const { base, tabs } = await read();
+  const session = tabs.find((tab: any) => tab.id === "sessions");
+  assert.equal(session?.groups[0].menu[0].target, "/queue?origin=sessions");
+  assert.match(session.text, /1/);
+  const add = { values: {}, action: "addWatch" };
+  const edit = { values: { "watch.0.name": "Example", "watch.0.repo": "Up/Example", "watch.0.firstBase": "v1",
+    "watch.0.prereleases": "true", "watch.0.custom": "true", "watch.0.checkMinutes": "90" } };
+  const edits = [add, edit];
+  config.upstream.enabled = false;
+  assert.equal((await save({ base, edits: [{ values: { "upstream.enabled": "true" } }] })).status, 409);
+  assert.equal((await save({ base, edits })).status, 200);
+  const saved = (f.calls.at(-1)?.input as { config: typeof config }).config;
+  assert.deepEqual(saved.upstream, config.upstream);
+  assert.deepEqual(saved.projects[0].upstreams, [{ name: "Example", repo: "up/example", firstBase: "v1", prereleases: true, checkMinutes: 90 }]);
+  assert.equal((await read({ base, edits: [...edits, { values: {}, action: "watch.0:remove" }] })).changes, 0);
 });
 
 test("native project edits invalidate workspace mappings and keep label limits with their project", async t => {

@@ -481,13 +481,18 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         if rail.tab == "/controls", !rail.back, let entry = controlsEntry, entry.valid, live != nil {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in self?.openScreen(entry) })
         }
-        if rail.tab == "/controls", let entry = settingsEntry, entry.valid, entry.route == "/settings", let live {
+        if ["/controls", "/sources"].contains(rail.tab), let entry = settingsEntry, entry.valid, entry.route == "/settings", let live {
             items.append(iconItem(entry.text, symbol: entry.symbol) { [weak self] in
                 guard let self, self.live === live else { return }
-                let view = SettingsView(draft: live.settings, tokens: live.tokens) { [weak self] path in
-                    guard let self, self.live === live, let url = self.dashboard.localPage(path) ?? Screen.webURL(path) else { return }
-                    UIApplication.shared.open(url)
-                }
+                let view = SettingsView(draft: live.settings, tokens: live.tokens, live: live,
+                    address: self.web.url.flatMap(self.dashboard.returnPath), copyLink: { [weak self] path in
+                        guard let self, self.live === live else { return }
+                        self.follow(path, copy: true)
+                    }) { [weak self] path in
+                        guard let self, self.live === live else { return }
+                        if let url = Screen.webURL(path) { UIApplication.shared.open(url) }
+                        else { self.follow(path, copy: false) }
+                    }
                 let sheet = UIHostingController(rootView: view)
                 sheet.modalPresentationStyle = .fullScreen
                 self.screenSheet = sheet
@@ -557,6 +562,15 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
         command("coverDetail", path: detail.hidden ? "" : detail.id)
     }
 
+    private func follow(_ path: String, copy: Bool) {
+        guard let url = dashboard.localPage(path) ?? (copy ? Screen.webURL(path) : nil) else { return }
+        if copy { UIPasteboard.general.url = url }
+        else {
+            screenSheet?.dismiss(animated: true)
+            command("openPage", path: path)
+        }
+    }
+
     private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil) -> ScreenView {
         live.dashboardConnection(rail?.connected == true)
         let close: () -> Void = { [weak self] in
@@ -594,13 +608,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, W
                 throw LiveError.missing
             }
         }, follow: { [weak self] path, copy in
-            guard let self, self.live === live,
-                  let url = self.dashboard.localPage(path) ?? (copy ? Screen.webURL(path) : nil) else { return }
-            if copy { UIPasteboard.general.url = url }
-            else {
-                self.screenSheet?.dismiss(animated: true)
-                self.command("openPage", path: path)
-            }
+            guard let self, self.live === live else { return }
+            self.follow(path, copy: copy)
         }, close: close, inline: run != nil, address: address, live: live, saved: entry.route == "/cleanup" ? savedStorage : entry.route == "/queue" ? savedQueue : savedList, save: { [weak self] state, apply in
             guard let self, self.live === live, let query = state.address else { return }
             if entry.route == "/cleanup" {
