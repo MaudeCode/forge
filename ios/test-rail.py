@@ -25,8 +25,9 @@ fixture = root / "test/browser"
 
 class SignInFixture(SimpleHTTPRequestHandler):
     """A test identity that returns through the same browser callback and cookie boundary as Forge."""
-    cookie = "fixture=" + secrets.token_urlsafe()
+    cookie = "factory_session=" + secrets.token_urlsafe()
     grants = {}
+    pairing_code = None
     # The app also retries by itself, so a failure lasts until the test moves on and never only for the first load.
     mode = "fail"
     lock = Lock()
@@ -35,6 +36,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
     retried = Event()
     auth_requested = Event()
     exchange_verified = Event()
+    native_exchange = False
     authenticated_page = Event()
     release = Event()
 
@@ -63,6 +65,15 @@ class SignInFixture(SimpleHTTPRequestHandler):
                 held.set()
             release.wait(60)
             return
+        if mode == "pairing" and url.path == "/api/state":
+            return self.reply(401, b'{"message":"Pair this device"}', **{"Content-Type": "application/json"})
+        if mode == "pairing" and url.path == "/runs/paired":
+            if cookie not in self.headers.get("Cookie", "").split("; "):
+                return self.reply(401)
+            return self.reply(200, b"""<script type="module">
+                import {authenticated} from "/lib/store.js";
+                authenticated.value = true;
+                </script>""", **{"Content-Type": "text/html"})
         if url.path.startswith("/runs/link-"):
             # A unique page and query show which URL the scene actually loaded.
             self.reply(200, f"<p>{escape(self.path)}</p>".encode(), **{"Content-Type": "text/html"})
@@ -73,7 +84,12 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return self.reply(503)
         if url.path == "/api/auth":
             auth_requested.set()
-            return self.reply(200, b'{"nativeHandoff":true}', **{"Content-Type": "application/json"})
+            status = {"mode": "oidc", "nativeHandoff": True}
+            if mode == "pairing":
+                status = {"mode": "pairing", "nativeHandoff": False}
+            if mode in ("serve", "pairing") and self.headers.get("X-Forge-Native") == "session":
+                status["signedIn"] = cookie in self.headers.get("Cookie", "").split("; ")
+            return self.reply(200, json.dumps(status).encode(), **{"Content-Type": "application/json"})
         if url.path == "/auth/login":
             query = parse_qs(url.query, keep_blank_values=True)
             challenges = query.get("native_challenge", [])
@@ -106,12 +122,41 @@ class SignInFixture(SimpleHTTPRequestHandler):
             cls.retried = Event()
             cls.auth_requested = Event()
             cls.exchange_verified = Event()
+            cls.native_exchange = False
             cls.authenticated_page = Event()
             cls.mode = "fail"
             cls.grants.clear()
-            cls.cookie = "fixture=" + secrets.token_urlsafe()
+            cls.pairing_code = None
+            cls.cookie = "factory_session=" + secrets.token_urlsafe()
+
+    def do_DELETE(self):
+        if (self.path != "/api/session" or self.mode != "pairing"
+                or self.headers.get("Origin") != "http://" + self.headers["Host"]
+                or self.cookie not in self.headers.get("Cookie", "").split("; ")):
+            return self.reply(403)
+        self.reply(200, b'{"ok":true}', **{"Content-Type": "application/json",
+                   "Set-Cookie": "factory_session=; HttpOnly; Path=/; Max-Age=0"})
 
     def do_POST(self):
+        if self.path == "/__installed":
+            with SignInFixture.lock:
+                SignInFixture.mode = "pairing"
+                SignInFixture.cookie = "factory_session=installed"
+            return self.reply(204)
+        if self.path == "/__pairing":
+            with SignInFixture.lock:
+                SignInFixture.mode = "pairing"
+                SignInFixture.pairing_code = "a" * 32
+            return self.reply(204)
+        if self.path == "/api/session" and self.mode == "pairing":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            with SignInFixture.lock:
+                if (not self.pairing_code or body != {"code": self.pairing_code}
+                        or self.headers.get("Origin") != "http://" + self.headers["Host"]):
+                    return self.reply(401)
+                SignInFixture.pairing_code = None
+            return self.reply(200, b'{"ok":true}', **{"Content-Type": "application/json",
+                              "Set-Cookie": self.cookie + "; Path=/; HttpOnly; SameSite=Strict"})
         if self.path == "/__reset":
             SignInFixture.reset()
             return self.reply(204)
@@ -132,7 +177,12 @@ class SignInFixture(SimpleHTTPRequestHandler):
             # The browser callback and the cookie-authenticated WebKit navigation are separate requests.
             with SignInFixture.lock:
                 verified, page = self.exchange_verified, self.authenticated_page
-            return self.reply(204 if verified.wait(30) and page.wait(30) else 409)
+            if not verified.wait(30) or not page.wait(30):
+                return self.reply(409)
+            if not SignInFixture.native_exchange:
+                print("WebKit redeemed the grant instead of the native session transport", flush=True)
+                return self.reply(422)
+            return self.reply(204)
         if self.path == "/__retried":
             return self.reply(204 if SignInFixture.retried.wait(30) else 409)
         if self.path != "/api/auth/native/exchange":
@@ -140,6 +190,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         challenge = base64.urlsafe_b64encode(hashlib.sha256(body["verifier"].encode()).digest()).decode().rstrip("=")
         with SignInFixture.lock:
+            SignInFixture.native_exchange = (self.headers.get("X-Forge-Native") == "session"
+                                             and self.headers.get("Origin") == "http://" + self.headers["Host"])
             verified = self.grants.pop(body["code"], None) == challenge
             exchange_verified, cookie = self.exchange_verified, self.cookie
         if not verified:

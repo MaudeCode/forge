@@ -48,7 +48,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/web.ts` | HTTP server, JSON routes, typed scheduler commands and CLI fallback | `test/web.test.ts`, `test/web-live.test.ts`, `test/cleanup-api.test.ts` |
 | `src/web-native.ts` | [Native screen negotiation](ios-client.md#native-screen-contract), Runs and Start projections and per-surface fallback | `test/web.test.ts`, [v1 fixture](../test/fixtures/native-screen-v1.json) |
 | `src/web-native-actions.ts` | [Native action offers](ios-client.md#confirming-a-native-action), target revisions, typed input and session-bound confirmation before the HTTP operation is saved | `test/web.test.ts`, `test/oidc.test.ts` |
-| `src/web-auth.ts`, `src/oidc.ts` | Host and origin checks, pairing, sessions, OIDC, native sign-in and API tokens | `test/oidc.test.ts`, `test/web.test.ts`, `test/web-sign-in.test.ts` |
+| `src/web-auth.ts`, `src/oidc.ts` | Host and origin checks, pairing, session negotiation, OIDC, native sign-in and API tokens | `test/oidc.test.ts`, `test/web.test.ts`, `test/web-sign-in.test.ts` |
 | `src/web-stream.ts` | Live state snapshots, per-page deltas, shared store watch and event stream heartbeats | `test/web-live.test.ts`, `test/web.test.ts` |
 | `src/web-static.ts` | Static assets, cache headers, ETags and stylesheet versioning | `test/web.test.ts` |
 | `src/mcp.ts` | Shared Forge tools and their stdio and Streamable HTTP transports | `test/mcp.test.ts` |
@@ -64,8 +64,8 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `test/browser/dashboard.mjs`, `test/browser/gestures.mjs` | [Dashboard parity](ios-client.md#dashboard-parity), workflow owners, synthetic states and native evidence | `test/dashboard-parity.test.ts`, `test/browser/runs-regressions.mjs` |
 | `scripts/check-dashboard.mjs` | Registration coverage, installed capabilities and native cutover | `test/dashboard-parity.test.ts` |
 | `test/browser/parity.js`, `test/browser/parity.mjs` | Exercise live tabs, rail, menus, links and swipes with synthetic sessions | `test/browser/runs-regressions.mjs` |
-| `ios/Factory/`, `ios/FactoryCore/`, `ios/Factory.xcodeproj` | iPhone app, dashboard link policy and test targets | [Package, hosted and system tests](ios-client.md#tests), `test/web-ui.test.ts` |
-| `ios/Fixture.swift`, `ios/test-rail.py` | Loopback fixture and simulator execution | `ios/HostedTests/RecoveryTests.swift`, `ios/FactoryUITests/RailNavigationTests.swift` |
+| `ios/Factory/`, `ios/FactoryCore/`, `ios/Factory.xcodeproj` | iPhone app, dashboard link policy, native session transport and test targets | [Package, hosted and system tests](ios-client.md#tests), `test/web-ui.test.ts` |
+| `ios/Fixture.swift`, `ios/test-rail.py` | Loopback session and recovery fixtures and simulator execution | `ios/HostedTests/RecoveryTests.swift`, `ios/FactoryUITests/RailNavigationTests.swift` |
 | `ios/test_plan.py`, `ios/test_results.py`, `.github/ui-tests.json`, `.github/ci-suites.json`, `.github/workflows/ci.yml`, `.github/workflows/ios-verify.yml` | Selection, journey budget, execution results and CI gate | `ios/test_tooling.py`, `test/ios-ci.test.ts`, [CI](testing.md#ci) |
 | `ios/release-inputs` | Packaged client fingerprint | `test/version.test.ts` |
 | `prompts/` | Prompts that ship with the code: inbox triage, CI repair and reconcile runs | `test/prompts.test.ts` |

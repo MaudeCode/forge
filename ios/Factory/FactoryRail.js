@@ -47,7 +47,7 @@
       const selected = tabs.find(tab => tab.path === path || (tab.path !== "/" && path.startsWith(tab.path + "/")));
       const ticket = router.ticketPanel.value, epic = router.epicPanel.value;
       const counts = { needsCount: dashboard?.value.needs.length, waitingCount: waitingCount?.value, issueCount: issueCount?.value };
-      const payload = { signedIn: authenticated.value === true, more,
+      const payload = { signedIn: authenticated.value === true, signedOut: authenticated.value === false, more,
         tabs: tabs.map(tab => ({ ...tab, badge: router.tabBadge?.(tab.path, counts) ?? 0 })),
         actions: pageActions().map(({ path, name, symbol, value, badge, disabled, editFilters }) => ({ path, name, symbol, value, nativeFilters: !!editFilters, badge: badge ?? 0, disabled: !!disabled })),
         tab: selected?.path ?? history.state?.railParent ?? (path.startsWith("/start") ? "/" : controls?.path ?? "/"),
