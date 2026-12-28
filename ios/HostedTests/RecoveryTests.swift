@@ -171,8 +171,12 @@ final class RecoveryTests: XCTestCase {
         try await withWindow(size, style: style, category: category) { window, scene in
             defer { window.find(WKWebView.self)?.stopLoading() }
             if installed {
-                // Start with an actual signed-in page. WebKit must send its saved
-                // cookie back before the new controller takes over the store.
+                // Install the server-issued cookie in the isolated, mounted store.
+                // Only the app's probe and protected page can prove the handoff.
+                let response = try await fixture("installed")
+                let header = try XCTUnwrap(response.value(forHTTPHeaderField: "Set-Cookie"))
+                let origin = try XCTUnwrap(response.url)
+                let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: origin).first)
                 let configuration = WKWebViewConfiguration()
                 configuration.websiteDataStore = store
                 let previousApp = UIViewController()
@@ -180,10 +184,9 @@ final class RecoveryTests: XCTestCase {
                 previousApp.view = previous
                 window.rootViewController = previousApp
                 window.makeKeyAndVisible()
-                previous.load(URLRequest(url: try fixtureURL("installed")))
-                try await fixture("installed")
+                await store.httpCookieStore.setCookie(cookie)
                 let cookies = await store.httpCookieStore.allCookies()
-                let session = try XCTUnwrap(cookies.first { $0.name == "factory_session" && $0.isHTTPOnly })
+                let session = try XCTUnwrap(cookies.first { $0.name == "factory_session" && $0.value == cookie.value && $0.isHTTPOnly })
                 XCTAssertFalse(session.isSessionOnly)
             }
             // UIKit can load the tab controller's view during setup. Construct it

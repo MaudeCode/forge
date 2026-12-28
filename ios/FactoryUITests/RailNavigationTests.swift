@@ -118,6 +118,9 @@ final class RailNavigationTests: XCTestCase {
         else if appConsent.exists { appConsent.tap() }
         // Consent opens the system browser. Its cold start precedes the native exchange.
         try await fixture("login-redirect")
+        try await fixture("exchange")
+        // Let the browser hand control back before timing WebKit's page request.
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: Self.waitTimeout))
         try await fixture("signed-in")
         // Serving HTML precedes the rail message. Queue appears when the app installs the signed-in tabs.
         XCTAssertTrue(queue.waitForExistence(timeout: Self.waitTimeout), "Missing native Queue after sign-in")
