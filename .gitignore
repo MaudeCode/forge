@@ -24,3 +24,5 @@ web-sessions.json.*.tmp
 
 # Per-user Xcode state
 xcuserdata/
+ios/FactoryCore/.build/
+ios/__pycache__/

@@ -54,9 +54,13 @@ test('iOS release identity follows the packaged client across releases', t => {
   put('src', 'web.ts', 'server');
   put('web/lib', 'router.js', 'live site');
   put('ios/FactoryUITests', 'Navigation.swift', 'test');
+  put('ios/HostedTests', 'Recovery.swift', 'hosted');
+  put('ios/FactoryCore/Tests/FactoryCoreTests', 'Links.swift', 'package test');
   commit('update the server, site and tests');
   assert.equal(fingerprint('HEAD'), original);
-  for (const [dir, file] of [['ios/Factory', 'Factory.swift'], ['ios/Factory.xcodeproj', 'project.pbxproj'], ['design/Factory.icon', 'icon.json']]) {
+  for (const [dir, file] of [['ios/Factory', 'Factory.swift'], ['ios/Factory.xcodeproj', 'project.pbxproj'], ['design/Factory.icon', 'icon.json'],
+    ['ios/FactoryCore', 'Package.swift'], ['ios/FactoryCore/Sources/FactoryCore', 'Links.swift'],
+    ['ios/FactoryCore/Sources/FactoryCore/Resources', 'page.json']]) {
     const before = fingerprint('HEAD');
     put(dir, file, 'changed');
     commit('change ' + file);

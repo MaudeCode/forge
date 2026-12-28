@@ -12,22 +12,11 @@ final class RailNavigationTests: XCTestCase {
         try await fixture("reset")
     }
 
-    // The fixture fails until told to hold or serve: the app also retries by itself, when it becomes active or the
-    // network changes, and would spend a failure served only once before the test taps Retry.
     @MainActor
-    private func fixture(_ step: String) async throws {
-        let host = try XCTUnwrap(ProcessInfo.processInfo.environment["FACTORY_HOST"], "Run these tests with ios/test-rail.py")
-        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://\(host)/__\(step)")))
-        request.httpMethod = "POST"
-        let (_, response) = try await URLSession.shared.data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "The fixture refused \(step)")
-    }
-
-    @MainActor
-    private func waitUntil(_ state: String, condition: () -> Bool) {
+    private func waitUntil(_ state: @autoclosure () -> String, condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(Self.waitTimeout)
         while !condition() {
-            guard Date() < deadline else { return XCTFail("Timed out waiting for \(state)") }
+            guard Date() < deadline else { return XCTFail("Timed out waiting for \(state())") }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
     }
@@ -56,37 +45,6 @@ final class RailNavigationTests: XCTestCase {
         let next = "runs/link-second?ticket=APP-13"
         XCUIDevice.shared.system.open(URL(string: "factory://" + next)!)
         XCTAssertTrue(app.webViews.staticTexts["/" + next].firstMatch.waitForExistence(timeout: Self.waitTimeout))
-    }
-
-    @MainActor
-    func testRetryReplacesALoadThatHangs() async throws {
-        try await retryHeldPage(from: Self.heldPage) { retry in retry.tap() }
-    }
-
-    @MainActor
-    func testRetryFollowsANewLinkWhileOffline() async throws {
-        try await retryHeldPage(from: "runs/link-first") { _ in
-            XCUIDevice.shared.system.open(URL(string: "factory://" + Self.heldPage)!)
-        }
-    }
-
-    private static let heldPage = "runs/link-held?ticket=APP-13"
-
-    @MainActor
-    private func retryHeldPage(from first: String, startLoad: (XCUIElement) -> Void) async throws {
-        let app = XCUIApplication()
-        app.open(URL(string: "factory://" + first)!)
-        let retry = app.buttons["Retry connection"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: Self.waitTimeout), "Expected the offline screen for \(first)")
-        try await fixture("hold")
-        startLoad(retry)
-        // Wait for the held request before allowing a replacement to succeed.
-        try await fixture("serve")
-        XCTAssertTrue(app.staticTexts["Reconnecting"].exists, "The held load should show Reconnecting")
-        retry.tap()
-        try await fixture("retried")
-        XCTAssertTrue(app.webViews.staticTexts["/" + Self.heldPage].firstMatch.waitForExistence(timeout: Self.waitTimeout),
-                      "Retry should display \(Self.heldPage)")
     }
 
     @MainActor
@@ -124,6 +82,8 @@ final class RailNavigationTests: XCTestCase {
         let app = XCUIApplication()
         // Start from Now, whatever page an earlier test left saved.
         app.launchArguments = ["-factoryLastPage", ""]
+        // Avoid mirroring the entire accessibility tree to the runner for every WebKit query.
+        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
         // The retry tests own offline recovery. Automatic reconnection can dismiss Retry during a tap.
         try await fixture("serve")
         app.launch()
@@ -133,7 +93,7 @@ final class RailNavigationTests: XCTestCase {
         func tap(_ element: XCUIElement) {
             var frame = CGRect.null
             var changed = Date.distantPast
-            waitUntil("a stable tap target for \(element)") {
+            waitUntil("a stable tap target for \(element), last enabled frame \(frame)") {
                 guard element.exists, element.isEnabled else { frame = .null; return false }
                 let current = element.frame
                 if current != frame {
@@ -151,7 +111,11 @@ final class RailNavigationTests: XCTestCase {
         waitUntil("the sign-in consent or the Queue tab") { queue.exists || consent.exists || appConsent.exists }
         if consent.exists { consent.tap() }
         else if appConsent.exists { appConsent.tap() }
-        let start = app.buttons["Start a run"].firstMatch
+        // Consent only opens the browser. Wait for WebKit to return with the session cookie.
+        try await fixture("signed-in")
+        // Serving HTML precedes the rail message. Queue appears when the app installs the signed-in tabs.
+        XCTAssertTrue(queue.waitForExistence(timeout: Self.waitTimeout), "Missing native Queue after sign-in")
+        let start = app.toolbars.buttons["Start a run"].firstMatch
         tap(start)
         XCTAssertTrue(app.webViews.textFields["Ticket number"].firstMatch.waitForExistence(timeout: Self.waitTimeout))
         XCTAssertTrue(app.webViews.buttons["Start next eligible ticket"].firstMatch.isEnabled)

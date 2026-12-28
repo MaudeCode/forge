@@ -4,6 +4,7 @@ name: CI
 # runs its verify workflow, and CI Gate, a required check, passes when every selected suite passed.
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -60,6 +61,7 @@ jobs:
       core: ${{ steps.suites.outputs.core }}
       browser: ${{ steps.suites.outputs.browser }}
       ios: ${{ steps.suites.outputs.ios }}
+      base: ${{ steps.suites.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,6 +88,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     uses: ./.github/workflows/ios-verify.yml
+    with:
+      base: ${{ needs.changes.outputs.base }}
 
   gate:
     name: CI Gate

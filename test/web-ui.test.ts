@@ -152,7 +152,7 @@ test('every internal link leaves a modified or middle click to the browser', asy
 test('the iPhone app opens exactly the addresses the router has a page for', async () => {
   const { match, moved, PAGES } = await import('../web/lib/router.js');
   const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
-  const pattern = read('../ios/Factory/Factory.swift').match(/func isPagePath\(.*\n\s*path\.wholeMatch\(of: #\/(.+)\/#\)/)?.[1];
+  const pattern = read('../ios/FactoryCore/Sources/FactoryCore/Dashboard.swift').match(/func isPagePath\(.*\n\s*path\.wholeMatch\(of: #\/(.+)\/#\)/)?.[1];
   assert(pattern, 'isPagePath matches one regular expression');
   const app = new RegExp(`^(?:${pattern})$`);
   // An unknown address falls back to Now, so a page is an address that moved or that resolves to itself.
