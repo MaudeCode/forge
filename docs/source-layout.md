@@ -67,7 +67,8 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `ios/Factory/`, `ios/FactoryCore/`, `ios/Factory.xcodeproj` | iPhone app, dashboard link policy and test targets | [Package, hosted and system tests](ios-client.md#tests), `test/web-ui.test.ts` |
 | `ios/Fixture.swift`, `ios/test-rail.py` | Loopback fixture and simulator execution | `ios/HostedTests/RecoveryTests.swift`, `ios/FactoryUITests/RailNavigationTests.swift` |
 | `ios/test_plan.py`, `ios/test_results.py`, `.github/ui-tests.json`, `.github/ci-suites.json`, `.github/workflows/ci.yml`, `.github/workflows/ios-verify.yml` | Selection, journey budget, execution results and CI gate | `ios/test_tooling.py`, `test/ios-ci.test.ts`, [CI](testing.md#ci) |
-| `ios/release-inputs` | Packaged client fingerprint | `test/version.test.ts` |
+| `.github/workflows/release.yml`, `.github/workflows/testflight.yml` | Server tag dependencies and independent TestFlight dispatch | `test/ios-ci.test.ts` |
+| `scripts/testflight.ts`, `ios/release-inputs` | [TestFlight](ios-client.md#independent-testflight-publication) selection, packaged input fingerprint, native CI proof and processed build receipts | `test/testflight.test.ts`, `test/version.test.ts` |
 | `prompts/` | Prompts that ship with the code: inbox triage, CI repair and reconcile runs | `test/prompts.test.ts` |
 | `scripts/`, `deploy/` | macOS installation, the source checks, vendoring, and the optional proxy launcher | `test/check-hygiene.test.ts`, `test/vendor-web.test.ts`, `test/deploy.test.ts`, `test/launchd.test.ts`, `test/names.test.ts` |
 

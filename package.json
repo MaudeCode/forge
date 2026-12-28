@@ -34,7 +34,8 @@
     "htm": "3.1.1",
     "playwright": "1.64.1",
     "preact": "10.29.0",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "yaml": "2.9.0"
   },
   "description": "A local scheduler for ticket-driven coding work in T3 Code",
   "license": "MIT"
