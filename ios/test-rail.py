@@ -2,6 +2,7 @@
 """Build once, then run hosted and system tests against an isolated ticket fixture."""
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import hashlib
 from html import escape
@@ -17,6 +18,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from ci_simulator import prepare
 from test_plan import inventory, root
 from test_results import report, xcode_rows
 
@@ -283,13 +285,23 @@ with tempfile.TemporaryDirectory() as directory:
                   "FACTORY_HOST=" + host]
         env = {**os.environ, "TEST_RUNNER_FACTORY_HOST": host, "TEST_POOL_HOST": "local",
                "TEST_RUNNER_OS_ACTIVITY_DT_MODE": "NO"}
+        device = os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=latest")
+        hosted = (env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                  and env.get("RUNNER_ARCH") == "ARM64" and "FACTORY_SIMULATOR" not in env)
+        if hosted:
+            common.append("ARCHS=arm64")
         start = monotonic()
-        subprocess.run([*common, "-destination", "generic/platform=iOS Simulator", "build-for-testing"],
-                       check=True, env=env)
-        print(f"Build {monotonic() - start:.2f}s", flush=True)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            tool = env.get("FACTORY_SIMSLIM")
+            boot = pool.submit(prepare, tool) if hosted and tool else None
+            subprocess.run([*common, "-destination", "generic/platform=iOS Simulator", "build-for-testing"],
+                           check=True, env=env)
+            print(f"Build {monotonic() - start:.2f}s", flush=True)
+            if boot:
+                device = boot.result() or device
         if not os.getenv("GITHUB_ACTIONS"):
             env["TEST_POOL_REQUIRE_SIMLOCK"] = "1"
-        device = os.getenv("FACTORY_SIMULATOR", "platform=iOS Simulator,name=iPhone Duo,OS=latest")
+        print(f"Starting XCTest at {monotonic() - start:.2f}s on {device}", flush=True)
         # Preserve diagnostics for failed cases after removing the disposable site.
         results = Path(args.derivedDataPath).resolve() / "Logs" / "Test"
         results.mkdir(parents=True, exist_ok=True)
