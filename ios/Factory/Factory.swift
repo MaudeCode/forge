@@ -82,6 +82,7 @@ extension EnvironmentValues {
 private final class DashboardHost: UIHostingController<AnyView> {
     var address = ""
     var chrome = ToolbarPosture()
+    var localDetail = false
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
@@ -1023,9 +1024,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         command("coverDetail", path: detail.hidden ? "" : detail.id)
     }
 
-    private func settingsView(_ live: LiveStore, address: String?, pushed: Bool = false) -> SettingsView {
+    private func settingsView(_ live: LiveStore, address: String?, pushed: Bool = false, editorID: String? = nil) -> SettingsView {
         return SettingsView(draft: live.settings, tokens: live.tokens, live: live,
-                    address: address, pushed: pushed, close: nativePath == nil ? nil : { [weak self] in self?.back() },
+                    address: address, pushed: pushed, editorID: editorID,
+                    pushEditor: nativePath == nil ? nil : { [weak self] path, id in
+                        guard let self, self.live === live, self.nativePath != nil else { return }
+                        self.showNative(path, drillDown: true, settingsEditor: id)
+                    }, close: nativePath == nil ? nil : { [weak self] in self?.back() },
                     onTabChange: nativePath == nil ? nil : { [weak self] path in
                         guard let self, self.live === live, self.nativePath != nil else { return }
                         self.nativePath = path
@@ -1047,7 +1052,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     // Keep the legacy rail as an independent rollback destination. No browser
     // history, script messages or page loads participate in a native visit.
     private func showNative(_ path: String, initial: [String: String] = [:], replacing: Bool = false,
-                            fromListPane: Bool = false, drillDown: Bool = false) {
+                            fromListPane: Bool = false, drillDown: Bool = false, settingsEditor: String? = nil) {
         guard !nativeTabs.isEmpty, let live else { return }
         let path = dashboard.canonicalPath(path)
         let parts = URLComponents(string: path)
@@ -1098,9 +1103,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         let sibling = fromListPane && subject != nil && previous != nil
         // A link back to an open destination should unwind to the existing
         // page, keeping its draft, filters and scroll position intact.
-        if !first && !replacing && !sibling && initial.isEmpty,
+        if !first && !replacing && !sibling && initial.isEmpty && settingsEditor == nil,
            let existing = nav.viewControllers.last(where: { controller in
-               guard let host = controller as? DashboardHost else { return false }
+               guard let host = controller as? DashboardHost, !host.localDetail else { return false }
                if host.address == path { return true }
                guard let ticket, base == "/queue", let old = URLComponents(string: host.address),
                      old.path == base else { return false }
@@ -1111,7 +1116,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             return
         }
         let rootVisit = opensTab && initial.isEmpty
-        let push = !rootVisit && !sibling && previous != nil && previous?.address != path && !replacing
+        let localDetail = settingsEditor != nil || initial["edit"] != nil || initial["expanded"] != nil
+        let push = !rootVisit && !sibling && previous != nil && (previous?.address != path || localDetail) && !replacing
         nativePath = path
         currentTab = nativeTabs[index].route
         func mounted<Content: View>(_ view: Content) -> DashboardHost {
@@ -1137,6 +1143,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             let host = DashboardHost(rootView: AnyView(content.environment(\.toolbarPosture, chrome)))
             host.view.backgroundColor = FactoryScene.canvas
             host.chrome = chrome
+            host.localDetail = localDetail
             host.address = path
             host.navigationItem.verticalBarCompressionBehavior = .prefersBarItems
             host.navigationItem.backButtonDisplayMode = .minimal
@@ -1145,7 +1152,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         let root: DashboardHost
         if entry.route == "/settings" {
             let isPushed = push || (!rootVisit && nav.viewControllers.count > 1)
-            root = mounted(LiveSettingsView(live: live, view: settingsView(live, address: path, pushed: isPushed))
+            root = mounted(LiveSettingsView(live: live, view: settingsView(live, address: path, pushed: isPushed, editorID: settingsEditor))
                 .onReceive(live.settings.requiresDashboard) { [weak self] in
                     guard let self, self.live === live, let current = self.nativePath,
                           current.hasPrefix("/settings") || current.hasPrefix("/sources?view=") else { return }
@@ -1156,6 +1163,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             let tabTitle = ["/sources", "/queue"].contains(entry.route) ? nativeTabs[owner].text : nil
             var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil, titleOverride: tabTitle)
             screen.initialStart = initial
+            if entry.route == "/queue" || entry.route == "/cleanup" {
+                screen.openDetail = { [weak self] route, fields in
+                    guard let self, self.live === live, self.nativePath != nil else { return }
+                    self.showNative(route, initial: fields, drillDown: true)
+                }
+            }
             screen.opening = subject.flatMap { live.summary(for: $0) }
             screen.standalone = true
             screen.back = !push && nav.viewControllers.count == 1 &&
@@ -1166,7 +1179,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 screen.link = base == "/start" ? (query.filter { $0.name == "ticket" }.count == 1 ? ticket ?? "" : "") : nil
                 screen.investigate = initial["investigate"] != nil
             }
-            if (base == "/runs" || base == "/queue" && !isDetail), starts.contains(where: { $0.route == "/start/new" && $0.valid }) {
+            if !localDetail && (base == "/runs" || base == "/queue" && !isDetail), starts.contains(where: { $0.route == "/start/new" && $0.valid }) {
                 screen.compose = { [weak self] in self?.showNative("/start/new") }
             }
             if base == "/runs", let summary = screenEntry, summary.valid {

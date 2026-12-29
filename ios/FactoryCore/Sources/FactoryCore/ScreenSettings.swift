@@ -64,6 +64,23 @@ public final class SettingsDraft: ObservableObject {
     @Published public var tab = ""
     @Published public private(set) var values = [String: String]()
     public var changes: Int { (page?.changes ?? 0) + pending.count }
+    /// Keep the scope of a shared draft visible when the user leaves an editor.
+    public var changedItems: [String] {
+        guard changes > 0, let page else { return [] }
+        let ids = Set(edits.flatMap { $0.values.keys }).union(pending.keys)
+        let actions = Set(edits.compactMap { $0.action })
+        var names = [String]()
+        for tab in page.tabs {
+            for group in tab.groups where group.fields.contains(where: { ids.contains($0.id) }) ||
+                (group.actions + group.menu).contains(where: { actions.contains($0.target ?? "") }) {
+                let owner = group.parent.flatMap { id in tab.groups.first { $0.id == id } } ?? group
+                let name = owner.order == nil ? tab.text : owner.text
+                if !names.contains(name) { names.append(name) }
+            }
+        }
+        return names.isEmpty ? ["Settings"] : names
+    }
+
     private var pending: [String: String] {
         var result = [String: String]()
         for field in page?.fields ?? [] where field.immediate == nil && field.visible(values) {
@@ -132,7 +149,7 @@ public final class SettingsDraft: ObservableObject {
             }
         }
         var action: String?
-        var saving = false, preserveInput = false
+        var saving = false, committed = false, preserveInput = false
         do {
             switch operation {
             case .testNotification:
@@ -172,7 +189,8 @@ public final class SettingsDraft: ObservableObject {
                 }
                 _ = try await transport.send(.saveSettings(JSONEncoder().encode(["native": request])))
                 guard !signedOut else { return }
-                clear()
+                // Keep the mounted editor and scroll position until its replacement arrives.
+                committed = true
                 journal = []
             }
             let load = saving ? Request(input: .init(base: nil, edits: [])) : request
@@ -204,7 +222,9 @@ public final class SettingsDraft: ObservableObject {
             if saving { message = "Settings saved." }
         } catch {
             guard !signedOut, statusRead == token else { return }
+            if committed { clear() }
             if error as? LiveError == .revoked { message = "Session expired. Sign in again."; sessionExpired?() }
+            else if committed { message = "Saved. Pull down to reload the settings." }
             else if case .testNotification = operation { message = "Couldn’t send the test notification." }
             else if changes > 0 { message = "Settings may have changed. Your edits are here. Retry or discard to reload." }
             else { message = "Couldn’t load settings. Pull down to retry." }

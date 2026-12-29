@@ -45,7 +45,12 @@ struct ControlLinks: View {
     private var sidebar: Bool { selection != nil }
 
     var body: some View {
-        Group {
+        VStack(spacing: 4) {
+            if !sidebar && draft.changes > 0 {
+                Label("Unsaved changes · " + draft.changedItems.joined(separator: ", "), systemImage: "pencil.circle")
+                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+            }
             // Reserve the grid while fetching its first catalog. Never put
             // a temporary Settings button where a different shortcut will land.
             if !sidebar && online && draft.page == nil && (!requested || draft.busy) {
@@ -119,12 +124,14 @@ struct SettingsView: View {
     var live: LiveStore?
     var address: String?
     var pushed = false
+    var editorID: String?
+    var pushEditor: ((String, String) -> Void)?
     var close: (() -> Void)?
     var onTabChange: ((String) -> Void)?
     var browser: (String) -> Void = { _ in }
     var copyLink: (String) -> Void = { _ in }
     let open: (String) -> Void
-    @State private var expanded: Set<String> = []
+    @FocusState private var typing: String?
     @State private var review: LiveStore.ActionConfirmation?
     @State private var receipt: AnyCancellable?
     @State private var submitting = false
@@ -132,14 +139,15 @@ struct SettingsView: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var selected: [String: String] = [:]
+    @State private var presentedEditor: Group?
+    @State private var ordering = false
     @State private var confirm: Screen.Command?
     @State private var leaving = false
     @State private var discarding = false
+    @State private var reviewingChanges = false
     @State private var dragID = UUID().uuidString
 
     @State private var selectedPath: String?
-    @State private var tokenEditing = false
     @State private var wide = false
 
     // Settings and Sources share unsaved edits, but each navigation stack
@@ -154,6 +162,18 @@ struct SettingsView: View {
         if let tab = draft.page?.tabs.first(where: { $0.id == id }), let path = tab.controlPath ?? tab.paths?.first {
             selectedPath = path
             onTabChange?(path)
+        }
+    }
+
+    private var currentTab: Screen.Settings.Tab? { sections.first { $0.id == sectionID } }
+    private var active: Group? { currentTab?.groups.first { $0.id == editorID } }
+
+    private func editItem(_ id: String) {
+        guard let tab = currentTab, let item = tab.groups.first(where: { $0.id == id }) else { return }
+        if let pushEditor, let path = tab.controlPath ?? tab.paths?.first {
+            pushEditor(path, id)
+        } else {
+            presentedEditor = item
         }
     }
 
@@ -173,11 +193,11 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            let current = direct ? nil : sections.first { $0.id == sectionID }
+            let current = direct || editorID != nil ? nil : currentTab
             ScreenHeader(heading: title, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems,
                          title: name + (current.map { " · " + $0.text } ?? ""), section: current?.text)
             HStack(spacing: 0) {
-                if direct && wide && sections.count > 1 && !tokenEditing {
+                if editorID == nil && direct && wide && sections.count > 1 {
                     ScrollView {
                         ControlLinks(draft: draft, selection: sectionID, open: { path in
                             if let id = draft.section(for: path) { selectTab(id) }
@@ -196,7 +216,7 @@ struct SettingsView: View {
                 Button("Keep editing", role: .cancel) {}
             }
             .confirmationDialog("Discard unsaved changes?", isPresented: $discarding, titleVisibility: .visible) {
-                Button("Discard changes", role: .destructive) { selected = [:]; run(.discard) }
+                Button("Discard changes", role: .destructive) { run(.discard) }
             }
             .alert(confirm?.dialog?.title ?? "", isPresented: Binding(get: { confirm != nil },
                 set: { if !$0 { confirm = nil } }), presenting: confirm) { command in
@@ -206,7 +226,16 @@ struct SettingsView: View {
         }
         .background(Color(uiColor: FactoryScene.canvas))
         .interactiveDismissDisabled(draft.busy || draft.changes > 0)
-        .task { await draft.open(selectedPath ?? address) }
+        .task { if editorID == nil || draft.page == nil { await draft.open(selectedPath ?? address) } }
+        .confirmationDialog("Save all changes?", isPresented: $reviewingChanges, titleVisibility: .visible) {
+            Button("Save all changes") { run(.save) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(draft.changedItems.joined(separator: ", ")) }
+        .sheet(item: $presentedEditor) { item in
+            SettingsView(draft: draft, tokens: tokens, live: live, address: selectedPath ?? address,
+                         editorID: item.id, browser: browser, copyLink: copyLink, open: open)
+        }
+        .onChange(of: sectionID) { _, _ in ordering = false }
         .task(id: draft.message) {
             guard draft.message == "Settings saved." || draft.message == "Test notification sent." else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
@@ -221,49 +250,55 @@ struct SettingsView: View {
     }
 
     private var editor: some View {
-        ScrollViewReader { proxy in
-            List {
-                if let result {
-                    let ok = result.hasPrefix("Review started")
-                    ScreenView.notice(result, symbol: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(ok ? ScreenView.runningColor : .orange)
-                        .accessibilityAddTraits(.updatesFrequently)
-                        .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                }
-                if let message = draft.message {
-                    let ok = message == "Settings saved." || message == "Test notification sent."
-                    ScreenView.notice(message, symbol: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(ok ? ScreenView.runningColor : .orange)
-                        .accessibilityAddTraits(.updatesFrequently)
-                        .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                }
-                if let page = draft.page {
-                    if let tab = page.tabs.first(where: { $0.id == sectionID }) {
-                        content(tab)
-                    }
-                } else if draft.busy {
-                    ProgressView("Loading settings")
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                } else {
-                    ContentUnavailableView("Settings unavailable", systemImage: "gearshape")
-                        .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                }
+        SwiftUI.Group {
+            if sectionID == "tokens", let tokens {
+                TokenPanel(access: tokens) { settingsRows }
+            } else {
+                List { settingsRows }
             }
-            .forgeList()
-            .onChange(of: selected[sectionID]) { _, id in
-                guard let id else { return }
-                proxy.scrollTo("editor-" + id, anchor: .top)
+        }
+        .forgeList()
+        .id(sectionID)
+        .safeAreaPadding(.bottom, typing == nil ? 0 : 16)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let message = draft.message {
+                let ok = message == "Settings saved." || message == "Test notification sent."
+                ScreenView.notice(message, symbol: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(ok ? ScreenView.runningColor : .orange)
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(Color(uiColor: FactoryScene.canvas))
             }
-            .id(sectionID)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !direct && !tokenEditing {
-                    ForgeSections(items: sections, selected: sectionID, title: { $0.text }, choose: pick)
-                }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if editorID == nil && !direct {
+                ForgeSections(items: sections, selected: sectionID, title: { $0.text }, choose: pick)
             }
-            .refreshable { await draft.perform(.refresh) }
-            .disabled(draft.busy || submitting)
-            .scrollDismissesKeyboard(.interactively)
+        }
+        .refreshable { await draft.perform(.refresh) }
+        .disabled(draft.busy || submitting)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder private var settingsRows: some View {
+        if let result {
+            let ok = result.hasPrefix("Review started")
+            ScreenView.notice(result, symbol: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(ok ? ScreenView.runningColor : .orange)
+                .accessibilityAddTraits(.updatesFrequently)
+                .listRowBackground(Color(uiColor: FactoryScene.canvas))
+        }
+        if let page = draft.page {
+            if let tab = page.tabs.first(where: { $0.id == sectionID }) {
+                content(tab)
+            }
+        } else if draft.busy {
+            ProgressView("Loading settings")
+                .frame(maxWidth: .infinity, alignment: .center)
+                .listRowBackground(Color(uiColor: FactoryScene.canvas))
+        } else {
+            ContentUnavailableView("Settings unavailable", systemImage: "gearshape")
+                .listRowBackground(Color(uiColor: FactoryScene.canvas))
         }
     }
 
@@ -273,8 +308,8 @@ struct SettingsView: View {
     }
 
     private var name: String {
-        let heading = direct ? sections.first(where: { $0.id == sectionID })?.text ?? "Settings" : sources ? "Sources" : "Settings"
-        return draft.changes == 0 ? heading : heading + " · \(draft.changes)"
+        let heading = active?.text ?? (direct ? currentTab?.text ?? "Settings" : sources ? "Sources" : "Settings")
+        return draft.changes == 0 ? heading : heading + (direct ? " · Unsaved" : " · \(draft.changes)")
     }
 
     private var title: some View {
@@ -298,9 +333,16 @@ struct SettingsView: View {
         if draft.changes > 0 {
             Button("Discard changes", systemImage: "arrow.uturn.backward") { discarding = true }
                 .frame(minWidth: 44, minHeight: 44).help("Discard changes")
-            Button("Save changes", systemImage: "checkmark") { run(.save) }
+            Button("Save changes", systemImage: "checkmark") { save() }
                 .frame(minWidth: 44, minHeight: 44).help("Save changes").keyboardShortcut("s")
         }
+    }
+
+    private func save() {
+        let items = draft.changedItems
+        if direct && (items.count > 1 || items.first != (active?.text ?? currentTab?.text) && items.first != currentTab?.text) {
+            reviewingChanges = true
+        } else { run(.save) }
     }
 
     private func requestClose() {
@@ -311,9 +353,16 @@ struct SettingsView: View {
         var items = [UIBarButtonItem]()
         if draft.changes > 0 {
             items.append(PageToolbar.button("Discard changes", "arrow.uturn.backward") { discarding = true })
-            items.append(PageToolbar.button("Save changes", "checkmark", key: "s") { run(.save) })
+            items.append(PageToolbar.button("Save changes", "checkmark.circle.fill", key: "s") { save() })
         }
-        items.append(PageToolbar.button("Refresh settings", "arrow.clockwise", key: "r") { run(.refresh) })
+        if editorID == nil, let tab = currentTab, tab.groups.filter({ $0.parent == nil && $0.order != nil }).count > 1 {
+            items.append(PageToolbar.button(ordering ? "Finish reordering" : "Reorder", ordering ? "checkmark.circle" : "arrow.up.arrow.down") {
+                ordering.toggle()
+            })
+        }
+        if draft.changes == 0 {
+            items.append(PageToolbar.button("Refresh settings", "arrow.clockwise", key: "r") { run(.refresh) })
+        }
         if sources, draft.page?.tabs.contains(where: { $0.id == "sources" }) == true {
             items.append(PageToolbar.button("Source settings", "gearshape") { open("/settings/sources") })
         }
@@ -341,39 +390,89 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func content(_ tab: Screen.Settings.Tab) -> some View {
-        let rows = tab.groups.filter { $0.parent == nil && $0.order != nil }
-        let active = rows.first { $0.id == selected[tab.id] } ?? rows.first
-        if tab.id == "tokens", let tokens { TokenPanel(access: tokens, editor: $tokenEditing) }
-        if tab.groups.isEmpty {
-            Text("No settings available").foregroundStyle(.secondary)
-                .listRowBackground(Color(uiColor: FactoryScene.canvas))
-        }
-        ForEach(tab.groups.filter { $0.parent == nil && $0.order == nil }) { group($0) }
-        if rows.count > 1 {
-            Section {
-                ForEach(rows) { row in
-                    HStack {
-                        FilterSheet.choice(row.text, selected: row.id == active?.id, image: providerIcon(row)) { selected[tab.id] = row.id }
-                        if !row.menu.isEmpty {
-                            Menu { commands(row.menu) } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .accessibilityLabel("Actions for " + row.text)
-                            .help("Actions for " + row.text)
-                        }
-                        handle(row)
-                    }
-                    .screenMenu(row.menu) { menu, _ in commands(menu) }
+        if let editorID {
+            if let item = tab.groups.first(where: { $0.id == editorID }) {
+                group(item, single: true)
+                let children = tab.groups.filter { $0.parent == item.id }
+                ForEach(children) { group($0) }
+            } else {
+                ContentUnavailableView("Item no longer available", systemImage: "folder.badge.questionmark")
+            }
+        } else {
+            if tab.groups.isEmpty {
+                Text("No settings available").foregroundStyle(.secondary)
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                }
+            }
+            ForEach(tab.groups.filter { $0.parent == nil && $0.order == nil }) { row in
+                if drillsInto(row, in: tab.id) { itemLink(row) }
+                else { group(row) }
+            }
+            let rows = tab.groups.filter { $0.parent == nil && $0.order != nil }
+            if !rows.isEmpty {
+                Section { ForEach(rows) { itemLink($0) } }
             }
         }
-        if let active {
-            group(active, single: rows.count == 1).id("editor-" + active.id)
-            ForEach(tab.groups.filter { $0.parent == active.id }) { group($0) }
+    }
+
+    // Leave status and immediate switches on the parent. Editing one record
+    // always has its own destination, even in a one-item catalog.
+    private func drillsInto(_ row: Group, in tab: String) -> Bool {
+        if tab == "upstream" && row.id.hasPrefix("watch.") { return !row.fields.isEmpty }
+        guard direct else { return false }
+        switch tab {
+        case "limits": return !row.fields.isEmpty
+        case "repair": return row.id.hasPrefix("repair.") && !row.fields.isEmpty
+        case "sources": return !row.fields.isEmpty
+        default: return false
         }
+    }
+
+    private func itemLink(_ row: Group) -> some View {
+        let kind = String(row.id.prefix { $0 != "." })
+        let name = draft.values[row.id + ".name"].flatMap { $0.isEmpty ? nil : $0 } ?? row.text
+        let detail = itemSummary(row)
+        return HStack(spacing: 8) {
+            Button { editItem(row.id) } label: {
+                HStack(spacing: 12) {
+                    if let image = providerIcon(row) {
+                        FilterSheet.mark(image, size: 21)
+                    } else {
+                        Image(systemName: Self.groupIcons[kind] ?? "slider.horizontal.3")
+                            .foregroundStyle(.tint).frame(width: 22)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: name).font(.body.weight(.medium)).foregroundStyle(.primary)
+                        if !detail.isEmpty {
+                            Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .frame(minHeight: 48).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel(name).accessibilityValue(detail)
+            if ordering && row.order != nil { handle(row) }
+        }
+        .screenMenu(row.menu) { menu, _ in commands(menu) }
+        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+        .listRowBackground(Color(uiColor: FactoryScene.canvas))
+    }
+
+    private func itemSummary(_ row: Group) -> String {
+        func value(_ key: String) -> String? { draft.values[row.id + "." + key] }
+        if row.order == "projects" {
+            return [value("githubRepo"), value("enabled").map { $0 == "true" ? "Automatic" : "Manual" }]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        if row.order == "models" {
+            return [value("automatic").map { $0 == "true" ? "Automatic" : "Manual" },
+                    value("difficulty").map { "Up to " + $0 }, value("model")]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
+        if let detail = row.detail { return summary(row, detail) }
+        return row.fields.prefix(3).map(\.text).joined(separator: " · ")
     }
 
     private static let groupIcons = [
@@ -382,7 +481,7 @@ struct SettingsView: View {
         "timing": "timer", "quota": "gauge.with.dots.needle.67percent", "cowtail": "bell",
         "milestones": "flag", "triage": "tray", "reports": "tray", "discovery": "magnifyingglass",
         "session": "bubble.left.and.bubble.right", "upstream": "shippingbox", "unconfigured": "shippingbox",
-        "repair": "wrench", "access": "key"
+        "repair": "wrench", "access": "key", "watch": "shippingbox"
     ]
 
     private func providerIcon(_ group: Group) -> UIImage? {
@@ -408,7 +507,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func group(_ group: Group, single: Bool = false) -> some View {
-        let menu = single ? group.menu.filter { $0.intent != "choose" } : group.head ?? group.menu
+        let menu = (group.head ?? group.menu).filter { !single || !["choose", "edit"].contains($0.intent) }
         let extras = menu.filter { entry in !group.actions.contains { $0.id == entry.id } }
         let kind = String(group.id.prefix { $0 != "." })
         Section {
@@ -435,13 +534,7 @@ struct SettingsView: View {
                         .listRowBackground(Color(uiColor: FactoryScene.canvas))
                 }
             }
-            if let editor = group.editor {
-                DisclosureGroup(editor, isExpanded: Binding(get: { expanded.contains(group.id) },
-                    set: { if $0 { expanded.insert(group.id) } else { expanded.remove(group.id) } })) {
-                    fields(group)
-                }
-                .listRowBackground(Color(uiColor: FactoryScene.canvas))
-            } else { fields(group) }
+            fields(group)
             if group.actions.count > 1 {
                 HStack {
                     Spacer()
@@ -451,41 +544,67 @@ struct SettingsView: View {
                 .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
         } header: {
-            HStack(spacing: 8) {
-                if let image = providerIcon(group) {
-                    FilterSheet.mark(image)
-                } else if let icon = Self.groupIcons[kind] {
-                    Image(systemName: icon).foregroundStyle(.tint).accessibilityHidden(true)
-                }
-                Text(verbatim: group.text)
-                    .font(.headline)
-                    .foregroundStyle(Color.primary)
-                Spacer(minLength: 0)
-                if group.actions.count == 1 { commands(group.actions, inline: true) }
-                if !extras.isEmpty {
-                    Menu { commands(extras) } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+            if !single || !extras.isEmpty || !group.actions.isEmpty {
+                HStack(spacing: 8) {
+                    if let image = providerIcon(group) {
+                        FilterSheet.mark(image)
+                    } else if let icon = Self.groupIcons[kind] {
+                        Image(systemName: icon).foregroundStyle(.tint).accessibilityHidden(true)
                     }
-                    .accessibilityLabel("Actions for " + group.text)
-                    .help("Actions for " + group.text)
+                    Text(verbatim: single ? (kind == "projects" ? "Project" : kind == "models" ? "Preset" : "Settings") : group.text)
+                        .font(.headline)
+                        .foregroundStyle(Color.primary)
+                    Spacer(minLength: 0)
+                    if group.actions.count == 1 { commands(group.actions, inline: true) }
+                    if !extras.isEmpty {
+                        Menu { commands(extras) } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Actions for " + group.text)
+                        .help("Actions for " + group.text)
+                    }
+                    if group.parent != nil && group.order != nil { handle(group) }
                 }
-                if group.parent != nil && group.order != nil { handle(group) }
+                .frame(minHeight: 36)
+                .buttonStyle(.borderless)
+                .screenMenu(menu) { menu, _ in commands(menu) }
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 2, trailing: 6))
             }
-            .frame(minHeight: 36)
-            .buttonStyle(.borderless)
-            .screenMenu(menu) { menu, _ in commands(menu) }
-            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 2, trailing: 6))
         }
     }
 
     private func fields(_ group: Group) -> some View {
-        ForEach(group.fields.filter { $0.visible(draft.values) }) { field in
-            control(field)
-                .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+        let visible = group.fields.filter { $0.visible(draft.values) }
+        let custom = visible.filter { $0.id.hasSuffix(".customRank") || $0.id.hasSuffix(".customLimit") }
+        return SwiftUI.Group {
+            ForEach(visible.filter { field in !custom.contains { $0.id == field.id } }) { field in
+                if group.order == "projects" && field.id.hasSuffix(".githubRepo") {
+                    fieldHeading("Repository", "chevron.left.forwardslash.chevron.right")
+                }
+                if group.order == "projects" && field.id.hasSuffix(".workspace") {
+                    fieldHeading("Tracker", "checklist")
+                }
+                control(field)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
+            }
+            if !custom.isEmpty {
+                DisclosureGroup("Custom labels") {
+                    ForEach(custom) { control($0) }
+                }
                 .listRowBackground(Color(uiColor: FactoryScene.canvas))
+            }
         }
+    }
+
+    private func fieldHeading(_ text: String, _ symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.headline).accessibilityAddTraits(.isHeader)
+            .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 4, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color(uiColor: FactoryScene.canvas))
     }
 
     private func handle(_ row: Group) -> some View {
@@ -496,7 +615,6 @@ struct SettingsView: View {
                 guard let item = values.first, item.hasPrefix(dragID),
                       let source = draft.page?.tabs.flatMap(\.groups).first(where: { dragID + $0.id == item }),
                       source.order == row.order, source.id != row.id else { return false }
-                selected[sectionID] = row.parent ?? row.id
                 run(.stage(source.id + ":to:" + row.id))
                 return true
             }
@@ -516,6 +634,7 @@ struct SettingsView: View {
             HStack {
                 FilterSheet.editor(field, draft: values, largeText: typeSize.isAccessibilitySize)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .focused($typing, equals: field.id)
                     .onSubmit { if canAdd { run(.refresh) } }
                 if adding {
                     Button { run(.refresh) } label: {
@@ -576,7 +695,7 @@ struct SettingsView: View {
     private func invoke(_ command: Screen.Command) {
         guard let key = command.target, command.available != false else { return }
         switch command.intent {
-        case "choose": selected[sectionID] = key
+        case "choose": editItem(key)
         case "testNotification": run(.testNotification)
         case "external": open(key)
         case "openNew": browser(key)
@@ -587,7 +706,7 @@ struct SettingsView: View {
             } else {
                 selectTab(key)
             }
-        case "edit": expanded.insert(key)
+        case "edit": if editorID != key { editItem(key) }
         case "reviewRelease":
             guard let live, !submitting else { return }
             submitting = true
@@ -600,16 +719,14 @@ struct SettingsView: View {
             }
         case "apply":
             let tab = sectionID
-            let rows = draft.page?.tabs.first { $0.id == tab }?.groups.filter { $0.parent == nil && $0.order != nil } ?? []
+            let existing = Set(currentTab?.groups.map(\.id) ?? [])
             Task {
                 await draft.perform(.stage(key))
                 guard draft.message == nil else { return }
-                if let i = rows.firstIndex(where: { key.hasPrefix($0.id + ":") }) {
-                    let next = i + (key.hasSuffix(":up") ? -1 : key.hasSuffix(":down") ? 1 : 0)
-                    if rows.indices.contains(next) { selected[tab] = rows[next].id }
-                } else if let added = draft.page?.tabs.first(where: { $0.id == tab })?.groups
-                    .last(where: { $0.parent == nil && $0.order != nil && !rows.map(\.id).contains($0.id) }) {
-                    selected[tab] = added.id
+                if key == editorID.map({ $0 + ":remove" }) { leave(); return }
+                if let added = draft.page?.tabs.first(where: { $0.id == tab })?.groups
+                    .last(where: { $0.parent == nil && ($0.order != nil || drillsInto($0, in: tab)) && !existing.contains($0.id) }) {
+                    editItem(added.id)
                 }
             }
         default: break
@@ -617,16 +734,46 @@ struct SettingsView: View {
     }
 }
 
-private struct TokenPanel: View {
+private struct TokenPanel<Details: View>: View {
     @ObservedObject var access: TokenAccess
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Binding var editor: Bool
+    @ViewBuilder let details: () -> Details
+    @State private var editor = false
     @State private var selected: TokenAccess.Item?
     @State private var pending: Screen.Command?
     @State private var values = [String: String]()
 
     var body: some View {
+        // Present once from the stable list, never from a reusable row or header.
+        List {
+            tokenSection
+            details()
+        }
+        .disabled(access.busy)
+        .task { await access.perform(.list) }
+        .alert(pending?.dialog?.title ?? "", isPresented: Binding(get: { pending != nil },
+            set: { if !$0 { pending = nil } }), presenting: pending) { command in
+            Button(command.dialog?.confirm ?? command.text, role: .destructive) {
+                guard let action = TokenAccess.Action(rawValue: command.intent) else { return }
+                Task { await access.perform(action, item: selected) }
+            }
+            Button("Cancel", role: .cancel) { cancel() }
+        } message: { command in Text(verbatim: command.dialog?.message ?? "") }
+        .sheet(isPresented: Binding(get: { editor || access.disclosure != nil }, set: { shown in
+            if !shown { cancel(); access.clearDisclosure() }
+        })) {
+            if access.disclosure != nil {
+                TokenDisclosure(access: access).interactiveDismissDisabled()
+            } else if let catalog = access.catalog, editor {
+                tokenEditor(catalog)
+            }
+        }
+        .onChange(of: phase) { _, next in if next != .active { access.clearDisclosure() } }
+        .onDisappear { if access.disclosure == nil { access.clearDisclosure() } }
+    }
+
+    private var tokenSection: some View {
         Section {
             if let message = access.message {
                 ScreenView.notice(message)
@@ -637,99 +784,44 @@ private struct TokenPanel: View {
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
             if let catalog = access.catalog {
-                if editor {
-                    ForEach(catalog.fields) { field in
-                        if field.id == "permissions", field.control == "chips", field.visible(values) {
-                            let enabled = Set((values[field.id] ?? "").split(separator: ",").map(String.init))
-                            Text(verbatim: field.text).font(.subheadline.weight(.semibold))
-                                .accessibilityAddTraits(.isHeader)
-                                .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                            ForEach(field.choices(values)) { option in
-                                let tools = catalog.permissions.first { $0.id == option.id }?.tools
-                                FilterSheet.choice(option.text, selected: enabled.contains(option.id),
-                                                   image: FilterSheet.optionImage(field.id, value: option.id),
-                                                   detail: tools?.joined(separator: ", ")) {
-                                    FilterSheet.toggle(option.id, in: field, draft: $values)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(field.available == false)
-                                .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                            }
-                        } else {
-                            FilterSheet.editor(field, draft: $values, largeText: typeSize.isAccessibilitySize)
-                                .autocorrectionDisabled().textInputAutocapitalization(.never)
-                                .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                        }
+                Button { edit(nil) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: ScreenView.symbol(catalog.create.symbol))
+                            .accessibilityHidden(true)
+                        Text(verbatim: catalog.create.text)
                     }
-                    HStack {
-                        Button { cancel() } label: {
-                            Image(systemName: "xmark")
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("Cancel")
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.circle)
-                        .keyboardShortcut(.cancelAction)
-                        .help("Cancel")
-                        Spacer()
-                        Button {
-                            Task {
-                                if await access.perform(selected == nil ? .create : .edit, item: selected, values: values) { cancel() }
-                            }
-                        } label: {
-                            Image(systemName: "checkmark")
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(selected == nil ? "Create token" : "Save token")
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.circle)
-                        .keyboardShortcut(.defaultAction)
-                        .help("Save token")
-                        .disabled(!catalog.fields.allSatisfy { $0.accepts(values[$0.id] ?? "", draft: values) })
-                    }
-                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                } else {
-                    Button { edit(nil) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: ScreenView.symbol(catalog.create.symbol))
-                                .accessibilityHidden(true)
-                            Text(verbatim: catalog.create.text)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(catalog.create.text)
-                    .disabled(catalog.create.available == false)
-                    .help(catalog.create.text)
-                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                    if catalog.tokens.isEmpty {
-                        ScreenView.notice("No tokens", symbol: "key").foregroundStyle(.secondary)
-                            .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                    }
-                    ForEach(catalog.tokens) { token in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(verbatim: token.name)
-                                let labels = token.permissions.map { id in catalog.permissions.first { $0.id == id }?.label ?? id }
-                                Text(labels.isEmpty ? "No permissions" : labels.joined(separator: ", "))
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Menu {
-                                commands(token.menu, token)
-                            } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .accessibilityLabel("Actions for " + token.name)
-                            .help("Actions for " + token.name)
-                        }
-                        .screenMenu(token.menu) { menu, _ in commands(menu, token) }
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(catalog.create.text)
+                .disabled(catalog.create.available == false)
+                .help(catalog.create.text)
+                .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                if catalog.tokens.isEmpty {
+                    ScreenView.notice("No tokens", symbol: "key").foregroundStyle(.secondary)
                         .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                }
+                ForEach(catalog.tokens) { token in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(verbatim: token.name)
+                            let labels = token.permissions.map { id in catalog.permissions.first { $0.id == id }?.label ?? id }
+                            Text(labels.isEmpty ? "No permissions" : labels.joined(separator: ", "))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Menu {
+                            commands(token.menu, token)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Actions for " + token.name)
+                        .help("Actions for " + token.name)
                     }
+                    .screenMenu(token.menu) { menu, _ in commands(menu, token) }
+                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
                 }
             }
         } header: {
@@ -750,20 +842,54 @@ private struct TokenPanel: View {
             }
             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 2, trailing: 6))
         }
-        .disabled(access.busy)
-        .task { await access.perform(.list) }
-        .alert(pending?.dialog?.title ?? "", isPresented: Binding(get: { pending != nil },
-            set: { if !$0 { pending = nil } }), presenting: pending) { command in
-            Button(command.dialog?.confirm ?? command.text, role: .destructive) {
-                guard let action = TokenAccess.Action(rawValue: command.intent) else { return }
-                Task { await access.perform(action, item: selected) }
+    }
+
+    private func tokenEditor(_ catalog: TokenAccess.Catalog) -> some View {
+        NavigationStack {
+            Form {
+                if let message = access.message { ScreenView.notice(message) }
+                ForEach(catalog.fields) { field in
+                    if field.id == "permissions", field.control == "chips", field.visible(values) {
+                        let enabled = Set((values[field.id] ?? "").split(separator: ",").map(String.init))
+                        Text(verbatim: field.text).font(.subheadline.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                            .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                        ForEach(field.choices(values)) { option in
+                            let tools = catalog.permissions.first { $0.id == option.id }?.tools
+                            FilterSheet.choice(option.text, selected: enabled.contains(option.id),
+                                               image: FilterSheet.optionImage(field.id, value: option.id),
+                                               detail: tools?.joined(separator: ", ")) {
+                                FilterSheet.toggle(option.id, in: field, draft: $values)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(field.available == false)
+                            .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                        }
+                    } else {
+                        FilterSheet.editor(field, draft: $values, largeText: typeSize.isAccessibilitySize)
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                            .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                    }
+                }
             }
-            Button("Cancel", role: .cancel) { cancel() }
-        } message: { command in Text(verbatim: command.dialog?.message ?? "") }
-        .fullScreenCover(isPresented: Binding(get: { access.disclosure != nil },
-            set: { if !$0 { access.clearDisclosure() } })) { TokenDisclosure(access: access) }
-        .onChange(of: phase) { _, next in if next != .active { access.clearDisclosure() } }
-        .onDisappear { if access.disclosure == nil { access.clearDisclosure() } }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(selected == nil ? "New token" : "Edit token")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark", role: .cancel, action: cancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(selected == nil ? "Create token" : "Save token", systemImage: "checkmark") {
+                        Task {
+                            if await access.perform(selected == nil ? .create : .edit, item: selected, values: values) { cancel() }
+                        }
+                    }.disabled(!catalog.fields.allSatisfy { $0.accepts(values[$0.id] ?? "", draft: values) })
+                }
+            }
+            .disabled(access.busy)
+        }
+        .interactiveDismissDisabled(access.busy)
     }
 
     private func edit(_ item: TokenAccess.Item?) {

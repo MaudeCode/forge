@@ -41,6 +41,36 @@ private final class SettingsPeer: LiveTransport {
 
 @MainActor
 final class SettingsTests: XCTestCase {
+    func testProjectPickerKeepsFieldsOffTheListAndOpensOnlyTheChosenProject() async throws {
+        let peer = SettingsPeer()
+        peer.tab = "projects"
+        peer.groups = ["Mobile", "Desktop"].enumerated().map { i, name in
+            """
+            {"id":"projects.\(i)","text":"\(name)","order":"projects","menu":[],"actions":[],
+             "fields":[{"id":"projects.\(i).baseBranch","text":"Base branch","control":"text","value":"branch-\(i)"}]}
+            """
+        }.joined(separator: ",")
+        let draft = SettingsDraft(transport: peer)
+        try await withWindow(CGSize(width: 390, height: 740), style: .dark, category: .large) { window, scene in
+            window.rootViewController = UIHostingController(rootView: SettingsView(draft: draft) { _ in XCTFail() })
+            window.makeKeyAndVisible()
+            let desktop = try await element("Desktop", window, scene)
+            XCTAssertNil(visibleElement("Base branch", in: window), "Opening Projects must not edit the first project")
+            XCTAssertTrue(desktop.accessibilityActivate())
+            // UIKit keeps the presenting list mounted behind the sheet.
+            // Require the field inside the destination, never in the list.
+            let field: UITextField = try await rendered("Desktop branch in its own editor", scene: scene) {
+                window.rootViewController?.presentedViewController?.view.find(UITextField.self) {
+                    $0.text == "branch-1" && !$0.bounds.isEmpty
+                }
+            }
+            XCTAssertNil(window.rootViewController?.view.find(UITextField.self))
+            enterText("stable", in: field)
+            XCTAssertEqual(draft.values["projects.0.baseBranch"], "branch-0")
+            XCTAssertTrue(draft.values["projects.1.baseBranch"]?.contains("stable") == true)
+        }
+    }
+
     func testControlsOpensTheRequestedEditorDirectly() async throws {
         let peer = SettingsPeer()
         peer.sections = """

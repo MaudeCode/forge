@@ -123,6 +123,21 @@ public struct Screen: Decodable, Sendable {
         public let visibleRows: [Row]
         public let hasLinks: Bool
 
+        /// Regroup validated rows for presentation without manufacturing
+        /// commands or changing the offers held by the original document.
+        public func displaying(_ items: [Row], id: String, title: String, symbol: String) -> Section {
+            Section(id: id, heading: Heading(text: title, symbol: symbol, buttons: heading?.buttons, menu: heading?.menu), rows: items)
+        }
+
+        private init(id: String, heading: Heading, rows: [Row]) {
+            self.id = id
+            self.heading = heading
+            self.rows = rows
+            when = nil
+            visibleRows = rows.filter(\.supported)
+            hasLinks = visibleRows.contains { $0.links?.isEmpty == false }
+        }
+
         private enum CodingKeys: CodingKey { case id, heading, when, rows, rowPages }
 
         public init(from decoder: Decoder) throws {

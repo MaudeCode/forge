@@ -325,15 +325,18 @@ extension FilterSheet {
 
     // Keep labels in place as a draft changes, including the first keystroke.
     static func editor(_ field: Screen.Form.Field, draft: Binding<[String: String]>,
-                       largeText: Bool, showSegmentTitle: Bool = true, drivers: [String: String] = [:], palette: [String: UIColor] = [:]) -> some View {
+                       largeText: Bool, showSegmentTitle: Bool = true, choosingTickets: Bool = false,
+                       drivers: [String: String] = [:], palette: [String: UIColor] = [:]) -> some View {
+        let ticketLabel = choosingTickets ? "Ticket numbers or keys" : nil
         let showTitle = field.control == "text" ||
             (field.control == "segment" && showSegmentTitle && !largeText && field.choices(draft.wrappedValue).count <= 3)
         return VStack(alignment: .leading, spacing: 6) {
             if showTitle {
-                Text(verbatim: field.text).font(.footnote.weight(.medium))
+                Text(verbatim: ticketLabel ?? field.text).font(.footnote.weight(.medium))
                     .foregroundStyle(Color.primary.opacity(0.76)).accessibilityHidden(true)
             }
-            control(field, draft: draft, largeText: largeText, drivers: drivers, palette: palette)
+            control(field, draft: draft, largeText: largeText, drivers: drivers, palette: palette,
+                    ticketLabel: ticketLabel)
                 .disabled(field.available == false)
         }
         .font(.subheadline)
@@ -342,7 +345,8 @@ extension FilterSheet {
     }
 
     @ViewBuilder
-    static func control(_ field: Screen.Form.Field, draft: Binding<[String: String]>, largeText: Bool, drivers: [String: String] = [:], palette: [String: UIColor] = [:]) -> some View {
+    static func control(_ field: Screen.Form.Field, draft: Binding<[String: String]>, largeText: Bool, drivers: [String: String] = [:], palette: [String: UIColor] = [:],
+                        ticketLabel: String? = nil) -> some View {
         let value = Binding(get: { draft.wrappedValue[field.id] ?? field.initial },
                             set: { draft.wrappedValue[field.id] = $0 })
         let choices = field.choices(draft.wrappedValue)
@@ -351,11 +355,11 @@ extension FilterSheet {
         case "text":
             let hint = field.id == "tickets" ? (field.required == true ? "Ticket key" : "Next eligible ticket") :
                 field.text.hasPrefix("Add ") ? field.text : "Enter " + field.text.lowercased()
-            TextField(field.text, text: value, prompt: Text(verbatim: hint).foregroundStyle(Color.primary.opacity(0.62)))
+            TextField(ticketLabel ?? field.text, text: value, prompt: Text(verbatim: ticketLabel == nil ? hint : "42, 57, APP-81").foregroundStyle(Color.primary.opacity(0.62)))
                 .font(.body)
                 .padding(.horizontal, 12).frame(minHeight: 44)
                 .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
-                .accessibilityLabel(field.text)
+                .accessibilityLabel(ticketLabel ?? field.text)
         case "toggle", "switch":
             Toggle(field.text, isOn: Binding(get: { value.wrappedValue == "true" },
                                              set: { value.wrappedValue = String($0) }))
