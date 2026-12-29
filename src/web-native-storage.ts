@@ -1,3 +1,4 @@
+import { mobileFacts } from "./web-mobile.ts";
 import { basename } from "node:path";
 import { z } from "zod";
 import { boundedTicketKeyPattern, formatBytes, prLabel, safeLink } from "../web/lib/format.js";
@@ -63,7 +64,8 @@ function describe(item: Item, expanded: boolean) {
     menu.push(force);
   }
   menu.push(command("copyKey", "Copy path", "doc.on.doc"));
-  return { id, text: basename(item.path), key: item.path, metadata: basename(item.repository) + " · " + label[next.group],
+  return { id, [mobileFacts]: { repository: basename(item.repository), branch: item.branch, category: next.group, bytes: item.size?.bytes },
+    text: basename(item.path), key: item.path, metadata: basename(item.repository) + " · " + label[next.group],
     detail: [item.branch, next.reason, item.size?.bytes != null && formatBytes(item.size.bytes)].filter(Boolean).join(" · "),
     menu, links };
 }

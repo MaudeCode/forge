@@ -162,8 +162,8 @@ async function nativeFixture(t: TestContext, preview: string | undefined) {
   setEnv(t, "FORGE_NATIVE_PREVIEW", preview);
   const f = await signedIn(t);
   f.jobs = structuredClone(native.jobs);
-  const screen = (changes: object = {}, cookie = f.cookie) => f.request("/api/native/screen", {
-    method: "POST", headers: { Cookie: cookie }, body: JSON.stringify({ ...native.request, ...changes }),
+  const screen = (changes: object = {}, cookie = f.cookie, data = false) => f.request("/api/native/screen", {
+    method: "POST", headers: { Cookie: cookie, ...(data ? { "X-Forge-Data": "1" } : {}) }, body: JSON.stringify({ ...native.request, ...changes }),
   });
   return { f, screen };
 }
@@ -595,6 +595,22 @@ test("native v1 projects a signed-in Runs page without exposing dashboard state"
   assert.deepEqual(page.pagination, { offset: 0, limit: 1, total: 2, next: 1 });
   assert.equal(page.navigation.find((tab: { route: string }) => tab.route === "/runs").badge, 1);
   assert.doesNotMatch(JSON.stringify(page), /private|config|enabled/);
+});
+
+test("mobile data negotiates records and retains the exact approved operation targets", async t => {
+  const { f, screen } = await nativeFixture(t, "/runs,/runs/:id");
+  Object.assign(f.jobs[1], { reason: "private diagnostics", thread: { url: "https://private.example" } });
+  const request = (cookie: string) => screen({}, cookie, true);
+  assert.equal((await request("")).status, 401);
+  const old = await (await screen()).json();
+  const data = await (await request(f.cookie)).json();
+  assert.equal(data.contract, "forge.data.v1");
+  assert.equal(data.revision, old.revision);
+  assert.deepEqual(data.pagination, old.pagination);
+  assert.deepEqual(data.collections.runs.items[0].link, old.sections[0].rows[0].link);
+  assert.equal(data.collections.runs.items[0].id, "run-1");
+  assert.equal(data.collections.runs.items[0].facts?.state, "waiting");
+  assert.doesNotMatch(JSON.stringify(data), /private|"(layout|sections|panel|heading|control|navigation)":/);
 });
 
 test("native dashboard discovery requires a complete server and a compatible session probe", async t => {
@@ -1461,8 +1477,8 @@ async function queueFixture(t: TestContext) {
   const { f, screen } = await nativeFixture(t, "shell/session,/queue");
   f.models = [{ id: "small", name: "Small" }];
   f.upNext = { tickets: [] };
-  const read = async (input: object = {}) => (await screen({ route: "/queue", input: { address: "", offset: "0", pending: "", receipts: "", expanded: "", ...input },
-    capabilities: ["rail", "controls", "screen.v1", "listActions", "start.v1", "queue.v1"] })).json();
+  const read = async (input: object = {}, data = false) => (await screen({ route: "/queue", input: { address: "", offset: "0", pending: "", receipts: "", expanded: "", ...input },
+    capabilities: ["rail", "controls", "screen.v1", "listActions", "start.v1", "queue.v1"] }, f.cookie, data)).json();
   const write = (input: object) => f.request("/api/native/queue", {
     method: "POST", headers: { Cookie: f.cookie }, body: JSON.stringify(input),
   });
@@ -1589,6 +1605,18 @@ test("native promoted reports honor journal exclusions and keep direct reports w
   const page = await read({ address: "origin=reports" });
   assert.deepEqual(page.selection.matches, [["APP-2"]]);
   assert.doesNotMatch(JSON.stringify(page), /PRIVATE-1|Open report|APP-1|Remove/);
+});
+
+test("mobile Queue retains the last offer when additional facts exceed the phone read budget", async t => {
+  const { f, read } = await queueFixture(t);
+  f.upNext = { tickets: Array.from({ length: 300 }, (_, i) => ({ key: "APP-" + (i+1), id: "task-" + i,
+    title: "Refactor the settings editor. ".repeat(21), projectId: "app", automationReady: true, after: [] })) };
+  const old = await read();
+  assert.equal(old.presentation, "native");
+  const response = await read({}, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 512 * 1024, "Mobile projection exceeds 512 KiB");
+  const pages = response.collections?.next.more ?? response.sections.find((s: { id: string }) => s.id === "next").rowPages;
+  assert.equal(pages.at(-1).at(-1).link.input.id, "APP-300");
 });
 
 test("native Queue keeps the last ticket actionable beyond the descriptor array limit", async t => {

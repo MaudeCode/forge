@@ -95,6 +95,12 @@ public struct Screen: Decodable, Sendable {
 
     public struct Row: Decodable, Sendable, Identifiable {
         public struct Status: Decodable, Sendable { public let text, tone: String }
+        public struct Facts: Decodable, Sendable {
+            public let key, state, title, startedAt, category, repository, branch, priority, difficulty: String?
+            public let completed, total, queued, running, attention, readyCount, held, bytes: Int?
+            public let pinned, ready: Bool?
+        }
+        public let facts: Facts?
         public let id, text: String
         public let drag: [String: String]?
         public let kind, detail, metadata, symbol, tone, provider, attention: String?
@@ -129,11 +135,11 @@ public struct Screen: Decodable, Sendable {
             Section(id: id, heading: Heading(text: title, symbol: symbol, buttons: heading?.buttons, menu: heading?.menu), rows: items)
         }
 
-        private init(id: String, heading: Heading, rows: [Row]) {
+        fileprivate init(id: String, heading: Heading, rows: [Row], when: Condition? = nil) {
             self.id = id
             self.heading = heading
             self.rows = rows
-            when = nil
+            self.when = when
             visibleRows = rows.filter(\.supported)
             hasLinks = visibleRows.contains { $0.links?.isEmpty == false }
         }
@@ -196,6 +202,71 @@ public struct Screen: Decodable, Sendable {
     public let head: Row?
     public let sections: [Section]
 
+    // A single read contract for both generations of server. The UI never
+    // requests a second read to obtain the offers for displayed records.
+    private enum Keys: CodingKey {
+        case contract, version, requires, state, revision, route, badges, invalidateOn, message
+        case cleanup, decision, numbering, hold, filters, selection, pagination
+        case actions, name, collections, origins, input, subject
+        case presentation, layout, panel, sections, views, form, head
+    }
+    private struct Offers: Decodable {
+        let buttons, menu: [Command]?
+    }
+    private struct ResourceCollection: Decodable {
+        let items: [Row]
+        let more: [[Row]]?
+        let buttons, menu: [Command]?
+        let when: Condition?
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        requires = try c.decode([String].self, forKey: .requires)
+        route = try c.decode(String.self, forKey: .route)
+        revision = try c.decode(String.self, forKey: .revision)
+        state = try c.decode(String.self, forKey: .state)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        badges = try c.decodeIfPresent([String:Int].self, forKey: .badges)
+        invalidateOn = try c.decodeIfPresent([String].self, forKey: .invalidateOn)
+        cleanup = try c.decodeIfPresent(Cleanup.self, forKey: .cleanup)
+        decision = try c.decodeIfPresent(Decision.self, forKey: .decision)
+        numbering = try c.decodeIfPresent(String.self, forKey: .numbering)
+        hold = try c.decodeIfPresent(String.self, forKey: .hold)
+        filters = try c.decodeIfPresent(FilterForm.self, forKey: .filters)
+        selection = try c.decodeIfPresent(Selection.self, forKey: .selection)
+        pagination = try c.decodeIfPresent(Pagination.self, forKey: .pagination)
+        if c.contains(.contract) {
+            guard try c.decode(String.self, forKey: .contract) == "forge.data.v1",
+                  !c.contains(.sections), !c.contains(.panel), !c.contains(.presentation) else { throw LiveError.invalid }
+            presentation = "native"
+            // Route identity, never a server layout hint, determines which
+            // cached responses must match a single requested subject.
+            layout = route == "/runs/:id" || route == "/ticket" ? "detail" : "list"
+            let offers = try c.decode(Offers.self, forKey: .actions)
+            let name = try c.decodeIfPresent(String.self, forKey: .name)
+            panel = Heading(text: name ?? Self.mobileTitle(route), symbol: nil, buttons: offers.buttons, menu: offers.menu)
+            views = try c.decodeIfPresent([Destination].self, forKey: .origins)
+            head = try c.decodeIfPresent(Row.self, forKey: .subject)
+            form = try c.decodeIfPresent(Form.self, forKey: .input)
+            let collections = try c.decode([String: ResourceCollection].self, forKey: .collections)
+            sections = try collections.map { key, data in
+                guard !key.isEmpty, key.utf16.count <= 4096 else { throw LiveError.invalid }
+                let heading = Heading(text: key, symbol: nil, buttons: data.buttons, menu: data.menu)
+                return Section(id: key, heading: heading, rows: data.items + (data.more ?? []).flatMap { $0 }, when: data.when)
+            }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        } else {
+            presentation = try c.decode(String.self, forKey: .presentation)
+            layout = try c.decode(String.self, forKey: .layout)
+            guard ["list","detail"].contains(layout) else { throw LiveError.invalid }
+            panel = try c.decode(Heading.self, forKey: .panel)
+            sections = try c.decode([Section].self, forKey: .sections)
+            views = try c.decodeIfPresent([Destination].self, forKey: .views)
+            form = try c.decodeIfPresent(Form.self, forKey: .form)
+            head = try c.decodeIfPresent(Row.self, forKey: .head)
+        }
+    }
+
     // Structural validation and decoding can walk thousands of values.
     // Keep both passes off the main actor, even when a tab initiated the read.
     @concurrent static func read(_ data: Data, route: String) async throws -> Self {
@@ -215,7 +286,7 @@ public struct Screen: Decodable, Sendable {
                     case "sections", "form", "head": guard path.isEmpty else { throw LiveError.invalid }
                     case "rows": guard path == "sections" else { throw LiveError.invalid }
                     case "fields": guard path == "form" || path == "filters" else { throw LiveError.invalid }
-                    case "options": guard path == "fields" else { throw LiveError.invalid }
+                    case "options": guard path == "fields" || path == "parameters" else { throw LiveError.invalid }
                     default: break
                     }
                     try check(child, key, depth: depth + 1)
@@ -230,7 +301,7 @@ public struct Screen: Decodable, Sendable {
         try check(object)
         let page = try JSONDecoder().decode(Self.self, from: data)
         guard page.presentation == "native", page.route == route, page.version == 1, !page.revision.isEmpty,
-              page.requires.allSatisfy(capabilities.contains), ["list","detail"].contains(page.layout),
+              page.requires.allSatisfy(capabilities.contains),
               ["ready","empty","error"].contains(page.state), !page.panel.text.isEmpty,
               page.sections.count <= 32, unique(page.sections) else { throw LiveError.invalid }
         if let cleanup = page.cleanup {

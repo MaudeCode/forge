@@ -59,6 +59,7 @@ enum LiveRequest: Equatable, Sendable {
             request = transport.request("api/native/queue", cookies: [cookie], body: body)
         case .screen(let body):
             request = transport.request("api/native/screen", cookies: [cookie], body: body)
+            request.setValue("1", forHTTPHeaderField: "X-Forge-Data")
         case .signOut:
             request = transport.request("api/session", cookies: [cookie])
             request.httpMethod = "DELETE"

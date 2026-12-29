@@ -1,3 +1,4 @@
+import { mobileFacts } from "./web-mobile.ts";
 import { z } from "zod";
 import { decisionSentence, nowSections, milestoneFeeds, modelStatus, providerOf, PROVIDERS, QUOTA_HOLDS, streamReason,
   WINDOW_NAMES } from "../web/lib/format.js";
@@ -205,7 +206,8 @@ export function dashboardScreen(ctx: Context, route: string, raw: unknown, versi
   const group = (id: string, text: string, rows: object[], empty: string, count = rows.length) =>
     section(id, text, count ? rows : [{ id: id + "-empty", kind: "notice", text: empty }], count);
   return { ...common, panel: { text: "Now", buttons: [start, refresh] },
-    head: { id: "summary", text: active.length + " running · " + counts.needsCount + (counts.needsCount === 1 ? " needs you · " : " need you · ") + (plans.length + queued.size) + " queued",
+    head: { id: "summary", [mobileFacts]: { running: active.length, attention: counts.needsCount, queued: plans.length + queued.size },
+      text: active.length + " running · " + counts.needsCount + (counts.needsCount === 1 ? " needs you · " : " need you · ") + (plans.length + queued.size) + " queued",
       detail: decisionSentence(status.decision), menu: [go("Runs", "/runs", "play"), go("Queue", "/queue", "list.number")] },
     sections: [receipts, group("needs", "Needs you", needs, "Nothing needs you.", counts.needsCount),
       group("working", "Working", groups.working.map(r => run(jobs.get(r.id)!)), "Nothing is working."),

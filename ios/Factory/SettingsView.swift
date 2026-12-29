@@ -429,29 +429,114 @@ struct SettingsView: View {
             repair(catalog)
         } else if let editorID {
             if let item = tab.groups.first(where: { $0.id == editorID }) {
-                if item.order == "projects", let pushEditor, let live {
+                if tab.domain == .projects, let pushEditor, let live {
                     projectActivity(item, state: live.state, push: pushEditor)
                 }
                 group(item, single: true)
                 let children = tab.groups.filter { $0.parent == item.id }
-                ForEach(children) { group($0) }
+                ForEach(children.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }) { group($0) }
             } else {
                 ContentUnavailableView("Item no longer available", systemImage: "folder.badge.questionmark")
             }
+        } else if tab.groups.isEmpty && tab.domain != .tokens {
+            Text("No settings available").foregroundStyle(.secondary)
+                .listRowBackground(Color(uiColor: FactoryScene.canvas))
         } else {
-            if tab.groups.isEmpty {
-                Text("No settings available").foregroundStyle(.secondary)
+            domainContent(tab)
+        }
+    }
+
+    @ViewBuilder private func domainContent(_ tab: Screen.Settings.Tab) -> some View {
+        let records = tab.records
+        switch tab.domain {
+        case .projects, .models:
+            ForEach(records.filter { $0.order == nil }) { group($0) }
+            Section { ForEach(records.filter { $0.order != nil }) { itemLink($0) } }
+        case .limits:
+            let core = ["schedule", "concurrency", "timing"]
+            Section {
+                ForEach(core.compactMap { key in records.first { $0.id == key } }) { limitLink($0) }
+            }
+            let providers = records.filter { $0.id.hasPrefix("quota.") }
+            if !providers.isEmpty {
+                Section("Provider allowances") { ForEach(providers) { limitLink($0) } }
+            }
+            ForEach(records.filter { !core.contains($0.id) && !$0.id.hasPrefix("quota.") }) { group($0) }
+        case .delivery:
+            ForEach(records) { record in
+                if record.id == "cowtail" { notifications(record) } else { group(record) }
+            }
+        case .sources:
+            let editable = records.filter { !$0.fields.isEmpty }
+            Section("Automation") { ForEach(editable) { itemLink($0) } }
+            ForEach(records.filter { $0.fields.isEmpty }) { group($0) }
+        case .discovery:
+            if direct || sources {
+                Section("Projects") {
+                    ForEach(records) { record in
+                        let run = record.menu.first { $0.target?.hasPrefix("/runs/") == true }
+                        itemLink(record, icon: "magnifyingglass", command: run)
+                    }
+                }
+            } else { ForEach(records) { group($0) } }
+        case .watches:
+            ForEach(records.filter { !$0.id.hasPrefix("watch.") && !$0.id.hasPrefix("upstream.history") }) { group($0) }
+            Section { ForEach(records.filter { $0.id.hasPrefix("watch.") }) { itemLink($0) } }
+            Section("Recent reviews") {
+                ForEach(records.filter { $0.id.hasPrefix("upstream.history") }) { record in
+                    if let run = record.menu.first(where: { $0.target?.hasPrefix("/runs/") == true }) {
+                        itemLink(record, icon: "clock.arrow.circlepath", command: run)
+                    } else { group(record) }
+                }
+            }
+        case .sessions, .inbox:
+            ForEach(records) { record in
+                if (direct || sources), !record.actions.isEmpty {
+                    Section {
+                        if let detail = record.detail { Text(verbatim: detail).foregroundStyle(.secondary) }
+                        ForEach(record.actions) { action in
+                            Button { invoke(action) } label: {
+                                Label(action.text, systemImage: ScreenView.symbol(action.symbol))
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }.disabled(action.available == false)
+                        }
+                        ForEach(record.dates ?? []) { stamp in
+                            if let date = Date.forgeTimestamp(stamp.value) { ForgeTime(date: date, prefix: stamp.text + " ") }
+                        }
+                    } header: { Text(verbatim: record.text) }
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                } else { group(record) }
             }
-            ForEach(tab.groups.filter { $0.parent == nil && $0.order == nil }) { row in
-                if drillsInto(row, in: tab.id) { itemLink(row) }
-                else { group(row) }
+        case .tokens, .repair, .other:
+            ForEach(records) { group($0) }
+        }
+    }
+
+    @ViewBuilder private func limitLink(_ record: Group) -> some View {
+        if direct && !record.fields.isEmpty { itemLink(record) } else { group(record) }
+    }
+
+    private func notifications(_ record: Group) -> some View {
+        let fields = record.mobileFields
+        let intake = fields.filter { $0.id.hasPrefix("cowtail.intake") }
+        return SwiftUI.Group {
+            Section {
+                ForEach(fields.filter { !$0.id.hasPrefix("cowtail.intake") }) { control($0) }
+            } header: {
+                HStack {
+                    Text("Run notifications")
+                    Spacer()
+                    commands(record.actions, inline: true)
+                }
             }
-            let rows = tab.groups.filter { $0.parent == nil && $0.order != nil }
-            if !rows.isEmpty {
-                Section { ForEach(rows) { itemLink($0) } }
+            if !intake.isEmpty {
+                Section("Intake notifications") { ForEach(intake) { control($0) } }
+            }
+            if let help = record.detail {
+                DisclosureGroup("Delivery timing") { Text(verbatim: help).font(.footnote).foregroundStyle(.secondary) }
             }
         }
+        .listRowBackground(Color(uiColor: FactoryScene.canvas))
     }
 
     @ViewBuilder private func projectActivity(_ item: Group, state: LiveState, push: @escaping (String, String) -> Void) -> some View {
@@ -499,7 +584,7 @@ struct SettingsView: View {
         if let editorID {
             if editorID == catalog.preferences.id {
                 Section {
-                    ForEach(catalog.preferences.fields.filter { $0.immediate != "repair" }) { field in
+                    ForEach(catalog.preferences.mobileFields.filter { $0.immediate != "repair" }) { field in
                         if ["repair.checkMinutes", "repair.cooldownMinutes"].contains(field.id),
                            field.control == "range", let low = field.min, let high = field.max, let step = field.step {
                             interval(field, range: low...high, step: step)
@@ -830,7 +915,7 @@ struct SettingsView: View {
     }
 
     private func fields(_ group: Group) -> some View {
-        let visible = group.fields.filter { $0.visible(draft.values) }
+        let visible = group.mobileFields.filter { $0.visible(draft.values) }
         let custom = visible.filter { $0.id.hasSuffix(".customRank") || $0.id.hasSuffix(".customLimit") }
         return SwiftUI.Group {
             ForEach(visible.filter { field in !custom.contains { $0.id == field.id } }) { field in

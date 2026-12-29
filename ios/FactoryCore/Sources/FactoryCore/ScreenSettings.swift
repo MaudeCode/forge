@@ -7,12 +7,26 @@ extension Screen {
             public let id, text: String
             public let groups: [Group]
             public let paths: [String]?
+            private enum Keys: CodingKey { case id, paths, records, groups, text }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: Keys.self)
+                id = try c.decode(String.self, forKey: .id)
+                paths = try c.decodeIfPresent([String].self, forKey: .paths)
+                groups = try c.decode([Group].self, forKey: c.contains(.records) ? .records : .groups)
+                text = try c.decodeIfPresent(String.self, forKey: .text) ?? Screen.domainTitle(id)
+            }
         }
         public struct Group: Decodable, Identifiable, Sendable {
             public let id, text: String
             public let detail, order, parent, editor: String?
             public let dates: [Form.Option]?
-            public let fields: [Form.Field]
+            private let parameters, legacy: [Form.Field]?
+            private enum CodingKeys: String, CodingKey {
+                case id, text, detail, order, parent, editor, dates, parameters, menu, actions, head
+                case legacy = "fields"
+            }
+            public var fields: [Form.Field] { parameters ?? legacy ?? [] }
+            var hasParameters: Bool { (parameters != nil) != (legacy != nil) }
             public let menu, actions: [Command]
             public let head: [Command]?
         }
@@ -20,12 +34,31 @@ extension Screen {
         public let presentation, route, base: String
         public let requires: [String]
         public let tabs: [Tab]
+        private enum Keys: CodingKey { case version, changes, presentation, route, base, requires, tabs, domains, contract }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            version = try c.decode(Int.self, forKey: .version)
+            changes = try c.decode(Int.self, forKey: .changes)
+            route = try c.decode(String.self, forKey: .route)
+            base = try c.decode(String.self, forKey: .base)
+            requires = try c.decode([String].self, forKey: .requires)
+            if c.contains(.contract) {
+                guard try c.decode(String.self, forKey: .contract) == "forge.data.v1",
+                      !c.contains(.presentation), !c.contains(.tabs) else { throw LiveError.invalid }
+                presentation = "native"
+                tabs = try c.decode([Tab].self, forKey: .domains)
+            } else {
+                presentation = try c.decode(String.self, forKey: .presentation)
+                tabs = try c.decode([Tab].self, forKey: .tabs)
+            }
+        }
         var fields: [Form.Field] { tabs.flatMap(\.groups).flatMap(\.fields) }
 
         @concurrent static func decode(_ data: Data) async throws -> Self {
             guard data.count <= byteLimit, let page = try? JSONDecoder().decode(Self.self, from: data),
                   page.version == 1, page.presentation == "native", page.route == "/settings",
                   page.requires.allSatisfy(capabilities.contains), page.base.count == 64,
+                  page.tabs.allSatisfy({ $0.groups.allSatisfy(\.hasParameters) }),
                   unique(page.tabs), unique(page.tabs.flatMap(\.groups)), unique(page.fields),
                   page.fields.allSatisfy({ $0.supported || $0.required != true }) else { throw LiveError.invalid }
             return page
@@ -300,6 +333,7 @@ public struct RepairCatalog {
               let preferences = groups.first(where: { $0.id == "repair" }) else { return nil }
         self.preferences = preferences
         let entries = groups.filter { $0.id.hasPrefix("repair.") && Int($0.id.dropFirst(7)) != nil }
+            .sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
         let history = groups.filter { $0.id.hasPrefix("repair.history.") }
         self.history = history
         var handled: Set<String> = ["repair", "repair.history"]

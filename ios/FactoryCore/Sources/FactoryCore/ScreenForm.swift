@@ -10,7 +10,30 @@ extension Screen {
         }
 
         public struct Field: Decodable, Sendable, Identifiable {
-            public let id, control, text: String
+            public let id, text: String
+            private let type, legacy: String?
+            private enum CodingKeys: String, CodingKey {
+                case id, text, type, value, required, available, unlimited, refresh, immediate, options, when
+                case min, max, step, minLength, maxLength
+                case legacy = "control"
+            }
+            public var control: String {
+                switch type ?? legacy {
+                case "boolean", "toggle", "switch": return "toggle"
+                case "choice", "picker", "segment":
+                    if type == nil { return legacy ?? "" }
+                    if ["state","kind","appearance","tab"].contains(id) ||
+                        [".mode", ".difficulty", ".automatic"].contains(where: { id.hasSuffix($0) }) { return "segment" }
+                    return "picker"
+                case "integer": return unlimited == true ? "stepper" : "range"
+                case "capacity": return "slots"
+                case "set": return "chips"
+                case "query": return "search"
+                case "string": return "text"
+                case "instant": return "datetime"
+                default: return legacy ?? "unsupported"
+                }
+            }
             public let value: String?
             public let required, available, unlimited, refresh: Bool?
             public let immediate: String?
@@ -83,6 +106,20 @@ extension Screen {
             }
         }
 
+        private enum Keys: CodingKey { case id, trigger, parameters, actions, fields, buttons }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            id = try c.decode(String.self, forKey: .id)
+            if c.contains(.parameters) {
+                trigger = "submit"
+                fields = try c.decode([Field].self, forKey: .parameters)
+                buttons = try c.decode([Command].self, forKey: .actions)
+            } else {
+                trigger = try c.decode(String.self, forKey: .trigger)
+                fields = try c.decode([Field].self, forKey: .fields)
+                buttons = try c.decode([Command].self, forKey: .buttons)
+            }
+        }
         public let id, trigger: String
         public let fields: [Field]
         public let buttons: [Command]

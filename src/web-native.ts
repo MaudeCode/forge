@@ -1,3 +1,4 @@
+import { mobileFacts } from "./web-mobile.ts";
 import { settingsDraft, settings, type Catalog } from "./web-native-settings.ts";
 import { z } from "zod";
 import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isActive, isOpen, openTickets, runsList, waitingReason, stateLabel, toneOf } from "../web/lib/format.js";
@@ -219,6 +220,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     if (!requires.every(supports)) return legacy("capability");
     const config = listConfig.safeParse(state.config).data ?? {};
     const page = dashboardScreen(ctx, route, client.input, state.version, reads.archive, job => ({
+      [mobileFacts]: { state: job.state, title: job.title, startedAt: job.createdAt },
       id: job.id, text: job.label, detail: [job.title, waitingReason(job)].filter(Boolean).join(" · "),
       status: { text: stateLabel(job.state), tone: toneOf(job.state) || "neutral" },
       link: { route: detail.route, presentation: "native", input: { id: job.id } },
@@ -343,7 +345,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     })) : [{ id: "none", text: ticket.inbox ? "Reports are triaged in Inbox." : "No runs yet.", kind: "notice" }], "runs");
     const tracker = ticket.url && safeLink(ticket.url);
     const result = versioned({ ...page, state: "ready", panel: { ...page.panel, menu },
-      head: { id, text: ticket.title, detail: [catalog.projects?.find(p => p.trackerProjectId === ticket.projectId)?.name,
+      head: { id, text: ticket.title, [mobileFacts]: { key: id, priority: ticket.priority, difficulty: ticket.difficulty, ready: ticket.automationReady }, detail: [catalog.projects?.find(p => p.trackerProjectId === ticket.projectId)?.name,
         ticket.kind, ticket.priority && ticket.priority !== "none" && ticket.priority + " priority",
         ticket.difficulty && (DIFFICULTIES.find(([key]) => key === ticket.difficulty)?.[1] ?? ticket.difficulty) + " difficulty",
         ...new Set([...ticket.labels ?? [], ...ticket.scopes ?? []])].filter(Boolean).join(" · "),
@@ -395,6 +397,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
   };
   function describe(job: NativeJob) {
     return {
+      [mobileFacts]: { state: job.state, startedAt: job.createdAt },
       id: job.id, text: job.label, detail: job.title, provider: job.providerDriver ?? undefined,
       ...job.state === "waiting" && job.thread?.pending && { attention: waitingReason(job) },
       status: { text: stateLabel(job.state), tone: toneOf(job.state) || "neutral" },

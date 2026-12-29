@@ -15,6 +15,38 @@ final class ScreenTests: XCTestCase {
         """.utf8), route: "/new")
     }
 
+    func testMobileRecordsKeepTheRunTargetWithoutAServerLayout() throws {
+        let data = Data("""
+        {"contract":"forge.data.v1","route":"/runs","version":1,"requires":[],"revision":"example","state":"ready",
+         "actions":{},"collections":{"runs":{"items":[{"id":"run-1","text":"APP-1",
+         "link":{"route":"/runs/:id","presentation":"native","input":{"id":"run-1"}}}]}}}
+        """.utf8)
+        let response = try Screen.decode(data, route: "/runs")
+        XCTAssertEqual(response.sections.first?.visibleRows.first?.link?.path, "/runs/run-1")
+        XCTAssertThrowsError(try Screen.decode(data, route: "/queue"))
+
+        // Detail navigation and cached previews must still enforce the requested identity.
+        for route in ["/runs/:id", "/ticket"] {
+            let detail = Data("""
+            {"contract":"forge.data.v1","route":"\(route)","version":1,"requires":[],"revision":"detail",
+             "state":"ready","actions":{},"collections":{},"subject":{"id":"example","text":"Example"}}
+            """.utf8)
+            XCTAssertEqual(try Screen.decode(detail, route: route).layout, "detail")
+        }
+    }
+
+    func testNotificationsKeepDecisionsFirstWhenTheServerReordersEvents() async throws {
+        let data = Data("""
+        {"contract":"forge.data.v1","route":"/settings","version":1,"requires":[],"base":"\(String(repeating: "a", count: 64))",
+         "changes":0,"domains":[{"id":"notifications","records":[{"id":"cowtail","text":"Delivery","menu":[],"actions":[],
+          "parameters":[{"id":"cowtail.finished","text":"Finished","type":"boolean","value":"false"},
+                        {"id":"cowtail.needsYou","text":"Waiting","type":"boolean","value":"true"}]}]}]}
+        """.utf8)
+        let settings = try await Screen.Settings.decode(data)
+        let events = try XCTUnwrap(settings.tabs.first?.records.first)
+        XCTAssertEqual(events.mobileFields.map(\.id), ["cowtail.needsYou", "cowtail.finished"])
+    }
+
     func testSubmissionExcludesHiddenUnsupportedAndUnavailableValues() throws {
         let other = #"{"id":"other","control":"future","text":"New","value":"old","required":false}"#
         let locked = #"{"id":"locked","control":"toggle","text":"Lock","value":"true","available":false}"#

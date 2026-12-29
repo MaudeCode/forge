@@ -1,3 +1,4 @@
+import { mobileFacts } from "./web-mobile.ts";
 import { z } from "zod";
 import { providerName, ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
 import { planTickets, type Plan, type PlanTicket } from "./store.ts";
@@ -147,7 +148,7 @@ export function personalQueue(ctx: Context, pending: Set<string>, overview = fal
         ? [review(target.key, "Start now", plan.id)] : [],
       ...planCommands(ctx, plan, overview), ...key ? [copyKey] : [],
     ];
-    const row = { id: "plan:" + plan.id, key,
+    const row = { id: "plan:" + plan.id, key, [mobileFacts]: plan.queued ? undefined : { completed: members.filter(t => t.done).length, total: members.length },
       status: queueStatus(key && pending.has(key) ? "Request pending" : plan.epic?.after?.cancelled ? "Blocked"
         : plan.queued || plan.epic?.after ? "Queued" : "Running"),
       link: plan.epic ? epicLink(plan.epic.id) : key ? ticketLink(key) : undefined, menu,
@@ -212,7 +213,7 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
     const detail = [busy && "Request pending", held ? t.reason : t.after.length ? "After " + t.after.join(", ") : "Ready",
       t.holdReason, t.model && "Predicted " + t.model, t.priority && t.priority !== "none" && t.priority + " priority",
       t.difficulty && t.difficulty + " difficulty"].filter(Boolean).join(" · ");
-    return { id: key, key, status: queueStatus(busy ? "Request pending" : held ? "Held" : t.after.length ? "Blocked" : "Ready"), text: [key, t.title].filter(Boolean).join(" · "), detail, link: ticketLink(key),
+    return { id: key, key, [mobileFacts]: { title: t.title, priority: t.priority, difficulty: t.difficulty }, status: queueStatus(busy ? "Request pending" : held ? "Held" : t.after.length ? "Blocked" : "Ready"), text: [key, t.title].filter(Boolean).join(" · "), detail, link: ticketLink(key),
       menu: [open, ...busy ? [] : start, ...!held && !busy ? [select] : [], copyKey], buttons: busy ? [] : start.slice(-1) };
   });
   const mine = personalQueue(ctx, pending);
@@ -242,7 +243,8 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
   const normal = { ...base, views, sections, state: sections.some(s => s.rows.length) ? "ready" : "empty",
     message: !up ? "The queue has not been read yet." : !next.length && !manual.length ? "No ready tickets match." : undefined,
     panel: { text: "Queue", buttons: [toggle], menu: [command("filter", "Filter queue", "line.3.horizontal.decrease"), toggle, options, selectionMode, ...base.panel.buttons] },
-    head: { id: "summary", text: [active ? "Queue on" : "Queue held", schedule?.offAt && "Holds " + schedule.offAt,
+    head: { id: "summary", [mobileFacts]: { queued: ctx.plans.length, readyCount: next.length + manual.length, held: held.length },
+      text: [active ? "Queue on" : "Queue held", schedule?.offAt && "Holds " + schedule.offAt,
       schedule?.onAt && "Starts " + schedule.onAt].filter(Boolean).join(" · "),
       detail: ctx.plans.length + " queued · " + (next.length + manual.length) + " ready · " + held.length + " held" },
     filters: { fields, text: query, searchLabel: "Find a ticket", maxLength: 120 }, form,
@@ -335,7 +337,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
       ...!plan && !e.denial && !pending.has("epic-" + id) ? [command("review", "Run Epic", "play.fill", { epic: id, review: "yes" })] : [],
       ...plan && !finished ? planCommands(ctx, plan) : [],
     ];
-    const row = { id: "epic:" + id, status: queueStatus(state), text: title, detail, link: epicLink(id), menu };
+    const row = { id: "epic:" + id, [mobileFacts]: { completed: progress, total: tickets.length, pinned, state }, status: queueStatus(state), text: title, detail, link: epicLink(id), menu };
     const members = (selected || visible) ? shown.map(t => memberRow(ctx, plan ?? {
       id, tickets, state: "done", createdAt: "", model: "auto", overrideLimits: [],
     }, t, pending)) : [];
@@ -366,7 +368,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
         ...stale ? [{ value: input.afterPlanId, text: "Plan no longer active", available: false }] : []] });
     return { state: "ready", filters: undefined, selection: undefined, message: undefined,
       panel: { text: data.title, menu: menu.filter(c => canStart || c.intent !== "review") },
-      head: { id: selected, status: item?.row.status, text: [data.status, data.priority, data.assignee, data.archived && "Archived"].filter(Boolean).join(" · ") || data.title,
+      head: { id: selected, [mobileFacts]: item?.row[mobileFacts], status: item?.row.status, text: [data.status, data.priority, data.assignee, data.archived && "Archived"].filter(Boolean).join(" · ") || data.title,
         detail: item?.row.detail ?? "No plan available", links: href ? [{ id: "tracker", text: "Open in tracker", href, menu: [
           command("openNew", "Open in tracker", "safari"), command("copyLink", "Copy link", "link")] }] : [] },
       form: canStart ? { id: "epic", trigger: "submit", fields, buttons: menu.filter(c => c.intent === "review") } : undefined,

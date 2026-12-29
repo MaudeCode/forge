@@ -278,7 +278,7 @@ struct ScreenView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let views = (page ?? cached)?.views, !showingEpic, !editingQueue, !list.selecting {
+            if let views = (page ?? cached)?.mobileOrigins, !showingEpic, !editingQueue, !list.selecting {
                 ForgeSections(items: views, selected: pendingSection ?? destination, title: { $0.text }, count: { $0.count }, choose: choose)
             }
         }
@@ -746,9 +746,6 @@ struct ScreenView: View {
 
     private func rows(_ page: Screen) -> some View {
         let paused = Self.paused(page)
-        let directory = standalone && page.route == "/controls" && live != nil
-            ? page.sections.first { $0.id == "destinations" && $0.visibleRows.contains { $0.link?.path == "/settings" } }
-            : nil
         return Group {
             if standalone, failed || offline {
                 HStack(spacing: 8) {
@@ -806,32 +803,152 @@ struct ScreenView: View {
                     repairShortcut([workflow], open: showRepairs)
                 }
             }
-            if planEditor { Text(verbatim: page.panel.text).font(.headline).listRowBackground(Color(uiColor: FactoryScene.canvas)) }
-            if let form = page.form, !usesStartMenu, !nativeTicket(page), !isAppearance(page) {
-                formFields(form)
+            let records = visibleSections(page)
+            if let message = page.message {
+                pageNotice(page, message: message, empty: records.isEmpty)
+                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                    .listRowSeparator(.hidden)
             }
-            if standalone && showingEpic && !planEditor, page.sections.contains(where: { $0.id == "members" && !$0.visibleRows.isEmpty }) {
+            if standalone {
+                destinationBody(page.destinationData(in: records, inspecting: inspectingFolder, epic: showingEpic,
+                                                     editingPlan: planEditor), page: page, paused: paused)
+            } else {
+                if let form = page.form, !usesStartMenu { formFields(form) }
+                recordList(records, page: page, paused: paused)
+            }
+            paging(page)
+        }
+    }
+
+    // Transport order does not define navigation, prominence, or field placement.
+    @ViewBuilder private func destinationBody(_ data: Screen.DestinationData, page: Screen, paused: Bool) -> some View {
+        switch data {
+        case .now, .backlog, .epic, .epics, .imports: workBody(data, page: page, paused: paused)
+        case .ticket, .intake: intakeBody(data, page: page, paused: paused)
+        case .runs, .attempt, .summary: runBody(data, page: page, paused: paused)
+        case .start, .plan: startBody(data, page: page, paused: paused)
+        case .controls, .journal, .storage, .folder, .unavailable: toolsBody(data, page: page, paused: paused)
+        }
+    }
+
+    @ViewBuilder private func workBody(_ data: Screen.DestinationData, page: Screen, paused: Bool) -> some View {
+        switch data {
+        case let .now(attention, work, plans, capacity):
+            recordList(attention + work + plans + capacity, page: page, paused: paused)
+        case let .backlog(plans, available, blocked):
+            if let form = page.form, !usesStartMenu { formFields(form) }
+            recordList(plans + available + blocked, page: page, paused: paused)
+        case let .epic(members, brief, comments):
+            if let form = page.form, !usesStartMenu { formFields(form) }
+            if let tickets = members.first {
                 Picker("Ticket order", selection: $planOrder) {
                     Text("By status").tag(false)
                     Text("Plan order").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                recordList(planOrder ? members : memberSections(tickets), page: page, paused: paused)
             }
-            let sections = visibleSections(page).filter { $0.id != directory?.id }
-            if let message = page.message {
-                pageNotice(page, message: message, empty: sections.isEmpty)
-                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                    .listRowSeparator(.hidden)
-            }
-            mobileSections(sections, page: page, paused: paused)
-            if let directory, let live {
-                ControlLinks(draft: live.settings, tools: directory.visibleRows, online: !offline, workspace: snapshot,
+            recordList(brief + comments, page: page, paused: paused)
+        case let .epics(groups), let .imports(groups):
+            if let form = page.form, !usesStartMenu { formFields(form) }
+            recordList(groups, page: page, paused: paused)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder private func intakeBody(_ data: Screen.DestinationData, page: Screen, paused: Bool) -> some View {
+        switch data {
+        case let .intake(reports, processing, resolved, sources):
+            if let form = page.form, !usesStartMenu { formFields(form) }
+            recordList(reports + processing + resolved + sources, page: page, paused: paused)
+        case let .ticket(relationships, brief, attempts):
+            if let form = page.form, !nativeTicket(page) { formFields(form) }
+            let hasRuns = attempts.contains { $0.visibleRows.contains { $0.link?.path != nil } }
+            recordList((hasRuns ? attempts : []) + relationships + brief + (hasRuns ? [] : attempts), page: page, paused: paused)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder private func runBody(_ data: Screen.DestinationData, page: Screen, paused: Bool) -> some View {
+        switch data {
+        case let .runs(runs):
+            if let form = page.form { formFields(form) }
+            runList(runs, page: page)
+        case let .attempt(progress, events, timing):
+            recordList(progress + events + timing, page: page, paused: paused)
+        case let .summary(counts, recent):
+            recordList(counts, page: page, paused: paused)
+            if let form = page.form { formFields(form) }
+            recordList(recent, page: page, paused: paused)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder private func startBody(_ data: Screen.DestinationData, page: Screen, paused: Bool) -> some View {
+        switch data {
+        case let .start(held):
+            if let form = page.form { formFields(form) }
+            recordList(held, page: page, paused: paused)
+        case .plan:
+            Text(verbatim: page.panel.text).font(.headline).listRowBackground(Color(uiColor: FactoryScene.canvas))
+            if let form = page.form { formFields(form) }
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder private func toolsBody(_ data: Screen.DestinationData, page: Screen, paused: Bool) -> some View {
+        switch data {
+        case let .controls(issues, switches, tools):
+            recordList(issues + switches, page: page, paused: paused)
+            if let live, tools.contains(where: { $0.link?.path == "/settings" }) {
+                ControlLinks(draft: live.settings, tools: tools, online: !offline, workspace: snapshot,
                              open: navigate, browser: browser, copy: { follow($0, true) })
                     .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 8, trailing: 12))
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
+            } else {
+                ForEach(tools) { row($0) }
             }
-            if isAppearance(page), let form = page.form { formFields(form) }
+            if let form = page.form { formFields(form) }
+        case let .journal(events):
+            if let form = page.form { formFields(form) }
+            journal(events.flatMap(\.visibleRows))
+        case let .storage(alerts, inventory, history):
+            recordList(alerts + inventory + history, page: page, paused: paused)
+        case let .folder(identity, checks, files):
+            recordList(identity + checks + files, page: page, paused: paused)
+        case .unavailable:
+            ContentUnavailableView("Update Forge to open this page", systemImage: "arrow.down.app")
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder private func runList(_ runs: [Screen.Section], page: Screen) -> some View {
+        let items = runs.flatMap(\.visibleRows)
+        let decisions = items.filter(\.awaitingDecision)
+        if !decisions.isEmpty && decisions.count != items.count && activeFilterCount == 0 && !list.selecting {
+            Section("Needs you") { ForEach(decisions) { attentionRow($0) } }
+            Section("Other runs") {
+                ForEach(items.filter { !$0.awaitingDecision }) { item in row(item); links(item) }
+            }
+        } else {
+            recordList(runs, page: page, paused: false)
+        }
+    }
+
+    private func journal(_ events: [Screen.Row]) -> some View {
+        let days = Dictionary(grouping: events) { item in
+            item.metadata.flatMap(Date.forgeTimestamp).map { Calendar.current.startOfDay(for: $0) } ?? .distantPast
+        }
+        return ForEach(days.keys.sorted(by: >), id: \.self) { day in
+            Section {
+                ForEach(days[day] ?? []) { item in row(item); links(item) }
+            } header: {
+                if day != .distantPast {
+                    Text(Calendar.current.isDateInToday(day) ? "Today" : Calendar.current.isDateInYesterday(day) ? "Yesterday" :
+                         day.formatted(.dateTime.month(.abbreviated).day().year()))
+                }
+            }
         }
     }
 
@@ -855,10 +972,6 @@ struct ScreenView: View {
         }
         .buttonStyle(.plain)
         .listRowBackground(Color(uiColor: FactoryScene.canvas))
-    }
-
-    private func isAppearance(_ page: Screen) -> Bool {
-        standalone && page.route == "/controls" && page.form?.id == "appearance"
     }
 
     private func nativeTicket(_ page: Screen) -> Bool {
@@ -933,10 +1046,10 @@ struct ScreenView: View {
         .listRowBackground(Color(uiColor: FactoryScene.canvas))
     }
 
-    private func mobileSections(_ sections: [Screen.Section], page: Screen, paused: Bool) -> some View {
+    private func recordList(_ sections: [Screen.Section], page: Screen, paused: Bool) -> some View {
         Group {
             let only = sections.count == 1 ? sections.first : nil
-            let soleList = (only?.heading?.text == page.panel.text || only?.id == "events" && page.route == "/activity" ||
+            let soleList = (only?.id == "runs" && page.route == "/runs" || only?.heading?.text == page.panel.text || only?.id == "events" && page.route == "/activity" ||
                             only?.id == destination && page.views != nil)
                 && only?.heading?.buttons?.isEmpty != false
                 && only?.heading?.menu?.allSatisfy { $0.intent == "collapse" } != false
@@ -944,7 +1057,7 @@ struct ScreenView: View {
                 let host = page.route == "/" && section.id == "capacity"
                     ? section.visibleRows.first { $0.id == "host" && $0.kind == "meter" } : nil
                 Section {
-                    if soleList || (inspectingFolder && section.id == "folder") || !list.folded.contains(section.id) {
+                    if soleList || (inspectingFolder && section.role == "folder") || !list.folded.contains(section.id) {
                         let related = relatedRequests(section.id)
                         if !related.isEmpty { requestRows(page, related).disabled(readOnly) }
                         // SwiftUI can identify single-cell rows without building the whole
@@ -977,7 +1090,7 @@ struct ScreenView: View {
                         }
                     }
                 } header: {
-                    if !soleList, !(inspectingFolder && section.id == "folder"), let heading = section.heading {
+                    if !soleList, !(inspectingFolder && section.role == "folder"), let heading = (standalone ? section.mobileHeading : section.heading) {
                         HStack {
                             if let collapse = heading.menu?.first(where: { $0.intent == "collapse" }) {
                                 let button = presentation(collapse, path: nil, item: nil, section: section.id)
@@ -1005,6 +1118,11 @@ struct ScreenView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func paging(_ page: Screen) -> some View {
+        Group {
             if !inspectingFolder, let window = page.pagination, window.total > window.limit {
                 HStack {
                     Button { move(to: max(0, window.offset - window.limit)) } label: {
@@ -1088,20 +1206,6 @@ struct ScreenView: View {
                 let rows = section.visibleRows.filter { !["Stage", "Waiting for"].contains($0.text) }
                 return section.displaying(rows, id: section.id, title: "Run details", symbol: "info.circle")
             }
-        }
-        if nativeTicket(page) {
-            // A ticket owns its attempts. A live run is a direct destination
-            // on the ticket, not another picker and a duplicate list row.
-            let attempts = sections.filter { $0.id == "runs" || $0.id.hasPrefix("runs-") }
-            let details = sections.filter { section in !attempts.contains { $0.id == section.id } }
-            let hasRuns = attempts.contains { section in section.visibleRows.contains { $0.link?.path != nil } }
-            return hasRuns ? attempts + details : details + attempts
-        }
-        if standalone && showingEpic && !planOrder, let members = sections.first(where: { $0.id == "members" }) {
-            return memberSections(members) + sections.filter { $0.id != members.id }
-        }
-        if standalone && page.route == "/controls" {
-            return sections.filter { $0.id == "issues" } + sections.filter { $0.id != "issues" }
         }
         guard page.route == "/" else { return sections }
         // These are the dashboard's explicit zero-count placeholders. Do not
@@ -1534,6 +1638,9 @@ struct ScreenView: View {
         if planEditor { return initialStart["field"] == "provider" ? "Plan model" : "Plan overrides" }
         if inspectingFolder { return "Worktree" }
         if visible.route == "/runs/:id", let key = visible.head?.text, !key.isEmpty { return key }
+        if standalone, showingEpic { return visible.panel.text }
+        if standalone, visible.route == "/ticket" { return visible.head?.facts?.key ?? visible.panel.text }
+        if standalone { return Screen.mobileTitle(visible.route) }
         if visible.route == "/queue", visible.views != nil, !showingEpic { return "Queue" }
         return visible.panel.text
     }
@@ -1599,10 +1706,11 @@ struct ScreenView: View {
         let input = input ?? $draft
         let draft = input.wrappedValue
         let ids = providerIDs
-        guard !ids.isEmpty, let store else { return form.fields.filter { $0.visible(draft) } }
+        let fields = standalone ? form.mobileFields : form.fields
+        guard !ids.isEmpty, let store else { return fields.filter { $0.visible(draft) } }
         let drivers = store.presetDrivers(ids)
         let provider = providerChoices(input).wrappedValue["provider"] ?? "auto"
-        return form.fields.filter { $0.visible(draft) || $0.id == "provider" }
+        return fields.filter { $0.visible(draft) || $0.id == "provider" }
             .map { $0.forProvider(provider, drivers: drivers) }
     }
 
@@ -2282,16 +2390,18 @@ struct ScreenView: View {
 
     private func epic(_ item: Screen.Row, head: Bool) -> some View {
         let parts = (item.detail ?? "").components(separatedBy: " · ")
-        let pinned = parts.first == "Pinned"
+        let pinned = item.facts?.pinned ?? (parts.first == "Pinned")
         let fields = parts.dropFirst(pinned ? 1 : 0)
-        let state = fields.first ?? ""
+        let state = item.facts?.state ?? fields.first ?? ""
         let counts = fields.dropFirst().first?.wholeMatch(of: #/([0-9]+) of ([0-9]+) (?:complete|done)/#)
         return VStack(alignment: .leading, spacing: 6) {
             if head && toolbarPosture?.above == true {
                 Text(verbatim: pageTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
             }
             if !head { Text(verbatim: item.text).font(.subheadline.weight(.semibold)) }
-            if let counts, let value = Int(counts.1), let total = Int(counts.2), value <= total, total > 0 {
+            if let value = item.facts?.completed ?? counts.flatMap({ Int($0.1) }),
+               let total = item.facts?.total ?? counts.flatMap({ Int($0.2) }), value >= 0, value <= total, total > 0 {
+                let progressText = "\(value) of \(total) " + (item.id.hasPrefix("plan:") ? "done" : "complete")
                 let members = head ? memberStates(total: total) : []
                 VStack(spacing: 5) {
                     HStack(spacing: 6) {
@@ -2308,13 +2418,13 @@ struct ScreenView: View {
                             .font(.footnote.weight(.medium))
                         } else { Self.stateMark(state) }
                         Spacer(minLength: 4)
-                        Text(verbatim: String(counts.0)).font(.footnote.monospacedDigit().weight(.medium))
+                        Text(verbatim: progressText).font(.footnote.monospacedDigit().weight(.medium))
                     }
                     ProgressView(value: Double(value), total: Double(total))
                         .tint(value == total ? Self.runningColor : Color.accentColor)
                 }
                 .accessibilityElement(children: .ignore).accessibilityLabel("Epic progress")
-                .accessibilityValue(state + ", " + String(counts.0))
+                .accessibilityValue(state + ", " + progressText)
                 if !members.isEmpty {
                     Text(memberLegend(members)).font(.footnote.weight(.medium).monospacedDigit())
                         .fixedSize(horizontal: false, vertical: true)
@@ -2480,7 +2590,7 @@ struct ScreenView: View {
                     } else { Text(verbatim: metadata).font(.caption).foregroundStyle(.secondary) }
                 }
                 if let key = item.key, item.text.hasPrefix(key + " · ") {
-                    let title = String(item.text.dropFirst(key.count + 3))
+                    let title = item.facts?.title ?? String(item.text.dropFirst(key.count + 3))
                     let fields = item.detail?.components(separatedBy: " · ") ?? []
                     let state = ticketState(item, first: fields.first)
                     let trailing = Array(fields.dropFirst(fields.first == state ? 1 : 0))
@@ -2699,6 +2809,18 @@ struct ScreenView: View {
         return (counts, rest.joined(separator: " · "))
     }
 
+    private func liveCounts(_ facts: Screen.Row.Facts?) -> [Tally]? {
+        guard let facts, let queued = facts.queued else { return nil }
+        if let running = facts.running, let attention = facts.attention {
+            return [Tally(count: running, label: "running"), Tally(count: attention, label: attention == 1 ? "needs you" : "need you"),
+                    Tally(count: queued, label: "queued")]
+        }
+        if let ready = facts.readyCount, let held = facts.held {
+            return [Tally(count: queued, label: "queued"), Tally(count: ready, label: "ready"), Tally(count: held, label: "held")]
+        }
+        return nil
+    }
+
     private func tallyColor(_ tally: Tally) -> Color {
         guard tally.count > 0 else { return .secondary }
         switch tally.label {
@@ -2712,7 +2834,7 @@ struct ScreenView: View {
 
     @ViewBuilder private func statusStrip(_ item: Screen.Row, paused: Bool) -> some View {
         let title = Self.tallies(item.text), note = Self.tallies(item.detail)
-        let counts = title.counts + note.counts.filter { extra in !title.counts.contains { $0.label == extra.label } }
+        let counts = liveCounts(item.facts) ?? (title.counts + note.counts.filter { extra in !title.counts.contains { $0.label == extra.label } })
         let idle = dashboardRoute == "/" && counts.count == 3 && counts.allSatisfy { $0.count == 0 }
         VStack(alignment: .leading, spacing: 8) {
             if idle {
@@ -2973,10 +3095,10 @@ struct ScreenView: View {
                 Image(systemName: "folder").foregroundStyle(.tint).accessibilityHidden(true)
                 Text(verbatim: item.text).font(.subheadline.weight(.semibold))
                 Spacer()
-                if parts.count > 1, let state = parts.last { Self.stateMark(state) }
+                if let state = item.storageState ?? (parts.count > 1 ? parts.last : nil) { Self.stateMark(state) }
             }
             if let detail = item.detail {
-                Text(verbatim: [parts.first, detail].compactMap { $0 }.joined(separator: " · "))
+                Text(verbatim: [item.facts?.repository ?? parts.first, detail].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote).foregroundStyle(Color.primary.opacity(0.75))
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -3052,13 +3174,13 @@ struct ScreenView: View {
         let job = jobs[item.id]
         let provider = item.provider ?? job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text
         let asset = FilterSheet.providerImage(provider)
-        let active = job?["state"]?.text == "running"
+        let active = (job?["state"]?.text ?? item.facts?.state) == "running"
         let workflow = snapshot?.repairRuns[item.id]
         let detail = workflow.map { key in
             [snapshot?.projectNames[key.project], key.file].compactMap { $0 }.joined(separator: " · ")
-        } ?? (active ? job?["title"]?.text ?? item.detail : item.detail)
+        } ?? (active ? job?["title"]?.text ?? item.facts?.title ?? item.detail : item.detail)
         let end = job?["completedAt"]?.text ?? job?["dismissedAt"]?.text
-        let started = item.metadata ?? job?["createdAt"]?.text
+        let started = item.metadata ?? item.facts?.startedAt ?? job?["createdAt"]?.text
         let stamp = (end ?? started).flatMap(Date.forgeTimestamp)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {

@@ -126,6 +126,17 @@ Repeat the compact and expanded paths with large text, VoiceOver, light and dark
 
 **TestFlight notes for a separately authorized release.** Try native navigation from Now through Queue, tickets and run history. Check saved filters after relaunch, follow an Epic or report link, and change a draft in Settings. Reconnect after going offline and check pending requests before retrying. Older servers continue to use the web dashboard.
 
+## Mobile data contract
+
+New clients send `X-Forge-Data: 1` on the authenticated read at `POST /api/native/screen`. A compatible server responds with `contract` set to `forge.data.v1`. The existing request still supplies the route, supported operations and input. Authorization, selection limits, paging, revisions, confirmations and rollback have the same owners as before. One authorized read supplies both the records and the offers. The server does not query the scheduler again to create a mobile response.
+
+- The response names collections by purpose. For example, a ticket can have facts, dependencies, attempts, description and acceptance criteria. A collection contains items, optional continuation batches and available actions. An attempt links to its run by ID. Job states, queue counts, Epic progress and storage information travel as typed facts where available.
+- The app selects a destination from the route and identifiers. Now groups decisions and current work. Queue separates plans, eligible work, imports and held work. A ticket brings existing attempts forward. Runs separates waiting decisions from other runs, and a run shows its timeline before timing details. Log groups events by local day. Sources puts owner decisions ahead of history and source health. Worktree inspection separates the selected folder from the inventory.
+- Editable settings arrive as domains, records, typed parameters, constraints and allowed operations. The client owns the settings directory, record navigation, editors and notification groups. The service owns the available models, operations, option IDs and valid values. A field type describes a value such as a set or an integer. Swift chooses its control.
+- The app retains the original readers for servers that ignore the header. If supplemental facts would push the response over the 512 KiB phone read budget, the server returns the original projection with the same offers. Both responses use the same destination logic. Old app versions omit the header and continue to receive the original document. An explicit legacy response still requests rollback. A new read contract never resubmits an operation.
+
+To check compatibility, use the same fixture with and without the header. Compare record links, operation targets, revision, selected values and pagination. Reversing the order of input collections must not change where the app puts project editors, decisions or the next eligible ticket. Preserve meaningful ordering inside a queue, conversation, history or user-ordered catalog.
+
 ## Native screen contract
 
 The default is native for clients advertising dashboard version 1. The session probe returns navigation and light and dark palette accents. Every destination still negotiates its own schema and required controls. The server keeps older clients on the legacy shell. A normal browser request is unchanged.

@@ -633,7 +633,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 if let signedIn = status.signedIn,
                    status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
                     nativeMode = status.mode
-                    nativeTabs = status.tabs
+                    nativeTabs = Screen.Entry.mobileTabs(status.tabs)
                     if !nativeTabs.isEmpty {
                         accents = status.accents
                         applyAccent()
