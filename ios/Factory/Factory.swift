@@ -203,16 +203,59 @@ struct PageToolbar: UIViewControllerRepresentable {
         // The actions write through a binding that outlives a render. Keep
         // the menu on live ticks, but refresh UIKit's visible checks on edits.
         var keepsMenu = false
+
+        // Updating the rail image dismisses the native menu. Its contents
+        // and badge can update immediately, but defer the covered image
+        // until the interaction ends, including dismissal by an outside tap.
+        private var imageUpdate: Task<Void, Never>?
+
+        func updateSymbol(from item: Item, in window: UIWindow?) {
+            guard symbol != item.symbol else { return }
+            symbol = item.symbol
+            imageUpdate?.cancel()
+            let next = item.image
+            guard let window, let interaction = menuInteraction(in: window) else {
+                image = next
+                return
+            }
+            imageUpdate = Task { [weak self, weak interaction] in
+                while let interaction, interaction.view?.window != nil {
+                    guard self != nil else { return }
+                    // menuAppearance can stay compact after dismissal. UIKit
+                    // only invokes this block for a currently visible menu.
+                    var visible = false
+                    interaction.updateVisibleMenu { menu in
+                        visible = true
+                        return menu
+                    }
+                    if !visible { break }
+                    do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                }
+                if !Task.isCancelled { self?.image = next }
+            }
+        }
+
+        private func menuInteraction(in view: UIView) -> UIContextMenuInteraction? {
+            if let interaction = view.interactions.first(where: { $0 is UIContextMenuInteraction }) as? UIContextMenuInteraction,
+               view.accessibilityLabel == accessibilityLabel {
+                return interaction
+            }
+            for child in view.subviews {
+                if let menu = menuInteraction(in: child) { return menu }
+            }
+            return nil
+        }
     }
 
     // Reuse the installed buttons when a refresh changes only what they do,
     // count or check. Replacing a button closes the menu it has open.
-    static func adopt(_ fresh: [UIBarButtonItem], onto shown: [UIBarButtonItem]) -> Bool {
+    static func adopt(_ fresh: [UIBarButtonItem], onto shown: [UIBarButtonItem], in window: UIWindow?) -> Bool {
         guard fresh.count == shown.count else { return false }
         let pairs = Array(zip(shown, fresh))
         let same = pairs.allSatisfy { pair in
             guard let old = pair.0 as? Item, let new = pair.1 as? Item else { return pair.0 === pair.1 }
-            return old.accessibilityLabel == new.accessibilityLabel && old.symbol == new.symbol && old.title == new.title
+            // Start options stays anchored to the same button as its provider changes.
+            return old.accessibilityLabel == new.accessibilityLabel && (old.keepsMenu || old.symbol == new.symbol) && old.title == new.title
                 && (old.menu == nil) == (new.menu == nil) && old.keepsMenu == new.keepsMenu
         }
         guard same else { return false }
@@ -223,6 +266,7 @@ struct PageToolbar: UIViewControllerRepresentable {
             if old.isEnabled != new.isEnabled { old.isEnabled = new.isEnabled }
             old.badge = new.badge
             if let menu = new.menu {
+                old.updateSymbol(from: new, in: window)
                 if !old.keepsMenu || old.menu.map(shape) != shape(menu) { old.menu = menu }
             } else {
                 let image = new.image, title = new.title
@@ -851,7 +895,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         let bottom = content.toolbarItems ?? []
         let settled = above ? bottom.isEmpty && (left != nil) == (lead != nil) : (!adaptive || right.isEmpty) && left == nil
         let installed = above ? [left].compactMap({ $0 }) + right.reversed() : bottom
-        if !settled || !PageToolbar.adopt(items, onto: installed) {
+        if !settled || !PageToolbar.adopt(items, onto: installed, in: nav.viewIfLoaded?.window) {
             for item in items { item.visibilityPriority = .high }
             // A bar item can belong to only one bar. Detach from the old one
             // before installing on the new one, including the return to the side.

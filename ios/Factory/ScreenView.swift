@@ -1286,15 +1286,15 @@ struct ScreenView: View {
         let indicator = startIndicator
         let groups = startFields.map { field in
             let multi = field.control == "chips"
+            let keepOpen = multi || field.id == "provider"
             let selected = (binding.wrappedValue[field.id] ?? field.initial).split(separator: ",").map(String.init)
             let choices = field.choices(draft)
             let actions = choices.map { option in
-                // A limit is one of several. Keep the menu open and show the
-                // new checkmark, so the rest can be set in the same visit.
+                // Choose a provider, its preset and any overrides in one visit.
                 UIAction(title: option.text,
                          image: FilterSheet.optionImage(field.id, value: option.id, drivers: drivers),
                          identifier: UIAction.Identifier(field.id + ":" + option.id + ":" + (drivers[option.id] ?? "")),
-                         attributes: field.available == false ? .disabled : multi ? .keepsMenuPresented : [],
+                         attributes: field.available == false ? .disabled : keepOpen ? .keepsMenuPresented : [],
                          state: selected.contains(option.id) ? .on : .off) { action in
                     if multi {
                         FilterSheet.toggle(option.id, in: field, draft: binding)
@@ -1417,6 +1417,7 @@ struct ScreenView: View {
                     ForEach(startFields) { field in
                         FilterSheet.control(field, draft: controlValues, largeText: typeSize.isAccessibilitySize, drivers: presetDrivers)
                             .disabled(field.available == false)
+                            .menuActionDismissBehavior(field.id == "provider" ? .disabled : .automatic)
                     }
                 } label: {
                     FilterSheet.optionLabel("Start options", image: indicator.image)
