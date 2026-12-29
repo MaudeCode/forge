@@ -14,6 +14,7 @@
 		A40700000000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40700000000000000000002 /* SettingsView.swift */; };
 		A39500000000000000000001 /* SignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39500000000000000000002 /* SignIn.swift */; };
 		2351CD903662F899B905DAB7 /* Factory.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3800861A702B645F2C25C0E2 /* Factory.icon */; };
+		FB823246D227DB44D23AC3A9 /* FactoryPreview.icon in Resources */ = {isa = PBXBuildFile; fileRef = DCFCBF6F16DA0BD8B0233371 /* FactoryPreview.icon */; };
 		437F5192E8FE4E00E1C2255C /* RailNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07741295A21175D6D7B9006B /* RailNavigationTests.swift */; };
 		582D3DC01436B2F6157C3268 /* FactoryRail.js in Resources */ = {isa = PBXBuildFile; fileRef = 66978E7DC06C39670F4DCCD9 /* FactoryRail.js */; };
 		A39100000000000000000001 /* FactoryCore in Frameworks */ = {isa = PBXBuildFile; productRef = A39100000000000000000002 /* FactoryCore */; };
@@ -40,6 +41,7 @@
 		A40700000000000000000002 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A39500000000000000000002 /* SignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignIn.swift; sourceTree = "<group>"; };
 		3800861A702B645F2C25C0E2 /* Factory.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Factory.icon; sourceTree = "<group>"; };
+		DCFCBF6F16DA0BD8B0233371 /* FactoryPreview.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = FactoryPreview.icon; sourceTree = "<group>"; };
 		3E6F7FCD4014A6FC8D9AEAD2 /* Factory.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Factory.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		46FD1622F79EB4B2696B2261 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		5188D04EC29F99DDD02E3199 /* FactoryUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FactoryUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -107,6 +109,7 @@
 			isa = PBXGroup;
 			children = (
 				3800861A702B645F2C25C0E2 /* Factory.icon */,
+				DCFCBF6F16DA0BD8B0233371 /* FactoryPreview.icon */,
 			);
 			name = design;
 			path = ../design;
@@ -216,6 +219,7 @@
 			files = (
 				4744AAEE0001000000000001 /* Assets.xcassets in Resources */,
 				2351CD903662F899B905DAB7 /* Factory.icon in Resources */,
+				FB823246D227DB44D23AC3A9 /* FactoryPreview.icon in Resources */,
 				582D3DC01436B2F6157C3268 /* FactoryRail.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -269,6 +273,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Factory;
+				EXCLUDED_SOURCE_FILE_NAMES = FactoryPreview.icon;
 				CODE_SIGN_ENTITLEMENTS = Factory/Factory.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Factory/Info.plist;
@@ -355,6 +360,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Factory;
+				EXCLUDED_SOURCE_FILE_NAMES = FactoryPreview.icon;
 				CODE_SIGN_ENTITLEMENTS = Factory/Factory.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Factory/Info.plist;

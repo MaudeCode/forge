@@ -1724,13 +1724,22 @@ struct ScreenView: View {
 
     // Queue v1 carries the execution state in the first detail field. Only
     // promote known labels. Preserve all other text, including blocking reasons.
+    // Use the same categories for the row, Epic legend and segmented bar.
+    // Keep the actual provider or dependency list on the individual ticket.
+    private func stateGroup(_ text: String) -> String {
+        if text.hasPrefix("Waiting for ") { return "Waiting" }
+        if text.hasPrefix("After ") { return "Blocked" }
+        return text
+    }
+
     private func stateStyle(_ state: String) -> (String, Color)? {
-        switch state {
+        switch stateGroup(state) {
         case "Done", "Finished", "Automation ready", "On", "pass", "Eligible", "Confirmed": ("checkmark.circle.fill", Self.runningColor)
         case "Running", "In progress", "Working", "Repairing": ("waveform.circle.fill", .blue)
         case "Starting", "Queued", "Pending", "Request pending", "Already queued", "Retrying": ("clock.fill", .indigo)
         case "Needs you", "Needs review", "In review", "Checking match", "Review due", "Repair due": ("bell.fill", .orange)
-        case "Blocked", "Can’t start", "Held", "Paused", "Automation off", "warn", "Stale registration": ("pause.circle.fill", .orange)
+        case "Blocked", "Can’t start": ("hand.raised.fill", .pink)
+        case "Held", "Paused", "Automation off", "warn", "Stale registration": ("pause.circle.fill", .orange)
         case "Failed", "Cancelled", "fail": ("xmark.circle.fill", .red)
         case "Settled", "Dismissed", "Backlog": ("minus.circle.fill", .secondary)
         case "Ready", "Unused": ("play.circle", .teal)
@@ -1738,18 +1747,23 @@ struct ScreenView: View {
         case "Queue on": ("bolt.circle.fill", Self.runningColor)
         case "Queue held": ("pause.circle.fill", .orange)
         case "To do", "Open": ("circle.dashed", .secondary)
-        case _ where state.hasPrefix("After "): ("clock", .secondary)
+        case "Waiting": ("hourglass", .purple)
         default: nil
         }
     }
 
     private func stateMark(_ state: String, tone: String? = nil) -> some View {
         let mark = stateStyle(state) ?? ("circle", tint(tone))
-        return HStack(spacing: 4) {
-            Image(systemName: mark.0).accessibilityHidden(true)
-            Text(verbatim: state)
+        let label: String = state.hasPrefix("Waiting for a free ") && state.hasSuffix(" slot")
+            ? "Waiting for " + String(state.dropFirst("Waiting for a free ".count)) : state
+        return HStack(spacing: 5) {
+            Image(systemName: mark.0).foregroundStyle(mark.1).accessibilityHidden(true)
+            Text(verbatim: label).foregroundStyle(Color.primary.opacity(0.94))
         }
-        .font(.footnote.weight(.semibold)).foregroundStyle(mark.1)
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(mark.1.opacity(0.16), in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityLabel(state)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -1806,7 +1820,16 @@ struct ScreenView: View {
                 }
             } else if let detail = item.detail { Text(verbatim: detail).font(.subheadline) }
             if head && item.text != page?.panel.text {
-                Text(verbatim: "Tracker · " + item.text.replacingOccurrences(of: "_", with: " "))
+                let tracker = item.text.components(separatedBy: " · ").map { field in
+                    switch field {
+                    case "todo": "To do"
+                    case "in_progress": "In progress"
+                    case "in_review": "In review"
+                    case "high", "urgent", "medium", "low": field.capitalized + " priority"
+                    default: field.replacingOccurrences(of: "_", with: " ")
+                    }
+                }
+                Text(verbatim: (["Tracker"] + tracker).joined(separator: " · "))
                     .font(.footnote).foregroundStyle(Color.primary.opacity(0.76))
             }
         }
@@ -1823,11 +1846,11 @@ struct ScreenView: View {
         for row in rows {
             let name = row.status?.text ?? row.detail?.components(separatedBy: " · ").first ?? ""
             // Group dependency explanations without creating one segment per key.
-            let group = name.hasPrefix("After ") ? "Blocked" : name
+            let group = stateGroup(name)
             counts[stateStyle(group) == nil ? "Other" : group, default: 0] += 1
         }
         let order = ["Done", "Finished", "Running", "In progress", "Working", "Repairing", "Starting", "Queued",
-                     "Needs you", "Needs review", "In review", "Failed", "Blocked", "Can’t start", "Held", "Ready", "To do"]
+                     "Needs you", "Needs review", "In review", "Failed", "Blocked", "Can’t start", "Held", "Waiting", "Ready", "To do"]
         func rank(_ name: String) -> Int { name == "Other" ? order.count + 1 : order.firstIndex(of: name) ?? order.count }
         return counts.map { Tally(count: $0.value, label: $0.key) }
             .sorted { rank($0.label) == rank($1.label) ? $0.label < $1.label : rank($0.label) < rank($1.label) }
@@ -1851,13 +1874,10 @@ struct ScreenView: View {
     private func memberLegend(_ members: [Tally]) -> AttributedString {
         var text = AttributedString()
         for (index, member) in members.enumerated() {
-            if index > 0 {
-                var gap = AttributedString("  ·  ")
-                gap.swiftUI.foregroundColor = .secondary
-                text.append(gap)
-            }
-            var part = AttributedString("\(member.count) \(member.label)")
-            part.swiftUI.foregroundColor = stateStyle(member.label)?.1 ?? .secondary
+            if index > 0 { text.append(AttributedString("\u{2003}")) }
+            let label = member.label.replacingOccurrences(of: " ", with: "\u{00a0}")
+            var part = AttributedString("\(member.count)\u{00a0}\(label)")
+            part.swiftUI.foregroundColor = stateStyle(member.label)?.1 ?? Color.primary.opacity(0.75)
             text.append(part)
         }
         return text
@@ -1957,37 +1977,10 @@ struct ScreenView: View {
                 }
                 if let key = item.key, item.text.hasPrefix(key + " · ") {
                     let title = String(item.text.dropFirst(key.count + 3))
-                    let code = Text(verbatim: key).font(.footnote.monospaced().weight(.semibold)).foregroundStyle(.tint)
-                    let fields = (item.detail ?? "").components(separatedBy: " · ")
-                    let state = fields.first.flatMap { name -> String? in
-                        guard item.id != key || name != "Ready" else { return nil }
-                        return stateStyle(name) == nil ? nil : name
-                    }
+                    let fields = item.detail?.components(separatedBy: " · ") ?? []
+                    let state = fields.first.flatMap { stateStyle($0) == nil ? nil : $0 }
                     let trailing = Array(fields.dropFirst(state == nil ? 0 : 1))
-                    let rest = (queue ? Self.labeled(trailing) : trailing).joined(separator: " · ")
-                    let note = Text(verbatim: rest).font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
-                    if queue, item.id == key, fields.first == "Ready" {
-                        ticketLine(key: code, title: title, fields: Self.labeled(Array(fields.dropFirst())))
-                    } else if let state {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            code
-                            stateMark(state)
-                        }
-                        Text(verbatim: title).font(.subheadline.weight(.medium))
-                        if !rest.isEmpty { note }
-                    } else if wideRows && !typeSize.isAccessibilitySize {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            code.fixedSize()
-                            Text(verbatim: title).font(.subheadline.weight(.medium)).layoutPriority(1)
-                            Spacer(minLength: 12)
-                            note.frame(minWidth: 140, maxWidth: 230, alignment: .trailing)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(code)  \(title)").font(.subheadline.weight(.medium))
-                            if !rest.isEmpty { note }
-                        }
-                    }
+                    ticketLine(key: key, title: title, state: state, fields: queue ? Self.labeled(trailing) : trailing)
                 } else if let symbol = item.symbol {
                     HStack(spacing: 10) {
                         Image(systemName: Self.symbol(symbol))
@@ -2377,7 +2370,25 @@ struct ScreenView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func ticketLine(key: Text, title: String, fields: [String]) -> some View {
+    // The identifier always starts the first line. Status stays aligned
+    // across the list and moves below the key at larger text sizes.
+    private func ticketHeading(_ key: String, state: String?, tone: String? = nil) -> some View {
+        let code = Text(verbatim: key).font(.subheadline.monospaced().weight(.semibold))
+            .foregroundStyle(Color.primary.opacity(0.86))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                code.fixedSize()
+                Spacer(minLength: 0)
+                if let state { stateMark(state, tone: tone).fixedSize() }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                code
+                if let state { stateMark(state, tone: tone) }
+            }
+        }
+    }
+
+    private func ticketLine(key: String, title: String, state: String?, fields: [String]) -> some View {
         // Use symbols for ranked fields only. Keep unfamiliar data verbatim.
         let note = fields.map { field -> Text in
             if field.hasPrefix("Predicted ") {
@@ -2391,19 +2402,19 @@ struct ScreenView: View {
             }
             return Text(verbatim: field)
         }.enumerated().reduce(Text("")) { $1.offset == 0 ? $1.element : Text("\($0)  \($1.element)") }
-        let caption = note.font(.footnote).foregroundStyle(Color.primary.opacity(0.75))
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                key.fixedSize()
-                Text(verbatim: title).font(.subheadline.weight(.medium)).fixedSize()
-                Spacer(minLength: 8)
-                caption.fixedSize()
+        let dependency = state?.hasPrefix("After ") == true
+        return VStack(alignment: .leading, spacing: 5) {
+            ticketHeading(key, state: dependency ? "Blocked" : state)
+            Text(verbatim: title).font(.subheadline.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+            if dependency, let state {
+                Label(state, systemImage: "arrow.turn.down.right")
+                    .font(.footnote.monospaced()).foregroundStyle(Color.primary.opacity(0.78))
             }
-            VStack(alignment: .leading, spacing: 5) {
-                Text("\(key)  \(title)").font(.subheadline.weight(.medium))
-                if !fields.isEmpty { caption }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            if !fields.isEmpty { note.font(.footnote).foregroundStyle(Color.primary.opacity(0.74)) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 3)
     }
 
     private func runRow(_ item: Screen.Row) -> some View {
@@ -2413,33 +2424,19 @@ struct ScreenView: View {
         let active = job?["state"]?.text == "running"
         let detail = active ? job?["title"]?.text ?? item.detail : item.detail
         let stamp = item.metadata.flatMap(Date.forgeTimestamp)?.formatted(date: .abbreviated, time: .shortened)
-        return HStack(alignment: .top, spacing: 10) {
-            Group {
-                if let asset {
-                    providerMark(asset, size: 18)
-                } else { Image(systemName: "play.circle").foregroundStyle(.secondary).frame(width: 18, height: 18).accessibilityHidden(true) }
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                if let asset { providerMark(asset, size: 16) }
+                ticketHeading(item.text, state: item.status?.text, tone: item.status?.tone)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(verbatim: item.text).font(.subheadline.monospaced().weight(.semibold))
-                    if let status = item.status {
-                        stateMark(status.text, tone: status.tone).layoutPriority(1)
-                    }
-                    if let stamp, wideRows && !typeSize.isAccessibilitySize {
-                        Spacer(minLength: 4)
-                        Text(stamp).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                if let detail {
-                    Text(verbatim: detail).font(.subheadline).foregroundStyle(.primary.opacity(0.82))
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
-                }
-                if let stamp, !wideRows || typeSize.isAccessibilitySize {
-                    Text(stamp).font(.caption).foregroundStyle(.secondary)
-                }
+            if let detail {
+                Text(verbatim: detail).font(.subheadline.weight(.medium))
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let stamp { Text(stamp).font(.footnote).foregroundStyle(Color.primary.opacity(0.74)) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 3)
     }
 
     private func matchesActiveDetail(_ item: Screen.Row) -> Bool {
@@ -2476,7 +2473,7 @@ struct ScreenView: View {
                         content(item)
                         if !selecting, toggle != nil || item.buttons?.isEmpty != false {
                             Image(systemName: toggle?.symbol ?? "chevron.forward").font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary).accessibilityHidden(true)
+                                .foregroundStyle(Color.primary.opacity(0.48)).accessibilityHidden(true)
                         }
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(item.text)
@@ -2547,7 +2544,6 @@ struct ScreenView: View {
     @ViewBuilder
     private func links(_ item: Screen.Row) -> some View {
         let selecting = list.selecting && page?.selection?.members.contains(item.id) == true
-        let indented = item.link?.path?.hasPrefix("/runs/") == true
         // List promotes a context menu to the enclosing cell. Give each
         // nested link a separate cell, visually joined to its owning row.
         if !selecting {
@@ -2556,12 +2552,13 @@ struct ScreenView: View {
                     let button = Button { browser(url.absoluteString) } label: {
                         HStack(spacing: 6) {
                             Image(systemName: Self.symbol(link.symbol, fallback: "arrow.up.right"))
+                                .foregroundStyle(.tint)
                                 .font(.footnote.weight(.semibold))
                                 .accessibilityHidden(true)
                             Text(verbatim: link.text)
                                 .font(.subheadline.weight(.medium))
                         }
-                        .padding(.leading, indented ? 28 : 0)
+                        .foregroundStyle(Color.primary.opacity(0.85))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
