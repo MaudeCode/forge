@@ -1234,7 +1234,7 @@ struct ScreenView: View {
         }, set: { next in
             var values = next
             let current = drivers[draft["model"] ?? ""].flatMap { ids.contains($0) ? $0 : nil } ?? draft["provider"]
-            if next["provider"] != current || next["model"] != draft["model"] {
+            if !usesStartMenu, next["provider"] != current || next["model"] != draft["model"] {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
             if next["provider"] != current { values["model"] = "auto" }

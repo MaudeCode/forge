@@ -204,9 +204,9 @@ struct PageToolbar: UIViewControllerRepresentable {
         // the menu on live ticks, but refresh UIKit's visible checks on edits.
         var keepsMenu = false
 
-        // Updating the rail image dismisses the native menu. Its contents
-        // and badge can update immediately, but defer the covered image
-        // until the interaction ends, including dismissal by an outside tap.
+        // UIKit can host the rail outside the navigation controller's window.
+        // Identify the actual presented menu, even when accessibility is off.
+        private weak var presentedMenu: UIContextMenuInteraction?
         private var imageUpdate: Task<Void, Never>?
 
         func updateSymbol(from item: Item, in window: UIWindow?) {
@@ -214,36 +214,58 @@ struct PageToolbar: UIViewControllerRepresentable {
             symbol = item.symbol
             imageUpdate?.cancel()
             let next = item.image
-            guard let window, let interaction = menuInteraction(in: window) else {
+            guard let id = menu?.identifier, let scene = window?.windowScene else {
                 image = next
                 return
             }
-            imageUpdate = Task { [weak self, weak interaction] in
-                while let interaction, interaction.view?.window != nil {
-                    guard self != nil else { return }
-                    // menuAppearance can stay compact after dismissal. UIKit
-                    // only invokes this block for a currently visible menu.
-                    var visible = false
-                    interaction.updateVisibleMenu { menu in
-                        visible = true
-                        return menu
+            // The action and the menu replacement share an update. Allow
+            // UIKit to finish it before checking for the presentation.
+            imageUpdate = Task { [weak self, weak scene] in
+                await Task.yield()
+                while !Task.isCancelled {
+                    guard let self, let scene else { return }
+                    if !isPresented(id, in: scene) {
+                        image = next
+                        return
                     }
-                    if !visible { break }
                     do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
                 }
-                if !Task.isCancelled { self?.image = next }
             }
         }
 
-        private func menuInteraction(in view: UIView) -> UIContextMenuInteraction? {
-            if let interaction = view.interactions.first(where: { $0 is UIContextMenuInteraction }) as? UIContextMenuInteraction,
-               view.accessibilityLabel == accessibilityLabel {
-                return interaction
+        private func isPresented(_ id: UIMenu.Identifier, in scene: UIWindowScene) -> Bool {
+            func contains(_ menu: UIMenu) -> Bool {
+                menu.identifier == id || menu.children.contains { child in
+                    guard let group = child as? UIMenu else { return false }
+                    return contains(group)
+                }
             }
-            for child in view.subviews {
-                if let menu = menuInteraction(in: child) { return menu }
+            func matches(_ interaction: UIContextMenuInteraction) -> Bool {
+                var found = false
+                interaction.updateVisibleMenu { menu in
+                    if contains(menu) { found = true }
+                    return menu
+                }
+                return found
             }
-            return nil
+            if let presentedMenu, matches(presentedMenu) { return true }
+            presentedMenu = nil
+            func find(in view: UIView) -> UIContextMenuInteraction? {
+                for case let interaction as UIContextMenuInteraction in view.interactions where matches(interaction) {
+                    return interaction
+                }
+                for child in view.subviews {
+                    if let interaction = find(in: child) { return interaction }
+                }
+                return nil
+            }
+            for window in scene.windows where !window.isHidden {
+                if let interaction = find(in: window) {
+                    presentedMenu = interaction
+                    return true
+                }
+            }
+            return false
         }
     }
 
