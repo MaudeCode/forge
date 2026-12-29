@@ -272,7 +272,9 @@ Save applies staged changes to watches, project assignment, prompts and interval
 
 ### CI repair
 
-Open Repair in the same editor. Clients advertising `repair.v1` get watched workflows by project. The switch takes effect immediately and leaves ticket automation alone. Select workflows, enter a workflow filename, or adjust the prompt, cooldown and polling interval, then save. A removed workflow stays visible until save. Long press a workflow to open its GitHub page, finished or following run, last repair, or copy its link. The live row shows its branch, last check, result, cooldown and any reason the scheduler withheld a repair.
+Open Repair to see watched projects, with failures and active repairs first. Now surfaces CI problems and active repairs. A project links to its own watched workflows and active runs. Open a workflow for the latest result, failed jobs, remaining failures, hold, cooldown, recent checks and links to GitHub or the repair run. Use Repair settings for the prompt, cooldown and check interval. The CI repairs switch takes effect immediately and leaves ticket automation alone. Adding a workflow filename or changing Watch workflow requires Save.
+
+The native client indexes live workflows by tracker project ID and filename. Two repositories can both watch the same filename. Each live delta replaces only the affected index. The settings adapter joins those records to the allowed choices and actions in the current signed-in draft. A filename, displayed title or position within the list never identifies a workflow across projects. A status change does not discard edits. Older servers without the repair catalog retain their available settings.
 
 The rail signals changed source and repair readings to the mounted editor. A status read replays only previously staged edits and preserves unsent input against the same base. A changed base requires review before saving. Older clients keep the original settings controls.
 

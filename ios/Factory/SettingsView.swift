@@ -36,6 +36,7 @@ struct ControlLinks: View {
     var tools = [Screen.Row]()
     var selection: String?
     var online = true
+    var workspace: LiveState?
     let open: (String) -> Void
     let browser: (String) -> Void
     let copy: (String) -> Void
@@ -72,11 +73,12 @@ struct ControlLinks: View {
 
     private var links: some View {
         let tabs = draft.page?.tabs.filter { $0.controlPath != nil } ?? []
-        let columns = sidebar || typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3
+        let columns = sidebar || typeSize.isAccessibilitySize ? 1 : 2
+        let order = ["projects", "repair", "models", "limits", "sources", "notifications", "tokens"]
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 4) {
-            ForEach(tabs) { tab in
+            ForEach(tabs.sorted { (order.firstIndex(of: $0.id) ?? order.count) < (order.firstIndex(of: $1.id) ?? order.count) }) { tab in
                 if let path = tab.controlPath {
-                    link(tab.text, symbol: tab.controlSymbol, path: path, selected: selection == tab.id)
+                    link(tab.text, symbol: tab.controlSymbol, path: path, selected: selection == tab.id, summary: subtitle(tab))
                 }
             }
             ForEach(tools) { item in
@@ -88,26 +90,53 @@ struct ControlLinks: View {
         .buttonStyle(.plain)
     }
 
-    private func link(_ text: String, symbol: String, path: String, selected: Bool = false) -> some View {
-        let horizontal = sidebar || typeSize.isAccessibilitySize
-        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 5))
-        return Button { if !selected { open(path) } } label: {
-            layout {
+    private func subtitle(_ tab: Screen.Settings.Tab) -> String? {
+        guard !sidebar else { return nil }
+        switch tab.id {
+        case "projects", "models":
+            let items = tab.groups.filter { $0.order == tab.id }
+            let key = tab.id == "models" ? ".automatic" : ".enabled"
+            let enabled = items.filter { draft.values[$0.id + key] == "true" }.count
+            return "\(enabled) of \(items.count) automatic"
+        case "repair":
+            let workflows = workspace?.workflows.values
+            let problems = workflows?.filter(\.needsAttention).count ?? 0
+            if problems > 0 { return "\(problems) need attention" }
+            let running = workflows?.filter(\.repairing).count ?? 0
+            if running > 0 { return "\(running) repairing" }
+            let count = tab.groups.filter { $0.id.hasPrefix("workflow.") }.count
+            return count == 1 ? "1 workflow" : "\(count) workflows"
+        case "limits": return "Schedule & capacity"
+        case "notifications": return "Event delivery"
+        case "sources": return "Intake & releases"
+        case "tokens": return "Client access"
+        default: return nil
+        }
+    }
+
+    private func link(_ text: String, symbol: String, path: String, selected: Bool = false, summary: String? = nil) -> some View {
+        Button { if !selected { open(path) } } label: {
+            HStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.title3.weight(.medium)).foregroundStyle(.tint)
-                    .frame(width: 26, height: 26).accessibilityHidden(true)
-                Text(verbatim: text)
-                    .font(horizontal ? .subheadline.weight(.medium) : .footnote.weight(.semibold))
-                    .multilineTextAlignment(horizontal ? .leading : .center)
-                    .fixedSize(horizontal: false, vertical: true)
-                if horizontal { Spacer(minLength: 0) }
+                    .font(.body.weight(.medium)).foregroundStyle(.tint)
+                    .frame(width: 22).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: text).font(.subheadline.weight(.medium))
+                    if let summary {
+                        Text(verbatim: summary).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, horizontal ? 10 : 2)
-            .frame(maxWidth: .infinity, minHeight: horizontal ? 46 : 66)
+            .padding(.horizontal, sidebar ? 10 : 4)
+            .frame(maxWidth: .infinity, minHeight: sidebar ? 46 : 58)
             .background(selected ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
         }
         .accessibilityLabel(text)
+        .accessibilityValue(summary ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(text)
         .screenMenu([], includeLinks: true) { _, _ in
@@ -308,7 +337,7 @@ struct SettingsView: View {
     }
 
     private var name: String {
-        let heading = active?.text ?? (direct ? currentTab?.text ?? "Settings" : sources ? "Sources" : "Settings")
+        let heading = editorID == "repair" ? "Repair settings" : active?.text ?? (direct ? currentTab?.text ?? "Settings" : sources ? "Sources" : "Settings")
         return draft.changes == 0 ? heading : heading + (direct ? " · Unsaved" : " · \(draft.changes)")
     }
 
@@ -386,12 +415,23 @@ struct SettingsView: View {
     }
 
     private func run(_ operation: SettingsDraft.Operation) {
-        Task { await draft.perform(operation) }
+        Task {
+            await draft.perform(operation)
+            if case .save = operation, draft.message == "Settings saved.",
+               editorID?.hasPrefix("workflow.") == true, active == nil {
+                leave()
+            }
+        }
     }
 
     @ViewBuilder private func content(_ tab: Screen.Settings.Tab) -> some View {
-        if let editorID {
+        if tab.id == "repair", let catalog = RepairCatalog(draft: draft, state: live?.state) {
+            repair(catalog)
+        } else if let editorID {
             if let item = tab.groups.first(where: { $0.id == editorID }) {
+                if item.order == "projects", let pushEditor, let live {
+                    projectActivity(item, state: live.state, push: pushEditor)
+                }
                 group(item, single: true)
                 let children = tab.groups.filter { $0.parent == item.id }
                 ForEach(children) { group($0) }
@@ -414,6 +454,207 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder private func projectActivity(_ item: Group, state: LiveState, push: @escaping (String, String) -> Void) -> some View {
+        let index = item.id.dropFirst("projects.".count)
+        let runs = draft.values[item.id + ".tracker"].flatMap { state.projectRuns[$0] } ?? []
+        let project = RepairCatalog(draft: draft, state: state)?.projects.first { $0.id == "repair." + index }
+        if project != nil || !runs.isEmpty {
+            Section {
+                if let project {
+                    Button { push("/settings/repair", project.id) } label: {
+                        HStack {
+                            Label("CI repairs", systemImage: "wrench.and.screwdriver")
+                            Spacer()
+                            if let status = project.status { ScreenView.stateMark(status) }
+                            else { Text("Set up").foregroundStyle(.secondary) }
+                            Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.secondary)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                }
+                if !runs.isEmpty {
+                    Menu {
+                        ForEach(runs) { run in
+                            if let path = Screen.Link.runPath(run.id) {
+                                Button { open(path) } label: {
+                                    Label(run.ticketKey ?? run.label ?? run.title ?? "Run",
+                                          systemImage: run.state == "waiting" ? "bell.fill" : "play.circle")
+                                    Text(run.state == "waiting" ? "Needs you" : run.state.capitalized)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Label("Active runs", systemImage: "play.circle")
+                            Spacer()
+                            Text(String(runs.count)).monospacedDigit()
+                            Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                }
+            }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+        }
+    }
+
+    @ViewBuilder private func repair(_ catalog: RepairCatalog) -> some View {
+        if let editorID {
+            if editorID == catalog.preferences.id {
+                Section {
+                    ForEach(catalog.preferences.fields.filter { $0.immediate != "repair" }) { field in
+                        if ["repair.checkMinutes", "repair.cooldownMinutes"].contains(field.id),
+                           field.control == "range", let low = field.min, let high = field.max, let step = field.step {
+                            interval(field, range: low...high, step: step)
+                        } else { control(field) }
+                    }
+                }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+            } else if let project = catalog.projects.first(where: { $0.id == editorID }) {
+                repairProject(project)
+            } else if let watch = catalog.projects.lazy.flatMap(\.watches).first(where: { $0.id == editorID }) {
+                workflow(watch)
+            } else {
+                ContentUnavailableView("Workflow no longer available", systemImage: "wrench.and.screwdriver")
+            }
+        } else {
+            let sorted = catalog.projects.sorted { $0.priority < $1.priority }
+            let watching = sorted.filter { !$0.watches.isEmpty }
+            let other = sorted.filter { $0.watches.isEmpty }
+            Section {
+                if let enabled = catalog.preferences.fields.first(where: { $0.immediate == "repair" }) {
+                    control(enabled)
+                }
+                itemLink(catalog.preferences, title: "Repair settings", detail: scheduleSummary, icon: "clock")
+            }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+            if !watching.isEmpty {
+                Section {
+                    ForEach(watching) { project in repairLink(project) }
+                } header: {
+                    Text("Watching · \(catalog.workflowCount) " + (catalog.workflowCount == 1 ? "workflow" : "workflows"))
+                }
+            }
+            if !other.isEmpty {
+                Section {
+                    ForEach(other) { project in repairLink(project) }
+                } header: {
+                    Text(watching.isEmpty ? "Choose a project to watch" : "Other projects")
+                }
+            }
+            if !catalog.history.isEmpty {
+                Section("Recent repairs") {
+                    ForEach(catalog.history) { row in
+                        if let command = row.menu.first(where: { $0.target?.hasPrefix("/runs/") == true }) {
+                            itemLink(row, detail: row.detail, icon: "clock.arrow.circlepath", command: command)
+                        } else { group(row) }
+                    }
+                }
+            }
+            ForEach(catalog.remaining) { group($0) }
+        }
+    }
+
+    private func duration(_ minutes: Int) -> String {
+        let hours = minutes / 60, rest = minutes % 60
+        return [hours > 0 ? "\(hours)h" : nil, rest != 0 || hours == 0 ? "\(rest)m" : nil]
+            .compactMap { $0 }.joined(separator: " ")
+    }
+
+    private var scheduleSummary: String {
+        let check = draft.values["repair.checkMinutes"].flatMap(Int.init)
+        let cool = draft.values["repair.cooldownMinutes"].flatMap(Int.init)
+        return [check.map { "Every " + duration($0) }, cool.map { duration($0) + " cooldown" }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func interval(_ field: Screen.Form.Field, range: ClosedRange<Int>, step: Int) -> some View {
+        let minutes = Binding(get: { Int(draft.values[field.id] ?? field.initial) ?? range.lowerBound },
+                              set: { draft.update(draft.values.merging([field.id: String($0)]) { _, new in new }) })
+        return Stepper(value: minutes, in: range, step: step) {
+            LabeledContent(field.id == "repair.checkMinutes" ? "Check every" : "Cooldown", value: duration(minutes.wrappedValue))
+                .monospacedDigit()
+        }.disabled(field.available == false)
+    }
+
+    private func repairLink(_ project: RepairCatalog.Project) -> some View {
+        let subtitle = project.watches.isEmpty ? project.location :
+            project.watches.map { $0.option.text }.joined(separator: " · ")
+        return itemLink(project.record, detail: subtitle, icon: "folder", status: project.status)
+    }
+
+    private func repairProject(_ project: RepairCatalog.Project) -> some View {
+        SwiftUI.Group {
+            if !project.location.isEmpty {
+                Label(project.location, systemImage: "arrow.triangle.branch")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
+            }
+            if !project.watches.isEmpty {
+                Section("Workflows") {
+                    ForEach(project.watches) { watch in
+                        itemLink(watch.record, detail: watch.summary, icon: "doc.badge.gearshape", status: watch.status)
+                    }
+                }
+            }
+            Section {
+                ForEach(project.record.fields) { field in
+                    if field.control != "chips" || project.watches.count != field.options?.count { control(field) }
+                }
+            } footer: {
+                Text("Enter the workflow filename from .github/workflows, then save to start watching it.")
+            }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+        }
+    }
+
+    private func workflow(_ watch: RepairCatalog.Watch) -> some View {
+        let record = watch.record
+        let workflow = watch.workflow
+        return SwiftUI.Group {
+            Section {
+                Toggle("Watch workflow", isOn: Binding(get: { watch.enabled }, set: { enabled in
+                    guard enabled != watch.enabled else { return }
+                    FilterSheet.toggle(watch.option.value, in: watch.field, draft: Binding(get: { draft.values }, set: { draft.update($0) }))
+                }))
+                .disabled(watch.field.available == false || watch.option.available == false)
+                if let workflow {
+                    HStack {
+                        Text(verbatim: workflow.projectName).font(.headline)
+                        Spacer()
+                        ScreenView.stateMark(watch.status)
+                    }
+                    Label(workflow.branch, systemImage: "arrow.triangle.branch").foregroundStyle(.secondary)
+                    if let error = workflow.error { ScreenView.notice(error, symbol: "exclamationmark.triangle.fill") }
+                    if let hold = workflow.hold { Text(verbatim: hold).foregroundStyle(.secondary) }
+                    if let cooldown = workflow.cooldown {
+                        ForgeTime(date: cooldown, countdown: true, prefix: "Cooldown ends ")
+                    }
+                    if let checked = workflow.checked { ForgeTime(date: checked, prefix: "Checked ").foregroundStyle(.secondary) }
+                } else if let detail = record.detail {
+                    Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+            if let workflow, !workflow.failedJobs.isEmpty {
+                Section("Failed jobs") {
+                    ForEach(Array(workflow.failedJobs.enumerated()), id: \.offset) { _, job in
+                        Label(job, systemImage: "xmark.circle.fill").tint(.red)
+                    }
+                }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+            }
+            if let workflow, !workflow.unresolved.isEmpty {
+                Section("Unresolved after last repair") {
+                    ForEach(Array(workflow.unresolved.enumerated()), id: \.offset) { _, job in
+                        Text(verbatim: job)
+                    }
+                    if let last = workflow.lastEnd { ForgeTime(date: last).foregroundStyle(.secondary) }
+                }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+            }
+            Section {
+                ForEach(record.menu) { command in
+                    Button { invoke(command) } label: {
+                        Label(command.text, systemImage: ScreenView.symbol(command.symbol, fallback: "arrow.up.right"))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }.disabled(command.available == false)
+                }
+            }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+        }
+    }
+
     // Leave status and immediate switches on the parent. Editing one record
     // always has its own destination, even in a one-item catalog.
     private func drillsInto(_ row: Group, in tab: String) -> Bool {
@@ -427,21 +668,34 @@ struct SettingsView: View {
         }
     }
 
-    private func itemLink(_ row: Group) -> some View {
+    private func itemLink(_ row: Group, title: String? = nil, detail: String? = nil,
+                          icon: String? = nil, status: String? = nil, command: Screen.Command? = nil) -> some View {
         let kind = String(row.id.prefix { $0 != "." })
-        let name = draft.values[row.id + ".name"].flatMap { $0.isEmpty ? nil : $0 } ?? row.text
-        let detail = itemSummary(row)
+        let name = title ?? draft.values[row.id + ".name"].flatMap { $0.isEmpty ? nil : $0 } ?? row.text
+        let detail = detail ?? itemSummary(row)
         return HStack(spacing: 8) {
-            Button { editItem(row.id) } label: {
+            Button {
+                if let command { invoke(command) }
+                else { editItem(row.id) }
+            } label: {
                 HStack(spacing: 12) {
                     if let image = providerIcon(row) {
                         FilterSheet.mark(image, size: 21)
                     } else {
-                        Image(systemName: Self.groupIcons[kind] ?? "slider.horizontal.3")
+                        Image(systemName: icon ?? Self.groupIcons[kind] ?? "slider.horizontal.3")
                             .foregroundStyle(.tint).frame(width: 22)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: name).font(.body.weight(.medium)).foregroundStyle(.primary)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                Text(verbatim: name).font(.body.weight(.medium)).fixedSize()
+                                if let status { ScreenView.stateMark(status).fixedSize() }
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: name).font(.body.weight(.medium))
+                                if let status { ScreenView.stateMark(status) }
+                            }
+                        }.foregroundStyle(.primary)
                         if !detail.isEmpty {
                             Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -452,7 +706,7 @@ struct SettingsView: View {
                 }
                 .frame(minHeight: 48).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityLabel(name).accessibilityValue(detail)
+            .buttonStyle(.plain).accessibilityLabel(name).accessibilityValue([status, detail].compactMap { $0 }.joined(separator: ", "))
             if ordering && row.order != nil { handle(row) }
         }
         .screenMenu(row.menu) { menu, _ in commands(menu) }

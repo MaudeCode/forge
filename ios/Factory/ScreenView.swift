@@ -71,6 +71,7 @@ struct ScreenView: View {
     var dashboardRoute: String?
     var paletteColors: [String: UIColor] = [:]
     var initialStart = [String: String]()
+    var showRepairs: ((Workflow.ID?) -> Void)?
     var openDetail: ((String, [String: String]) -> Void)?
     var reviewStart: ([String: String]) -> Void = { _ in }
     var account: (String, String) -> Void = { _, _ in }
@@ -794,6 +795,17 @@ struct ScreenView: View {
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
             if !operations.isEmpty && !editingQueue && !overview { requests(page).disabled(readOnly) }
+            if standalone, let showRepairs, !readOnly, let snapshot {
+                if page.route == "/" {
+                    let attention = snapshot.workflows.values.filter { $0.needsAttention || $0.repairing }
+                    if !attention.isEmpty {
+                        repairShortcut(attention, open: showRepairs)
+                    }
+                } else if page.route == "/runs/:id", let id = page.head?.id,
+                          let workflow = snapshot.repairRuns[id].flatMap({ snapshot.workflows[$0] }) {
+                    repairShortcut([workflow], open: showRepairs)
+                }
+            }
             if planEditor { Text(verbatim: page.panel.text).font(.headline).listRowBackground(Color(uiColor: FactoryScene.canvas)) }
             if let form = page.form, !usesStartMenu, !nativeTicket(page), !isAppearance(page) {
                 formFields(form)
@@ -814,13 +826,35 @@ struct ScreenView: View {
             }
             mobileSections(sections, page: page, paused: paused)
             if let directory, let live {
-                ControlLinks(draft: live.settings, tools: directory.visibleRows, online: !offline,
+                ControlLinks(draft: live.settings, tools: directory.visibleRows, online: !offline, workspace: snapshot,
                              open: navigate, browser: browser, copy: { follow($0, true) })
                     .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 8, trailing: 12))
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
             if isAppearance(page), let form = page.form { formFields(form) }
         }
+    }
+
+    private func repairShortcut(_ workflows: [Workflow], open: @escaping (Workflow.ID?) -> Void) -> some View {
+        let single = workflows.count == 1 ? workflows.first : nil
+        let active = workflows.filter(\.repairing).count
+        let waiting = workflows.count - active
+        let counts = [waiting > 0 ? "\(waiting) need attention" : nil, active > 0 ? "\(active) repairing" : nil]
+        let summary = single.map { $0.projectName + " · " + $0.id.file } ?? counts.compactMap { $0 }.joined(separator: " · ")
+        return Button { open(single?.id) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "wrench.and.screwdriver").foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("CI repairs").font(.headline)
+                    Text(verbatim: summary).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if let single { Self.stateMark(single.state) }
+                Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.secondary)
+            }.frame(minHeight: 52).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color(uiColor: FactoryScene.canvas))
     }
 
     private func isAppearance(_ page: Screen) -> Bool {
@@ -928,7 +962,7 @@ struct ScreenView: View {
                                             Text(item.status?.text == "Needs you" ? "Review request" : "Open run").font(.subheadline.weight(.medium))
                                             Spacer()
                                             if let date = item.metadata.flatMap(Date.forgeTimestamp) { ForgeTime(date: date).font(.caption) }
-                                            if let state = item.status { stateMark(state.text) }
+                                            if let state = item.status { Self.stateMark(state.text) }
                                             Image(systemName: "chevron.forward").font(.caption)
                                         }.frame(minHeight: 44).contentShape(Rectangle())
                                     }.buttonStyle(.plain).disabled(!canOpen(item)), item.menu, path: path, item: item)
@@ -1081,7 +1115,7 @@ struct ScreenView: View {
     private func memberSections(_ source: Screen.Section) -> [Screen.Section] {
         let groups = Dictionary(grouping: source.visibleRows) { row -> String in
             let state = ticketState(row, first: row.detail?.components(separatedBy: " · ").first) ?? ""
-            switch stateGroup(state) {
+            switch Self.stateGroup(state) {
             case "Needs you", "Needs review", "Failed", "Can’t start": return "needs"
             case "Running", "Working", "In progress", "Repairing", "Starting", "In review": return "working"
             case "Held", "Paused", "Blocked", "Waiting", "Automation off": return "held"
@@ -2192,7 +2226,7 @@ struct ScreenView: View {
         traits.userInterfaceStyle == .dark ? .systemTeal : UIColor(red: 0.02, green: 0.39, blue: 0.43, alpha: 1)
     })
 
-    private func tint(_ tone: String?) -> Color {
+    private static func tint(_ tone: String?) -> Color {
         switch tone {
         case "attention": Self.attentionColor
         case "ok": Self.runningColor
@@ -2205,21 +2239,21 @@ struct ScreenView: View {
     // promote known labels. Preserve all other text, including blocking reasons.
     // Use the same categories for the row, Epic legend and segmented bar.
     // Keep the actual provider or dependency list on the individual ticket.
-    private func stateGroup(_ text: String) -> String {
+    private static func stateGroup(_ text: String) -> String {
         if text.hasPrefix("Waiting for ") { return "Waiting" }
         if text.hasPrefix("After ") { return "Blocked" }
         return text
     }
 
-    private func stateStyle(_ state: String) -> (String, Color)? {
-        switch stateGroup(state) {
-        case "Done", "Finished", "Automation ready", "On", "pass", "Eligible", "Confirmed": ("checkmark.circle.fill", Self.runningColor)
-        case "Running", "In progress", "Working", "Repairing": ("waveform.circle.fill", .blue)
+    private static func stateStyle(_ state: String) -> (String, Color)? {
+        switch Self.stateGroup(state) {
+        case "Passing", "Done", "Finished", "Automation ready", "On", "pass", "Eligible", "Confirmed": ("checkmark.circle.fill", Self.runningColor)
+        case "Checking", "Running", "In progress", "Working", "Repairing": ("waveform.circle.fill", .blue)
         case "Starting", "Queued", "Pending", "Request pending", "Already queued", "Retrying": ("clock.fill", .indigo)
         case "Needs you", "Needs review", "In review", "Checking match", "Review due", "Repair due": ("bell.fill", Self.attentionColor)
         case "Blocked", "Can’t start": ("hand.raised.fill", Self.attentionColor)
         case "Held", "Paused", "Automation off", "warn", "Stale registration": ("pause.circle.fill", Self.attentionColor)
-        case "Failed", "fail": ("xmark.circle.fill", .red)
+        case "Check failed", "Failed", "fail": ("xmark.circle.fill", .red)
         case "Settled", "Cancelled", "Dismissed", "Backlog": ("minus.circle.fill", .secondary)
         case "Ready", "Unused": ("play.circle", Self.readyColor)
         case "In use": ("lock.fill", .blue)
@@ -2231,8 +2265,8 @@ struct ScreenView: View {
         }
     }
 
-    private func stateMark(_ state: String, tone: String? = nil) -> some View {
-        let mark = stateStyle(state) ?? ("circle", tint(tone))
+    static func stateMark(_ state: String, tone: String? = nil) -> some View {
+        let mark = Self.stateStyle(state) ?? ("circle", Self.tint(tone))
         let label: String = state.hasPrefix("Waiting for a free ") && state.hasSuffix(" slot")
             ? "Waiting for " + String(state.dropFirst("Waiting for a free ".count)) : state
         return HStack(spacing: 5) {
@@ -2272,7 +2306,7 @@ struct ScreenView: View {
                                 Text(verbatim: FilterSheet.providerName(state))
                             }
                             .font(.footnote.weight(.medium))
-                        } else { stateMark(state) }
+                        } else { Self.stateMark(state) }
                         Spacer(minLength: 4)
                         Text(verbatim: String(counts.0)).font(.footnote.monospacedDigit().weight(.medium))
                     }
@@ -2326,8 +2360,8 @@ struct ScreenView: View {
         for row in rows {
             let name = ticketState(row, first: row.detail?.components(separatedBy: " · ").first) ?? "To do"
             // Group dependency explanations without creating one segment per key.
-            let group = stateGroup(name)
-            let label = stateStyle(group) == nil ? "To do" : group
+            let group = Self.stateGroup(name)
+            let label = Self.stateStyle(group) == nil ? "To do" : group
             counts[label, default: 0] += 1
         }
         let order = ["Done", "Finished", "Running", "In progress", "Working", "Repairing", "Starting", "Queued",
@@ -2343,7 +2377,7 @@ struct ScreenView: View {
             if index > 0 { text.append(AttributedString("\u{2003}")) }
             let label = member.label.replacingOccurrences(of: " ", with: "\u{00a0}")
             var part = AttributedString("\(member.count)\u{00a0}\(label)")
-            part.swiftUI.foregroundColor = stateStyle(member.label)?.1 ?? Color.primary.opacity(0.75)
+            part.swiftUI.foregroundColor = Self.stateStyle(member.label)?.1 ?? Color.primary.opacity(0.75)
             text.append(part)
         }
         return text
@@ -2357,7 +2391,7 @@ struct ScreenView: View {
         for field in [item.status?.text].compactMap({ $0 }) + detail.prefix(2) {
             switch field {
             case "Needs you", "Needs review", "Review due", "Repair due", "Blocked", "Can’t start": return .orange
-            case "Failed", "fail": return .red
+            case "Check failed", "Failed", "fail": return .red
             default: continue
             }
         }
@@ -2403,9 +2437,9 @@ struct ScreenView: View {
         case "notice":
             if item.id == "last", let stamp = item.text.components(separatedBy: " · ").last, let date = Date.forgeTimestamp(stamp) {
                 ForgeTime(date: date, prefix: "Last successful scan ")
-            } else { Self.notice(item.text, symbol: item.symbol).foregroundStyle(tint(item.tone)) }
+            } else { Self.notice(item.text, symbol: item.symbol).foregroundStyle(Self.tint(item.tone)) }
         case "metadata" where item.text == "Automation ready" || item.text == "Automation off":
-            stateMark(item.text)
+            Self.stateMark(item.text)
         case "metadata" where item.text.hasPrefix("Up next · "):
             LabeledContent("Up next", value: String(item.text.dropFirst("Up next · ".count)))
                 .font(.subheadline.monospacedDigit())
@@ -2455,7 +2489,7 @@ struct ScreenView: View {
                 } else if let symbol = item.symbol {
                     HStack(spacing: 10) {
                         Image(systemName: Self.symbol(symbol))
-                            .foregroundStyle(item.tone == nil ? Color.accentColor : tint(item.tone))
+                            .foregroundStyle(item.tone == nil ? Color.accentColor : Self.tint(item.tone))
                             .frame(width: 20, alignment: .center)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
@@ -2474,7 +2508,7 @@ struct ScreenView: View {
                     }
                 }
                 if let status = item.status, item.key.map({ !item.text.hasPrefix($0 + " · ") }) ?? true, item.enabled == nil || item.buttons?.first?.intent != "operate" {
-                    stateMark(status.text, tone: status.tone)
+                    Self.stateMark(status.text, tone: status.tone)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2546,7 +2580,7 @@ struct ScreenView: View {
                         .font(.caption.bold()).foregroundStyle(Color.primary.opacity(0.72)).accessibilityHidden(true)
                 }
                 if !reason.isEmpty && !paused {
-                    if stateStyle(reason) != nil { stateMark(reason) }
+                    if Self.stateStyle(reason) != nil { Self.stateMark(reason) }
                     else { Text(verbatim: reason).font(.subheadline).foregroundStyle(Color.primary.opacity(0.72)) }
                 }
                 ForEach(windows) { window in
@@ -2698,7 +2732,7 @@ struct ScreenView: View {
             if !title.rest.isEmpty {
                 let parts = title.rest.components(separatedBy: " · ")
                 if queue, let state = parts.first, state == "Queue on" || state == "Queue held" {
-                    stateMark(state)
+                    Self.stateMark(state)
                     ForEach(Array(parts.dropFirst()), id: \.self) { part in
                         let fields = part.split(separator: " ", maxSplits: 1)
                         if fields.count == 2, let date = Date.forgeTimestamp(String(fields[1])) {
@@ -2707,7 +2741,7 @@ struct ScreenView: View {
                     }
                 } else { Text(verbatim: title.rest).font(.subheadline.weight(.semibold)).foregroundStyle(.primary) }
             }
-            if !idle && paused { stateMark("Paused") }
+            if !idle && paused { Self.stateMark("Paused") }
             if !idle && !counts.isEmpty {
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 6) { ForEach(counts) { tile($0, in: item) } }
@@ -2836,11 +2870,11 @@ struct ScreenView: View {
                     Text(verbatim: providerName).font(.subheadline.weight(.medium))
                 }
                 if !run, let latest = page?.sections.first(where: { $0.id == "runs" })?.rows.first?.status {
-                    stateMark(latest.text, tone: latest.tone)
+                    Self.stateMark(latest.text, tone: latest.tone)
                     if let status = item.status {
                         Text("Tracker · " + status.text).font(.subheadline).foregroundStyle(.secondary)
                     }
-                } else if let status = item.status { stateMark(status.text, tone: status.tone) }
+                } else if let status = item.status { Self.stateMark(status.text, tone: status.tone) }
             }
             if let title = run ? item.detail : item.text, !title.isEmpty {
                 Text(verbatim: title).font(.headline).fixedSize(horizontal: false, vertical: true)
@@ -2939,7 +2973,7 @@ struct ScreenView: View {
                 Image(systemName: "folder").foregroundStyle(.tint).accessibilityHidden(true)
                 Text(verbatim: item.text).font(.subheadline.weight(.semibold))
                 Spacer()
-                if parts.count > 1, let state = parts.last { stateMark(state) }
+                if parts.count > 1, let state = parts.last { Self.stateMark(state) }
             }
             if let detail = item.detail {
                 Text(verbatim: [parts.first, detail].compactMap { $0 }.joined(separator: " · "))
@@ -2962,11 +2996,11 @@ struct ScreenView: View {
             HStack(spacing: 8) {
                 code.fixedSize()
                 Spacer(minLength: 0)
-                if let state { stateMark(state, tone: tone).fixedSize() }
+                if let state { Self.stateMark(state, tone: tone).fixedSize() }
             }
             VStack(alignment: .leading, spacing: 5) {
                 code
-                if let state { stateMark(state, tone: tone) }
+                if let state { Self.stateMark(state, tone: tone) }
             }
         }
     }
@@ -2974,7 +3008,7 @@ struct ScreenView: View {
     // Prefer server status. Older Queue v1 pages carry only detail text.
     private func ticketState(_ item: Screen.Row, first: String?) -> String? {
         if let status = item.status { return status.text }
-        if let first, stateStyle(first) != nil { return first }
+        if let first, Self.stateStyle(first) != nil { return first }
         if item.id.hasPrefix("report-") { return "Needs review" }
         if item.id.hasPrefix("plan:") { return "Queued" }
         if showingEpic { return first?.isEmpty == false ? "Held" : "To do" }
@@ -3019,7 +3053,10 @@ struct ScreenView: View {
         let provider = item.provider ?? job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text
         let asset = FilterSheet.providerImage(provider)
         let active = job?["state"]?.text == "running"
-        let detail = active ? job?["title"]?.text ?? item.detail : item.detail
+        let workflow = snapshot?.repairRuns[item.id]
+        let detail = workflow.map { key in
+            [snapshot?.projectNames[key.project], key.file].compactMap { $0 }.joined(separator: " · ")
+        } ?? (active ? job?["title"]?.text ?? item.detail : item.detail)
         let end = job?["completedAt"]?.text ?? job?["dismissedAt"]?.text
         let started = item.metadata ?? job?["createdAt"]?.text
         let stamp = (end ?? started).flatMap(Date.forgeTimestamp)

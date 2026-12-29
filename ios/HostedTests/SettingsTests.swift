@@ -131,6 +131,31 @@ final class SettingsTests: XCTestCase {
             detail: "Reported by T3 sessions", action: "Open in Queue", target: "/queue?origin=sessions")
     }
 
+    func testRepairOpensTheChosenProjectsWorkflowWithoutExposingGlobalFields() async throws {
+        let peer = SettingsPeer()
+        peer.tab = "repair"
+        peer.groups = """
+        {"id":"repair","text":"Repair runs","menu":[],"actions":[],
+         "fields":[{"id":"repair.promptFile","text":"Prompt file","control":"text","value":"repair.md"}]},
+        {"id":"repair.0","text":"Cloud","menu":[],"actions":[],"fields":[
+         {"id":"repair.0.workflows","text":"Watched workflows","control":"chips","value":"ci.yml",
+          "options":[{"text":"ci.yml","value":"ci.yml"}]}]},
+        {"id":"workflow.[\\"cloud\\",\\"ci.yml\\"]","text":"ci.yml","detail":"Cloud · main","menu":[],"actions":[],"fields":[]}
+        """
+        let draft = SettingsDraft(transport: peer)
+        try await withWindow(CGSize(width: 390, height: 770), style: .dark, category: .large) { window, scene in
+            let view = SettingsView(draft: draft, close: {}) { _ in XCTFail() }
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let project = try await element("Cloud", window, scene)
+            XCTAssertNil(visibleElement("Prompt file", in: window))
+            XCTAssertTrue(project.accessibilityActivate())
+            let workflow = try await element("ci.yml", window, scene)
+            XCTAssertTrue(workflow.accessibilityActivate())
+            _ = try await element("Watch workflow", window, scene)
+        }
+    }
+
     func testExpandedRepairMenuCopiesTheWorkflowLink() async throws {
         try await checkMenu(tab: "repair", size: CGSize(width: 840, height: 600), title: "ci.yml",
             detail: "Following run 42", action: "Copy link", target: "https://github.com/example/app/actions/workflows/ci.yml", copy: true)

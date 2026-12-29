@@ -1163,6 +1163,16 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             let tabTitle = ["/sources", "/queue"].contains(entry.route) ? nativeTabs[owner].text : nil
             var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil, titleOverride: tabTitle)
             screen.initialStart = initial
+            if settingsEntry?.valid == true {
+                screen.showRepairs = { [weak self, weak live] identity in
+                    guard let self, let live, self.live === live, self.nativePath != nil else { return }
+                    let catalog = RepairCatalog(draft: live.settings, state: live.state)
+                    let record = identity.flatMap { key in
+                        catalog?.projects.lazy.flatMap(\.watches).first { $0.workflow?.id == key }?.id
+                    }
+                    self.showNative("/settings/repair", drillDown: true, settingsEditor: record)
+                }
+            }
             if entry.route == "/queue" || entry.route == "/cleanup" {
                 screen.openDetail = { [weak self] route, fields in
                     guard let self, self.live === live, self.nativePath != nil else { return }

@@ -57,6 +57,10 @@ public struct LiveStamp: Equatable, Sendable {
 public struct LiveState: Sendable {
     public private(set) var status = [String: LiveValue]()
     public private(set) var config: LiveValue?
+    public private(set) var workflows = [Workflow.ID: Workflow]()
+    public private(set) var projectRuns = [String: [LiveRun]]()
+    public private(set) var repairRuns = [String: Workflow.ID]()
+    public private(set) var projectNames = [String: String]()
     public private(set) var version, now, runtimeName, runtimeShortName: String?
     public var ticketKeyRevision: String? { status["ticketKeyRevision"]?.text }
 
@@ -103,6 +107,21 @@ public struct LiveState: Sendable {
         if frame.delta != true { touched.formUnion(before.keys) }
         var changed = false
         for key in touched where before[key] != next.status[key] {
+            if key == "repairs" {
+                let rows = next.status[key]?.elements.compactMap(Workflow.init) ?? []
+                next.workflows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            }
+            if key == "jobs" {
+                next.projectRuns = [:]
+                next.repairRuns = [:]
+                for value in next.status[key]?.elements ?? [] {
+                    guard let id = value["projectId"]?.text, let run = LiveRun(value) else { continue }
+                    if !run.terminal { next.projectRuns[id, default: []].append(run) }
+                    if let file = value["repair"]?["workflow"]?.text {
+                        next.repairRuns[run.id] = .init(project: id, file: file)
+                    }
+                }
+            }
             next.clock += 1
             next.marks[key] = next.clock
             changed = true
@@ -111,6 +130,10 @@ public struct LiveState: Sendable {
         if (frame.config != nil || frame.delta != true), earlier != next.config {
             next.clock += 1
             next.configMark = next.clock
+            next.projectNames = [:]
+            for project in next.config?["projects"]?.elements ?? [] {
+                if let id = project["trackerProjectId"]?.text { next.projectNames[id] = project["name"]?.text }
+            }
         }
         self = next
     }
@@ -205,5 +228,70 @@ struct RunHistory {
             byID[job.id] = job
         }
         rows = byID.values.sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
+    }
+}
+
+// Project IDs are stable across a rename or reorder. A workflow file is only
+// unique within its project. Never attach CI results by display name.
+public struct Workflow: Identifiable, Sendable {
+    public struct ID: Hashable, Sendable {
+        public let project, file: String
+        public init(project: String, file: String) { self.project = project; self.file = file }
+    }
+    public let id: ID
+    public let projectName, repository, branch: String
+    public let conclusion, following, error, hold, lastJob: String?
+    public let runNumber, followingNumber: Int?
+    public let checked, cooldown, lastEnd: Date?
+    public let failedJobs, unresolved: [String]
+    public let repairing, due: Bool
+
+    init?(_ row: LiveValue) {
+        guard let project = row["projectId"]?.text, let file = row["workflow"]?.text,
+              !project.isEmpty, !file.isEmpty else { return nil }
+        id = ID(project: project, file: file)
+        projectName = row["project"]?.text ?? project
+        repository = row["repo"]?.text ?? ""
+        branch = row["branch"]?.text ?? ""
+        let run = row["finished"], next = row["following"], last = row["lastRepair"]
+        runNumber = run?["id"]?.integer
+        followingNumber = next?["id"]?.integer
+        conclusion = run?["conclusion"]?.text
+        following = next?["status"]?.text
+        failedJobs = run?["failedJobs"]?.elements.compactMap(\.text) ?? []
+        unresolved = last?["unrepaired"]?.elements.compactMap(\.text) ?? []
+        error = row["checkError"]?.text
+        hold = row["hold"]?.text
+        repairing = row["repairing"] == .bool(true)
+        due = row["pending"] == .bool(true)
+        checked = row["checkedAt"]?.text.flatMap(Date.forgeTimestamp)
+        cooldown = row["cooldownEndsAt"]?.text.flatMap(Date.forgeTimestamp)
+        lastJob = last?["jobId"]?.text
+        lastEnd = last?["endedAt"]?.text.flatMap(Date.forgeTimestamp)
+    }
+
+    public var state: String {
+        if repairing { return "Repairing" }
+        if error != nil { return "Check failed" }
+        if due { return "Repair due" }
+        if following != nil { return "Checking" }
+        switch conclusion {
+        case "success": return "Passing"
+        case "failure", "timed_out", "startup_failure", "action_required": return "Failed"
+        default: return conclusion?.replacingOccurrences(of: "_", with: " ").capitalized ?? "Not checked"
+        }
+    }
+
+    public var needsAttention: Bool { error != nil || state == "Failed" || due }
+}
+
+private extension LiveValue {
+    var elements: [LiveValue] {
+        if case .array(let values) = self { return values }
+        return []
+    }
+    var integer: Int? {
+        if case .number(let value) = self { return Int(exactly: value) }
+        return nil
     }
 }

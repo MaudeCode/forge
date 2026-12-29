@@ -243,3 +243,100 @@ public final class SettingsDraft: ObservableObject {
         clear()
     }
 }
+
+// The settings API is an adapter for offered IDs, allowed choices and edits.
+// Compose projects and their workflows independently of group order or copy.
+public struct RepairCatalog {
+    public typealias Group = Screen.Settings.Group
+    public struct Watch: Identifiable {
+        public let record: Group
+        public let option: Screen.Form.Option
+        public let field: Screen.Form.Field
+        public let workflow: Workflow?
+        public let enabled: Bool
+        public var id: String { record.id }
+        public var summary: String {
+            guard !changed else { return enabled ? "Starts watching on save" : "Stops watching on save" }
+            guard let workflow else { return record.detail ?? "" }
+            if let error = workflow.error { return error }
+            if let hold = workflow.hold { return hold }
+            if !workflow.failedJobs.isEmpty { return workflow.failedJobs.joined(separator: ", ") }
+            return [workflow.runNumber.map { "Run #\($0)" }, workflow.branch]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        public var changed: Bool {
+            field.initial.split(separator: ",").contains(Substring(option.value)) != enabled
+        }
+        public var status: String {
+            if changed { return enabled ? "Adding" : "Removing" }
+            return workflow?.state ?? "Not checked"
+        }
+    }
+    public struct Project: Identifiable {
+        public let record: Group
+        public let repository, branch: String?
+        public let watches: [Watch]
+        public var id: String { record.id }
+        public var location: String {
+            [repository, branch].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        public var priority: Int { needsAttention ? 0 : repairing ? 1 : 2 }
+        public var status: String? {
+            let candidates = watches.map(\.status)
+            return ["Check failed", "Failed", "Repair due", "Repairing", "Checking", "Removing", "Adding", "Not checked"]
+                .first(where: candidates.contains) ?? candidates.first
+        }
+        public var needsAttention: Bool { watches.contains { $0.enabled && $0.workflow?.needsAttention == true } }
+        public var repairing: Bool { watches.contains { $0.enabled && $0.workflow?.repairing == true } }
+    }
+    public let preferences: Group
+    public let projects: [Project]
+    public let history: [Group]
+    public let remaining: [Group]
+    public let workflowCount: Int
+
+    @MainActor public init?(draft: SettingsDraft, state: LiveState?) {
+        guard let groups = draft.page?.tabs.first(where: { $0.id == "repair" })?.groups,
+              let preferences = groups.first(where: { $0.id == "repair" }) else { return nil }
+        self.preferences = preferences
+        let entries = groups.filter { $0.id.hasPrefix("repair.") && Int($0.id.dropFirst(7)) != nil }
+        let history = groups.filter { $0.id.hasPrefix("repair.history.") }
+        self.history = history
+        var handled: Set<String> = ["repair", "repair.history"]
+        handled.formUnion(history.map(\.id))
+        var offers = [Workflow.ID: Group]()
+        for record in groups where record.id.hasPrefix("workflow.") {
+            let data = Data(record.id.dropFirst("workflow.".count).utf8)
+            guard let parts = try? JSONSerialization.jsonObject(with: data) as? [Any],
+                  parts.count == 2, let file = parts[1] as? String else { continue }
+            let project = parts[0] as? String ?? "#\(parts[0])"
+            offers[.init(project: project, file: file)] = record
+        }
+        var projects = [Project]()
+        for record in entries {
+            let index = record.id.dropFirst(7)
+            let key = "projects.\(index)."
+            let tracker = draft.values[key + "tracker"]
+            let field = record.fields.first { $0.id == record.id + ".workflows" }
+            var watches = [Watch]()
+            if let field {
+                let selected = Set((draft.values[field.id] ?? field.initial).split(separator: ",").map(String.init))
+                for option in field.options ?? [] {
+                    var identity = Workflow.ID(project: tracker ?? "#\(index)", file: option.text)
+                    if offers[identity] == nil && entries.count == 1 && tracker == nil,
+                       let only = offers.keys.first(where: { $0.file == option.text }) { identity = only }
+                    guard let offer = offers[identity] else { continue }
+                    handled.insert(offer.id)
+                    watches.append(Watch(record: offer, option: option, field: field,
+                                         workflow: state?.workflows[identity], enabled: selected.contains(option.value)))
+                }
+            }
+            handled.insert(record.id)
+            projects.append(Project(record: record, repository: draft.values[key + "githubRepo"],
+                                    branch: draft.values[key + "baseBranch"], watches: watches))
+        }
+        self.projects = projects
+        workflowCount = projects.reduce(0) { $0 + $1.watches.filter(\.enabled).count }
+        remaining = groups.filter { !handled.contains($0.id) }
+    }
+}
