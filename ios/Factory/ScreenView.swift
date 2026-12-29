@@ -96,6 +96,8 @@ struct ScreenView: View {
     var copyLinks: ([String]) -> Void = { _ in }
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var page: Screen?
@@ -1280,13 +1282,35 @@ struct ScreenView: View {
         return (FilterSheet.providerImage(driver) ?? UIImage(systemName: "cpu"), driver, count, summary)
     }
 
+    private static let startIcons = NSCache<NSString, UIImage>()
+
+    // UIKit hides a bar item's badge past the end of menu dismissal. Render
+    // both parts together so the provider never appears with a missing count.
+    private func startIcon(_ image: UIImage?, count: Int, key: String) -> UIImage? {
+        guard count > 0, let image else { return image }
+        if let cached = Self.startIcons.object(forKey: key as NSString) { return cached }
+        let mark = FilterSheet.mark(image, size: 20).padding(8)
+            .overlay(alignment: .topTrailing) { overrideBadge(count) }
+            .environment(\.colorScheme, colorScheme)
+        let renderer = ImageRenderer(content: mark)
+        renderer.scale = displayScale
+        guard let icon = renderer.uiImage?.withRenderingMode(.alwaysOriginal) else { return image }
+        Self.startIcons.countLimit = 48
+        Self.startIcons.setObject(icon, forKey: key as NSString)
+        return icon
+    }
+
+    private func overrideBadge(_ count: Int) -> some View {
+        Text(String(count)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+            .frame(minWidth: 17, minHeight: 17).background(.red, in: Capsule())
+    }
+
     private func startMenu(_ label: String) -> UIBarButtonItem {
         let binding = controlValues
         let drivers = presetDrivers
         let indicator = startIndicator
         let groups = startFields.map { field in
             let multi = field.control == "chips"
-            let keepOpen = multi || field.id == "provider"
             let selected = (binding.wrappedValue[field.id] ?? field.initial).split(separator: ",").map(String.init)
             let choices = field.choices(draft)
             let actions = choices.map { option in
@@ -1294,7 +1318,7 @@ struct ScreenView: View {
                 UIAction(title: option.text,
                          image: FilterSheet.optionImage(field.id, value: option.id, drivers: drivers),
                          identifier: UIAction.Identifier(field.id + ":" + option.id + ":" + (drivers[option.id] ?? "")),
-                         attributes: field.available == false ? .disabled : keepOpen ? .keepsMenuPresented : [],
+                         attributes: field.available == false ? .disabled : .keepsMenuPresented,
                          state: selected.contains(option.id) ? .on : .off) { action in
                     if multi {
                         FilterSheet.toggle(option.id, in: field, draft: binding)
@@ -1318,14 +1342,15 @@ struct ScreenView: View {
             if !multi { group.subtitle = current?.text }
             return group
         }
-        let item = PageToolbar.Item(image: indicator.image, menu: UIMenu(title: label, identifier: UIMenu.Identifier("forge.start"), children: groups))
-        item.symbol = indicator.driver
+        let key = "\(indicator.driver):\(indicator.count):\(colorScheme):\(displayScale)"
+        let icon = startIcon(indicator.image, count: indicator.count, key: key)
+        let item = PageToolbar.Item(image: icon, menu: UIMenu(title: label, identifier: UIMenu.Identifier("forge.start"), children: groups))
+        item.symbol = key
         item.keepsMenu = true
         item.isEnabled = !readOnly
         item.accessibilityLabel = label
         item.accessibilityValue = indicator.description
         item.title = label
-        if indicator.count > 0 { item.badge = .count(indicator.count) }
         return item
     }
 
@@ -1417,14 +1442,13 @@ struct ScreenView: View {
                     ForEach(startFields) { field in
                         FilterSheet.control(field, draft: controlValues, largeText: typeSize.isAccessibilitySize, drivers: presetDrivers)
                             .disabled(field.available == false)
-                            .menuActionDismissBehavior(field.id == "provider" ? .disabled : .automatic)
+                            .menuActionDismissBehavior(.disabled)
                     }
                 } label: {
                     FilterSheet.optionLabel("Start options", image: indicator.image)
                         .overlay(alignment: .topTrailing) {
                             if indicator.count > 0 {
-                                Text(String(indicator.count)).font(.caption2.bold()).foregroundStyle(.white)
-                                    .frame(minWidth: 17, minHeight: 17).background(.red, in: Circle()).offset(x: 8, y: -6)
+                                overrideBadge(indicator.count).offset(x: 8, y: -6)
                             }
                         }
                 }.accessibilityValue(indicator.description).help("Start options")
