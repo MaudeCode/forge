@@ -1,6 +1,51 @@
 import FactoryCore
 import SwiftUI
 
+// Match the dashboard’s brief() and compactIn(). Update only at the next
+// boundary of the unit actually visible in the label.
+extension Date {
+    func forgeAge(at now: Date, countdown: Bool = false) -> (label: String, next: TimeInterval?) {
+        let delta = timeIntervalSince(now)
+        if countdown && delta <= 0 { return ("now", nil) }
+        let seconds = max(0, countdown ? delta : -delta)
+        let (size, unit): (Double, String) = switch seconds {
+        case 86400...: (86400, "d")
+        case 3600...: (3600, "h")
+        case 60...: (60, "m")
+        default: (1, "s")
+        }
+        let label = (countdown ? "in " : "") + String(Int(seconds / size)) + unit
+        let remainder = seconds.truncatingRemainder(dividingBy: size)
+        return (label, countdown ? remainder : size - remainder)
+    }
+}
+
+// Only the timestamp needs a clock. Never invalidate a list or refetch a
+// screen when the displayed unit rolls over.
+struct ForgeTime: View {
+    let date: Date
+    var countdown = false
+    var prefix = ""
+    var suffix = ""
+    @State private var now = Date.now
+
+    var body: some View {
+        let exact = date.formatted(date: .abbreviated, time: .standard)
+        Text(verbatim: prefix + date.forgeAge(at: now, countdown: countdown).label + suffix)
+            .monospacedDigit()
+            .accessibilityValue(exact)
+            .help(exact)
+            .task(id: date) {
+                while !Task.isCancelled {
+                    now = .now
+                    guard let delay = date.forgeAge(at: now, countdown: countdown).next else { break }
+                    do { try await Task.sleep(for: .seconds(max(0.05, delay + 0.01))) }
+                    catch { return }
+                }
+            }
+    }
+}
+
 struct ScreenView: View {
     let title: String
     let load: ([String: String]) async throws -> Screen
@@ -127,7 +172,7 @@ struct ScreenView: View {
         VStack(spacing: 0) {
             ScreenHeader(heading: heading, actions: actions, scene: page?.route ?? dashboardRoute ?? "",
                          commands: systemBars ? toolbarItems : nil, companion: companion, showsArtwork: !showingEpic && !editingQueue,
-                         title: barTitle)
+                         title: barTitle, section: currentSection?.text)
             if let selection = page?.selection, list.selecting {
                 HStack {
                     target(Text("\(list.selected.count) selected").font(.subheadline.weight(.semibold).monospacedDigit()), selection.menu)
@@ -572,7 +617,7 @@ struct ScreenView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "clock.arrow.circlepath").accessibilityHidden(true)
                     if let readAt {
-                        Text("Saved \(readAt.formatted(date: .omitted, time: .shortened)) · actions paused")
+                        ForgeTime(date: readAt, prefix: "Saved ", suffix: " · actions paused")
                     } else { Text("Saved copy · actions paused") }
                 }
                 .font(.footnote.weight(.medium)).foregroundStyle(.orange)
@@ -722,7 +767,8 @@ struct ScreenView: View {
         let filtered = activeFilterCount > 0
         let icons = ["/cleanup": "externaldrive", "/runs": "play.circle", "/activity": "clock",
                      "/sources": "tray", "/queue": "checklist"]
-        let symbol = problem ? "exclamationmark.triangle" : filtered ? "magnifyingglass" : icons[page.route] ?? "info.circle"
+        let sectionIcon = currentSection.map { ForgeSections<Screen.Destination>.symbol($0.id) }
+        let symbol = problem ? "exclamationmark.triangle" : filtered ? "magnifyingglass" : sectionIcon ?? icons[page.route] ?? "info.circle"
         if empty && !editingQueue && (problem || page.state == "empty" || page.route == "/queue") {
             VStack(spacing: 12) {
                 Image(systemName: symbol).font(.largeTitle).foregroundStyle(problem ? Color.orange : .accentColor)
@@ -994,8 +1040,9 @@ struct ScreenView: View {
         } label: {
             HStack(spacing: 6) {
                 if let image { FilterSheet.mark(image, size: 15) }
-                Text(verbatim: text)
+                Text(verbatim: text).foregroundStyle(Color.primary)
                 Image(systemName: reset ? "arrow.counterclockwise" : "xmark.circle.fill")
+                    .foregroundStyle(Color.primary.opacity(0.78))
             }
         }.disabled(editing || inspection != nil).buttonStyle(.bordered).buttonBorderShape(.capsule).help(label).accessibilityLabel(label)
     }
@@ -1123,12 +1170,16 @@ struct ScreenView: View {
 
     // The navigation bar's copy of the heading, for the posture where it is
     // the only header.
+    private var currentSection: Screen.Destination? {
+        guard !showingEpic, !editingQueue, let views = (page ?? cached)?.views, views.count > 1 else { return nil }
+        return views.first { $0.id == destination }
+    }
+
     private var barTitle: String {
         let visible = page ?? cached
         if visible?.route == "/runs/:id", let label = visible?.head?.text, !label.isEmpty { return label }
         let name = pageTitle
-        guard !showingEpic, let views = visible?.views, views.count > 1,
-              let current = views.first(where: { $0.id == destination }) else { return name }
+        guard let current = currentSection else { return name }
         return name + " · " + current.text + (current.count.map { " " + String($0) } ?? "")
     }
 
@@ -1890,7 +1941,8 @@ struct ScreenView: View {
             let name = row.status?.text ?? row.detail?.components(separatedBy: " · ").first ?? ""
             // Group dependency explanations without creating one segment per key.
             let group = stateGroup(name)
-            counts[stateStyle(group) == nil ? "Other" : group, default: 0] += 1
+            let label = name.isEmpty ? "No status" : stateStyle(group) == nil ? "Other" : group
+            counts[label, default: 0] += 1
         }
         let order = ["Done", "Finished", "Running", "In progress", "Working", "Repairing", "Starting", "Queued",
                      "Needs you", "Needs review", "In review", "Failed", "Blocked", "Can’t start", "Held", "Waiting", "Ready", "To do"]
@@ -1978,12 +2030,16 @@ struct ScreenView: View {
             } currentValueLabel: { Text("\(value) of \(total)") }
             .accessibilityValue("\(value) of \(total)")
         case "notice":
-            Self.notice(item.text, symbol: item.symbol).foregroundStyle(tint(item.tone))
+            if item.id == "last", let stamp = item.text.components(separatedBy: " · ").last, let date = Date.forgeTimestamp(stamp) {
+                ForgeTime(date: date, prefix: "Last successful scan ")
+            } else { Self.notice(item.text, symbol: item.symbol).foregroundStyle(tint(item.tone)) }
         case "metadata" where item.text == "Automation ready" || item.text == "Automation off":
             stateMark(item.text)
         case "metadata" where item.text.hasPrefix("Up next · "):
             LabeledContent("Up next", value: String(item.text.dropFirst("Up next · ".count)))
                 .font(.subheadline.monospacedDigit())
+        case "metadata" where page?.route == "/cleanup" && item.id.hasPrefix("info-"):
+            worktreeInfo(item)
         case "metadata":
             Text(verbatim: item.text)
                 .font(.subheadline)
@@ -2014,8 +2070,8 @@ struct ScreenView: View {
         default:
             VStack(alignment: .leading, spacing: 3) {
                 if let metadata = item.metadata {
-                    if item.kind == "timeline", let date = Date.forgeTimestamp(metadata) {
-                        Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                    if let date = Date.forgeTimestamp(metadata) {
+                        ForgeTime(date: date).font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
                     } else { Text(verbatim: metadata).font(.caption).foregroundStyle(.secondary) }
                 }
                 if let key = item.key, item.text.hasPrefix(key + " · ") {
@@ -2079,11 +2135,28 @@ struct ScreenView: View {
         }
     }
 
+    // The dashboard text loses the year and seconds. Use the corresponding
+    // live reading instead of trying to parse the abbreviated UTC label.
+    private func allowanceReading(_ driver: String) -> LiveValue? {
+        guard let status = snapshot?.status else { return nil }
+        var reading: LiveValue?
+        if case .array(let streams) = status["streams"] {
+            reading = streams.first { $0["driver"]?.text == driver }?["quota"]
+        }
+        if let direct = status["decision"]?["quota"], direct["driver"]?.text == driver,
+           let newer = direct["capturedAt"]?.text.flatMap(Date.forgeTimestamp),
+           newer > (reading?["capturedAt"]?.text.flatMap(Date.forgeTimestamp) ?? .distantPast) {
+            return direct
+        }
+        return reading
+    }
+
     private func providerRow(_ item: Screen.Row, asset: UIImage, windows: [Screen.Row], paused: Bool) -> some View {
         let parts = item.text.components(separatedBy: " · ")
         let name = parts.first ?? item.text
         let lines = (item.detail ?? "").split(separator: "\n").map(String.init)
         let expanded = expandedProviders.contains(item.id)
+        let reading = expanded ? allowanceReading(item.id) : nil
         let reason = lines.first ?? ""
         let disclosure = Button {
             if !expandedProviders.insert(item.id).inserted { expandedProviders.remove(item.id) }
@@ -2105,7 +2178,7 @@ struct ScreenView: View {
                     else { Text(verbatim: reason).font(.subheadline).foregroundStyle(Color.primary.opacity(0.72)) }
                 }
                 ForEach(windows) { window in
-                    allowance(window, expanded: expanded)
+                    allowance(window, expanded: expanded, reading: reading)
                 }
                 if !expanded && windows.isEmpty, let info = lines.dropFirst().first(where: { !$0.hasPrefix("Read ") }) {
                     Text(verbatim: info).font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
@@ -2126,7 +2199,9 @@ struct ScreenView: View {
             if expanded {
                 ForEach(Array(lines.dropFirst().enumerated()), id: \.offset) { _, line in
                     let pair = line.components(separatedBy: " · ")
-                    if pair.count == 2 {
+                    if line.hasPrefix("Read "), let stamp = reading?["capturedAt"]?.text.flatMap(Date.forgeTimestamp) {
+                        ForgeTime(date: stamp, prefix: "Read ").font(.footnote)
+                    } else if pair.count == 2 {
                         LabeledContent(pair[0], value: pair[1]).font(.subheadline)
                     } else { Text(verbatim: line).font(.footnote).foregroundStyle(Color.primary.opacity(0.72)) }
                 }
@@ -2142,14 +2217,20 @@ struct ScreenView: View {
         .listRowBackground(Color(uiColor: FactoryScene.canvas))
     }
 
-    private func allowance(_ item: Screen.Row, expanded: Bool) -> some View {
+    private func allowance(_ item: Screen.Row, expanded: Bool, reading: LiveValue?) -> some View {
         let parts = item.text.components(separatedBy: " · ")
         let reserve = parts.dropFirst().compactMap { part -> Double? in
             guard part.hasPrefix("Reserve "), part.hasSuffix("%"),
                   let value = Double(part.dropFirst(8).dropLast()), (0...100).contains(value) else { return nil }
             return value
         }.first
-        let detail = parts.dropFirst().map { part in
+        let reset: Date? = {
+            guard case .array(let windows) = reading?["windows"], let driver = reading?["driver"]?.text,
+                  let window = windows.first(where: { driver + "-" + ($0["name"]?.text ?? "") == item.id })
+                else { return nil }
+            return window["resetsAt"]?.text.flatMap(Date.forgeTimestamp)
+        }()
+        let detail = parts.dropFirst().filter { reset == nil || !$0.hasPrefix("Resets ") }.map { part in
             if part.hasPrefix("Reserve "), let reserve { return "Reserve \(Int(reserve.rounded()))%" }
             return part
         }.joined(separator: " · ")
@@ -2182,8 +2263,12 @@ struct ScreenView: View {
                     Text(verbatim: item.detail ?? "Unavailable").font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
                 }
             }
-            if expanded && !detail.isEmpty {
-                Text(verbatim: detail).font(.caption).foregroundStyle(Color.primary.opacity(0.72))
+            if expanded {
+                Group {
+                    if let reset {
+                        ForgeTime(date: reset, countdown: true, prefix: (detail.isEmpty ? "" : detail + " · ") + "Resets ")
+                    } else if !detail.isEmpty { Text(verbatim: detail) }
+                }.font(.caption).foregroundStyle(Color.primary.opacity(0.72))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }.accessibilityElement(children: .combine)
@@ -2318,6 +2403,21 @@ struct ScreenView: View {
         } else { face }
     }
 
+    @ViewBuilder private func scheduleTime(_ line: String) -> some View {
+        let schedule = snapshot?.config?["schedule"]
+        if line.hasPrefix("Pauses "), let date = schedule?["offAt"]?.text.flatMap(Date.forgeTimestamp) {
+            ForgeTime(date: date, countdown: true, prefix: "Pauses ")
+        } else if line.hasPrefix("Resumes "), let date = schedule?["onAt"]?.text.flatMap(Date.forgeTimestamp) {
+            ForgeTime(date: date, countdown: true, prefix: "Resumes ")
+        } else if let date = snapshot?.status["decision"]?["at"]?.text.flatMap(Date.forgeTimestamp),
+                  line.hasPrefix("Next check ") || line.hasPrefix("Last check ") {
+            if line.hasPrefix("Next check ") {
+                let seconds: Double = if case .number(let value) = snapshot?.config?["pollSeconds"] { value } else { 60 }
+                ForgeTime(date: date.addingTimeInterval(seconds), countdown: true, prefix: "Next check ")
+            } else { ForgeTime(date: date, prefix: "Last check ") }
+        } else { Text(verbatim: line) }
+    }
+
     private func connection(_ item: Screen.Row) -> some View {
         let connected = live?.connection == .live
         let online = live?.canWrite == true
@@ -2334,7 +2434,9 @@ struct ScreenView: View {
                 .foregroundStyle(connected ? Self.runningColor : online ? Color.accentColor : .orange)
             }
             if let timing = item.detail, !timing.isEmpty {
-                Text(verbatim: timing).font(.subheadline).foregroundStyle(.secondary)
+                ForEach(timing.components(separatedBy: "\n"), id: \.self) { line in
+                    scheduleTime(line).font(.subheadline).foregroundStyle(Color.primary.opacity(0.76))
+                }
             }
         }.padding(.vertical, 4)
     }
@@ -2362,7 +2464,7 @@ struct ScreenView: View {
 
     private func fact(_ item: Screen.Row) -> some View {
         let date = item.metadata.flatMap(Date.forgeTimestamp)
-        let value = date?.formatted(date: .abbreviated, time: .shortened) ?? item.detail ?? item.metadata
+        let value = item.detail ?? item.metadata
         let image = item.text == "Provider" ? FilterSheet.providerImage(value) : nil
         let label = HStack(spacing: 6) {
             if let image { FilterSheet.mark(image) }
@@ -2372,11 +2474,13 @@ struct ScreenView: View {
             HStack(spacing: 16) {
                 label.fixedSize()
                 Spacer()
-                if let value { Text(verbatim: value).font(.subheadline.weight(.medium)).fixedSize() }
+                if let date { ForgeTime(date: date).font(.subheadline.weight(.medium)).fixedSize() }
+                else if let value { Text(verbatim: value).font(.subheadline.weight(.medium)).fixedSize() }
             }
             VStack(alignment: .leading, spacing: 4) {
                 label
-                if let value { Text(verbatim: value).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                if let date { ForgeTime(date: date).font(.subheadline) }
+                else if let value { Text(verbatim: value).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -2388,17 +2492,52 @@ struct ScreenView: View {
 
     private func event(_ item: Screen.Row) -> some View {
         let linksElsewhere = item.link?.path != nil && item.link?.path != selfRunPath
+        let eventIcons = ["job.pr": "arrow.triangle.pull", "job.created": "play.circle", "job.review": "eye",
+                          "job.complete": "checkmark.circle", "job.failed": "exclamationmark.triangle"]
+        let symbol = item.detail.flatMap { eventIcons[$0] } ?? (linksElsewhere ? "play.circle.fill" : "clock")
         return HStack(alignment: .top, spacing: 10) {
-            Image(systemName: linksElsewhere ? "play.circle.fill" : "clock")
+            Image(systemName: symbol)
                 .foregroundStyle(.tint).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: item.text).font(.subheadline.weight(.medium))
-                let stamp = item.metadata.flatMap(Date.forgeTimestamp)?.formatted(date: .abbreviated, time: .shortened)
-                let kind = item.detail?.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ")
-                Text(verbatim: [stamp ?? item.metadata, kind].compactMap { $0 }.joined(separator: " · "))
-                    .font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
+                let stamp = item.metadata.flatMap(Date.forgeTimestamp)
+                let kind = item.detail.flatMap { eventIcons[$0] == nil ? $0.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ") : nil }
+                Group {
+                    if let stamp { ForgeTime(date: stamp, suffix: kind.map { " · " + $0 } ?? "") }
+                    else { Text(verbatim: [item.metadata, kind].compactMap { $0 }.joined(separator: " · ")) }
+                }.font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    // Storage v1 omits missing values and deduplicates paths. Match against
+    // the selected row and filter catalog instead of assuming fixed offsets.
+    private func worktreeInfo(_ item: Screen.Row) -> some View {
+        let folder = page?.sections.first(where: { $0.id == "folder0" })?.visibleRows.first
+        let fields = page?.filters?.fields ?? []
+        let value = item.text
+        let field: (String, String)? = {
+            if value == folder?.key { return ("Worktree", "folder") }
+            if fields.first(where: { $0.key == "repository" })?.options.contains(where: { $0.id == value }) == true {
+                return ("Repository", "externaldrive")
+            }
+            if folder?.detail?.components(separatedBy: " · ").first == value { return ("Branch", "arrow.triangle.branch") }
+            if value.wholeMatch(of: #/[0-9a-fA-F]{7,64}/#) != nil { return ("Commit", "number") }
+            if fields.first(where: { $0.key == "ownership" })?.options.contains(where: { $0.id == value }) == true {
+                return ("Owner", "person.2")
+            }
+            return nil
+        }()
+        return VStack(alignment: .leading, spacing: 4) {
+            if let field {
+                Label(field.0, systemImage: field.1).font(.footnote.weight(.medium))
+                    .foregroundStyle(Color.primary.opacity(0.72))
+            }
+            Text(verbatim: value).font(.subheadline.monospaced()).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 3)
     }
 
     private func worktree(_ item: Screen.Row) -> some View {
@@ -2419,9 +2558,14 @@ struct ScreenView: View {
 
     // The identifier always starts the first line. Status stays aligned
     // across the list and moves below the key at larger text sizes.
-    private func ticketHeading(_ key: String, state: String?, tone: String? = nil) -> some View {
-        let code = Text(verbatim: key).font(.subheadline.monospaced().weight(.semibold))
-            .foregroundStyle(Color.primary.opacity(0.86))
+    private func ticketHeading(_ key: String, state: String?, tone: String? = nil, stamp: Date? = nil) -> some View {
+        let code = HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text(verbatim: key).font(.subheadline.monospaced().weight(.semibold))
+                .foregroundStyle(Color.primary.opacity(0.86))
+            if let stamp {
+                ForgeTime(date: stamp).font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
+            }
+        }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 code.fixedSize()
@@ -2470,17 +2614,18 @@ struct ScreenView: View {
         let asset = FilterSheet.providerImage(provider)
         let active = job?["state"]?.text == "running"
         let detail = active ? job?["title"]?.text ?? item.detail : item.detail
-        let stamp = item.metadata.flatMap(Date.forgeTimestamp)?.formatted(date: .abbreviated, time: .shortened)
+        let end = job?["completedAt"]?.text ?? job?["dismissedAt"]?.text
+        let started = item.metadata ?? job?["createdAt"]?.text
+        let stamp = (end ?? started).flatMap(Date.forgeTimestamp)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 if let asset { FilterSheet.mark(asset, size: 16) }
-                ticketHeading(item.text, state: item.status?.text, tone: item.status?.tone)
+                ticketHeading(item.text, state: item.status?.text, tone: item.status?.tone, stamp: stamp)
             }
             if let detail {
                 Text(verbatim: detail).font(.subheadline.weight(.medium))
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
             }
-            if let stamp { Text(stamp).font(.footnote).foregroundStyle(Color.primary.opacity(0.74)) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 3)
@@ -2520,10 +2665,10 @@ struct ScreenView: View {
                         content(item)
                         if !selecting, toggle != nil || item.buttons?.isEmpty != false {
                             Image(systemName: toggle?.symbol ?? "chevron.forward").font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.primary.opacity(0.48)).accessibilityHidden(true)
+                                .foregroundStyle(Color.primary.opacity(readOnly ? 0.16 : 0.48)).accessibilityHidden(true)
                         }
                     }.frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(item.text)
+                }.buttonStyle(ReadableRowStyle()).accessibilityLabel(item.text)
                     .accessibilityValue([item.detail, item.status?.text].compactMap { $0 }.joined(separator: ", "))
                     .accessibilityAddTraits(selected || activeRow ? .isSelected : [])
                 if selecting { main }
@@ -2756,6 +2901,14 @@ extension View {
     }
 }
 
+// PlainButtonStyle dims the entire label when disabled, including the
+// cached data people still need to read. Leave commands disabled separately.
+private struct ReadableRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.65 : 1)
+    }
+}
+
 // Destinations within a page are direct controls, independent of the app's
 // tab stacks. Fit the whole set when possible, including in a split pane.
 struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
@@ -2767,6 +2920,7 @@ struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Namespace private var selection
+    @ScaledMetric(relativeTo: .caption2) private var sectionWidth = 86.0
 
     private func label(_ item: Item) -> String {
         title(item) + (count(item).map { " · " + String($0) } ?? "")
@@ -2782,7 +2936,7 @@ struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
         }
     }
 
-    private func button(_ item: Item, compact: Bool) -> some View {
+    private func button(_ item: Item) -> some View {
         let active = item.id == selected
         return Button {
             if !active { choose(item) }
@@ -2798,8 +2952,8 @@ struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
                     .lineLimit(1).minimumScaleFactor(0.85)
             }
             .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.75))
-            .padding(.horizontal, compact ? 2 : 10)
-            .frame(minWidth: 44, maxWidth: compact ? .infinity : nil, minHeight: 46)
+            .padding(.horizontal, 2)
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 46)
             .background {
                 if active {
                     Capsule().fill(Color.accentColor.opacity(0.36))
@@ -2818,7 +2972,7 @@ struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
         .help(label(item))
     }
 
-    private static func symbol(_ id: String) -> String {
+    static func symbol(_ id: String) -> String {
         switch id {
         case "projects": "folder"
         case "models": "cpu"
@@ -2842,21 +2996,23 @@ struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
             ViewThatFits(in: .horizontal) {
                 if !typeSize.isAccessibilitySize && items.count <= 5 {
                     HStack(spacing: 0) {
-                        ForEach(items) { item in button(item, compact: true) }
+                        ForEach(items) { item in button(item) }
                     }.frame(minWidth: CGFloat(items.count) * 46)
                 }
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 2) {
-                            ForEach(items) { item in button(item, compact: false).id(item.id) }
-                        }.scrollTargetLayout()
+                HStack(spacing: 0) {
+                    scrollingSections
+                    Divider().frame(height: 26)
+                    Menu {
+                        ForEach(items) { item in
+                            Button(label(item), systemImage: item.id == selected ? "checkmark" : Self.symbol(item.id)) {
+                                if item.id != selected { choose(item) }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "list.bullet").frame(width: 44, height: 46).contentShape(Rectangle())
                     }
-                    .scrollIndicators(.hidden)
-                    .scrollTargetBehavior(.viewAligned)
-                    .onAppear { proxy.scrollTo(selected, anchor: .center) }
-                    .onChange(of: selected) { _, new in
-                        withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(new, anchor: .center) }
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("All sections").help("All sections")
                 }
             }
             .animation(reduceMotion ? nil : .snappy, value: selected)
@@ -2865,6 +3021,31 @@ struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
             .glassEffect(.regular, in: Capsule())
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var scrollingSections: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    // Centering an odd number of whole buttons keeps the
+                    // labels at both edges clear of the section menu.
+                    ForEach(items) { item in
+                        button(item)
+                            .containerRelativeFrame(.horizontal) { width, _ in
+                                let count: CGFloat = width >= sectionWidth * 5 ? 5 : width >= sectionWidth * 3 ? 3 : 1
+                                return (width - (count - 1) * 2) / count
+                            }
+                            .id(item.id)
+                    }
+                }.scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .onAppear { proxy.scrollTo(selected, anchor: .center) }
+            .onChange(of: selected) { _, new in
+                withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(new, anchor: .center) }
+            }
         }
     }
 }
@@ -2877,6 +3058,7 @@ struct ScreenHeader<Heading: View, Actions: View>: View {
     var companion = false
     var showsArtwork = true
     var title = ""
+    var section: String?
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.toolbarPosture) private var posture
@@ -2891,10 +3073,16 @@ struct ScreenHeader<Heading: View, Actions: View>: View {
             VStack(spacing: 0) {
                 if !merged {
                     HStack(alignment: .center, spacing: 12) {
-                        heading
-                            .padding(.vertical, artworkVisible ? 2 : 8)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .layoutPriority(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            heading
+                            if let section {
+                                Text(verbatim: section).font(.footnote.weight(.medium))
+                                    .foregroundStyle(Color.primary.opacity(0.76))
+                            }
+                        }
+                        .padding(.vertical, artworkVisible ? 2 : 8)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
                         Spacer(minLength: 0)
                         if artworkVisible {
                             ViewThatFits(in: .horizontal) {

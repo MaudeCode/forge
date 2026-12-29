@@ -69,7 +69,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             let current = sections.first { $0.id == draft.tab }
             ScreenHeader(heading: title, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems,
-                         title: name + (current.map { " · " + $0.text } ?? ""))
+                         title: name + (current.map { " · " + $0.text } ?? ""), section: current?.text)
             List {
                 if let result {
                     let ok = result.hasPrefix("Review started")
@@ -267,10 +267,6 @@ struct SettingsView: View {
                 return number.formatted(.number.precision(.fractionLength(0))) + "%"
             }
         }
-        if group.id.hasPrefix("projects."),
-           let stamp = text.components(separatedBy: " · ").last, let date = Date.forgeTimestamp(stamp) {
-            return String(text.dropLast(stamp.count)) + date.formatted(date: .abbreviated, time: .shortened)
-        }
         return text
     }
 
@@ -280,7 +276,12 @@ struct SettingsView: View {
         let kind = String(group.id.prefix { $0 != "." })
         Section {
             if let detail = group.detail {
-                Text(verbatim: summary(group, detail)).font(.subheadline).foregroundStyle(Color.primary.opacity(0.79))
+                SwiftUI.Group {
+                    if group.id.hasPrefix("projects."), let stamp = detail.components(separatedBy: " · ").last,
+                       let date = Date.forgeTimestamp(stamp) {
+                        ForgeTime(date: date, prefix: String(detail.dropLast(stamp.count)))
+                    } else { Text(verbatim: summary(group, detail)) }
+                }.font(.subheadline).foregroundStyle(Color.primary.opacity(0.79))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -289,7 +290,8 @@ struct SettingsView: View {
             }
             ForEach(group.dates ?? [], id: \.text) { stamp in
                 if let date = Date.forgeTimestamp(stamp.value) {
-                    LabeledContent(stamp.text) { Text(date.formatted(date: .abbreviated, time: .shortened)) }
+                    let future = ["Next check", "Cooldown ends", "Weekly reset", "Resets"].contains(stamp.text)
+                    LabeledContent(stamp.text) { ForgeTime(date: date, countdown: future) }
                         .font(.subheadline)
                         .listRowBackground(Color(uiColor: FactoryScene.canvas))
                 }
@@ -487,9 +489,27 @@ private struct TokenPanel: View {
             if let catalog = access.catalog {
                 if editor {
                     ForEach(catalog.fields) { field in
-                        FilterSheet.editor(field, draft: $values, largeText: typeSize.isAccessibilitySize)
-                            .autocorrectionDisabled().textInputAutocapitalization(.never)
-                            .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                        if field.id == "permissions", field.control == "chips", field.visible(values) {
+                            let enabled = Set((values[field.id] ?? "").split(separator: ",").map(String.init))
+                            Text(verbatim: field.text).font(.subheadline.weight(.semibold))
+                                .accessibilityAddTraits(.isHeader)
+                                .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                            ForEach(field.choices(values)) { option in
+                                let tools = catalog.permissions.first { $0.id == option.id }?.tools
+                                FilterSheet.choice(option.text, selected: enabled.contains(option.id),
+                                                   image: FilterSheet.optionImage(field.id, value: option.id),
+                                                   detail: tools?.joined(separator: ", ")) {
+                                    FilterSheet.toggle(option.id, in: field, draft: $values)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(field.available == false)
+                                .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                            }
+                        } else {
+                            FilterSheet.editor(field, draft: $values, largeText: typeSize.isAccessibilitySize)
+                                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                                .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                        }
                     }
                     HStack {
                         Button { cancel() } label: {

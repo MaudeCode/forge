@@ -184,11 +184,17 @@ extension FilterSheet {
         }
     }
 
-    static func choice(_ title: String, selected: Bool, image: UIImage? = nil, action: @escaping () -> Void) -> some View {
+    static func choice(_ title: String, selected: Bool, image: UIImage? = nil, detail: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
                 if let image { mark(image) }
-                Text(verbatim: title).foregroundStyle(Color(uiColor: .label))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: title).foregroundStyle(Color(uiColor: .label))
+                    if let detail, !detail.isEmpty {
+                        Text(verbatim: detail).font(.footnote.monospaced()).foregroundStyle(detailColor)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 Spacer()
                 if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
             }
@@ -235,7 +241,8 @@ extension FilterSheet {
     static func filterSymbol(_ key: String) -> UIImage? {
         let symbol = ["providers": "cpu", "projects": "folder", "tags": "tag", "tagsNot": "tag.slash",
                       "tagMode": "square.stack", "difficulties": "chart.bar", "priorities": "flag",
-                      "epicTickets": "square.stack.3d.up", "order": "arrow.up.arrow.down", "state": "circle.dotted"][key]
+                      "epicTickets": "square.stack.3d.up", "order": "arrow.up.arrow.down", "state": "circle.dotted",
+                      "view": "externaldrive", "repository": "folder", "ownership": "person.2", "sort": "arrow.up.arrow.down"][key]
         return symbol.flatMap { UIImage(systemName: $0) }
     }
 
@@ -252,9 +259,16 @@ extension FilterSheet {
         switch key {
         case "limits": symbol = ["idle": "clock", "reserve": "gauge.with.dots.needle.67percent",
                                  "labels": "tag", "providers": "square.stack.3d.up"][value]
-        case "project": symbol = "folder"
+        case "project", "repository": symbol = "folder"
+        case "view": symbol = ["present": "tray.full", "ready": "checkmark.circle", "blocked": "hand.raised", "inuse": "lock"][value]
+        case "ownership": symbol = ["factory": "play.circle", "t3-only": "bubble.left", "shared": "person.2",
+                                     "orphan": "person.slash", "unknown": "questionmark.circle"][value]
+        case "sort": symbol = ["action": "checklist", "repository": "folder", "branch": "arrow.triangle.branch",
+                                "path": "folder.badge.gearshape", "attempt": "clock", "size": "externaldrive"][value]
+        case "permissions": symbol = ["read": "eye", "dispatch": "play.circle", "stop": "stop.circle",
+                                       "dismiss": "minus.circle", "plans": "square.stack.3d.up"][value]
         case "afterPlanId": symbol = value == "none" ? "bolt" : "arrow.turn.down.right"
-        case "state": symbol = ["open": "play.circle", "waiting": "bell", "complete": "checkmark.circle",
+        case "state": symbol = ["open": "play.circle", "running": "waveform", "waiting": "bell", "complete": "checkmark.circle",
                                 "dismissed": "minus.circle", "all": "tray.full"][value]
         case "order": symbol = ["newest": "arrow.down", "oldest": "arrow.up", "priority": "flag", "queue": "list.number",
                                 "project": "folder", "title": "textformat.abc"][value]
@@ -264,7 +278,7 @@ extension FilterSheet {
         case "schedule.on", "schedule.off":
             if let split = value.firstIndex(of: "@") { return providerImage(String(value[..<split])) }
             symbol = ["manual": "hand.tap", "at": "calendar.badge.clock"][value]
-        case "kind": symbol = ["all": "list.bullet", "runs": "play.circle", "cleanup": "trash"][value]
+        case "kind": symbol = ["all": "list.bullet", "runs": "play.circle", "decision": "checkmark.shield", "cleanup": "trash", "triage": "tray"][value]
         default: return nil
         }
         return symbol.flatMap { UIImage(systemName: $0) }
