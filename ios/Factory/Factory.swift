@@ -83,7 +83,7 @@ private final class TabSwitch: NSObject, UIViewControllerAnimatedTransitioning {
 }
 
 // With the tabs along the bottom, the navigation bar is the page's only
-// header: it carries Back, the title, the section menu and the commands.
+// header. Section controls stay in their own pane.
 @Observable final class ToolbarPosture {
     var above = false
 }
@@ -97,23 +97,11 @@ extension EnvironmentValues {
 private final class DashboardHost: UIHostingController<AnyView> {
     var address = ""
     var chrome = ToolbarPosture()
-    private var titled = false
 
     func showHeader(above: Bool) {
         if chrome.above != above { chrome.above = above }
         let heading = above ? primary?.heading : nil
         if navigationItem.title != heading { navigationItem.title = heading }
-        let menu = above && (primary?.choices.count ?? 0) > 1
-        guard menu != titled else { return }
-        titled = menu
-        if menu {
-            // Read the choices when the menu opens, so it never offers a stale section.
-            navigationItem.titleMenuProvider = { [weak self] _ in
-                UIMenu(children: (self?.primary?.choices ?? []).map { choice in
-                    UIAction(title: choice.label, state: choice.selected ? .on : .off) { _ in choice.choose() }
-                })
-            }
-        } else { navigationItem.titleMenuProvider = nil }
     }
     weak var primary: PageToolbar.Bridge?
     weak var companion: PageToolbar.Bridge?
@@ -158,22 +146,14 @@ private final class DashboardHost: UIHostingController<AnyView> {
 // Keep SwiftUI actions in the editor that owns their bindings. Publish them to
 // the enclosing navigation controller, never to a global "current" window.
 struct PageToolbar: UIViewControllerRepresentable {
-    struct Choice {
-        let label: String
-        let selected: Bool
-        let choose: () -> Void
-    }
-
     let items: [UIBarButtonItem]
     var companion = false
     var heading: String?
-    var choices = [Choice]()
 
     final class Bridge: UIViewController {
         var items = [UIBarButtonItem]()
         var companion = false
         var heading: String?
-        var choices = [Choice]()
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             install()
@@ -191,7 +171,6 @@ struct PageToolbar: UIViewControllerRepresentable {
         controller.companion = companion
         controller.items = items
         controller.heading = heading
-        controller.choices = choices
         controller.install()
     }
     static func dismantleUIViewController(_ controller: Bridge, coordinator: ()) {
@@ -293,6 +272,67 @@ struct PageToolbar: UIViewControllerRepresentable {
         item.isEnabled = enabled
         if let key { item.shortcut = (key, action) }
         return item
+    }
+}
+
+// Unlike the section controls inside each page, these destinations own
+// independent stacks and carry the system tab badges.
+private struct TabPicker: View {
+    struct Shortcut {
+        let title, symbol: String
+        let perform: () -> Void
+    }
+
+    let tabs: [Screen.Entry]
+    let active: Int
+    let badges: [String?]
+    let shortcuts: [[Shortcut]]
+    let choose: (Int) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            destinations.fixedSize(horizontal: false, vertical: true)
+            ScrollView { destinations }
+        }
+    }
+
+    private var destinations: some View {
+        VStack(spacing: 2) {
+            ForEach(tabs.indices, id: \.self) { index in
+                let tab = tabs[index]
+                let current = index == active
+                Button { choose(index) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: ScreenView.symbol(tab.symbol))
+                            .frame(width: 24).accessibilityHidden(true)
+                        Text(verbatim: tab.text).fontWeight(current ? .semibold : .regular)
+                        Spacer(minLength: 6)
+                        if badges.indices.contains(index), let badge = badges[index] {
+                            Text(verbatim: badge).font(.caption.bold().monospacedDigit())
+                                .padding(.horizontal, 6).frame(minHeight: 21).foregroundStyle(.white)
+                                .background(.red, in: Capsule())
+                        }
+                        if current { Image(systemName: "checkmark").font(.footnote.bold()).accessibilityHidden(true) }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 46)
+                    .foregroundStyle(current ? Color.accentColor : .primary)
+                    .background(current ? Color.accentColor.opacity(0.14) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 17))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(current ? .isSelected : [])
+                .help(tab.text)
+                .contextMenu {
+                    ForEach(shortcuts[index].indices, id: \.self) { position in
+                        let action = shortcuts[index][position]
+                        Button(action.title, systemImage: action.symbol, action: action.perform)
+                    }
+                }
+            }
+        }
+        .padding(8)
     }
 }
 
@@ -433,7 +473,7 @@ private final class FactoryWebView: WKWebView {
     }
 }
 
-final class FactoryController: UITabBarController, UITabBarControllerDelegate, UINavigationControllerDelegate, UIContextMenuInteractionDelegate, WKNavigationDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
+final class FactoryController: UITabBarController, UITabBarControllerDelegate, UINavigationControllerDelegate, UIPopoverPresentationControllerDelegate, UIContextMenuInteractionDelegate, WKNavigationDelegate, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     private let host = Bundle.main.object(forInfoDictionaryKey: "FactoryHost") as! String
     private lazy var transport = SessionTransport(dashboard: dashboard)
     private var live: LiveStore?
@@ -453,6 +493,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var detailWidth: NSLayoutConstraint?
     private var fullRun: String?
     private var commandsAbove = false
+    private weak var destinationPicker: UIViewController?
     private var tabsCollapsed = false
     private var collapseTask: Task<Void, Never>?
     private weak var screenSheet: UIViewController?
@@ -504,6 +545,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     func openLink(_ url: URL) {
         guard let destination = dashboard.destination(url) else { return }
+        destinationPicker?.dismiss(animated: false)
         if checking || loginScreen != nil {
             launchURL = destination
             if checking && unavailableView != nil { retryUnavailable() }
@@ -808,13 +850,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         nativePath != nil && !nativeTabs.isEmpty && traitCollection.verticalBarEdge != .unspecified
     }
 
-    private func scheduleCollapse(after delay: Duration = .seconds(4)) {
+    private func scheduleCollapse() {
         collapseTask?.cancel()
         collapseTask = nil
         guard verticalTabs, !tabsCollapsed, !UIAccessibility.isVoiceOverRunning,
               !UIAccessibility.isSwitchControlRunning else { return }
         collapseTask = Task { [weak self] in
-            do { try await Task.sleep(for: delay) } catch { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
             guard let self, verticalTabs, !isTabBarHidden else { return }
             guard view.window?.windowScene?.activationState == .foregroundActive else { return }
             guard presentedViewController == nil, transitionCoordinator == nil else {
@@ -874,18 +916,21 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                            initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction],
                            animations: change)
         } else { change() }
-        // A deliberate expansion gives the user longer to choose a tab.
-        scheduleCollapse(after: .seconds(10))
+        scheduleCollapse()
     }
 
     private func resetTabs() {
+        destinationPicker?.dismiss(animated: false)
         collapseTask?.cancel()
         collapseTask = nil
         tabsCollapsed = false
     }
 
     private func layoutCommands(force: Bool) {
-        if tabsCollapsed && !verticalTabs { setTabsCollapsed(false) }
+        if tabsCollapsed && !verticalTabs {
+            destinationPicker?.dismiss(animated: false)
+            setTabsCollapsed(false)
+        }
         if force && !tabsCollapsed { scheduleCollapse() }
         // The Duo moves its tabs from the side to the bottom during rotation.
         // In that posture UIKit puts the navigation toolbar behind the tabs.
@@ -930,6 +975,34 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         }
     }
 
+    // Toggling the system tab bar back on here would repack the commands
+    // twice on a short rail. Keep the source item in place for the entire
+    // presentation, including when a tab is chosen by keyboard or touch.
+    private func showDestinations() {
+        guard verticalTabs, tabsCollapsed, presentedViewController == nil,
+              let nav = selectedViewController as? UINavigationController,
+              let page = nav.topViewController as? DashboardHost,
+              let source = page.toolbarItems?.first(where: { $0.accessibilityIdentifier == "forge.showTabs" }) else { return }
+        let picker = TabPicker(tabs: nativeTabs, active: selectedIndex,
+                               badges: (viewControllers ?? []).map { $0.tabBarItem.badgeValue },
+                               shortcuts: nativeTabs.indices.map(tabShortcuts)) { [weak self] index in
+            self?.afterPicker { [weak self] in self?.selectTab(index) }
+        }
+        let host = UIHostingController(rootView: picker)
+        host.view.backgroundColor = .clear
+        host.modalPresentationStyle = .popover
+        host.preferredContentSize = host.sizeThatFits(in: CGSize(width: 248, height: view.bounds.height * 0.8))
+        guard let popover = host.popoverPresentationController else { return }
+        popover.sourceItem = source
+        popover.permittedArrowDirections = [.left, .right]
+        popover.delegate = self
+        destinationPicker = host
+        present(host, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    func adaptivePresentationStyle(for controller: UIPresentationController,
+                                   traitCollection: UITraitCollection) -> UIModalPresentationStyle { .none }
+
     fileprivate func updateNativeToolbar(_ page: DashboardHost, animated: Bool = false) {
         guard let nav = page.navigationController, nav.topViewController === page else { return }
         let items = page.commands
@@ -938,8 +1011,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         var commands = Array(items.prefix(lead)) + PageToolbar.visibleItems(Array(items.dropFirst(lead)))
         if tabsCollapsed && nav === selectedViewController {
             let tabs = PageToolbar.button("Show tabs", destinationSymbol(for: page.address)) { [weak self] in
-                self?.setTabsCollapsed(false)
+                self?.showDestinations()
             }
+            tabs.accessibilityIdentifier = "forge.showTabs"
             tabs.sharesBackground = false
             tabs.menu = UIMenu(children: nativeTabs.enumerated().map { index, tab in
                 UIAction(title: tab.text, image: UIImage(systemName: ScreenView.symbol(tab.symbol)),
@@ -1726,24 +1800,38 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             target = hit.superview
         }
         guard let index, nativeTabs.indices.contains(index) else { return nil }
+        let shortcuts = tabShortcuts(index)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            UIMenu(children: shortcuts.map { action in
+                UIAction(title: action.title, image: UIImage(systemName: action.symbol)) { _ in action.perform() }
+            })
+        }
+    }
+
+    private func afterPicker(_ action: @escaping () -> Void) {
+        guard let destinationPicker else { action(); return }
+        destinationPicker.dismiss(animated: !UIAccessibility.isReduceMotionEnabled, completion: action)
+    }
+
+    private func tabShortcuts(_ index: Int) -> [TabPicker.Shortcut] {
         let tab = nativeTabs[index]
-        guard let url = dashboard.localPage(tab.route) else { return nil }
-        let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry, settingsEntry].compactMap { $0 }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            var actions = [
-                UIAction(title: "Open " + tab.text, image: UIImage(systemName: "arrow.right")) { [weak self] _ in self?.selectTab(index) },
-                UIAction(title: "Open in browser", image: UIImage(systemName: "safari")) { _ in UIApplication.shared.open(url) },
-                UIAction(title: "Copy link", image: UIImage(systemName: "link")) { _ in UIPasteboard.general.url = url }
-            ]
-            if tab.route == "/controls" {
-                actions += more.map { entry in
-                    UIAction(title: entry.text, image: UIImage(systemName: ScreenView.symbol(entry.symbol))) { [weak self] _ in
-                        self?.showNative(entry.route)
-                    }
+        guard let url = dashboard.localPage(tab.route) else { return [] }
+        var actions: [TabPicker.Shortcut] = [
+            .init(title: "Open " + tab.text, symbol: "arrow.right") { [weak self] in
+                self?.afterPicker { [weak self] in self?.selectTab(index) }
+            },
+            .init(title: "Open in browser", symbol: "safari") { UIApplication.shared.open(url) },
+            .init(title: "Copy link", symbol: "link") { UIPasteboard.general.url = url }
+        ]
+        if tab.route == "/controls" {
+            let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry, settingsEntry].compactMap { $0 }
+            actions += more.map { entry in
+                TabPicker.Shortcut(title: entry.text, symbol: ScreenView.symbol(entry.symbol)) { [weak self] in
+                    self?.afterPicker { [weak self] in self?.showNative(entry.route) }
                 }
             }
-            return UIMenu(children: actions)
         }
+        return actions
     }
 
     private func tabPreview() -> UITargetedPreview? {

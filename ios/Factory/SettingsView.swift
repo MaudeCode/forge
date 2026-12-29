@@ -58,18 +58,18 @@ struct SettingsView: View {
     private var sections: [Screen.Settings.Tab] {
         let tabs = draft.page?.tabs ?? []
         guard sources else { return tabs }
+        // The Inbox projection and the settings catalog list the same pages
+        // in different orders. Keep each control in the same place.
+        let order = ["triage", "discovery", "upstream", "sessions"]
         return tabs.filter { $0.paths?.contains { $0.hasPrefix("/sources") } == true || $0.id == draft.tab }
+            .sorted { (order.firstIndex(of: $0.id) ?? order.count) < (order.firstIndex(of: $1.id) ?? order.count) }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            let heading = ForgeSections(heading: title, items: sections, selected: draft.tab, title: { $0.text }, choose: pick)
             let current = sections.first { $0.id == draft.tab }
-            ScreenHeader(heading: heading, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems,
-                         title: name + (current.map { " · " + $0.text } ?? ""),
-                         choices: sections.map { tab in
-                             PageToolbar.Choice(label: tab.text, selected: tab.id == draft.tab) { pick(tab) }
-                         })
+            ScreenHeader(heading: title, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems,
+                         title: name + (current.map { " · " + $0.text } ?? ""))
             List {
                 if let result {
                     let ok = result.hasPrefix("Review started")
@@ -100,6 +100,9 @@ struct SettingsView: View {
             }
             .forgeList()
             .id(draft.tab)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                ForgeSections(items: sections, selected: draft.tab, title: { $0.text }, choose: pick)
+            }
             .refreshable { await draft.perform(.refresh) }
             .disabled(draft.busy || submitting)
             .scrollDismissesKeyboard(.interactively)
