@@ -123,7 +123,7 @@ struct ScreenView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScreenHeader(heading: heading, actions: actions, scene: page?.route ?? dashboardRoute ?? "",
-                         commands: systemBars ? toolbarItems : nil, companion: companion, showsArtwork: !showingEpic,
+                         commands: systemBars ? toolbarItems : nil, companion: companion, showsArtwork: !showingEpic && !editingQueue,
                          title: barTitle, choices: barChoices)
             if let selection = page?.selection, list.selecting {
                 HStack {
@@ -222,27 +222,14 @@ struct ScreenView: View {
                 FilterSheet(form: form) { current, values, search, apply in
                     try await edit(current, values: values, search: search, apply: apply)
                 }
-                .presentationDetents([.medium, .large])
+                .presentationDetents(form.fields.count > 4 || typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
             }
         }
         .background(Color(uiColor: FactoryScene.canvas))
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
-        .alert(review?.title ?? "", isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } }),
-               presenting: review) { decision in
-            Button(decision.confirm) {
-                guard let page, page.decision?.id == decision.id, let start = store else { return }
-                do {
-                    try start.enqueue(page)
-                    if queue { applied = ["address": applied["address"] ?? ""]; list.finish() }
-                    else if link == nil { draft["tickets"] = "" }
-                    draft["answer"] = nil
-                    reload()
-                } catch { problem = "Check the connection, ticket numbers and pending requests before starting again." }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text(verbatim: $0.message) }
+        .sheet(item: $review) { decision in startReview(decision) }
         .task(id: success) {
             guard success != nil else { return }
             do { try await Task.sleep(for: .seconds(4)); success = nil } catch {}
@@ -405,6 +392,110 @@ struct ScreenView: View {
         }
     }
 
+    // The decision is the server's reviewed snapshot. Only its presentation
+    // changes here. Submitting must still use that exact page and revision.
+    private func confirmStart(_ decision: Screen.Decision) {
+        guard review?.id == decision.id, let page, page.decision?.id == decision.id, let store else { return }
+        review = nil
+        do {
+            try store.enqueue(page)
+            if queue { applied = ["address": applied["address"] ?? ""]; list.finish() }
+            else if link == nil { draft["tickets"] = "" }
+            draft["answer"] = nil
+            reload()
+        } catch { problem = "Check the connection, ticket numbers and pending requests before starting again." }
+    }
+
+    private func startReview(_ decision: Screen.Decision) -> some View {
+        let keys = decision.items.compactMap { $0.parameters["ticket"] }.filter { !$0.isEmpty }
+        let one = keys.count == 1 ? keys.first : nil
+        let ticket = one.flatMap { key in
+            page?.sections.lazy.flatMap(\.visibleRows).first { $0.key == key && $0.text.hasPrefix(key + " · ") }
+                .map { String($0.text.dropFirst(key.count + 3)) }
+        }
+        let lines = decision.message.components(separatedBy: "\n")
+        let subject = keys.isEmpty ? (decision.items.first?.parameters["epic"] != nil ? decision.title : "Next eligible ticket")
+            : keys.joined(separator: ", ")
+        let prefix = subject + " · "
+        let model = lines.first.flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
+        let notes = Array(lines.dropFirst(model == nil ? 0 : 1))
+        let provider = decision.items.first?.parameters["provider"] ?? "auto"
+        let bypass = notes.contains { $0.hasPrefix("Override ") }
+        let large = typeSize.isAccessibilitySize || notes.count > 2 || keys.count > 3
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "play.fill").font(.headline)
+                        .foregroundStyle(.tint).frame(width: 40, height: 40)
+                        .background(Color.accentColor.opacity(0.15), in: Circle())
+                        .accessibilityHidden(true)
+                    Text(verbatim: decision.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button("Cancel", systemImage: "xmark", role: .cancel) { review = nil }
+                        .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+                        .controlSize(.large).keyboardShortcut(.cancelAction).help("Cancel")
+                }
+                if let ticket { Text(verbatim: ticket).font(.body.weight(.medium)) }
+                if keys.count > 1, model != nil {
+                    Text(verbatim: subject).font(.subheadline.monospaced().weight(.medium))
+                }
+                if let model {
+                    HStack(spacing: 9) {
+                        Image(systemName: "cpu").foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(provider == "auto" ? "Model" : "Provider").foregroundStyle(Color.primary.opacity(0.76))
+                        Spacer(minLength: 8)
+                        Text(verbatim: model).fontWeight(.semibold)
+                    }
+                    .font(.subheadline).accessibilityElement(children: .combine)
+                }
+                if !notes.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(notes.enumerated()), id: \.offset) { _, line in
+                            reviewNote(line)
+                        }
+                    }
+                }
+                Button { confirmStart(decision) } label: {
+                    HStack {
+                        Image(systemName: "play.fill").accessibilityHidden(true)
+                        Text(verbatim: decision.confirm).font(.headline)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .foregroundStyle(bypass ? Color.black : Color.white)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .tint(bypass ? Color.orange : .accentColor)
+                .disabled(readOnly || store?.canWrite != true || review?.id != decision.id)
+            }
+            .padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 16)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents(large ? [.large] : [.height(380), .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: FactoryScene.canvas))
+    }
+
+    private func reviewNote(_ line: String) -> some View {
+        let all = line == "Override all limits, including label limits and providers set to Off."
+        let warning = line.hasPrefix("Override ") || line.contains(" excluded ")
+        let icon = warning ? "exclamationmark.triangle.fill" : line.hasSuffix(" still apply") ? "checkmark.shield" : "info.circle"
+        let tint = warning ? Color.orange : Color.accentColor
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                if all { Text("All limits will be bypassed").font(.headline) }
+                let message = line == "Quota reserve still apply" ? "Quota reserve still applies" :
+                    line == "Idle time still apply" ? "Idle time still applies" : line
+                Text(verbatim: all ? "This includes label limits and providers set to Off." : message)
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14).background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+
     private func contents(_ page: Screen) -> some View {
         // Disable cached actions, not the scroll view they live in.
         List { rows(page).disabled(readOnly) }
@@ -457,20 +548,6 @@ struct ScreenView: View {
                 } else { row(head) }
                 links(head)
             }
-            if dashboardRoute == "/controls", let live {
-                let connected = live.connection == .live
-                let stateText = connected ? "Live" : live.canWrite ? "Polling" : "Offline · Read only"
-                HStack(spacing: 8) {
-                    Image(systemName: live.canWrite ? "wifi" : "wifi.slash")
-                        .foregroundStyle(connected ? Self.runningColor : live.canWrite ? Color.accentColor : .orange)
-                        .accessibilityHidden(true)
-                    Text(stateText).font(.subheadline.weight(.medium))
-                }
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .listRowBackground(Color(uiColor: FactoryScene.canvas))
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-            }
             if let progress {
                 ProgressView(progress)
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
@@ -485,14 +562,8 @@ struct ScreenView: View {
                 Section {
                     ForEach(form.fields.filter { $0.visible(draft) }) { field in
                         VStack(alignment: .leading, spacing: 6) {
-                            let showLabel = (field.control == "text" && !(draft[field.id] ?? "").isEmpty) ||
-                                (field.control == "segment" && form.id != "ticket" && !typeSize.isAccessibilitySize &&
-                                 field.choices(draft).count <= 3)
-                            if showLabel {
-                                Text(verbatim: field.text).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            let input = FilterSheet.control(field, draft: $draft, largeText: typeSize.isAccessibilitySize)
-                                .disabled(field.available == false)
+                            let input = FilterSheet.editor(field, draft: $draft, largeText: typeSize.isAccessibilitySize,
+                                                           showSegmentTitle: form.id != "ticket")
                             if field.id == "tickets" {
                                 input.autocorrectionDisabled().textInputAutocapitalization(.never)
                                     .submitLabel(.go)
@@ -507,17 +578,19 @@ struct ScreenView: View {
                             }
                         }
                         .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                     }
                 }
             }
-            if let message = page.message {
-                Self.notice(message, symbol: page.state == "error" ? "exclamationmark.triangle" : "magnifyingglass")
-                    .foregroundStyle(page.state == "error" ? .orange : .secondary)
-                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
-            }
             let sections = visibleSections(page)
+            if let message = page.message {
+                pageNotice(page, message: message, empty: sections.isEmpty)
+                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                    .listRowSeparator(.hidden)
+            }
             let only = sections.count == 1 ? sections.first : nil
-            let soleList = (only?.heading?.text == page.panel.text || only?.id == destination && page.views != nil)
+            let soleList = (only?.heading?.text == page.panel.text || only?.id == "events" && page.route == "/activity" ||
+                            only?.id == destination && page.views != nil)
                 && only?.heading?.buttons?.isEmpty != false
                 && only?.heading?.menu?.allSatisfy { $0.intent == "collapse" } != false
             ForEach(sections) { section in
@@ -593,6 +666,30 @@ struct ScreenView: View {
         }
     }
 
+    @ViewBuilder private func pageNotice(_ page: Screen, message: String, empty: Bool) -> some View {
+        let problem = page.state == "error"
+        let filtered = activeFilterCount > 0
+        let icons = ["/cleanup": "externaldrive", "/runs": "play.circle", "/activity": "clock",
+                     "/sources": "tray", "/queue": "checklist"]
+        let symbol = problem ? "exclamationmark.triangle" : filtered ? "magnifyingglass" : icons[page.route] ?? "info.circle"
+        if empty && !editingQueue && (problem || page.state == "empty" || page.route == "/queue") {
+            VStack(spacing: 12) {
+                Image(systemName: symbol).font(.largeTitle).foregroundStyle(problem ? Color.orange : .accentColor)
+                    .accessibilityHidden(true)
+                Text(verbatim: message).font(.headline).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if filtered, let filters = page.filters {
+                    chip("Clear filters", filters, Dictionary(uniqueKeysWithValues: filters.fields.map { ($0.key, $0.reset) }), "", reset: true)
+                }
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 36)
+        } else {
+            Self.notice(message, symbol: problem ? symbol : "info.circle")
+                .font(.subheadline).foregroundStyle(problem ? Color.orange : .secondary)
+                .padding(.vertical, 6)
+        }
+    }
+
     private func queryValue(_ key: String, in address: String?) -> String? {
         URLComponents(string: "/queue?" + (address ?? ""))?.queryItems?.first(where: { $0.name == key })?.value
     }
@@ -622,12 +719,13 @@ struct ScreenView: View {
             "issues": "exclamationmark.triangle", "destinations": "wrench.and.screwdriver",
             "automation": "bolt.circle", "requests": "paperplane",
             "inboxes": "tray.full", "matched": "link.circle", "history": "clock.arrow.circlepath",
-            "members": "checklist", "notes": "doc.text", "discussion": "bubble.left.and.bubble.right",
+            "members": "checklist", "notes": "doc.text",
             "facts": "info.circle", "waits": "hourglass", "blocks": "hand.raised",
             "source": "tray", "epic": "square.stack.3d.up", "runs": "play.circle",
             "progress": "chart.bar.xaxis", "timing": "timer", "totals": "chart.bar",
             "recent": "clock", "alerts": "exclamationmark.triangle", "checks": "checkmark.shield",
             "details": "doc.plaintext", "folder": "folder", "list": "externaldrive",
+            "description": "doc.text", "acceptance": "checklist", "discussion": "bubble.left.and.bubble.right",
         ]
 
     private func sectionTitle(_ heading: Screen.Heading, id: String, host: Screen.Row?) -> some View {
@@ -638,7 +736,7 @@ struct ScreenView: View {
             : id.hasPrefix("list") ? "list" : id.hasPrefix("history") ? "history" : id
         let attention = ["needs", "issues", "alerts", "held"].contains(key)
         return HStack(spacing: 7) {
-            if let symbol = heading.symbol ?? icons[key] {
+            if let symbol = heading.symbol ?? icons[key] ?? (id.hasPrefix("group-") ? "folder" : nil) {
                 Image(systemName: Self.symbol(symbol)).foregroundStyle(attention ? Color.orange : .accentColor)
                     .accessibilityHidden(true)
             }
@@ -821,13 +919,14 @@ struct ScreenView: View {
         }
     }
 
-    private func chip(_ text: String, _ form: FilterForm, _ values: [String: [String]], _ search: String) -> some View {
-        Button(text, systemImage: "xmark.circle.fill") {
+    private func chip(_ text: String, _ form: FilterForm, _ values: [String: [String]], _ search: String, reset: Bool = false) -> some View {
+        let label = reset ? text : "Remove " + text
+        return Button(text, systemImage: reset ? "arrow.counterclockwise" : "xmark.circle.fill") {
             Task {
                 do { _ = try await edit(form, values: values, search: search, apply: true) }
                 catch { unavailable() }
             }
-        }.disabled(editing || inspection != nil).buttonStyle(.bordered).buttonBorderShape(.capsule).help("Remove " + text).accessibilityLabel("Remove " + text)
+        }.disabled(editing || inspection != nil).buttonStyle(.bordered).buttonBorderShape(.capsule).help(label).accessibilityLabel(label)
     }
 
     private var startInput: [String: String] {
@@ -924,7 +1023,7 @@ struct ScreenView: View {
     // The navigation bar's copy of the heading, for the posture where it is
     // the only header.
     private var barTitle: String {
-        let name = (page ?? cached)?.panel.text ?? title
+        let name = pageTitle
         guard !showingEpic, let views = (page ?? cached)?.views, views.count > 1,
               let current = views.first(where: { $0.id == destination }) else { return name }
         return name + " · " + current.text + (current.count.map { " " + String($0) } ?? "")
@@ -938,10 +1037,16 @@ struct ScreenView: View {
         }
     }
 
+    private var pageTitle: String {
+        guard let visible = page ?? cached else { return title }
+        if visible.route == "/queue", visible.views != nil, !showingEpic { return "Queue" }
+        return visible.panel.text
+    }
+
     @ViewBuilder private var heading: some View {
         let panel = (page ?? cached)?.panel
-        let heading = Text(verbatim: panel?.text ?? title)
-            .font(showingEpic ? .headline : .title2.bold()).accessibilityAddTraits(.isHeader)
+        let heading = Text(verbatim: pageTitle)
+            .font(showingEpic || editingQueue ? .headline : .title2.bold()).accessibilityAddTraits(.isHeader)
         let commands = panel?.menu?.filter { $0.intent != "startOptions" && ($0.intent != "selectionMode" || page?.selection?.ids.isEmpty == false) }
         let label = target(heading, commands, path: pagePath)
         if let views = (page ?? cached)?.views, !views.isEmpty, !showingEpic {
@@ -1025,7 +1130,9 @@ struct ScreenView: View {
 
     private var toolbarItems: [UIBarButtonItem] {
         var items = [UIBarButtonItem]()
-        if back || editingQueue || queueParent != nil {
+        if editingQueue {
+            items.append(PageToolbar.button("Cancel editing", "xmark", key: UIKeyCommand.inputEscape, action: exitPage))
+        } else if back || queueParent != nil {
             items.append(PageToolbar.button("Back", "chevron.backward", key: UIKeyCommand.inputEscape, action: exitPage))
         }
         if let toggleList {
@@ -1496,14 +1603,17 @@ struct ScreenView: View {
     // promote known labels. Preserve all other text, including blocking reasons.
     private func stateStyle(_ state: String) -> (String, Color)? {
         switch state {
-        case "Done", "Finished", "On", "pass", "Eligible", "Confirmed": ("checkmark.circle.fill", Self.runningColor)
+        case "Done", "Finished", "Automation ready", "On", "pass", "Eligible", "Confirmed": ("checkmark.circle.fill", Self.runningColor)
         case "Running", "In progress", "Working", "Repairing": ("waveform.circle.fill", .blue)
         case "Starting", "Queued", "Pending", "Request pending", "Already queued", "Retrying": ("clock.fill", .indigo)
         case "Needs you", "Needs review", "In review", "Checking match", "Review due", "Repair due": ("bell.fill", .orange)
         case "Blocked", "Can’t start", "Held", "Paused", "Automation off", "warn", "Stale registration": ("pause.circle.fill", .orange)
         case "Failed", "Cancelled", "fail": ("xmark.circle.fill", .red)
         case "Settled", "Dismissed", "Backlog": ("minus.circle.fill", .secondary)
-        case "Ready": ("play.circle", .teal)
+        case "Ready", "Unused": ("play.circle", .teal)
+        case "In use": ("lock.fill", .blue)
+        case "Queue on": ("bolt.circle.fill", Self.runningColor)
+        case "Queue held": ("pause.circle.fill", .orange)
         case "To do", "Open": ("circle.dashed", .secondary)
         case _ where state.hasPrefix("After "): ("clock", .secondary)
         default: nil
@@ -1573,7 +1683,8 @@ struct ScreenView: View {
                 }
             } else if let detail = item.detail { Text(verbatim: detail).font(.subheadline) }
             if head && item.text != page?.panel.text {
-                Text(verbatim: "Tracker · " + item.text).font(.footnote).foregroundStyle(.secondary)
+                Text(verbatim: "Tracker · " + item.text.replacingOccurrences(of: "_", with: " "))
+                    .font(.footnote).foregroundStyle(Color.primary.opacity(0.76))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1666,6 +1777,14 @@ struct ScreenView: View {
     private func content(_ item: Screen.Row) -> some View {
         switch item.kind {
         case "count": LabeledContent(item.text, value: String(item.value ?? 0)).monospacedDigit()
+        case _ where item.id == "connection" && dashboardRoute == "/controls":
+            connection(item)
+        case _ where page?.head?.id == item.id && ["/ticket", "/runs/:id"].contains(page?.route ?? ""):
+            detailHeader(item)
+        case _ where page?.route == "/runs/:id" && (item.id.hasPrefix("fact-") || item.id.hasPrefix("time-")):
+            fact(item)
+        case _ where page?.route == "/activity" || item.id.hasPrefix("event-") && item.kind == "timeline":
+            event(item)
         case "meter":
             let value = item.value ?? 0, total = item.total ?? 0
             ProgressView(value: Double(value), total: Double(max(total, 1))) {
@@ -1674,6 +1793,11 @@ struct ScreenView: View {
             .accessibilityValue("\(value) of \(total)")
         case "notice":
             Self.notice(item.text, symbol: item.symbol).foregroundStyle(tint(item.tone))
+        case "metadata" where item.text == "Automation ready" || item.text == "Automation off":
+            stateMark(item.text)
+        case "metadata" where item.text.hasPrefix("Up next · "):
+            LabeledContent("Up next", value: String(item.text.dropFirst("Up next · ".count)))
+                .font(.subheadline.monospacedDigit())
         case "metadata":
             Text(verbatim: item.text)
                 .font(.subheadline)
@@ -1699,6 +1823,8 @@ struct ScreenView: View {
             epic(item, head: false)
         case _ where item.link?.path?.hasPrefix("/runs/") == true:
             runRow(item)
+        case _ where page?.route == "/cleanup" && item.key != nil:
+            worktree(item)
         default:
             VStack(alignment: .leading, spacing: 3) {
                 if let metadata = item.metadata {
@@ -1716,8 +1842,10 @@ struct ScreenView: View {
                     }
                     let trailing = Array(fields.dropFirst(state == nil ? 0 : 1))
                     let rest = (queue ? Self.labeled(trailing) : trailing).joined(separator: " · ")
-                    let note = Text(verbatim: rest).font(.footnote).foregroundStyle(.secondary)
-                    if let state {
+                    let note = Text(verbatim: rest).font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
+                    if queue, item.id == key, fields.first == "Ready" {
+                        ticketLine(key: code, title: title, fields: Self.labeled(Array(fields.dropFirst())))
+                    } else if let state {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             code
                             stateMark(state)
@@ -1758,7 +1886,9 @@ struct ScreenView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if let status = item.status { stateMark(status.text, tone: status.tone) }
+                if let status = item.status, item.enabled == nil || item.buttons?.first?.intent != "operate" {
+                    stateMark(status.text, tone: status.tone)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1950,7 +2080,9 @@ struct ScreenView: View {
                 }.padding(.vertical, 4)
             }
             if !title.rest.isEmpty {
-                Text(verbatim: title.rest).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                if queue && (title.rest == "Queue on" || title.rest == "Queue held") {
+                    stateMark(title.rest)
+                } else { Text(verbatim: title.rest).font(.subheadline.weight(.semibold)).foregroundStyle(.primary) }
             }
             if !idle && paused { stateMark("Paused") }
             if !idle && !counts.isEmpty {
@@ -1994,6 +2126,124 @@ struct ScreenView: View {
         } else { face }
     }
 
+    private func connection(_ item: Screen.Row) -> some View {
+        let connected = live?.connection == .live
+        let online = live?.canWrite == true
+        let label = connected ? "Live" : online ? "Polling" : "Offline · Read only"
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(verbatim: item.text).font(.headline)
+                Spacer()
+                HStack(spacing: 5) {
+                    Image(systemName: online ? "wifi" : "wifi.slash").accessibilityHidden(true)
+                    Text(label)
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(connected ? Self.runningColor : online ? Color.accentColor : .orange)
+            }
+            if let timing = item.detail, !timing.isEmpty {
+                Text(verbatim: timing).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }.padding(.vertical, 4)
+    }
+
+    private func detailHeader(_ item: Screen.Row) -> some View {
+        let run = page?.route == "/runs/:id"
+        let job = jobs[item.id]
+        let provider = providerAsset(for: job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                if run, let provider { providerMark(provider, size: 18) }
+                if run { Text(verbatim: item.text).font(.headline.monospaced()) }
+                if let status = item.status { stateMark(status.text, tone: status.tone) }
+            }
+            if let title = run ? item.detail : item.text, !title.isEmpty {
+                Text(verbatim: title).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }
+            if let note = run ? item.metadata : item.detail, !note.isEmpty {
+                Text(verbatim: note).font(.subheadline).foregroundStyle(Color.primary.opacity(0.75))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+    }
+
+    private func fact(_ item: Screen.Row) -> some View {
+        let date = item.metadata.flatMap(Date.forgeTimestamp)
+        let value = date?.formatted(date: .abbreviated, time: .shortened) ?? item.detail ?? item.metadata
+        let label = Text(verbatim: item.text).font(.subheadline).foregroundStyle(Color.primary.opacity(0.75))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                label.fixedSize()
+                Spacer()
+                if let value { Text(verbatim: value).font(.subheadline.weight(.medium)).fixedSize() }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                label
+                if let value { Text(verbatim: value).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func event(_ item: Screen.Row) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: item.link == nil ? "clock" : "play.circle.fill")
+                .foregroundStyle(.tint).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: item.text).font(.subheadline.weight(.medium))
+                let stamp = item.metadata.flatMap(Date.forgeTimestamp)?.formatted(date: .abbreviated, time: .shortened)
+                let kind = item.detail?.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ")
+                Text(verbatim: [stamp ?? item.metadata, kind].compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func worktree(_ item: Screen.Row) -> some View {
+        let parts = (item.metadata ?? "").components(separatedBy: " · ")
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Image(systemName: "folder").foregroundStyle(.tint).accessibilityHidden(true)
+                Text(verbatim: item.text).font(.subheadline.weight(.semibold))
+                Spacer()
+                if parts.count > 1, let state = parts.last { stateMark(state) }
+            }
+            if let detail = item.detail {
+                Text(verbatim: [parts.first, detail].compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(Color.primary.opacity(0.75))
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func ticketLine(key: Text, title: String, fields: [String]) -> some View {
+        // Use symbols for ranked fields only. Keep unfamiliar data verbatim.
+        let note = fields.map { field -> Text in
+            if field.hasPrefix("Predicted ") {
+                return Text("\(Image(systemName: "cpu")) \(field.dropFirst(10))")
+            }
+            if ["urgent priority", "high priority", "medium priority", "low priority"].contains(field) {
+                return Text("\(Image(systemName: "flag")) \(field.dropLast(9))")
+            }
+            if ["low difficulty", "med difficulty", "high difficulty"].contains(field) {
+                return Text("\(Image(systemName: "chart.bar")) \(field.dropLast(11))")
+            }
+            return Text(verbatim: field)
+        }.enumerated().reduce(Text("")) { $1.offset == 0 ? $1.element : Text("\($0)  \($1.element)") }
+        let caption = note.font(.footnote).foregroundStyle(Color.primary.opacity(0.75))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                key.fixedSize()
+                Text(verbatim: title).font(.subheadline.weight(.medium)).fixedSize()
+                Spacer(minLength: 8)
+                caption.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("\(key)  \(title)").font(.subheadline.weight(.medium))
+                if !fields.isEmpty { caption }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private func runRow(_ item: Screen.Row) -> some View {
         let job = jobs[item.id]
         let provider = job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text
@@ -2013,7 +2263,7 @@ struct ScreenView: View {
                     if let status = item.status {
                         stateMark(status.text, tone: status.tone).layoutPriority(1)
                     }
-                    if let stamp, !typeSize.isAccessibilitySize {
+                    if let stamp, wideRows && !typeSize.isAccessibilitySize {
                         Spacer(minLength: 4)
                         Text(stamp).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -2022,7 +2272,7 @@ struct ScreenView: View {
                     Text(verbatim: detail).font(.subheadline).foregroundStyle(.primary.opacity(0.82))
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                 }
-                if let stamp, typeSize.isAccessibilitySize {
+                if let stamp, !wideRows || typeSize.isAccessibilitySize {
                     Text(stamp).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -2056,7 +2306,8 @@ struct ScreenView: View {
                 }.buttonStyle(.plain).accessibilityLabel(item.text)
                     .accessibilityValue([item.detail, item.status?.text].compactMap { $0 }.joined(separator: ", "))
                     .accessibilityAddTraits(selected ? .isSelected : [])
-                target(main, item.menu, path: path, item: item)
+                if selecting { main }
+                else { target(main, item.menu, path: path, item: item) }
             } else if let menu = item.menu, !menu.isEmpty {
                 target(content(item).accessibilityElement(children: .contain), menu, path: path, item: item)
             } else {
@@ -2067,18 +2318,22 @@ struct ScreenView: View {
                     set: { _ in invoke(action, path: path, item: item, section: nil) }))
                     .labelsHidden().accessibilityLabel(action.text)
                     .disabled(!enabled(action, path: path, item: item, section: nil))
-            } else { buttons(item.buttons, path: path, item: item).buttonStyle(.borderless) }
+            } else if !selecting { buttons(item.buttons, path: path, item: item).buttonStyle(.borderless) }
             if item.link == nil, !selecting, let menu = item.menu, !menu.isEmpty,
                page?.selection != nil || item.links != nil || dashboardRoute != nil && item.enabled == nil {
-                Menu {
-                    buttons(menu, path: path, item: item, menu: true)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                if menu.count == 1, menu.first?.symbol != nil {
+                    buttons(menu, path: path, item: item).buttonStyle(.borderless)
+                } else {
+                    Menu {
+                        buttons(menu, path: path, item: item, menu: true)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("More actions for " + item.text)
+                    .help("More actions for " + item.text)
                 }
-                .accessibilityLabel("More actions for " + item.text)
-                .help("More actions for " + item.text)
             }
         }
         .listRowInsets(EdgeInsets(
@@ -2127,7 +2382,7 @@ struct ScreenView: View {
                                 .font(.subheadline.weight(.medium))
                         }
                         .padding(.leading, indented ? 28 : 0)
-                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel(link.text)
@@ -2353,9 +2608,12 @@ struct ScreenHeader<Heading: View, Actions: View>: View {
                             .layoutPriority(1)
                         Spacer(minLength: 0)
                         if artworkVisible {
-                            Image(artwork).interpolation(.none).resizable().scaledToFit()
-                                .frame(maxWidth: 220, maxHeight: 48, alignment: .bottomTrailing)
-                                .accessibilityHidden(true)
+                            ViewThatFits(in: .horizontal) {
+                                let skyline = Image(artwork).interpolation(.none).resizable().scaledToFit()
+                                skyline.frame(width: 210, height: 48, alignment: .bottomTrailing)
+                                skyline.frame(width: 120, height: 40, alignment: .bottomTrailing)
+                                Color.clear.frame(width: 0, height: 0)
+                            }.accessibilityHidden(true)
                         }
                     }
                     .padding(.leading, 16).padding(.trailing, 8)

@@ -452,6 +452,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var detailWidth: NSLayoutConstraint?
     private var fullRun: String?
     private var commandsAbove = false
+    private var tabsCollapsed = false
+    private var collapseTask: Task<Void, Never>?
     private weak var screenSheet: UIViewController?
     private let liveDirectory: URL
     private var checking = true
@@ -652,6 +654,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func showSignIn(busy: Bool = false, message: String? = nil) {
+        resetTabs()
         let login = SignIn(host: host, pairing: nativeMode == "pairing", busy: busy, message: message) { [weak self] input in
             self?.startSignIn(input)
         }
@@ -690,7 +693,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     func resume() {
         if unavailableView != nil { retryUnavailable() }
-        else if nativePath != nil { live?.foreground() }
+        else if nativePath != nil { live?.foreground(); scheduleCollapse() }
         else if rail?.signedIn == true {
             live?.dashboardConnection(rail?.connected == true)
             live?.reconcile()
@@ -698,6 +701,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     func suspend() {
+        collapseTask?.cancel()
         warming?.cancel()
         live?.suspend()
     }
@@ -723,6 +727,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func showLogin() {
+        resetTabs()
         if web == nil { prepareWeb() }
         web.accessibilityElementsHidden = false
         setViewControllers([page()], animated: false)
@@ -796,7 +801,49 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         layoutCommands(force: false)
     }
 
+    // UIKit compresses a crowded vertical bar. On an idle side rail the
+    // selected stack stays mounted while one system item replaces the tabs.
+    private var verticalTabs: Bool {
+        nativePath != nil && !nativeTabs.isEmpty && traitCollection.verticalBarEdge != .unspecified
+    }
+
+    private func scheduleCollapse(after delay: Duration = .seconds(4)) {
+        collapseTask?.cancel()
+        collapseTask = nil
+        guard verticalTabs, !tabsCollapsed, !UIAccessibility.isVoiceOverRunning,
+              !UIAccessibility.isSwitchControlRunning else { return }
+        collapseTask = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, verticalTabs, !isTabBarHidden else { return }
+            guard view.window?.windowScene?.activationState == .foregroundActive else { return }
+            guard presentedViewController == nil, transitionCoordinator == nil else {
+                scheduleCollapse()
+                return
+            }
+            setTabsCollapsed(true)
+        }
+    }
+
+    private func setTabsCollapsed(_ collapsed: Bool) {
+        guard collapsed != tabsCollapsed, nativePath != nil else { return }
+        tabsCollapsed = collapsed
+        setTabBarHidden(collapsed, animated: !UIAccessibility.isReduceMotionEnabled)
+        if let page = (selectedViewController as? UINavigationController)?.topViewController as? DashboardHost {
+            updateNativeToolbar(page)
+        }
+        // A deliberate expansion gives the user longer to choose a tab.
+        scheduleCollapse(after: .seconds(10))
+    }
+
+    private func resetTabs() {
+        collapseTask?.cancel()
+        collapseTask = nil
+        tabsCollapsed = false
+    }
+
     private func layoutCommands(force: Bool) {
+        if tabsCollapsed && !verticalTabs { setTabsCollapsed(false) }
+        if force && !tabsCollapsed { scheduleCollapse() }
         // The Duo moves its tabs from the side to the bottom during rotation.
         // In that posture UIKit puts the navigation toolbar behind the tabs.
         guard !isTabBarHidden, let nav = selectedViewController as? UINavigationController else { return }
@@ -811,7 +858,15 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     fileprivate func updateNativeToolbar(_ page: DashboardHost) {
         guard let nav = page.navigationController, nav.topViewController === page else { return }
-        place(PageToolbar.visibleItems(page.commands), on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
+        var commands = PageToolbar.visibleItems(page.commands)
+        if tabsCollapsed && nav === selectedViewController {
+            let tabs = PageToolbar.button("Show tabs", "square.grid.2x2.fill") { [weak self] in self?.setTabsCollapsed(false) }
+            let count = viewControllers?.compactMap { $0.tabBarItem.badgeValue.flatMap(Int.init) }.max() ?? 0
+            if count > 0 { tabs.badge = .count(count) }
+            tabs.tintColor = view.tintColor
+            commands.append(tabs)
+        }
+        place(commands, on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
     }
 
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
@@ -1000,6 +1055,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         guard let entry, entry.valid else { rollback(path); return }
         let first = nativePath == nil
         if first {
+            resetTabs()
             setViewControllers(nativeTabs.map {
                 let nav = page($0.text, icon: ScreenView.symbol($0.symbol))
                 nav.delegate = self
@@ -1047,7 +1103,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 })
         } else {
             let list = ["/queue", "/runs", "/cleanup", "/sources"].contains(entry.route)
-            let tabTitle = entry.route == "/sources" ? nativeTabs[owner].text : nil
+            let tabTitle = ["/sources", "/queue"].contains(entry.route) ? nativeTabs[owner].text : nil
             var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil, titleOverride: tabTitle)
             screen.initialStart = initial
             screen.opening = subject.flatMap { live.summary(for: $0) }
@@ -1090,6 +1146,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             nav.setViewControllers(Array(nav.viewControllers.dropLast()) + [root], animated: false)
         }
         if let url = dashboard.localPage(path) { rememberPage(url) }
+        scheduleCollapse()
         live.select(.init(sections: [.upNext, .epics, .sessionTickets]))
     }
 
@@ -1119,6 +1176,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         guard nativeTabs.indices.contains(selectedIndex) else { return }
         nativePath = page.address
         currentTab = nativeTabs[selectedIndex].route
+        scheduleCollapse()
         updateNativeToolbar(page)
         rememberPage(dashboard.localPage(page.address))
     }
@@ -1605,7 +1663,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
-        if nativePath != nil { selectTab(selectedIndex); return }
+        if nativePath != nil { selectTab(selectedIndex); scheduleCollapse(); return }
         guard let rail, rail.tabs.indices.contains(selectedIndex) else { return }
         attach(rail)
         command("navigate", path: rail.tabs[selectedIndex].path)
@@ -1680,9 +1738,17 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func updateBadges(_ counts: [Int]) {
+        var changed = false
         for (count, controller) in zip(counts, viewControllers ?? []) {
             let badge = count > 0 ? String(count) : nil
-            if controller.tabBarItem.badgeValue != badge { controller.tabBarItem.badgeValue = badge }
+            if controller.tabBarItem.badgeValue != badge {
+                controller.tabBarItem.badgeValue = badge
+                changed = true
+            }
+        }
+        if changed && tabsCollapsed,
+           let page = (selectedViewController as? UINavigationController)?.topViewController as? DashboardHost {
+            updateNativeToolbar(page)
         }
     }
 

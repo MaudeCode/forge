@@ -11,17 +11,19 @@ struct SignIn: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 24) {
-                VStack(spacing: 8) {
+            VStack(spacing: editing ? 12 : 22) {
+                VStack(spacing: 12) {
                     if !editing {
                         Image("ForgeNow").interpolation(.none).resizable().scaledToFit()
                             .frame(maxWidth: 340)
                             .accessibilityHidden(true)
                     }
                     Text(pairing ? "Pair with Forge" : "Sign in to Forge")
-                        .font(.largeTitle.bold())
-                    Text(verbatim: host)
-                        .foregroundStyle(.secondary)
+                        .font(editing ? .title2.bold() : .largeTitle.bold())
+                    HStack(spacing: 6) {
+                        Image(systemName: "server.rack").accessibilityHidden(true)
+                        Text(verbatim: host)
+                    }.font(.subheadline).foregroundStyle(Color.primary.opacity(0.8))
                 }
                 if pairing {
                     VStack(alignment: .leading, spacing: 12) {
@@ -42,8 +44,9 @@ struct SignIn: View {
                             .onSubmit { if !code.isEmpty && !busy { connect() } }
                         if !editing {
                             Text("Run `forge web-pair` on your Mac. Links expire after 10 minutes.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.primary.opacity(0.78))
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -76,7 +79,7 @@ struct SignIn: View {
             .overlay { if busy { ProgressView("Signing in").labelsHidden() } }
             .multilineTextAlignment(.center)
             .frame(maxWidth: 380)
-            .padding(28)
+            .padding(.horizontal, 24).padding(.vertical, editing ? 12 : 24)
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.center, for: .alignment)

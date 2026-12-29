@@ -99,6 +99,7 @@ struct SettingsView: View {
                 }
             }
             .forgeList()
+            .id(draft.tab)
             .refreshable { await draft.perform(.refresh) }
             .disabled(draft.busy || submitting)
             .scrollDismissesKeyboard(.interactively)
@@ -205,7 +206,7 @@ struct SettingsView: View {
                 .listRowBackground(Color(uiColor: FactoryScene.canvas))
         }
         ForEach(tab.groups.filter { $0.parent == nil && $0.order == nil }) { group($0) }
-        if !rows.isEmpty {
+        if rows.count > 1 {
             Section {
                 ForEach(rows) { row in
                     HStack {
@@ -225,17 +226,45 @@ struct SettingsView: View {
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
                 }
             }
-            if let active {
-                group(active)
-                ForEach(tab.groups.filter { $0.parent == active.id }) { group($0) }
-            }
+        }
+        if let active {
+            group(active, single: rows.count == 1)
+            ForEach(tab.groups.filter { $0.parent == active.id }) { group($0) }
         }
     }
 
-    @ViewBuilder private func group(_ group: Group) -> some View {
+    private static let groupIcons = [
+        "projects": "folder", "setup": "wrench.and.screwdriver", "presets": "list.number",
+        "models": "cpu", "schedule": "calendar.badge.clock", "concurrency": "square.stack.3d.up",
+        "timing": "timer", "quota": "gauge.with.dots.needle.67percent", "cowtail": "bell",
+        "milestones": "flag", "triage": "tray", "reports": "tray", "discovery": "magnifyingglass",
+        "session": "bubble.left.and.bubble.right", "upstream": "shippingbox", "unconfigured": "shippingbox",
+        "repair": "wrench", "access": "key"
+    ]
+
+    // Only quota readings and discovery dates are machine-formatted in v1.
+    private func summary(_ group: Group, _ text: String) -> String {
+        if group.id.hasPrefix("models.") { return FilterSheet.providerName(text) }
+        if group.id.hasPrefix("quota.") {
+            return text.replacing(#/(\d+\.\d+)%/#) { match in
+                guard let number = Double(match.1), number.isFinite else { return String(match.0) }
+                return number.formatted(.number.precision(.fractionLength(0))) + "%"
+            }
+        }
+        if group.id.hasPrefix("projects."),
+           let stamp = text.components(separatedBy: " · ").last, let date = Date.forgeTimestamp(stamp) {
+            return String(text.dropLast(stamp.count)) + date.formatted(date: .abbreviated, time: .shortened)
+        }
+        return text
+    }
+
+    @ViewBuilder private func group(_ group: Group, single: Bool = false) -> some View {
+        let menu = single ? group.menu.filter { $0.intent != "choose" } : group.head ?? group.menu
+        let extras = menu.filter { entry in !group.actions.contains { $0.id == entry.id } }
+        let kind = String(group.id.prefix { $0 != "." })
         Section {
             if let detail = group.detail {
-                Text(verbatim: detail).foregroundStyle(.secondary)
+                Text(verbatim: summary(group, detail)).font(.subheadline).foregroundStyle(Color.primary.opacity(0.79))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -245,6 +274,7 @@ struct SettingsView: View {
             ForEach(group.dates ?? [], id: \.text) { stamp in
                 if let date = Date.forgeTimestamp(stamp.value) {
                     LabeledContent(stamp.text) { Text(date.formatted(date: .abbreviated, time: .shortened)) }
+                        .font(.subheadline)
                         .listRowBackground(Color(uiColor: FactoryScene.canvas))
                 }
             }
@@ -255,7 +285,7 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Color(uiColor: FactoryScene.canvas))
             } else { fields(group) }
-            if !group.actions.isEmpty {
+            if group.actions.count > 1 {
                 HStack {
                     Spacer()
                     commands(group.actions, inline: true)
@@ -264,14 +294,17 @@ struct SettingsView: View {
                 .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
         } header: {
-            HStack {
+            HStack(spacing: 8) {
+                if let icon = Self.groupIcons[kind] {
+                    Image(systemName: icon).foregroundStyle(.tint).accessibilityHidden(true)
+                }
                 Text(verbatim: group.text)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                let menu = group.head ?? group.menu
-                if !menu.isEmpty {
-                    Menu { commands(menu) } label: {
+                    .font(.headline)
+                    .foregroundStyle(Color.primary)
+                Spacer(minLength: 0)
+                if group.actions.count == 1 { commands(group.actions, inline: true) }
+                if !extras.isEmpty {
+                    Menu { commands(extras) } label: {
                         Image(systemName: "ellipsis.circle")
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
@@ -281,14 +314,18 @@ struct SettingsView: View {
                 }
                 if group.parent != nil && group.order != nil { handle(group) }
             }
-            .screenMenu(group.head ?? group.menu) { menu, _ in commands(menu) }
+            .frame(minHeight: 36)
+            .buttonStyle(.borderless)
+            .screenMenu(menu) { menu, _ in commands(menu) }
             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 2, trailing: 6))
         }
     }
 
     private func fields(_ group: Group) -> some View {
         ForEach(group.fields.filter { $0.visible(draft.values) }) { field in
-            control(field).listRowBackground(Color(uiColor: FactoryScene.canvas))
+            control(field)
+                .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                .listRowBackground(Color(uiColor: FactoryScene.canvas))
         }
     }
 
@@ -315,13 +352,8 @@ struct SettingsView: View {
             }
         })
         VStack(alignment: .leading, spacing: 6) {
-            if (field.control == "text" && !(draft.values[field.id] ?? "").isEmpty) || (field.control == "segment" && !typeSize.isAccessibilitySize &&
-                field.choices(draft.values).count <= 3) {
-                Text(verbatim: field.text).font(.subheadline).foregroundStyle(.secondary)
-            }
-            FilterSheet.control(field, draft: values, largeText: typeSize.isAccessibilitySize)
+            FilterSheet.editor(field, draft: values, largeText: typeSize.isAccessibilitySize)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
-                .disabled(field.available == false)
             if draft.invalid(field) { Text("Check " + field.text).foregroundStyle(.red).font(.footnote) }
         }
     }
@@ -432,7 +464,7 @@ private struct TokenPanel: View {
             if let catalog = access.catalog {
                 if editor {
                     ForEach(catalog.fields) { field in
-                        FilterSheet.control(field, draft: $values, largeText: typeSize.isAccessibilitySize)
+                        FilterSheet.editor(field, draft: $values, largeText: typeSize.isAccessibilitySize)
                             .autocorrectionDisabled().textInputAutocapitalization(.never)
                             .listRowBackground(Color(uiColor: FactoryScene.canvas))
                     }
@@ -475,7 +507,7 @@ private struct TokenPanel: View {
                     .help(catalog.create.text)
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
                     if catalog.tokens.isEmpty {
-                        Text("No tokens").foregroundStyle(.secondary)
+                        ScreenView.notice("No tokens", symbol: "key").foregroundStyle(.secondary)
                             .listRowBackground(Color(uiColor: FactoryScene.canvas))
                     }
                     ForEach(catalog.tokens) { token in
@@ -504,9 +536,8 @@ private struct TokenPanel: View {
             }
         } header: {
             HStack {
-                Text("MCP clients")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                Image(systemName: "key").foregroundStyle(.tint).accessibilityHidden(true)
+                Text("MCP clients").font(.headline).foregroundStyle(Color.primary)
                 Spacer()
                 Button {
                     Task { await access.perform(.list) }
@@ -572,7 +603,8 @@ private struct TokenDisclosure: View {
         NavigationStack {
             Form {
                 if phase == .active, let secret = access.disclosure {
-                    Text("Copy the token now. It won’t be shown again.")
+                    ScreenView.notice("Copy the token now. It won’t be shown again.", symbol: "key.fill")
+                        .font(.subheadline.weight(.medium))
                     Text(verbatim: secret).font(.body.monospaced()).privacySensitive().accessibilityHidden(true)
                     Button(copied ? "Copied" : "Copy token", systemImage: copied ? "checkmark" : "doc.on.doc") {
                         guard let value = access.disclosure else { return }
@@ -582,7 +614,10 @@ private struct TokenDisclosure: View {
                     }.help("Copy token")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
             .navigationTitle("New token")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 Button("Done", systemImage: "checkmark") { access.clearDisclosure() }.help("Done")
             }

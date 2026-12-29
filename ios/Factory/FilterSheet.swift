@@ -31,17 +31,12 @@ struct FilterSheet: View {
                     ForEach(form.fields) { field in
                         NavigationLink(value: field.key) {
                             LabeledContent(field.label) {
-                                Text(summary(field)).foregroundStyle(Self.detailColor)
-                            }
+                                Text(summary(field)).foregroundStyle(field.active.isEmpty ? Self.detailColor : Color.accentColor)
+                                    .lineLimit(2).multilineTextAlignment(.trailing)
+                            }.font(.subheadline).frame(minHeight: 34)
                         }
                     }
                 }
-                Button(form.title == nil ? "Clear filters" : "Reset options", systemImage: "xmark.circle") {
-                    text = ""
-                    submit(Dictionary(uniqueKeysWithValues: form.fields.map { ($0.key, $0.reset) }))
-                }
-                .tint(.primary)
-                .disabled(busy || (text.isEmpty && !form.fields.contains { $0.selected != $0.reset }))
             }
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
@@ -50,6 +45,12 @@ struct FilterSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(form.title == nil ? "Clear filters" : "Reset options", systemImage: "arrow.counterclockwise") {
+                        text = ""
+                        submit(Dictionary(uniqueKeysWithValues: form.fields.map { ($0.key, $0.reset) }))
+                    }.disabled(busy || (text.isEmpty && !form.fields.contains { $0.selected != $0.reset }))
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(form.title == nil ? "Apply filters" : "Apply options", systemImage: "checkmark") { submit(form.values, apply: true) }
@@ -163,6 +164,30 @@ extension FilterSheet {
         draft.wrappedValue[field.id] = ids.joined(separator: ",")
     }
 
+    static func providerName(_ raw: String) -> String {
+        let fields = raw.components(separatedBy: " · ")
+        guard let driver = fields.first, let name = ["claudeAgent": "Claude", "codex": "Codex", "antigravity": "Antigravity"][driver] else { return raw }
+        return ([name] + fields.dropFirst().filter { $0 != driver }).joined(separator: " · ")
+    }
+
+    // Keep labels in place as a draft changes, including the first keystroke.
+    static func editor(_ field: Screen.Form.Field, draft: Binding<[String: String]>,
+                       largeText: Bool, showSegmentTitle: Bool = true) -> some View {
+        let showTitle = field.control == "text" ||
+            (field.control == "segment" && showSegmentTitle && !largeText && field.choices(draft.wrappedValue).count <= 3)
+        return VStack(alignment: .leading, spacing: 6) {
+            if showTitle {
+                Text(verbatim: field.text).font(.footnote.weight(.medium))
+                    .foregroundStyle(Color.primary.opacity(0.76)).accessibilityHidden(true)
+            }
+            control(field, draft: draft, largeText: largeText)
+                .disabled(field.available == false)
+        }
+        .font(.subheadline)
+        .padding(.vertical, showTitle ? 4 : 1)
+        .frame(minHeight: 36)
+    }
+
     @ViewBuilder
     static func control(_ field: Screen.Form.Field, draft: Binding<[String: String]>, largeText: Bool) -> some View {
         let value = Binding(get: { draft.wrappedValue[field.id] ?? field.initial },
@@ -170,7 +195,14 @@ extension FilterSheet {
         let choices = field.choices(draft.wrappedValue)
         switch field.control {
         case "search": search(field.text, text: value)
-        case "text": TextField(field.text, text: value)
+        case "text":
+            let hint = field.id == "tickets" ? (field.required == true ? "Ticket key" : "Next eligible ticket") :
+                field.text.hasPrefix("Add ") ? field.text : "Enter " + field.text.lowercased()
+            TextField(field.text, text: value, prompt: Text(verbatim: hint).foregroundStyle(Color.primary.opacity(0.62)))
+                .font(.body)
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityLabel(field.text)
         case "toggle", "switch":
             Toggle(field.text, isOn: Binding(get: { value.wrappedValue == "true" },
                                              set: { value.wrappedValue = String($0) }))
@@ -179,20 +211,38 @@ extension FilterSheet {
                 if !choices.contains(where: { $0.id == value.wrappedValue }) {
                     Text(value.wrappedValue.isEmpty ? "Select" : value.wrappedValue).tag(value.wrappedValue)
                 }
-                ForEach(choices) { option in Text(verbatim: option.text).tag(option.value) }
+                ForEach(choices) { option in
+                    Text(verbatim: field.id.hasSuffix(".provider") ? providerName(option.text) : option.text).tag(option.value)
+                }
             }
             if field.control == "segment", choices.count <= 3, !largeText {
                 picker.pickerStyle(.segmented)
             } else { picker.pickerStyle(.menu) }
         case "chips":
-            Text(verbatim: field.text).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(choices) { option in
-                let ids = value.wrappedValue.split(separator: ",").map(String.init)
-                let selected = ids.contains(option.id)
-                choice(option.text, selected: selected) {
-                    toggle(option.id, in: field, draft: draft)
-                }.buttonStyle(.borderless)
+            let selected = value.wrappedValue.split(separator: ",").map(String.init)
+            let names = choices.filter { selected.contains($0.id) }.map(\.text)
+            Menu {
+                ForEach(choices) { option in
+                    Toggle(option.text, isOn: Binding(get: {
+                        (draft.wrappedValue[field.id] ?? field.initial).split(separator: ",").contains(Substring(option.id))
+                    }, set: { enabled in
+                        let current = (draft.wrappedValue[field.id] ?? field.initial).split(separator: ",")
+                        if current.contains(Substring(option.id)) != enabled { toggle(option.id, in: field, draft: draft) }
+                    }))
+                }
+            } label: {
+                HStack {
+                    Text(verbatim: field.text).foregroundStyle(Color.primary)
+                    Spacer()
+                    let all = field.id == "limits" && !names.isEmpty && names.count == choices.count
+                    Text(verbatim: names.isEmpty ? "None" : all ? "All \(names.count)" : names.joined(separator: ", "))
+                        .multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                }.frame(minHeight: 44).contentShape(Rectangle())
             }
+            .menuActionDismissBehavior(.disabled)
+            .buttonStyle(.borderless)
+            .help(field.text)
         case "datetime":
             if let date = Date.forgeTimestamp(field.initial) {
                 DatePicker(field.text, selection: Binding(get: { Date.forgeTimestamp(value.wrappedValue) ?? date },
@@ -207,20 +257,39 @@ extension FilterSheet {
                             set: { value.wrappedValue = $0 ? "unlimited" : String(low) }))
                 }
                 if value.wrappedValue != "unlimited" {
-                    let label = "\(field.text) · \(number.wrappedValue)"
                     if field.control == "range" {
-                        Text(label).monospacedDigit()
+                        HStack {
+                            Text(verbatim: field.text)
+                            Spacer()
+                            Text(String(number.wrappedValue)).monospacedDigit().fontWeight(.semibold)
+                        }
                         Slider(value: Binding(get: { Double(number.wrappedValue) }, set: { number.wrappedValue = Int($0.rounded()) }),
                                in: Double(low)...Double(high), step: Double(field.step ?? 1)) { Text(field.text) }
                     } else {
-                        Stepper(label, value: number, in: low...high, step: field.step ?? 1).monospacedDigit()
-                        if field.control == "slots" {
-                            Picker(field.text, selection: value) {
-                                ForEach(choices) { option in Text(verbatim: option.text).tag(option.value) }
-                                if !choices.contains(where: { $0.value == value.wrappedValue }) {
-                                    Text("Custom").tag(value.wrappedValue)
-                                }
-                            }.pickerStyle(.menu).labelsHidden()
+                        HStack(spacing: 8) {
+                            HStack {
+                                Text(verbatim: field.text)
+                                Spacer()
+                                if field.control == "slots" {
+                                    Menu {
+                                        ForEach(choices) { option in
+                                            Button { value.wrappedValue = option.id } label: {
+                                                if option.id == value.wrappedValue { Label(option.text, systemImage: "checkmark") }
+                                                else { Text(verbatim: option.text) }
+                                            }
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(String(number.wrappedValue)).fontWeight(.semibold).monospacedDigit()
+                                            Image(systemName: "chevron.down").font(.caption2)
+                                        }.frame(minWidth: 44, minHeight: 44)
+                                    }
+                                    .accessibilityLabel(field.text + " presets").help(field.text + " presets")
+                                } else { Text(String(number.wrappedValue)).fontWeight(.semibold).monospacedDigit() }
+                            }
+                            Stepper(field.text, value: number, in: low...high, step: field.step ?? 1)
+                                .labelsHidden().accessibilityLabel(field.text)
+                                .accessibilityValue(String(number.wrappedValue))
                         }
                     }
                 }
