@@ -82,10 +82,39 @@ private final class TabSwitch: NSObject, UIViewControllerAnimatedTransitioning {
     }
 }
 
+// With the tabs along the bottom, the navigation bar is the page's only
+// header: it carries Back, the title, the section menu and the commands.
+@Observable final class ToolbarPosture {
+    var above = false
+}
+
+extension EnvironmentValues {
+    @Entry var toolbarPosture: ToolbarPosture? = nil
+}
+
 // Commands belong to the page, including when another tab or a pushed detail
 // is in front of it. UIKit owns both bars and the interactive pop gesture.
 private final class DashboardHost: UIHostingController<AnyView> {
     var address = ""
+    var chrome = ToolbarPosture()
+    private var titled = false
+
+    func showHeader(above: Bool) {
+        if chrome.above != above { chrome.above = above }
+        let heading = above ? primary?.heading : nil
+        if navigationItem.title != heading { navigationItem.title = heading }
+        let menu = above && (primary?.choices.count ?? 0) > 1
+        guard menu != titled else { return }
+        titled = menu
+        if menu {
+            // Read the choices when the menu opens, so it never offers a stale section.
+            navigationItem.titleMenuProvider = { [weak self] _ in
+                UIMenu(children: (self?.primary?.choices ?? []).map { choice in
+                    UIAction(title: choice.label, state: choice.selected ? .on : .off) { _ in choice.choose() }
+                })
+            }
+        } else { navigationItem.titleMenuProvider = nil }
+    }
     weak var primary: PageToolbar.Bridge?
     weak var companion: PageToolbar.Bridge?
 
@@ -129,12 +158,22 @@ private final class DashboardHost: UIHostingController<AnyView> {
 // Keep SwiftUI actions in the editor that owns their bindings. Publish them to
 // the enclosing navigation controller, never to a global "current" window.
 struct PageToolbar: UIViewControllerRepresentable {
+    struct Choice {
+        let label: String
+        let selected: Bool
+        let choose: () -> Void
+    }
+
     let items: [UIBarButtonItem]
     var companion = false
+    var heading: String?
+    var choices = [Choice]()
 
     final class Bridge: UIViewController {
         var items = [UIBarButtonItem]()
         var companion = false
+        var heading: String?
+        var choices = [Choice]()
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             install()
@@ -151,6 +190,8 @@ struct PageToolbar: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Bridge, context: Context) {
         controller.companion = companion
         controller.items = items
+        controller.heading = heading
+        controller.choices = choices
         controller.install()
     }
     static func dismantleUIViewController(_ controller: Bridge, coordinator: ()) {
@@ -172,7 +213,13 @@ struct PageToolbar: UIViewControllerRepresentable {
             if !item.isEnabled { action.attributes.insert(.disabled) }
             return action
         }
-        let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: overflow))
+        // Stop and remove commands sit in their own group at the end of the
+        // same menu, away from the commands beside them.
+        let risky = overflow.filter { $0.attributes.contains(.destructive) }
+        var children: [UIMenuElement] = overflow.filter { !$0.attributes.contains(.destructive) }
+        if !risky.isEmpty { children.append(UIMenu(options: .displayInline, children: risky)) }
+        let menu = Item(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: children))
+        menu.symbol = "ellipsis.circle"
         menu.title = "More actions"
         menu.accessibilityLabel = "More actions"
         let visible = actions.prefix(direct)
@@ -183,6 +230,56 @@ struct PageToolbar: UIViewControllerRepresentable {
     // between bars. Titles come from the server and are not shortcut identifiers.
     final class Item: UIBarButtonItem {
         var shortcut: (input: String, invoke: () -> Void)?
+        var symbol: String?
+        // The menu's actions write through a binding that outlives a render,
+        // so the installed menu can stay when only its checkmarks change.
+        var keepsMenu = false
+    }
+
+    // Reuse the installed buttons when a refresh changes only what they do,
+    // count or check. Replacing a button closes the menu it has open.
+    static func adopt(_ fresh: [UIBarButtonItem], onto shown: [UIBarButtonItem]) -> Bool {
+        guard fresh.count == shown.count else { return false }
+        let pairs = Array(zip(shown, fresh))
+        let same = pairs.allSatisfy { pair in
+            guard let old = pair.0 as? Item, let new = pair.1 as? Item else { return pair.0 === pair.1 }
+            return old.accessibilityLabel == new.accessibilityLabel && old.symbol == new.symbol && old.title == new.title
+                && (old.menu == nil) == (new.menu == nil) && old.keepsMenu == new.keepsMenu
+        }
+        guard same else { return false }
+        for pair in pairs where pair.0 !== pair.1 {
+            guard let old = pair.0 as? Item, let new = pair.1 as? Item else { continue }
+            old.shortcut = new.shortcut
+            if old.isEnabled != new.isEnabled { old.isEnabled = new.isEnabled }
+            old.badge = new.badge
+            if let menu = new.menu {
+                if old.keepsMenu, let current = old.menu, shape(current) == shape(menu) { copy(menu, to: current) }
+                else { old.menu = menu }
+            } else {
+                let image = new.image, title = new.title
+                old.primaryAction = new.primaryAction
+                old.image = image
+                old.title = title
+            }
+        }
+        return true
+    }
+
+    private static func shape(_ menu: UIMenu) -> [String] {
+        var result = [menu.title]
+        for child in menu.children {
+            if let group = child as? UIMenu { result += ["("] + shape(group) + [")"] }
+            else { result.append(child.title + ((child as? UIAction)?.attributes.contains(.disabled) == true ? " (off)" : "")) }
+        }
+        return result
+    }
+
+    private static func copy(_ fresh: UIMenu, to shown: UIMenu) {
+        if shown.subtitle != fresh.subtitle { shown.subtitle = fresh.subtitle }
+        for (old, new) in zip(shown.children, fresh.children) {
+            if let old = old as? UIMenu, let new = new as? UIMenu { copy(new, to: old) }
+            else if let old = old as? UIAction, let new = new as? UIAction, old.state != new.state { old.state = new.state }
+        }
     }
 
     static func button(_ label: String, _ symbol: String?, key: String? = nil, enabled: Bool = true,
@@ -190,6 +287,7 @@ struct PageToolbar: UIViewControllerRepresentable {
         let command = UIAction(title: label, image: UIImage(systemName: ScreenView.symbol(symbol)),
                                attributes: destructive ? .destructive : []) { _ in action() }
         let item = Item(primaryAction: command)
+        item.symbol = symbol
         item.accessibilityLabel = label
         item.isEnabled = enabled
         if let key { item.shortcut = (key, action) }
@@ -232,13 +330,13 @@ private struct DashboardContent<Content: View>: View {
     let countsChanged: ([String: Int]) -> Void
     let content: Content
     @State private var badgeFields: [String]?
-    @State private var lastBadgeInputs: [LiveValue?] = []
+    @State private var lastBadgeInputs = LiveStamp()
 
     var body: some View {
         content
             .disabled(settings && live.connection == .offline)
             .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
-            .overlay(alignment: .bottom) {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 if live.connection == .offline {
                     ConnectionToast { live.foreground() }
                 }
@@ -251,7 +349,7 @@ private struct DashboardContent<Content: View>: View {
                 let page = try await live.screen(badgeEntry, input: input)
                 guard let counts = page.badges else { return }
                 badgeFields = page.invalidateOn
-                lastBadgeInputs = snapshot.values(for: page.invalidateOn, input: input)
+                lastBadgeInputs = snapshot.stamp(for: page.invalidateOn, input: input)
                 live.updateCounts(counts)
             } catch LiveError.revoked {
                 if !Task.isCancelled { live.logout() }
@@ -261,10 +359,10 @@ private struct DashboardContent<Content: View>: View {
 
     // Now and Controls already return counts with their rows. Elsewhere the
     // rail reads the same projection when its live inputs change.
-    private var badgeInputs: [LiveValue?] {
-        guard badgeEntry != nil, live.canWrite else { return [] }
+    private var badgeInputs: LiveStamp {
+        guard badgeEntry != nil, live.canWrite else { return LiveStamp() }
         let input = live.requestInput(overview: true)
-        return live.state.values(for: badgeFields, input: input)
+        return live.state.stamp(for: badgeFields, input: input)
     }
 
 }
@@ -758,16 +856,32 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         // On Duo keep the page actions reachable. UIKit folds the tabs into
         // one expandable button when space in the vertical bar runs short.
         content.navigationItem.verticalBarCompressionBehavior = .prefersBarItems
-        for item in items { item.visibilityPriority = .high }
-        let above = adaptive && commandsAbove && !items.isEmpty
-        // A bar item can belong to only one bar. Detach from the old one
-        // before installing on the new one, including the return to the side.
-        if above {
-            content.setToolbarItems(nil, animated: false)
-            content.navigationItem.rightBarButtonItems = Array(items.reversed())
-        } else {
-            if adaptive { content.navigationItem.rightBarButtonItems = nil }
-            content.setToolbarItems(items, animated: false)
+        let page = content as? DashboardHost
+        // A native page's navigation bar also carries its title, so it shows
+        // there even with no commands.
+        let above = adaptive && commandsAbove && (!items.isEmpty || page != nil)
+        page?.showHeader(above: above)
+        // A root page's own Back leads the bar, where a pushed page has UIKit's.
+        let first = items.first as? PageToolbar.Item
+        let lead = page != nil && above && nav.viewControllers.count == 1 && first?.symbol == "chevron.backward" ? first : nil
+        let left = page == nil ? nil : content.navigationItem.leftBarButtonItem
+        let right = content.navigationItem.rightBarButtonItems ?? []
+        let bottom = content.toolbarItems ?? []
+        let settled = above ? bottom.isEmpty && (left != nil) == (lead != nil) : (!adaptive || right.isEmpty) && left == nil
+        let installed = above ? [left].compactMap({ $0 }) + right.reversed() : bottom
+        if !settled || !PageToolbar.adopt(items, onto: installed) {
+            for item in items { item.visibilityPriority = .high }
+            // A bar item can belong to only one bar. Detach from the old one
+            // before installing on the new one, including the return to the side.
+            if above {
+                content.setToolbarItems(nil, animated: false)
+                if page != nil { content.navigationItem.leftBarButtonItem = lead }
+                content.navigationItem.rightBarButtonItems = Array(items.dropFirst(lead == nil ? 0 : 1).reversed())
+            } else {
+                if left != nil { content.navigationItem.leftBarButtonItem = nil }
+                if adaptive { content.navigationItem.rightBarButtonItems = nil }
+                content.setToolbarItems(items, animated: false)
+            }
         }
         // Even setting the same visibility can synchronously lay out the Duo
         // tab bar and re-enter this bridge while a section menu is dismissing.
@@ -913,7 +1027,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 guard let self, self.live === live, self.nativePath != nil else { return }
                 self.updateBadges(self.nativeTabs.map { counts[$0.route] ?? 0 })
             }, content: view)
-            let host = DashboardHost(rootView: AnyView(content))
+            let chrome = ToolbarPosture()
+            chrome.above = commandsAbove
+            let host = DashboardHost(rootView: AnyView(content.environment(\.toolbarPosture, chrome)))
+            host.chrome = chrome
             host.address = path
             host.navigationItem.verticalBarCompressionBehavior = .prefersBarItems
             host.navigationItem.backButtonDisplayMode = .minimal
@@ -1396,13 +1513,23 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             let escape = input == UIKeyCommand.inputEscape
             let command = UIKeyCommand(input: input, modifierFlags: escape ? [] : .command, action: #selector(pageShortcut))
             command.wantsPriorityOverSystemBehavior = escape
+            command.discoverabilityTitle = shortcutTitle(input)
             return command
         }
-        return shortcuts + nativeTabs.indices.flatMap { index in
-            [UIKeyModifierFlags.command, [.command, .shift]].map {
-                UIKeyCommand(input: String(index + 1), modifierFlags: $0, action: #selector(tabShortcut))
+        return shortcuts + nativeTabs.enumerated().flatMap { index, tab -> [UIKeyCommand] in
+            [UIKeyModifierFlags.command, [.command, .shift]].map { flags -> UIKeyCommand in
+                let command = UIKeyCommand(input: String(index + 1), modifierFlags: flags, action: #selector(tabShortcut))
+                command.discoverabilityTitle = flags.contains(.shift) ? "Open " + tab.text + " in browser" : tab.text
+                return command
             }
         }
+    }
+
+    // Name each key in the list iPadOS shows while Command is held.
+    private func shortcutTitle(_ input: String) -> String {
+        let page = (selectedViewController as? UINavigationController)?.topViewController as? DashboardHost
+        let item = page?.commands.compactMap { $0 as? PageToolbar.Item }.first { $0.shortcut?.input == input }
+        return item?.accessibilityLabel ?? "Back"
     }
 
     @objc private func pageShortcut(_ shortcut: UIKeyCommand) {

@@ -22,7 +22,9 @@ struct FilterSheet: View {
             Form {
                 if !form.searchLabel.isEmpty {
                     Section {
-                        Self.search(form.searchLabel, text: $text)
+                        Self.search(form.searchLabel, text: $text) {
+                            if text.utf16.count <= (form.maxLength ?? 4096) { submit(form.values, apply: true) }
+                        }
                     }
                 }
                 Section {
@@ -115,7 +117,7 @@ struct FilterSheet: View {
 }
 
 extension FilterSheet {
-    static func search(_ label: String, text: Binding<String>) -> some View {
+    static func search(_ label: String, text: Binding<String>, onSubmit: (() -> Void)? = nil) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
@@ -123,7 +125,8 @@ extension FilterSheet {
             TextField(label, text: text, prompt: Text(label).foregroundStyle(Self.detailColor))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .submitLabel(.done)
+                .submitLabel(onSubmit == nil ? .done : .search)
+                .onSubmit { onSubmit?() }
             if !text.wrappedValue.isEmpty {
                 Button { text.wrappedValue = "" } label: {
                     Image(systemName: "xmark.circle.fill")

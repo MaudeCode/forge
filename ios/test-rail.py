@@ -280,7 +280,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     page["sections"] = [group("plans", "Your queue", [{"id": "plan", "text": "Review permissions",
                         "detail": "codex · 6 of 18 done"}]), group("next", "Up next", [
                         {"id": str(i), "text": "APP-" + str(i) + " · " + title,
-                         "detail": "Ready · Predicted Opus · high · low", "link": {"route": "/ticket",
+                         "detail": "Ready · Predicted Opus · high priority · low difficulty", "link": {"route": "/ticket",
                          "presentation": "native", "input": {"id": "APP-" + str(i)}}}
                         for i, title in enumerate(["Preserve the saved workspace", "Reconcile stale requests",
                             "Check the release branch", "Refresh the provider catalog", "Support keyboard navigation"], 8)])]

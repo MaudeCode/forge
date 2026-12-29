@@ -201,7 +201,8 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
       : [review(key, "Start")];
     if (!held && !busy) selected.push(key);
     const detail = [busy && "Request pending", held ? t.reason : t.after.length ? "After " + t.after.join(", ") : "Ready",
-      t.holdReason, t.model && "Predicted " + t.model, t.priority, t.difficulty].filter(Boolean).join(" · ");
+      t.holdReason, t.model && "Predicted " + t.model, t.priority && t.priority !== "none" && t.priority + " priority",
+      t.difficulty && t.difficulty + " difficulty"].filter(Boolean).join(" · ");
     return { id: key, key, text: [key, t.title].filter(Boolean).join(" · "), detail, link: ticketLink(key),
       menu: [open, ...busy ? [] : start, ...!held && !busy ? [select] : [], copyKey], buttons: busy ? [] : start.slice(-1) };
   });

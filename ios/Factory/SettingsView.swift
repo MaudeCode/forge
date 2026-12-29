@@ -7,9 +7,7 @@ struct LiveSettingsView: View {
     let view: SettingsView
     private static let observed = ["discovery", "upstreams", "repairs", "milestones", "sessionTickets", "triageReports", "streams", "jobs"]
 
-    private var revision: [LiveValue?] {
-        Self.observed.map { live.state.status[$0] }
-    }
+    private var revision: LiveStamp { live.state.stamp(for: Self.observed) }
 
     var body: some View {
         view.onChange(of: revision) { _, _ in
@@ -65,11 +63,13 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            let heading = ForgeSections(heading: title, items: sections, selected: draft.tab, title: { $0.text }) { tab in
-                if sources, tab.id == "triage" { open("/sources") }
-                else { selectTab(tab.id) }
-            }
-            ScreenHeader(heading: heading, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems)
+            let heading = ForgeSections(heading: title, items: sections, selected: draft.tab, title: { $0.text }, choose: pick)
+            let current = sections.first { $0.id == draft.tab }
+            ScreenHeader(heading: heading, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems,
+                         title: name + (current.map { " · " + $0.text } ?? ""),
+                         choices: sections.map { tab in
+                             PageToolbar.Choice(label: tab.text, selected: tab.id == draft.tab) { pick(tab) }
+                         })
             List {
                 if let result {
                     let ok = result.hasPrefix("Review started")
@@ -126,9 +126,18 @@ struct SettingsView: View {
         } message: { offer in Text(verbatim: offer.consequence) }
     }
 
-    private var title: some View {
+    private func pick(_ tab: Screen.Settings.Tab) {
+        if sources, tab.id == "triage" { open("/sources") }
+        else { selectTab(tab.id) }
+    }
+
+    private var name: String {
         let heading = sources ? "Sources" : "Settings"
-        return Text(draft.changes == 0 ? heading : heading + " · \(draft.changes)")
+        return draft.changes == 0 ? heading : heading + " · \(draft.changes)"
+    }
+
+    private var title: some View {
+        return Text(name)
             .font(.title2.bold().monospacedDigit()).accessibilityAddTraits(.isHeader)
             .accessibilityValue(draft.changes == 0 ? "" : "\(draft.changes) unsaved")
             .contextMenu { titleActions }

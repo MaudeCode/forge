@@ -43,26 +43,76 @@ struct LiveFrame: Decodable, Sendable {
     let version, now, runtimeName, runtimeShortName: String?
 }
 
+// A cheap stand-in for the sections a screen depends on. Two stamps are equal
+// exactly when none of those sections, the configuration, the version or the
+// request input changed between them.
+public struct LiveStamp: Equatable, Sendable {
+    var marks = [Int]()
+    var version: String?
+    var input: [String: String]?
+    public init() {}
+    public var isEmpty: Bool { marks.isEmpty && input == nil }
+}
+
 public struct LiveState: Sendable {
     public private(set) var status = [String: LiveValue]()
     public private(set) var config: LiveValue?
     public private(set) var version, now, runtimeName, runtimeShortName: String?
     public var ticketKeyRevision: String? { status["ticketKeyRevision"]?.text }
 
+    // One number per section, raised when that section's value changes. The
+    // counter survives a snapshot, so a number never names two values.
+    private var marks = [String: Int]()
+    private var configMark = 0, statusMark = 0, clock = 0
+
+    public func stamp(for fields: [String]?, input: [String: String]? = nil) -> LiveStamp {
+        var stamp = LiveStamp()
+        stamp.marks = (fields?.map { marks[$0] ?? 0 } ?? [statusMark]) + [configMark]
+        stamp.version = version
+        stamp.input = input
+        return stamp
+    }
+
     mutating func apply(_ frame: LiveFrame) throws {
-        if frame.delta != true { self = LiveState() }
+        let before = status, earlier = config
+        var next = self
+        if frame.delta != true {
+            next.status = [:]
+            next.config = nil
+            next.version = nil
+            next.now = nil
+            next.runtimeName = nil
+            next.runtimeShortName = nil
+        }
         if var metadata = frame.sessionMeta {
-            guard case .array(let rows) = status["sessionTickets"]?["rows"],
+            guard case .array(let rows) = next.status["sessionTickets"]?["rows"],
                   metadata["total"] == .number(Double(rows.count)) else { throw LiveError.gap }
             metadata["rows"] = .array(rows)
-            status["sessionTickets"] = .object(metadata)
+            next.status["sessionTickets"] = .object(metadata)
         }
-        status.merge(frame.status) { _, incoming in incoming }
-        config = frame.config ?? config
-        version = frame.version ?? version
-        now = frame.now ?? now
-        runtimeName = frame.runtimeName ?? runtimeName
-        runtimeShortName = frame.runtimeShortName ?? runtimeShortName
+        next.status.merge(frame.status) { _, incoming in incoming }
+        next.config = frame.config ?? next.config
+        next.version = frame.version ?? next.version
+        next.now = frame.now ?? next.now
+        next.runtimeName = frame.runtimeName ?? next.runtimeName
+        next.runtimeShortName = frame.runtimeShortName ?? next.runtimeShortName
+        // Compare once here, and only what this frame could have changed: every
+        // section of a snapshot, the named sections of a delta.
+        var touched = Set(frame.status.keys)
+        if frame.sessionMeta != nil { touched.insert("sessionTickets") }
+        if frame.delta != true { touched.formUnion(before.keys) }
+        var changed = false
+        for key in touched where before[key] != next.status[key] {
+            next.clock += 1
+            next.marks[key] = next.clock
+            changed = true
+        }
+        if changed { next.statusMark = next.clock }
+        if (frame.config != nil || frame.delta != true), earlier != next.config {
+            next.clock += 1
+            next.configMark = next.clock
+        }
+        self = next
     }
 }
 
