@@ -13,6 +13,7 @@ struct ScreenView: View {
     var standalone = false
     var systemBars = false
     var companion = false
+    var activeDetailID: String?
     var toggleList: (() -> Void)?
     var listHidden = false
     var jobs = [String: LiveValue]()
@@ -88,6 +89,7 @@ struct ScreenView: View {
     @State private var expandedProviders = Set<String>()
     @State private var scrolling = false
     @State private var refreshAfterScroll = false
+    @State private var scrollTarget: String?
     @State private var list = Screen.ListState()
 
     private static let symbols = NSCache<NSString, NSNumber>()
@@ -133,7 +135,7 @@ struct ScreenView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(Color(uiColor: FactoryScene.canvas))
+                .background(Color(uiColor: FactoryScene.canvas).overlay(Color.accentColor.opacity(list.selected.isEmpty ? 0 : 0.10)))
                 .overlay(alignment: .bottom) { Divider() }
                 .labelStyle(.iconOnly)
             }
@@ -498,22 +500,30 @@ struct ScreenView: View {
 
     private func contents(_ page: Screen) -> some View {
         // Disable cached actions, not the scroll view they live in.
-        List { rows(page).disabled(readOnly) }
-            .forgeList()
-            .onGeometryChange(for: Bool.self) { $0.size.width >= 640 } action: { wideRows = $0 }
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollPhaseChange { _, phase in
-                scrolling = phase.isScrolling
-                if !scrolling && refreshAfterScroll {
-                    refreshAfterScroll = false
-                    refreshLivePage()
+        ScrollViewReader { proxy in
+            List { rows(page).disabled(readOnly) }
+                .forgeList()
+                .onGeometryChange(for: Bool.self) { $0.size.width >= 640 } action: { wideRows = $0 }
+                .scrollDismissesKeyboard(.interactively)
+                .onScrollPhaseChange { _, phase in
+                    scrolling = phase.isScrolling
+                    if !scrolling && refreshAfterScroll {
+                        refreshAfterScroll = false
+                        refreshLivePage()
+                    }
                 }
-            }
-            .scrollPosition(id: $list.anchor, anchor: .top)
-            .refreshable { reload() }
-            .sensoryFeedback(trigger: success) { _, message in message == nil ? nil : .success }
-            .sensoryFeedback(trigger: refusal ?? problem) { _, message in message == nil ? nil : .error }
-            .id([list.address ?? "", String(list.offset)])
+                .scrollPosition(id: $list.anchor, anchor: .top)
+                .onChange(of: scrollTarget) { _, target in
+                    guard let target else { return }
+                    if reduceMotion { proxy.scrollTo(target, anchor: .top) }
+                    else { withAnimation { proxy.scrollTo(target, anchor: .top) } }
+                    scrollTarget = nil
+                }
+                .refreshable { reload() }
+                .sensoryFeedback(trigger: success) { _, message in message == nil ? nil : .success }
+                .sensoryFeedback(trigger: refusal ?? problem) { _, message in message == nil ? nil : .error }
+                .id([list.address ?? "", String(list.offset)])
+        }
     }
 
     private func rows(_ page: Screen) -> some View {
@@ -773,9 +783,15 @@ struct ScreenView: View {
             queueParent = list
             applied = ["address": "view=epics&" + String(path.dropFirst("/queue?".count))]
             reload()
-        } else if queue, path.hasPrefix("/queue?ticket=") {
-            let query = applied["address"] ?? ""
-            follow(query.isEmpty ? path : "/queue?" + query + "&" + path.dropFirst("/queue?".count), false)
+        } else if path.hasPrefix("/queue?ticket="), queue || page?.route == "/ticket" {
+            // Preserve the encoded query, including repeated filters and literal plus signs.
+            let ticket = URLComponents(string: path)?.percentEncodedQueryItems?.first { $0.name == "ticket" }
+            let source = queue ? applied["address"] : URLComponents(string: address ?? "")?.percentEncodedQuery
+            var parts = URLComponents(string: "/queue?" + (source ?? ""))
+            var items = (parts?.percentEncodedQueryItems ?? []).filter { $0.name.removingPercentEncoding != "ticket" }
+            if let ticket { items.append(ticket) }
+            parts?.percentEncodedQueryItems = items
+            follow(parts?.string ?? path, false)
         } else { follow(path, false) }
     }
 
@@ -1023,8 +1039,10 @@ struct ScreenView: View {
     // The navigation bar's copy of the heading, for the posture where it is
     // the only header.
     private var barTitle: String {
+        let visible = page ?? cached
+        if visible?.route == "/runs/:id", let label = visible?.head?.text, !label.isEmpty { return label }
         let name = pageTitle
-        guard !showingEpic, let views = (page ?? cached)?.views, views.count > 1,
+        guard !showingEpic, let views = visible?.views, views.count > 1,
               let current = views.first(where: { $0.id == destination }) else { return name }
         return name + " · " + current.text + (current.count.map { " " + String($0) } ?? "")
     }
@@ -1151,7 +1169,7 @@ struct ScreenView: View {
                 if command.intent == "selectionMode" && page.selection?.ids.isEmpty != false { continue }
                 let key = command.intent == "navigate" && command.values?["route"] == "/start/new"
                     ? "n"
-                    : ["filter": "f", "selectAll": "a", "refresh": "r", "rescan": "r"][command.intent]
+                    : ["filter": "f", "selectAll": "a", "done": UIKeyCommand.inputEscape, "refresh": "r", "rescan": "r"][command.intent]
                 let barItem = PageToolbar.button(button.label, button.symbol, key: key, enabled: button.active,
                                                  destructive: button.destructive) {
                     invoke(command, path: pagePath, item: row, section: nil)
@@ -1187,6 +1205,12 @@ struct ScreenView: View {
         if let summary { items.append(PageToolbar.button("Run summary", "chart.bar", action: summary)) }
         let rest = choices.filter { !direct.contains($0.intent) }
         add(rest.filter { $0.intent != "copyLink" })
+        if page.route == "/runs/:id", let head = page.head {
+            let extra = (head.menu ?? []).filter { command in
+                command.intent == "cleanup" && !ids.contains(command.id) && !choices.contains { $0.id == command.id }
+            }
+            add(extra, item: head)
+        }
         add(rest.filter { $0.intent == "copyLink" })
         return items
     }
@@ -2100,12 +2124,30 @@ struct ScreenView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func jumpToSection(_ sectionID: String) {
+        guard let section = page.flatMap(visibleSections)?.first(where: { $0.id == sectionID }),
+              let firstRow = section.visibleRows.first?.id else { return }
+        let wasFolded = list.folded.remove(sectionID) != nil
+        if wasFolded {
+            Task { @MainActor in
+                await Task.yield()
+                scrollTarget = firstRow
+            }
+        } else {
+            scrollTarget = firstRow
+        }
+    }
+
     // A count opens the page that lists it when the server offers that page
-    // on the same row.
+    // on the same row, or jumps to the matching section on Queue.
     @ViewBuilder private func tile(_ tally: Tally, in item: Screen.Row) -> some View {
         let color = tallyColor(tally)
         let route = tally.label == "queued" ? "/queue" : "/runs"
         let open = dashboardRoute == "/" ? item.menu?.first(where: { $0.intent == "navigate" && $0.values?["route"] == route }) : nil
+        let queueSection: String? = queue ? ["queued": "mine", "ready": "next", "held": "held"][tally.label] : nil
+        let jumpTarget = queueSection.flatMap { id in
+            tally.count > 0 && page.flatMap(visibleSections)?.contains(where: { $0.id == id && !$0.visibleRows.isEmpty }) == true ? id : nil
+        }
         let face = VStack(alignment: .leading, spacing: 0) {
             Text(String(tally.count)).font(.title3.weight(.bold).monospacedDigit()).foregroundStyle(color)
             Text(verbatim: tally.label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -2118,11 +2160,26 @@ struct ScreenView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(tally.count) \(tally.label)")
         if let open {
-            Button { invoke(open, path: nil, item: item, section: nil) } label: { face }
+            Button {
+                if (tally.label == "needs you" || tally.label == "need you"), tally.count > 0,
+                   let needs = page?.sections.first(where: { $0.id == "needs" })?.visibleRows,
+                   !needs.isEmpty, enabled(open, path: nil, item: item, section: nil) {
+                    if needs.count == tally.count && needs.allSatisfy({ $0.link?.path?.hasPrefix("/runs/") == true }) {
+                        follow("/runs?state=waiting", false)
+                    } else { jumpToSection("needs") }
+                } else {
+                    invoke(open, path: nil, item: item, section: nil)
+                }
+            } label: { face }
                 .buttonStyle(.plain)
                 .disabled(!enabled(open, path: nil, item: item, section: nil))
                 .accessibilityHint("Opens " + open.text)
                 .help("Open " + open.text)
+        } else if let jumpTarget {
+            Button { jumpToSection(jumpTarget) } label: { face }
+                .buttonStyle(.plain)
+                .accessibilityHint("Jumps to \(tally.label)")
+                .help("Jump to \(tally.label)")
         } else { face }
     }
 
@@ -2185,9 +2242,15 @@ struct ScreenView: View {
         }
     }
 
+    private var selfRunPath: String? {
+        guard page?.route == "/runs/:id", let id = page?.head?.id else { return nil }
+        return Screen.Link.runPath(id)
+    }
+
     private func event(_ item: Screen.Row) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: item.link == nil ? "clock" : "play.circle.fill")
+        let linksElsewhere = item.link?.path != nil && item.link?.path != selfRunPath
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: linksElsewhere ? "play.circle.fill" : "clock")
                 .foregroundStyle(.tint).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: item.text).font(.subheadline.weight(.medium))
@@ -2280,16 +2343,30 @@ struct ScreenView: View {
         }
     }
 
+    private func matchesActiveDetail(_ item: Screen.Row) -> Bool {
+        guard companion, let active = activeDetailID else { return false }
+        if item.id == active || item.key?.uppercased() == active { return true }
+        guard let link = item.link?.path else { return false }
+        if link.hasPrefix("/runs/") { return String(link.dropFirst(6)) == active }
+        if link.hasPrefix("/queue?ticket=") {
+            return String(link.dropFirst("/queue?ticket=".count)).uppercased() == active
+        }
+        return false
+    }
+
     @ViewBuilder
     private func row(_ item: Screen.Row) -> some View {
-        let path = item.link == nil ? pagePath : item.link?.path
+        let selfLink = item.link?.path != nil && item.link?.path == selfRunPath
+        let path = (item.link == nil || selfLink) ? pagePath : item.link?.path
         let selectable = page?.selection?.members.contains(item.id) == true
         let toggle = queue ? nil : item.menu?.first { $0.intent == "expand" }
         let selecting = selectable && list.selecting
         let selected = list.selected.contains(item.id)
+        let activeRow = matchesActiveDetail(item)
+        let visibleMenu = selfLink ? item.menu?.filter { $0.intent != "open" } : item.menu
         HStack(spacing: 6) {
             if let drag = item.drag, let plan = drag["plan"] { handle(plan, item.text, drag) }
-            if (item.link != nil && path != nil) || selecting || toggle != nil {
+            if (item.link != nil && !selfLink && path != nil) || selecting || toggle != nil {
                 let main = Button {
                     if selecting { list.toggle(item.id, in: page?.selection?.ids ?? []) }
                     else if let toggle { invoke(toggle, path: path, item: item, section: nil) }
@@ -2305,10 +2382,10 @@ struct ScreenView: View {
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(item.text)
                     .accessibilityValue([item.detail, item.status?.text].compactMap { $0 }.joined(separator: ", "))
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityAddTraits(selected || activeRow ? .isSelected : [])
                 if selecting { main }
-                else { target(main, item.menu, path: path, item: item) }
-            } else if let menu = item.menu, !menu.isEmpty {
+                else { target(main, visibleMenu, path: path, item: item) }
+            } else if let menu = visibleMenu, !menu.isEmpty {
                 target(content(item).accessibilityElement(children: .contain), menu, path: path, item: item)
             } else {
                 content(item).textSelection(.enabled)
@@ -2319,7 +2396,7 @@ struct ScreenView: View {
                     .labelsHidden().accessibilityLabel(action.text)
                     .disabled(!enabled(action, path: path, item: item, section: nil))
             } else if !selecting { buttons(item.buttons, path: path, item: item).buttonStyle(.borderless) }
-            if item.link == nil, !selecting, let menu = item.menu, !menu.isEmpty,
+            if item.link == nil, !selecting, let menu = visibleMenu, !menu.isEmpty,
                page?.selection != nil || item.links != nil || dashboardRoute != nil && item.enabled == nil {
                 if menu.count == 1, menu.first?.symbol != nil {
                     buttons(menu, path: path, item: item).buttonStyle(.borderless)
@@ -2342,9 +2419,13 @@ struct ScreenView: View {
             bottom: !selecting && !(item.links ?? []).isEmpty ? 2 : (item.kind == "metadata" ? 5 : 7),
             trailing: 10
         ))
-        .listRowBackground(Color(uiColor: FactoryScene.canvas).overlay(alignment: .leading) {
-            if let color = urgency(item) { Rectangle().fill(color).frame(width: 3).accessibilityHidden(true) }
-        })
+        .listRowBackground(Color(uiColor: FactoryScene.canvas)
+            .overlay(activeRow ? Color.accentColor.opacity(0.14) : Color.clear)
+            .overlay(alignment: .leading) {
+                if let color = urgency(item) ?? (activeRow ? Color.accentColor : nil) {
+                    Rectangle().fill(color).frame(width: 3).accessibilityHidden(true)
+                }
+            })
         .overlay(alignment: .top) {
             if let plan = item.drag?["plan"], dropTarget == plan { Rectangle().fill(.tint).frame(height: 3) }
         }
@@ -2447,7 +2528,7 @@ struct StartScreen: View {
                                     fraction = min(1 - lower, max(lower, fraction + value.translation.width / available))
                                 })
                     }
-                    pane(detail, adjustable: split)
+                    pane(detail, adjustable: split).id(detail.address)
                 }
             }
         } else { detail }
@@ -2462,11 +2543,25 @@ struct StartScreen: View {
         return view
     }
 
+    private var activeDetailID: String? {
+        guard let address = screen.address else { return nil }
+        let parts = URLComponents(string: address)
+        if let ticket = parts?.queryItems?.first(where: { $0.name == "ticket" })?.value, !ticket.isEmpty {
+            return ticket.uppercased()
+        }
+        if let path = parts?.path, path.hasPrefix("/runs/") {
+            let id = String(path.dropFirst(6))
+            return id.isEmpty ? nil : id
+        }
+        return nil
+    }
+
     private func rendered(_ screen: ScreenView, queue: Bool) -> ScreenView {
         var view = screen
         view.offline = live.connection == .offline
         view.recovery = live.recovery
         view.queue = queue
+        if screen.companion { view.activeDetailID = activeDetailID }
         view.operations = screen.dashboardRoute == nil || ["/", "/controls"].contains(screen.dashboardRoute ?? "") ? live.starts : []
         let sections = ["models", "upNext", "plans", "ticketKeyRevision"] +
             (queue ? ["jobs", "epics", "pinnedEpics", "sessionTickets", "triageResults", "triageReports", "triageMatches", "triageDecision", "epicDetailsRevision"] : [])

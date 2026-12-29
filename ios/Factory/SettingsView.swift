@@ -174,6 +174,9 @@ struct SettingsView: View {
             items.append(PageToolbar.button("Save changes", "checkmark", key: "s") { run(.save) })
         }
         items.append(PageToolbar.button("Refresh settings", "arrow.clockwise", key: "r") { run(.refresh) })
+        if sources, draft.page?.tabs.contains(where: { $0.id == "sources" }) == true {
+            items.append(PageToolbar.button("Source settings", "gearshape") { open("/settings/sources") })
+        }
         if sources, let path = draft.page?.tabs.first(where: { $0.id == draft.tab })?.paths?.first {
             items.append(PageToolbar.button("Copy page link", "link") { copyLink(path) })
         }
@@ -411,7 +414,12 @@ struct SettingsView: View {
         case "external": open(key)
         case "openNew": browser(key)
         case "copyLink": copyLink(key)
-        case "section": selectTab(key)
+        case "section":
+            if sources, let path = draft.page?.tabs.first(where: { $0.id == key })?.paths?.first, !path.hasPrefix("/sources") {
+                open(path)
+            } else {
+                selectTab(key)
+            }
         case "edit": expanded.insert(key)
         case "reviewRelease":
             guard let live, !submitting else { return }
@@ -471,10 +479,13 @@ private struct TokenPanel: View {
                     HStack {
                         Button { cancel() } label: {
                             Image(systemName: "xmark")
-                                .frame(minWidth: 44, minHeight: 44)
+                                .frame(minWidth: 36, minHeight: 36)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel("Cancel")
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.circle)
+                        .keyboardShortcut(.cancelAction)
                         .help("Cancel")
                         Spacer()
                         Button {
@@ -483,14 +494,16 @@ private struct TokenPanel: View {
                             }
                         } label: {
                             Image(systemName: "checkmark")
-                                .frame(minWidth: 44, minHeight: 44)
+                                .frame(minWidth: 36, minHeight: 36)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel(selected == nil ? "Create token" : "Save token")
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.circle)
+                        .keyboardShortcut(.defaultAction)
                         .help("Save token")
                         .disabled(!catalog.fields.allSatisfy { $0.accepts(values[$0.id] ?? "", draft: values) })
                     }
-                    .buttonStyle(.borderless)
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
                 } else {
                     Button { edit(nil) } label: {

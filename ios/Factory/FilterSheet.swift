@@ -6,6 +6,7 @@ struct FilterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var form: FilterForm
     @State private var text: String
+    @State private var optionQuery = ""
     @State private var path = NavigationPath()
     @State private var busy = false
     @State private var failed = false
@@ -60,16 +61,28 @@ struct FilterSheet: View {
             }
             .navigationDestination(for: String.self) { key in
                 if let field = form.fields.first(where: { $0.key == key }) {
-                    List(field.options) { option in
-                        let selected = field.selected.contains(option.id)
-                        Self.choice(option.title, selected: selected) {
-                            var values = form.values
-                            if field.multiple {
-                                values[key] = selected ? field.selected.filter { $0 != option.id } : field.selected + [option.id]
-                            } else {
-                                values[key] = [option.id]
+                    let needle = optionQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let shown = needle.isEmpty || field.options.count <= 10 ? field.options
+                        : field.options.filter { $0.title.localizedCaseInsensitiveContains(needle) }
+                    List {
+                        if field.options.count > 10 {
+                            Section {
+                                Self.search("Find " + field.label.lowercased(), text: $optionQuery)
                             }
-                            submit(values, pop: !field.multiple)
+                        }
+                        Section {
+                            ForEach(shown) { option in
+                                let selected = field.selected.contains(option.id)
+                                Self.choice(option.title, selected: selected) {
+                                    var values = form.values
+                                    if field.multiple {
+                                        values[key] = selected ? field.selected.filter { $0 != option.id } : field.selected + [option.id]
+                                    } else {
+                                        values[key] = [option.id]
+                                    }
+                                    submit(values, pop: !field.multiple)
+                                }
+                            }
                         }
                     }
                     .scrollContentBackground(.hidden)
@@ -77,8 +90,25 @@ struct FilterSheet: View {
                     .disabled(busy)
                     .navigationTitle(field.label)
                     .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        if field.multiple {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Clear " + field.label.lowercased(), systemImage: "arrow.counterclockwise") {
+                                    var values = form.values
+                                    values[key] = field.reset
+                                    submit(values)
+                                }
+                                .disabled(busy || field.selected == field.reset)
+                            }
+                        }
+                    }
+                    .onDisappear { optionQuery = "" }
                     .overlay {
                         if field.options.isEmpty { ContentUnavailableView("No choices available", systemImage: "line.3.horizontal.decrease") }
+                        else if shown.isEmpty {
+                            ContentUnavailableView("No matching " + field.label.lowercased(), systemImage: "magnifyingglass")
+                                .allowsHitTesting(false)
+                        }
                     }
                 }
             }
