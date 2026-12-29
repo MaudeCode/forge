@@ -85,6 +85,7 @@ struct ScreenView: View {
     @State private var progress: String?
     @State private var handles = [String: CGFloat]()
     @State private var wideRows = false
+    @State private var expandedProviders = Set<String>()
     @State private var scrolling = false
     @State private var refreshAfterScroll = false
     @State private var list = Screen.ListState()
@@ -425,7 +426,8 @@ struct ScreenView: View {
     }
 
     private func rows(_ page: Screen) -> some View {
-        Group {
+        let paused = Self.paused(page)
+        return Group {
             if standalone, failed || offline {
                 HStack(spacing: 8) {
                     Image(systemName: "clock.arrow.circlepath").accessibilityHidden(true)
@@ -442,7 +444,17 @@ struct ScreenView: View {
             if let filters = page.filters { chips(filters) }
             if let head = page.head, head.supported,
                head.id != "summary" || !queue || destination == "next" {
-                row(head)
+                if head.id == "summary", page.route == "/" || page.route == "/queue" {
+                    // Give the summary its own intrinsic height and full width.
+                    // Its buttons already lead to the pages in the context menu.
+                    target(statusStrip(head, paused: paused).accessibilityElement(children: .contain),
+                           head.menu, path: pagePath, item: head)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                        .listRowSeparator(.hidden)
+                } else { row(head) }
                 links(head)
             }
             if dashboardRoute == "/controls", let live {
@@ -509,13 +521,17 @@ struct ScreenView: View {
                 && only?.heading?.buttons?.isEmpty != false
                 && only?.heading?.menu?.allSatisfy { $0.intent == "collapse" } != false
             ForEach(sections) { section in
+                let host = page.route == "/" && section.id == "capacity"
+                    ? section.visibleRows.first { $0.id == "host" && $0.kind == "meter" } : nil
                 Section {
                     if soleList || !list.folded.contains(section.id) {
                         let related = relatedRequests(section.id)
                         if !related.isEmpty { requestRows(page, related) }
                         // SwiftUI can identify single-cell rows without building the whole
                         // queue. Nested links keep their own cells and interaction targets.
-                        if section.hasLinks {
+                        if page.route == "/", section.id == "capacity" {
+                            capacity(section, paused: paused)
+                        } else if section.hasLinks {
                             ForEach(section.visibleRows) { item in row(item); links(item) }
                         } else {
                             ForEach(section.visibleRows) { item in row(item) }
@@ -530,17 +546,17 @@ struct ScreenView: View {
                                     invoke(collapse, path: nil, item: nil, section: section.id)
                                 } label: {
                                     HStack {
-                                        sectionTitle(heading, id: section.id)
+                                        sectionTitle(heading, id: section.id, host: host)
                                         Image(systemName: button.symbol).font(.footnote.weight(.semibold))
                                     }.frame(minHeight: 36).contentShape(Rectangle())
                                 }
                                 .disabled(!button.active).help(button.label)
-                                .accessibilityLabel(heading.text).accessibilityValue(button.label)
+                                .accessibilityValue(button.label)
                                 .screenMenu(heading.menu ?? []) { commands, voice in
                                     buttons(commands, section: section.id, menu: true, voice: voice)
                                 }
                             } else {
-                                target(sectionTitle(heading, id: section.id), heading.menu, section: section.id)
+                                target(sectionTitle(heading, id: section.id, host: host), heading.menu, section: section.id)
                             }
                             buttons(heading.buttons, section: section.id)
                         }
@@ -614,7 +630,7 @@ struct ScreenView: View {
             "details": "doc.plaintext", "folder": "folder", "list": "externaldrive",
         ]
 
-    private func sectionTitle(_ heading: Screen.Heading, id: String) -> some View {
+    private func sectionTitle(_ heading: Screen.Heading, id: String, host: Screen.Row?) -> some View {
         let icons = Self.sectionIcons
         let key = icons[id] != nil ? id : id.hasPrefix("events-") ? "events"
             : id.hasPrefix("alerts") ? "alerts" : id.hasPrefix("checks") ? "checks"
@@ -626,8 +642,13 @@ struct ScreenView: View {
                 Image(systemName: Self.symbol(symbol)).foregroundStyle(attention ? Color.orange : .accentColor)
                     .accessibilityHidden(true)
             }
-            Text(verbatim: heading.text).font(.subheadline.weight(.semibold).monospacedDigit())
+            Text(verbatim: host == nil ? heading.text : "Capacity").font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Color.primary)
+            if let host, let used = host.value, let total = host.total {
+                Spacer(minLength: 4)
+                let limit = host.text.components(separatedBy: " · limit ").dropFirst().first ?? String(total)
+                Text("\(used) of \(limit) slots").font(.footnote.monospacedDigit()).foregroundStyle(Color.primary.opacity(0.72))
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -1676,8 +1697,6 @@ struct ScreenView: View {
             epic(item, head: true)
         case _ where item.link?.path?.hasPrefix("/queue?epic=") == true:
             epic(item, head: false)
-        case _ where item.id == "summary":
-            statusStrip(item)
         case _ where item.link?.path?.hasPrefix("/runs/") == true:
             runRow(item)
         default:
@@ -1745,6 +1764,142 @@ struct ScreenView: View {
         }
     }
 
+    // The v1 capacity section puts each provider's allowance windows after
+    // its slot row. Keep unknown rows visible if the server adds another kind.
+    private static func paused(_ page: Screen) -> Bool {
+        guard page.route == "/", let rows = page.sections.first(where: { $0.id == "capacity" })?.visibleRows else { return false }
+        let providers = rows.filter { $0.text.hasSuffix(" slots") && $0.kind != "meter" }
+        return !providers.isEmpty && providers.allSatisfy { $0.detail?.split(separator: "\n").first == "Paused" }
+    }
+
+    private func capacity(_ section: Screen.Section, paused: Bool) -> some View {
+        let rows = section.visibleRows
+        let providers = rows.filter { providerAsset(for: $0.id) != nil }
+        let visible = rows.filter { item in
+            if item.id == "host", item.kind == "meter" { return false }
+            return !providers.contains { item.id.hasPrefix($0.id + "-") }
+        }
+        return ForEach(visible) { item in
+            if let asset = providerAsset(for: item.id) {
+                let windows = rows.filter { $0.id.hasPrefix(item.id + "-") }
+                providerRow(item, asset: asset, windows: windows, paused: paused)
+            } else {
+                row(item)
+                links(item)
+            }
+        }
+    }
+
+    private func providerRow(_ item: Screen.Row, asset: String, windows: [Screen.Row], paused: Bool) -> some View {
+        let parts = item.text.components(separatedBy: " · ")
+        let name = parts.first ?? item.text
+        let lines = (item.detail ?? "").split(separator: "\n").map(String.init)
+        let expanded = expandedProviders.contains(item.id)
+        let reason = lines.first ?? ""
+        let disclosure = Button {
+            if !expandedProviders.insert(item.id).inserted { expandedProviders.remove(item.id) }
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 9) {
+                    providerMark(asset, size: 21)
+                    Text(verbatim: name).font(.headline)
+                    Spacer(minLength: 0)
+                    if parts.count > 1 {
+                        Text(verbatim: parts.dropFirst().joined(separator: " · "))
+                            .font(.footnote.monospacedDigit()).foregroundStyle(Color.primary.opacity(0.72))
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.bold()).foregroundStyle(Color.primary.opacity(0.72)).accessibilityHidden(true)
+                }
+                if !reason.isEmpty && !paused {
+                    if stateStyle(reason) != nil { stateMark(reason) }
+                    else { Text(verbatim: reason).font(.subheadline).foregroundStyle(Color.primary.opacity(0.72)) }
+                }
+                ForEach(windows) { window in
+                    allowance(window, expanded: expanded)
+                }
+                if !expanded && windows.isEmpty, let info = lines.dropFirst().first(where: { !$0.hasPrefix("Read ") }) {
+                    Text(verbatim: info).font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(expanded ? "Hide \(name) details" : "Show \(name) details")
+        .accessibilityHint(expanded ? "Collapses provider details" : "Expands provider details")
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                target(disclosure, item.menu, path: pagePath, item: item)
+                buttons(item.buttons, path: pagePath, item: item).buttonStyle(.borderless)
+            }
+            if expanded {
+                ForEach(Array(lines.dropFirst().enumerated()), id: \.offset) { _, line in
+                    let pair = line.components(separatedBy: " · ")
+                    if pair.count == 2 {
+                        LabeledContent(pair[0], value: pair[1]).font(.subheadline)
+                    } else { Text(verbatim: line).font(.footnote).foregroundStyle(Color.primary.opacity(0.72)) }
+                }
+                let direct = Set((item.buttons ?? []).map(\.id))
+                HStack {
+                    Spacer()
+                    buttons(item.menu?.filter { !direct.contains($0.id) }, path: pagePath, item: item)
+                }.buttonStyle(.borderless)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color(uiColor: FactoryScene.canvas))
+    }
+
+    private func allowance(_ item: Screen.Row, expanded: Bool) -> some View {
+        let parts = item.text.components(separatedBy: " · ")
+        let reserve = parts.dropFirst().compactMap { part -> Double? in
+            guard part.hasPrefix("Reserve "), part.hasSuffix("%"),
+                  let value = Double(part.dropFirst(8).dropLast()), (0...100).contains(value) else { return nil }
+            return value
+        }.first
+        let detail = parts.dropFirst().map { part in
+            if part.hasPrefix("Reserve "), let reserve { return "Reserve \(Int(reserve.rounded()))%" }
+            return part
+        }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Text(verbatim: parts.first ?? item.text)
+                    .font(.footnote.weight(.medium)).foregroundStyle(Color.primary.opacity(0.72))
+                    .frame(minWidth: 64, alignment: .leading)
+                if let remaining = item.value, (0...100).contains(remaining), item.total == 100 {
+                    let low = Double(remaining) <= (reserve ?? 0)
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.quaternary)
+                            Capsule().fill(low ? Color.orange : Self.runningColor)
+                                .frame(width: proxy.size.width * CGFloat(remaining) / 100)
+                            if let reserve {
+                                Rectangle().fill(Color(uiColor: FactoryScene.canvas))
+                                    .frame(width: 2).offset(x: max(0, proxy.size.width - 2) * reserve / 100)
+                            }
+                        }
+                    }
+                    .frame(height: 6).accessibilityHidden(true)
+                    ZStack(alignment: .trailing) {
+                        Text("100% left").hidden().accessibilityHidden(true)
+                        Text("\(remaining)% left").foregroundStyle(low ? Color.orange : .primary)
+                    }
+                    .font(.footnote.monospacedDigit().weight(.semibold))
+                } else {
+                    Spacer(minLength: 0)
+                    Text(verbatim: item.detail ?? "Unavailable").font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
+                }
+            }
+            if expanded && !detail.isEmpty {
+                Text(verbatim: detail).font(.caption).foregroundStyle(Color.primary.opacity(0.72))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+
     private struct Tally: Identifiable {
         let count: Int
         let label: String
@@ -1775,21 +1930,37 @@ struct ScreenView: View {
         }
     }
 
-    @ViewBuilder private func statusStrip(_ item: Screen.Row) -> some View {
+    @ViewBuilder private func statusStrip(_ item: Screen.Row, paused: Bool) -> some View {
         let title = Self.tallies(item.text), note = Self.tallies(item.detail)
         let counts = title.counts + note.counts.filter { extra in !title.counts.contains { $0.label == extra.label } }
+        let idle = dashboardRoute == "/" && counts.count == 3 && counts.allSatisfy { $0.count == 0 }
         VStack(alignment: .leading, spacing: 8) {
+            if idle {
+                HStack(spacing: 12) {
+                    let color: Color = paused ? .orange : Self.runningColor
+                    Image(systemName: paused ? "pause.fill" : "checkmark")
+                        .font(.headline).foregroundStyle(color).frame(width: 38, height: 38)
+                        .background(color.opacity(0.14), in: Circle()).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(paused ? "Automation paused" : "No active work").font(.headline)
+                        if !note.rest.isEmpty {
+                            Text(verbatim: note.rest).font(.subheadline).foregroundStyle(Color.primary.opacity(0.72))
+                        }
+                    }
+                }.padding(.vertical, 4)
+            }
             if !title.rest.isEmpty {
                 Text(verbatim: title.rest).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
             }
-            if !counts.isEmpty {
+            if !idle && paused { stateMark("Paused") }
+            if !idle && !counts.isEmpty {
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 6) { ForEach(counts) { tile($0, in: item) } }
                 } else {
                     HStack(spacing: 8) { ForEach(counts) { tile($0, in: item) } }
                 }
             }
-            if !note.rest.isEmpty {
+            if !idle && !note.rest.isEmpty {
                 Text(verbatim: note.rest).font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1805,7 +1976,8 @@ struct ScreenView: View {
         let open = dashboardRoute == "/" ? item.menu?.first(where: { $0.intent == "navigate" && $0.values?["route"] == route }) : nil
         let face = VStack(alignment: .leading, spacing: 0) {
             Text(String(tally.count)).font(.title3.weight(.bold).monospacedDigit()).foregroundStyle(color)
-            Text(verbatim: tally.label).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+            Text(verbatim: tally.label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
