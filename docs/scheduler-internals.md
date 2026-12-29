@@ -90,6 +90,8 @@ Standalone manual dispatch also defers cleanup, leaving the durable job state fo
 
 Initial shell and provider reads overlap. The final validation phase independently re-reads the shell, forced selected-provider quota, native ticket with its full labels and server readiness, dependencies, and open pull requests. Ticket and relation promises are shared only within that phase. Dependency reads fan out with a limit of six, while cycle detection follows each ancestry path. A failed phase waits for all reads it started to settle before returning; artifact cache updates, policy decisions, durable ownership, and launch remain sequential. Inventory snapshots never substitute for these final checks.
 
+A named manual start can observe a newer ticket during these reads. When the project stream is connected but its relevant revision moved, repeat the entire final phase once under the same reservation. No launch has happened at this point. A disconnected stream, another revision change or a failed gate still stops the start. Automatic selection and hold answers retain their existing rules.
+
 A named-ticket dispatch resolves the requested identity directly, including its actual status. Dependencies outside that list reuse the live Kanvil snapshot or are resolved by ID with their complete native ticket metadata. Cross-project blockers, parent and child rules, final statuses, and inherited priority still apply. Dispatches without a ticket and the live queue continue to inventory every enabled project's ready columns; final pre-launch checks remain fresh.
 
 ### Admission reads

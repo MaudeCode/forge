@@ -369,14 +369,24 @@ test('an owned automatic launch cannot make another checking assignment survive 
   assert.equal(f.launches.length, 1);
 });
 
-for (const projectId of ['OTHER', 'FIX']) test(`final validation scopes event changes to relevant projects: ${projectId}`, async t => {
+for (const change of ['unrelated', 'once', 'repeated', 'new hold']) test(`final validation scopes event changes: ${change}`, async t => {
   const f = dispatchFixture(t), client = f.kanvil as any;
   Object.assign(client, { watching: true, connected: true });
   client.projectStreams.set('FIX', { connected: true, ready: Promise.withResolvers<void>() });
-  f.hooks.quota = async refresh => { if (refresh) client.applyChange({ id: '99', projectId, ticketId: projectId === 'FIX' ? 'root' : 'changed', type: 'ticket.updated' }); };
+  let reads = 0;
+  f.hooks.read = async (name, id, final) => {
+    if (!final || name !== 'ticket' || id !== 'root') return;
+    if (++reads === 2 && change === 'new hold') f.tasks[0].holdReason = 'Wait for approval';
+    if (reads === 1 || change === 'repeated') client.applyChange({
+      id: String(98 + reads), projectId: change === 'unrelated' ? 'OTHER' : 'FIX',
+      ticketId: change === 'unrelated' ? 'changed' : id, type: 'ticket.updated',
+    });
+  };
   const result = await f.run();
-  assert.equal(result.reason, projectId === 'FIX' ? 'ticket-changed-before-dispatch' : 'dispatched');
-  assert.equal(f.launches.length, projectId === 'FIX' ? 0 : 1);
+  const blocked = change === 'repeated' || change === 'new hold';
+  assert.equal(result.reason, blocked ? 'ticket-changed-before-dispatch' : 'dispatched');
+  assert.equal(f.launches.length, blocked ? 0 : 1);
+  assert.equal(reads, change === 'unrelated' ? 1 : 2);
 });
 
 test('status stage bursts write serviceWork at most once a second without losing current operation progress', async t => {
