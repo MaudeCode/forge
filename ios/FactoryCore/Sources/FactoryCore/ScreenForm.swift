@@ -14,7 +14,7 @@ extension Screen {
             public let value: String?
             public let required, available, unlimited, refresh: Bool?
             public let immediate: String?
-            public let options: [Option]?
+            public private(set) var options: [Option]?
             public let when: Condition?
             public let min, max, step, minLength, maxLength: Int?
             public var initial: String { value ?? "" }
@@ -44,6 +44,15 @@ extension Screen {
 
             public func visible(_ draft: [String: String]) -> Bool {
                 supported && (when?.matches(draft) ?? true)
+            }
+
+            // Narrow the offered options for display only. The original
+            // descriptor still validates the request and its conditions.
+            public func forProvider(_ provider: String, drivers: [String: String]) -> Self {
+                guard id == "model", provider != "auto" else { return self }
+                var field = self
+                field.options = options?.filter { $0.id == "auto" || drivers[$0.id] == provider }
+                return field
             }
 
             public func choices(_ draft: [String: String]) -> [Option] {

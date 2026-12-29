@@ -1,7 +1,7 @@
 import Foundation
 
 enum LiveRequest: Equatable, Sendable {
-    case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
+    case modelCatalog, snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
     case tokens(TokenAccess.Action, String?, String?, Data?)
     case saveSettings(Data), toggle(String, Bool), testNotification
     case signOut, thread(String), pin(String, Bool), dismissSession(String), dismissPlan(String, String), cleanup(UUID, Data)
@@ -16,6 +16,8 @@ enum LiveRequest: Equatable, Sendable {
             if streaming && sections.contains(.sessionTickets) { query.append(.init(name: "sessionMeta", value: "1")) }
             request = transport.request(streaming ? "api/events" : "api/state", cookies: [cookie], query: query)
             if streaming { request.timeoutInterval = 60 }
+        case .modelCatalog:
+            request = transport.request("api/models", cookies: [cookie])
         case .history(let cursor):
             let query = cursor.map { [URLQueryItem(name: "after", value: $0)] } ?? []
             request = transport.request("api/history", cookies: [cookie], query: query)

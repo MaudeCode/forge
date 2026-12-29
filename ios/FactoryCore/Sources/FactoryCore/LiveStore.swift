@@ -158,6 +158,7 @@ public final class LiveStore: ObservableObject {
         try? cache.save(file)
     }
 
+    @Published private var drivers = [String: String]()
     private var journalKind: String?
     public private(set) var dismissedIssues = Set<String>()
 
@@ -334,6 +335,7 @@ public final class LiveStore: ObservableObject {
         previews.removeAll()
         cache = LiveCache()
         state = LiveState()
+        drivers = [:]
         report = nil
         history = RunHistory()
         jobsByID.removeAll()
@@ -613,6 +615,40 @@ extension LiveStore {
 
     public func canRetry(_ operation: LiveOperation) -> Bool {
         operation.retryable && !authorized.contains(operation.id) && preparing != operation.id
+    }
+
+    // A preset belongs to a runtime instance. Most instances are named
+    // after their driver. Resolve custom ones from the same catalog as web.
+    private var modelInstances: [String: String] {
+        guard case .array(let models) = state.status["models"] ?? state.config?["models"] else { return [:] }
+        var result = [String: String]()
+        for model in models {
+            if let id = model["id"]?.text, let instance = model["model"]?["instanceId"]?.text {
+                result[id] = instance
+            }
+        }
+        return result
+    }
+
+    public func presetDrivers(_ providers: Set<String>) -> [String: String] {
+        modelInstances.compactMapValues { drivers[$0] ?? (providers.contains($0) ? $0 : nil) }
+    }
+
+    public func resolveProviders(_ providers: Set<String>) async {
+        guard !providers.isEmpty, canWrite,
+              modelInstances.values.contains(where: { !providers.contains($0) && drivers[$0] == nil }) else { return }
+        do {
+            let data = try await transport.send(.modelCatalog)
+            guard !Task.isCancelled, connection != .signedOut,
+                  case .array(let rows) = try JSONDecoder().decode(LiveValue.self, from: data)["providers"] else { return }
+            var resolved = [String: String]()
+            for row in rows {
+                if let id = row["instanceId"]?.text, let driver = row["driver"]?.text { resolved[id] = driver }
+            }
+            if resolved != drivers { drivers = resolved }
+        } catch LiveError.revoked {
+            if !Task.isCancelled { logout() }
+        } catch { /* Leave unknown presets out of provider-specific choices. */ }
     }
 
     public var startDraft: [String: String] { cache.startDraft ?? [:] }

@@ -242,6 +242,9 @@ struct ScreenView: View {
             guard success != nil else { return }
             do { try await Task.sleep(for: .seconds(4)); success = nil } catch {}
         }
+        .task(id: providerIDs.isEmpty ? nil : store?.state.stamp(for: ["models"])) {
+            await store?.resolveProviders(providerIDs)
+        }
         .onChange(of: draft) { old, next in
             if page?.form?.id == "journal", let kind = next["kind"], old["kind"] != nil, old["kind"] != kind {
                 applied["kind"] = kind
@@ -256,14 +259,14 @@ struct ScreenView: View {
                     if let value = next[key], old[key] != nil, old[key] != value { account(key, value) }
                 }
             }
-            if queue, page?.form?.id == "options", let live {
-                let preferences = draft.filter { ["model", "provider", "limits"].contains($0.key) }
+            if usesStartMenu, page != nil, let live {
+                let preferences = Self.startOptions(draft)
                 live.rememberStart(live.startDraft.merging(preferences) { _, new in new })
             }
             if page != nil, let start {
                 if link == nil { start.rememberStart(startInput) }
                 else {
-                    let defaults = draft.filter { ["model", "provider", "limits"].contains($0.key) }
+                    let defaults = Self.startOptions(draft)
                     start.rememberStart(start.startDraft.merging(defaults) { _, new in new })
                 }
             }
@@ -281,6 +284,15 @@ struct ScreenView: View {
         }
         .onChange(of: phase) { _, next in if !standalone && next == .active { reload() } }
         .onChange(of: revision) { _, _ in if inspection == nil { reload() } }
+        .onAppear {
+            // A retained tab may have missed an edit in another tab. Only
+            // the shared preferences follow it, never the ticket or answer.
+            guard standalone, let store, let form = page?.form,
+                  (queue && ["options", "epic"].contains(form.id)) || (start != nil && link == nil),
+                  review == nil else { return }
+            let preferences = Self.startOptions(store.startDraft)
+            if !preferences.isEmpty { draft.merge(preferences) { _, new in new } }
+        }
         .onDisappear {
             if refreshAfterScroll || settling != nil || liveDirty { completedRead = nil }
             refreshAfterScroll = false
@@ -326,7 +338,7 @@ struct ScreenView: View {
                     let base = request == 0 && !initialStart.isEmpty ? [:] : draft.isEmpty ? start.startDraft : startInput
                     input = base.merging(input) { _, new in new }
                     if let link {
-                        if draft.isEmpty { input = input.filter { ["model", "provider", "limits"].contains($0.key) } }
+                        if draft.isEmpty { input = Self.startOptions(input) }
                         input["link"] = link
                         if investigate { input["investigate"] = link }
                     }
@@ -339,9 +351,16 @@ struct ScreenView: View {
                 if standalone, page == nil, !requested {
                     cached = preview(input)
                 }
+                let sentDraft = draft
                 let result = try await load(input)
                 try Task.checkCancellation()
                 guard store != nil || input == applied else { return }
+                // Editing continues through a refresh. Never install a review,
+                // answer or form for input the user has since changed.
+                if (start != nil || (queue && requested)) && draft != sentDraft {
+                    liveDirty = true
+                    return
+                }
                 if standalone, result.route == "/sources", let first = result.views?.first,
                    first.id == "discovery", first.address == "/sources?view=discovery" {
                     follow(first.address, false)
@@ -357,8 +376,14 @@ struct ScreenView: View {
                 }
                 let tab = draft["tab"]
                 applied["refresh"] = nil
-                draft = result.form?.initial ?? [:]
-                if result.route == "/ticket", let tab { draft["tab"] = tab }
+                var updated = result.form?.initial ?? [:]
+                if queue, page?.form?.id == result.form?.id, !requested {
+                    for (key, value) in draft where sentDraft[key] != value && updated[key] != nil {
+                        updated[key] = value
+                    }
+                }
+                if result.route == "/ticket", let tab { updated["tab"] = tab }
+                if draft != updated { draft = updated }
                 if !queue || result.filters != nil {
                     var query = applied["address"] ?? ""
                     let opened = queue ? queryValue("open", in: query) : nil
@@ -576,9 +601,10 @@ struct ScreenView: View {
             if !operations.isEmpty && !editingQueue && !overview { requests(page) }
             if let form = page.form, !usesStartMenu {
                 Section {
-                    ForEach(form.fields.filter { $0.visible(draft) }) { field in
+                    ForEach(controls(form)) { field in
                         VStack(alignment: .leading, spacing: 6) {
-                            let input = FilterSheet.editor(field, draft: $draft, largeText: typeSize.isAccessibilitySize,
+                            let selection = field.id == "provider" || field.id == "model"
+                            let input = FilterSheet.editor(field, draft: selection ? controlValues : $draft, largeText: typeSize.isAccessibilitySize,
                                                            showSegmentTitle: form.id != "ticket")
                             if field.id == "tickets" {
                                 input.autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -778,7 +804,8 @@ struct ScreenView: View {
         if page?.route == "/sources" { follow(view.address, false) }
         else {
             applied = ["address": view.address]
-            list = Screen.ListState()
+            // Reconcile the list once, with the incoming rows. Clearing
+            // its address here would remount the outgoing section first.
             reload()
         }
     }
@@ -803,8 +830,14 @@ struct ScreenView: View {
 
     private var editingQueue: Bool { queue && (page?.form?.id == "plan" || page?.form?.id == "start") }
 
+    private static func startOptions(_ values: [String: String]) -> [String: String] {
+        values.filter { ["model", "provider", "limits"].contains($0.key) }
+    }
+
     static func queueOptions(_ draft: [String: String]) -> [String: String] {
-        draft.filter { ["model", "provider", "limits", "afterPlanId"].contains($0.key) }
+        var options = startOptions(draft)
+        options["afterPlanId"] = draft["afterPlanId"]
+        return options
     }
 
     private func queueInput(_ values: [String: String]) -> [String: String] {
@@ -977,6 +1010,23 @@ struct ScreenView: View {
         if !visible.isEmpty { Section("Requests") { requestRows(page, visible) } }
     }
 
+    // A definite refusal needs a fresh review, never replay of the
+    // completed request. Uncertain receipts keep their original ID.
+    private func reviewAgain(_ key: String) {
+        guard let project = key.split(separator: "-").first else { return }
+        var values = Self.startOptions(store?.startDraft ?? [:])
+        values["project"] = String(project)
+        values["tickets"] = key
+        values["review"] = "yes"
+        if overview { reviewStart(values) }
+        else if queue { requestQueue(values) }
+        else {
+            draft["answer"] = nil
+            applied = values
+            reload()
+        }
+    }
+
     private func requestRows(_ page: Screen, _ operations: [LiveOperation]) -> some View {
         ForEach(operations) { op in
             let id = op.id.uuidString.lowercased()
@@ -994,6 +1044,18 @@ struct ScreenView: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }.accessibilityLabel("Open run").help("Open run")
+                    }
+                    if op.state == .done, op.jobID == nil, op.reason == "ticket-changed-before-dispatch",
+                       store?.starts.last(where: { $0.subjectID == op.subjectID })?.id == op.id,
+                       op.ticketKeyRevision == store?.state.ticketKeyRevision,
+                       Screen.Link.ticketPath(op.subjectID) != nil {
+                        Button { reviewAgain(op.subjectID) } label: {
+                            Label("Review again", systemImage: "arrow.clockwise")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                        }
+                        .accessibilityLabel("Review " + op.subjectID + " again")
+                        .help("Check current eligibility and review start options")
+                        .disabled(readOnly || store?.canWrite != true || reviewing)
                     }
                     if store?.canRetry(op) == true {
                         Button {
@@ -1081,12 +1143,51 @@ struct ScreenView: View {
     }
 
     private var usesStartMenu: Bool {
-        queue && ["options", "epic"].contains(page?.form?.id ?? "")
+        queue && ["options", "epic"].contains((page ?? cached)?.form?.id ?? "")
+    }
+
+    private var providerIDs: Set<String> {
+        guard let form = page?.form, form.fields.contains(where: { $0.id == "model" }),
+              let provider = form.fields.first(where: { $0.id == "provider" && $0.supported }) else { return [] }
+        return Set(provider.choices(draft).map(\.id))
+    }
+
+    // The wire format takes either a preset or a provider. In the UI the
+    // provider stays visible when a named model implies it.
+    private var controlValues: Binding<[String: String]> {
+        let ids = providerIDs
+        guard !ids.isEmpty, let store else { return $draft }
+        let drivers = store.presetDrivers(ids)
+        return Binding(get: {
+            var values = draft
+            if let model = values["model"], let driver = drivers[model], ids.contains(driver) {
+                values["provider"] = driver
+            }
+            return values
+        }, set: { next in
+            var values = next
+            let current = drivers[draft["model"] ?? ""].flatMap { ids.contains($0) ? $0 : nil } ?? draft["provider"]
+            if next["provider"] != current || next["model"] != draft["model"] {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+            if next["provider"] != current { values["model"] = "auto" }
+            if values["model"] != "auto" { values["provider"] = "auto" }
+            draft = values
+        })
+    }
+
+    private func controls(_ form: Screen.Form) -> [Screen.Form.Field] {
+        let ids = providerIDs
+        guard !ids.isEmpty, let store else { return form.fields.filter { $0.visible(draft) } }
+        let drivers = store.presetDrivers(ids)
+        let provider = controlValues.wrappedValue["provider"] ?? "auto"
+        return form.fields.filter { $0.visible(draft) || $0.id == "provider" }
+            .map { $0.forProvider(provider, drivers: drivers) }
     }
 
     private var startFields: [Screen.Form.Field] {
         guard usesStartMenu, let form = page?.form else { return [] }
-        return form.fields.filter { $0.visible(draft) }
+        return controls(form)
     }
 
     private var activeFilterCount: Int {
@@ -1110,10 +1211,10 @@ struct ScreenView: View {
     }
 
     private func startMenu(_ label: String, symbol: String) -> UIBarButtonItem {
-        let binding = $draft
+        let binding = controlValues
         let groups = startFields.map { field in
             let multi = field.control == "chips"
-            let selected = (draft[field.id] ?? field.initial).split(separator: ",").map(String.init)
+            let selected = (binding.wrappedValue[field.id] ?? field.initial).split(separator: ",").map(String.init)
             let choices = field.choices(draft)
             let actions = choices.map { option in
                 // A limit is one of several. Keep the menu open and show the
@@ -1135,6 +1236,7 @@ struct ScreenView: View {
         let item = PageToolbar.Item(image: UIImage(systemName: symbol), menu: UIMenu(title: label, children: groups))
         item.symbol = symbol
         item.keepsMenu = true
+        item.isEnabled = !readOnly
         item.accessibilityLabel = label
         item.title = label
         if changedStartOptionsCount > 0 { item.badge = .count(changedStartOptionsCount) }
@@ -1151,14 +1253,17 @@ struct ScreenView: View {
         if let toggleList {
             items.append(PageToolbar.button(listHidden ? "Show list" : "Hide list", "sidebar.left", action: toggleList))
         }
-        guard !readOnly else { return items }
-        if let compose { items.append(PageToolbar.button("Start a run", "plus", key: "n", action: compose)) }
-        guard let page else { return items }
+        // Keep the rail geometry across preview, refresh and recovery.
+        // A preview can describe the buttons but cannot invoke them.
+        if let compose, !companion, !list.selecting, !editingQueue, !showingEpic {
+            items.append(PageToolbar.button("Start a run", "plus", key: "n", enabled: !readOnly, action: compose))
+        }
+        guard let page = page ?? cached else { return items }
         func add(_ commands: [Screen.Command]?, item row: Screen.Row? = nil) {
             for command in commands ?? [] {
                 let button = presentation(command, path: pagePath, item: row, section: nil)
                 if command.intent == "startOptions" {
-                    if button.active { items.append(startMenu(button.label, symbol: button.symbol)) }
+                    if button.active || readOnly { items.append(startMenu(button.label, symbol: button.symbol)) }
                     continue
                 }
                 if command.intent == "selectionMode" && page.selection?.ids.isEmpty != false { continue }
@@ -1197,7 +1302,7 @@ struct ScreenView: View {
         }
         add(page.form?.buttons)
         add(primary)
-        if let summary { items.append(PageToolbar.button("Run summary", "chart.bar", action: summary)) }
+        if let summary { items.append(PageToolbar.button("Run summary", "chart.bar", enabled: !readOnly, action: summary)) }
         let rest = choices.filter { !direct.contains($0.intent) }
         add(rest.filter { $0.intent != "copyLink" })
         if page.route == "/runs/:id", let head = page.head {
@@ -1223,7 +1328,7 @@ struct ScreenView: View {
             if !startFields.isEmpty {
                 Menu("Start options", systemImage: "slider.horizontal.3") {
                     ForEach(startFields) { field in
-                        FilterSheet.control(field, draft: $draft, largeText: typeSize.isAccessibilitySize)
+                        FilterSheet.control(field, draft: controlValues, largeText: typeSize.isAccessibilitySize)
                             .disabled(field.available == false)
                     }
                 }.help("Start options")
@@ -1280,7 +1385,6 @@ struct ScreenView: View {
         cancelInspection()
         problem = nil
         review = nil
-        if start != nil { page = nil }
         pending = nil
         if page == nil && cached == nil { failed = false }
         request += 1
