@@ -2818,8 +2818,6 @@ struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
             .glassEffect(.regular, in: Capsule())
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity)
-            .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea(edges: .bottom))
-            .overlay(alignment: .top) { Divider() }
         }
     }
 }
