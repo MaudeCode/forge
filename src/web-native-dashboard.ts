@@ -31,7 +31,7 @@ function log(ctx: Context, kind: string, archive: Job[]) {
   const rows = (ctx.status.journal ?? []).filter(e => kind === "all" || (kind === "runs" ? e.kind.startsWith("job.")
     : kind === "cleanup" ? e.kind.startsWith("cleanup.") : e.kind === kind)).map(e => {
     const run = e.jobId && known.has(e.jobId) ? e.jobId : undefined;
-    return { id: String(e.id), text: e.text.slice(0, 4096), kind: "timeline", metadata: e.time,
+    return { id: String(e.id), text: e.text.slice(0, 4096), kind: "timeline", detail: e.kind, metadata: e.time,
       ...eventActions(run) };
   });
   return { panel: panel("Log"), state: rows.length ? "ready" : "empty", invalidateOn: ["journal", "jobs"],

@@ -179,7 +179,7 @@ extension ScreenViewTests {
                 XCTAssertTrue(control.accessibilityActivate(), name)
             }
             try await activate("Filter runs")
-            try await activate("Clear filters")
+            try await activateToolbar("Clear filters", in: window, scene: scene)
             let _: Bool = try await rendered("unscoped catalog", scene: scene) { addresses.last == "" ? true : nil }
             try await activate("Tags, Any")
             try await activate("Docs")
@@ -325,7 +325,7 @@ extension ScreenViewTests {
             XCTAssertEqual(running.accessibilityValue, "Running · Outside this Epic")
             let progress = try XCTUnwrap(visibleElement("Epic progress", in: window))
             XCTAssertEqual(progress.accessibilityValue, "Running, 13 of 18 complete")
-            XCTAssertNotNil(visibleElement("Tracker · todo · high", in: window))
+            XCTAssertNotNil(visibleElement("Tracker · To do · High priority", in: window))
         }
     }
 

@@ -83,6 +83,7 @@ public final class LiveStore: ObservableObject {
     private var generation = 0
     private var selectionVersion = 0
     private let wait: @MainActor (Duration) async throws -> Void
+    private var draftWrite: Task<Void, Never>?
     private(set) var subscription: Task<Void, Never>?
     private(set) var reads: Task<Void, Never>?
     private(set) var reconciliation: Task<Void, Never>?
@@ -107,6 +108,8 @@ public final class LiveStore: ObservableObject {
         settings = SettingsDraft(transport: transport)
         self.transport = transport
         cache = try LiveCache.read(file)
+        settings.sessionExpired = { [weak self] in self?.logout() }
+        tokens.sessionExpired = { [weak self] in self?.logout() }
     }
 
     deinit {
@@ -313,6 +316,11 @@ public final class LiveStore: ObservableObject {
     }
 
     public func suspend() {
+        if let draftWrite {
+            draftWrite.cancel()
+            self.draftWrite = nil
+            try? cache.save(file)
+        }
         stopCleanup()
         leaveAfterDelivery = false
         authorized.removeAll()
@@ -542,7 +550,7 @@ public final class LiveStore: ObservableObject {
         try operation.accept(data)
         // A blocker choice suspends only the remainder of its origin batch.
         // The saved IDs remain available to explicit Retry, including after relaunch.
-        if operation.settled, operation.reason == "blocked-ticket-plan-required", let batch = operation.batch {
+        if operation.settled, operation.reason == "blocked-ticket-plan-required", operation.origin != nil, let batch = operation.batch {
             authorized.subtract(starts.filter { $0.batch == batch && $0.state == .queued }.map(\.id))
         }
         cache.operations[id] = operation
@@ -658,7 +666,15 @@ extension LiveStore {
         let draft = values.filter { ["project", "tickets", "model", "provider", "limits", "hold", "answer", "numbering"].contains($0.key) }
         guard draft != cache.startDraft else { return }
         cache.startDraft = draft
-        try? cache.save(file)
+        // Coalesce keystrokes. Receipts and suspension still synchronously
+        // persist the latest snapshot before yielding delivery authority.
+        draftWrite?.cancel()
+        draftWrite = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard let self, connection != .signedOut else { return }
+            draftWrite = nil
+            try? cache.save(file)
+        }
     }
 
     public func dismissStart(_ id: UUID) throws {
@@ -687,7 +703,7 @@ extension LiveStore {
             order += 1
             next.operations[id] = LiveOperation(id: id, subjectID: item.subjectId, ticketKeyRevision: state.ticketKeyRevision,
                                                 state: .queued, item: item, route: page.route, order: order,
-                                                batch: item.parameters["origin"] == nil ? nil : batch, origin: item.parameters["origin"])
+                                                batch: batch, origin: item.parameters["origin"])
             ids.insert(id)
         }
         if page.route == "/start/new" {
@@ -710,6 +726,7 @@ extension LiveStore {
             }
             throw LiveError.readOnly
         }
+        operation.pauseStart(false)
         operation.absent = nil
         operation.state = .queued
         var next = cache
@@ -742,6 +759,15 @@ extension LiveStore {
             if case LiveError.revoked = error { logout(); return }
             if case LiveError.rejected(let reason) = error {
                 cache.operations[id]?.reject(reason)
+                try? cache.save(file)
+            }
+            if operations[id]?.state == .queued {
+                // A prompt never starts work. Keep every unsent item recoverable
+                // under its original ID and stop only this batch.
+                for item in starts where item.state == .queued && (item.id == id || (operation.batch != nil && item.batch == operation.batch)) {
+                    authorized.remove(item.id)
+                    cache.operations[item.id]?.pauseStart(true)
+                }
                 try? cache.save(file)
             }
             // A failed prompt is still unsent. A lost confirmation can only be checked by ID.

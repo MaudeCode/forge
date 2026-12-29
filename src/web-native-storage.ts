@@ -102,7 +102,7 @@ export async function storageScreen(raw: unknown, requires: string[], read: Stor
   const running = operations.some(state => ["queued", "running"].includes(state));
   const base = { version: 1, presentation: "native", route: storage.route, layout: "list", requires, invalidateOn: ["cleanupRevision"],
     panel: { text: "Worktrees", buttons: [rescan], menu: [command("filter", "Filter worktrees", "line.3.horizontal.decrease"),
-      command("copyLink", "Copy link", "link"), command("unused", "Review all unused", "trash"),
+      command("selectionMode", "Select worktrees", "checkmark.circle"), command("copyLink", "Copy link", "link"), command("unused", "Review all unused", "trash"),
       ...operations.length ? [running ? command("stopQueue", "Stop queued deletions", "stop.circle") :
         command("dismissCleanup", "Dismiss cleanup results", "xmark.circle")] : []] } };
   const error = (message: string) => versioned({ ...base, state: "error", message, sections: [] });

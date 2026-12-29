@@ -52,6 +52,7 @@ public final class SettingsDraft: ObservableObject {
 
     private let transport: any LiveTransport
     private var edits = [Edit]()
+    var sessionExpired: (() -> Void)?
     private var signedOut = false
     private var refreshPending = false
     private var statusRead: UUID?
@@ -73,6 +74,10 @@ public final class SettingsDraft: ObservableObject {
 
     init(transport: any LiveTransport) { self.transport = transport }
 
+    public func clearSuccess() {
+        if message == "Settings saved." || message == "Test notification sent." { message = nil }
+    }
+
     public func update(_ next: [String: String]) {
         guard !busy, !signedOut else { return }
         values = next
@@ -85,13 +90,17 @@ public final class SettingsDraft: ObservableObject {
 
     public func open(_ address: String?) async {
         await perform(.status)
-        guard let address, let tabs = page?.tabs else { return }
+        if let id = section(for: address) { tab = id }
+    }
+
+    public func section(for address: String?) -> String? {
+        guard let address, let tabs = page?.tabs else { return nil }
         let components = URLComponents(string: address)
         let view = components?.queryItems?.first { $0.name == "view" }?.value
         let path = components?.path ?? address
         let target = view.map { path + "?view=" + $0 } ?? path
-        if let match = tabs.first(where: { $0.paths?.contains(target) == true }) ??
-            tabs.first(where: { $0.paths?.contains(path) == true }) { tab = match.id }
+        return (tabs.first(where: { $0.paths?.contains(target) == true }) ??
+            tabs.first(where: { $0.paths?.contains(path) == true }))?.id
     }
 
     public enum Operation: Sendable {
@@ -156,7 +165,9 @@ public final class SettingsDraft: ObservableObject {
             let request = Request(input: .init(base: journal.isEmpty && (!preserveInput || pending.isEmpty) ? nil : page?.base, edits: journal))
             if saving {
                 guard changes > 0, page?.fields.contains(where: invalid) == false else {
-                    message = "Check the highlighted settings."
+                    if let tab = page?.tabs.first(where: { $0.groups.contains { $0.fields.contains(where: invalid) } }) {
+                        message = "Check the highlighted settings in " + tab.text + "."
+                    } else { message = "Check the highlighted settings." }
                     return
                 }
                 _ = try await transport.send(.saveSettings(JSONEncoder().encode(["native": request])))
@@ -193,10 +204,10 @@ public final class SettingsDraft: ObservableObject {
             if saving { message = "Settings saved." }
         } catch {
             guard !signedOut, statusRead == token else { return }
-            if error as? LiveError == .revoked { message = "Session expired. Sign in again." }
+            if error as? LiveError == .revoked { message = "Session expired. Sign in again."; sessionExpired?() }
             else if case .testNotification = operation { message = "Couldn’t send the test notification." }
             else if changes > 0 { message = "Settings may have changed. Your edits are here. Retry or discard to reload." }
-            else { message = "Couldn’t load settings. Retry or use the dashboard." }
+            else { message = "Couldn’t load settings. Pull down to retry." }
         }
     }
 

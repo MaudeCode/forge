@@ -184,7 +184,16 @@ final class LiveHTTP: LiveTransport {
             task.delegate = ScreenReader(request, result: result)
             defer { task.cancel() }
             task.resume()
-            for try await data in stream { return data }
+            do {
+                for try await data in stream { return data }
+            } catch LiveError.missing {
+                // A gateway 404 is not proof of a legacy server. Confirm that
+                // native discovery actually disappeared before dropping tabs.
+                try Task.checkCancellation()
+                let discovery = try await transport.status([cookie])
+                if discovery.signedIn == false { throw LiveError.revoked }
+                throw discovery.tabs.isEmpty ? LiveError.missing : LiveError.unavailable
+            }
             throw CancellationError()
         }
         let (data, response) = try await session.data(for: request, delegate: transport)

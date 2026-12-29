@@ -19,7 +19,8 @@ public struct FilterForm: Decodable, Sendable {
         public let emptyLabel: String?
         public let multiple: Bool
         public fileprivate(set) var options: [Option]
-        public let selected, reset: [String]
+        public fileprivate(set) var selected: [String]
+        public let reset: [String]
         private enum CodingKeys: CodingKey {
             case key, label, emptyLabel, multiple, options, optionPages, selected, selectedPages, reset
         }
@@ -49,6 +50,12 @@ public struct FilterForm: Decodable, Sendable {
         self.searchLabel = searchLabel
         self.fields = fields
         self.maxLength = maxLength
+    }
+
+    public mutating func select(_ values: [String: [String]]) {
+        for index in fields.indices {
+            if let next = values[fields[index].key] { fields[index].selected = next }
+        }
     }
 
     mutating func prioritizeProjects(_ recent: [String]) {

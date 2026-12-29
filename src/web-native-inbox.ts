@@ -108,10 +108,10 @@ export function reportRow(status: State, event: Report, route: string, reserve =
   const held = waits.find(w => w.outcome === "waiting" && w.ticket === d.ticket)
     ?? waits.find(w => w.outcome === "waiting" && w.admission);
   const target = d.waitsOn || d.duplicateOf;
-  const detail = [outcomeText(event), d.provider && providerName(d.provider),
+  const detail = [d.project, d.provider && providerName(d.provider),
     d.stage === "working" && !d.waitsOn && d.outcome !== "triaging" && held?.reason && streamReason(held.reason)].filter(Boolean).join(" · ");
-  return { id: "report-" + d.ticketId, key: d.ticket, text: d.ticket + " · " + d.project, detail: detail.slice(0, 4096),
-    link: ticketLink(d.ticket), status: d.checking ? { text: "Checking match", tone: "attention" } : undefined,
+  return { id: "report-" + d.ticketId, key: d.ticket, text: (d.ticket + " · " + outcomeText(event)).slice(0, 4096), detail: detail.slice(0, 4096),
+    link: ticketLink(d.ticket), status: d.checking || d.stage === "owner" ? { text: d.checking ? "Checking match" : "Needs review", tone: "attention" } : undefined,
     menu: [open, ...actions, ...target ? [{ ...command("ticketPanel", "Open " + target, "tag"), subjectId: target }] : [], copyKey],
     buttons: actions.slice(0, 1) };
 }
@@ -172,7 +172,7 @@ export function inboxScreen(ctx: Context, params: URLSearchParams, queue: boolea
   return { state: empty ? "empty" : "ready",
     message: empty ? q || projects.length ? "No matching reports." : "No reports waiting for triage." : undefined,
     filters: { fields, text: q, searchLabel: "Find a report", maxLength: 120 },
-    panel: { text: queue ? "Inbox" : "Sources", menu: [command("filter", "Filter reports", "line.3.horizontal.decrease")],
+    panel: { text: queue ? "Inbox" : "Sources", menu: [command("filter", "Filter reports", "line.3.horizontal.decrease"), command("refresh", "Refresh", "arrow.clockwise")],
       buttons: queue ? [] : [settings, ...run ? [run.button] : []] },
     ...!queue && toggle ? { head: toggle } : {}, sections: parts.map(pagedSection) };
 }

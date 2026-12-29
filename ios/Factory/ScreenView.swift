@@ -81,7 +81,10 @@ struct ScreenView: View {
     var snapshot: LiveState?
     private var observedValues: LiveStamp {
         guard let snapshot, let fields = page?.invalidateOn else { return catalog }
-        return snapshot.stamp(for: fields)
+        // Older Queue descriptors omit independent changes to these lists.
+        let extra = queue ? ["epics", "epicsError", "pinnedEpics", "sessionTickets", "queueCounts", "triageStreams", "epicDetailsRevision"]
+            : page?.route == "/ticket" ? ["epics", "sessionTickets"] : []
+        return snapshot.stamp(for: fields + extra.filter { !fields.contains($0) })
     }
     var live: LiveStore?
     var revision = 0
@@ -98,6 +101,7 @@ struct ScreenView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.toolbarPosture) private var toolbarPosture
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var page: Screen?
@@ -107,6 +111,9 @@ struct ScreenView: View {
     @State private var refreshed: ContinuousClock.Instant?
     @State private var readAt: Date?
     @State private var reading: Int?
+    @State private var pendingSection: String?
+    @State private var refreshing: CheckedContinuation<Void, Never>?
+    @State private var feedback: String?
     @State private var liveDirty = false
     @State private var settling: Task<Void, Never>?
     private var readOnly: Bool { standalone && (failed || offline || (cached != nil && page == nil)) }
@@ -254,10 +261,15 @@ struct ScreenView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .overlay(alignment: .top) {
+            if let feedback {
+                ProgressView(feedback).padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.top, 6).allowsHitTesting(false)
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let views = (page ?? cached)?.views, !showingEpic, !editingQueue, !list.selecting {
-                ForgeSections(items: views, selected: destination, title: { $0.text }, count: { $0.count }, choose: choose)
-                    .disabled(readOnly)
+                ForgeSections(items: views, selected: pendingSection ?? destination, title: { $0.text }, count: { $0.count }, choose: choose)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -293,7 +305,12 @@ struct ScreenView: View {
         .task(id: providerIDs.isEmpty ? nil : store?.state.stamp(for: ["models"])) {
             await store?.resolveProviders(providerIDs)
         }
+        .onChange(of: recovery) { _, _ in
+            guard !providerIDs.isEmpty else { return }
+            Task { await store?.resolveProviders(providerIDs) }
+        }
         .onChange(of: draft) { old, next in
+            if old.isEmpty && !initialStart.isEmpty { return }
             if page?.form?.id == "journal", let kind = next["kind"], old["kind"] != nil, old["kind"] != kind {
                 applied["kind"] = kind
                 reload()
@@ -325,13 +342,17 @@ struct ScreenView: View {
             else { refreshLivePage() }
         }
         .onChange(of: operations) { old, new in
-            if overview, page != nil, old != new { reload(); return }
+            guard review == nil, pending == nil, !reviewing else { return }
+            if overview, page != nil, old != new { refreshLivePage(); return }
             if review == nil, page != nil, new.contains(where: { op in
                 op.dismissible && old.first(where: { $0.id == op.id })?.state != op.state
             }) { reload() }
         }
         .onChange(of: phase) { _, next in if !standalone && next == .active { reload() } }
         .onChange(of: revision) { _, _ in if inspection == nil { reload() } }
+        .onChange(of: toolbarPosture?.ticketRevision) { _, _ in
+            if page?.route == "/ticket" { reload() }
+        }
         .onAppear {
             // A retained tab may have missed an edit in another tab. Only
             // the shared preferences follow it, never the ticket or answer.
@@ -342,6 +363,7 @@ struct ScreenView: View {
             if !preferences.isEmpty { draft.merge(preferences) { _, new in new } }
         }
         .onDisappear {
+            finishRefresh()
             if refreshAfterScroll || settling != nil || liveDirty { completedRead = nil }
             refreshAfterScroll = false
             scrolling = false
@@ -363,6 +385,12 @@ struct ScreenView: View {
             defer {
                 if reading == current {
                     reading = nil
+                    if request == current {
+                        feedback = nil
+                        pendingSection = nil
+                        changing = nil
+                        finishRefresh()
+                    }
                     if liveDirty, !Task.isCancelled {
                         liveDirty = false
                         refreshLivePage()
@@ -396,9 +424,10 @@ struct ScreenView: View {
                     if requested { input["review"] = "yes" }
                     if !queue { applied = [:] }
                 }
-                if standalone, page == nil, !requested {
+                if standalone, page == nil, !requested, pendingSection == nil {
                     cached = preview(input)
                 }
+                if requested { feedback = "Preparing review" }
                 let sentDraft = draft
                 let result = try await load(input)
                 try Task.checkCancellation()
@@ -466,6 +495,12 @@ struct ScreenView: View {
                 else {
                     // A failed refresh must not replace good data with an error.
                     // Never display another filter's rows under a new address.
+                    if pendingSection != nil, let visible = page ?? cached {
+                        applied = ["address": list.address ?? ""]
+                        if page == nil { cached = visible }
+                        refusal = "Couldn’t open that section. Try again."
+                        return
+                    }
                     if !standalone || (applied["address"] ?? "") != (list.address ?? "") { page = nil }
                     failed = true
                 }
@@ -490,9 +525,10 @@ struct ScreenView: View {
     private func startReview(_ decision: Screen.Decision) -> some View {
         let keys = decision.items.compactMap { $0.parameters["ticket"] }.filter { !$0.isEmpty }
         let one = keys.count == 1 ? keys.first : nil
-        let ticket = one.flatMap { key in
-            page?.sections.lazy.flatMap(\.visibleRows).first { $0.key == key && $0.text.hasPrefix(key + " · ") }
-                .map { String($0.text.dropFirst(key.count + 3)) }
+        let ticket = one.flatMap { key -> String? in
+            let row = page?.sections.lazy.flatMap(\.visibleRows).first { $0.key == key } ?? store?.summary(for: key)
+            guard let row, row.text.hasPrefix(key + " · ") else { return nil }
+            return String(row.text.dropFirst(key.count + 3))
         }
         let lines = decision.message.components(separatedBy: "\n")
         let subject = keys.isEmpty ? (decision.items.first?.parameters["epic"] != nil ? decision.title : "Next eligible ticket")
@@ -587,7 +623,8 @@ struct ScreenView: View {
     private func contents(_ page: Screen) -> some View {
         // Disable cached actions, not the scroll view they live in.
         ScrollViewReader { proxy in
-            List { rows(page).disabled(readOnly) }
+            List { rows(page) }
+                .disabled(pendingSection != nil)
                 .forgeList()
                 .onGeometryChange(for: Bool.self) { $0.size.width >= 640 } action: { wideRows = $0 }
                 .scrollDismissesKeyboard(.interactively)
@@ -605,7 +642,7 @@ struct ScreenView: View {
                     else { withAnimation { proxy.scrollTo(target, anchor: .top) } }
                     scrollTarget = nil
                 }
-                .refreshable { reload() }
+                .refreshable { await pullToRefresh() }
                 .sensoryFeedback(trigger: success) { _, message in message == nil ? nil : .success }
                 .sensoryFeedback(trigger: refusal ?? problem) { _, message in message == nil ? nil : .error }
                 .id([list.address ?? "", String(list.offset)])
@@ -628,7 +665,7 @@ struct ScreenView: View {
                 .listRowBackground(Color.orange.opacity(0.1))
                 .listRowSeparator(.hidden)
             }
-            if let filters = page.filters { chips(filters) }
+            if let filters = page.filters { chips(filters).disabled(readOnly) }
             if let head = page.head, head.supported,
                head.id != "summary" || !queue || destination == "next" {
                 if head.id == "summary", page.route == "/" || page.route == "/queue" {
@@ -653,7 +690,7 @@ struct ScreenView: View {
                     .foregroundStyle(.orange)
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
-            if !operations.isEmpty && !editingQueue && !overview { requests(page) }
+            if !operations.isEmpty && !editingQueue && !overview { requests(page).disabled(readOnly) }
             if let form = page.form, !usesStartMenu {
                 Section {
                     ForEach(controls(form)) { field in
@@ -662,7 +699,7 @@ struct ScreenView: View {
                             let input = FilterSheet.editor(field, draft: selection ? controlValues : $draft, largeText: typeSize.isAccessibilitySize,
                                                            showSegmentTitle: form.id != "ticket",
                                                            drivers: field.id == "model" ? presetDrivers : [:], palette: paletteColors)
-                            if field.id == "tickets" {
+                            if field.id == "tickets" || field.control == "search" {
                                 input.autocorrectionDisabled().textInputAutocapitalization(.never)
                                     .submitLabel(.go)
                                     .onSubmit {
@@ -676,6 +713,7 @@ struct ScreenView: View {
                             }
                         }
                         .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                        .disabled(readOnly && form.id != "ticket")
                         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                     }
                 }
@@ -697,7 +735,7 @@ struct ScreenView: View {
                 Section {
                     if soleList || !list.folded.contains(section.id) {
                         let related = relatedRequests(section.id)
-                        if !related.isEmpty { requestRows(page, related) }
+                        if !related.isEmpty { requestRows(page, related).disabled(readOnly) }
                         // SwiftUI can identify single-cell rows without building the whole
                         // queue. Nested links keep their own cells and interaction targets.
                         if page.route == "/", section.id == "capacity" {
@@ -723,6 +761,7 @@ struct ScreenView: View {
                                 }
                                 .disabled(!button.active).help(button.label)
                                 .accessibilityValue(button.label)
+                                .accessibilityAddTraits(.isHeader)
                                 .screenMenu(heading.menu ?? []) { commands, voice in
                                     buttons(commands, section: section.id, menu: true, voice: voice)
                                 }
@@ -858,8 +897,11 @@ struct ScreenView: View {
     }
 
     private func choose(_ view: Screen.Destination) {
-        if page?.route == "/sources" { follow(view.address, false) }
+        if (page ?? cached)?.route == "/sources" { follow(view.address, false) }
         else {
+            refusal = nil
+            pendingSection = view.id
+            feedback = "Loading " + view.text
             applied = ["address": view.address]
             // Reconcile the list once, with the incoming rows. Clearing
             // its address here would remount the outgoing section first.
@@ -948,6 +990,11 @@ struct ScreenView: View {
 
     // Only the grip owns the gesture. Keep the authoritative rows in place
     // until the scheduler accepts this exact order, including on conflict.
+    private func moveCommands(_ plan: String) -> [Screen.Command] {
+        guard let row = page?.sections.first(where: { $0.id == "mine" })?.rows.first(where: { $0.drag?["plan"] == plan }) else { return [] }
+        return (row.menu ?? []).filter { $0.values?["action"] == "move" && $0.available != false }
+    }
+
     private func handle(_ plan: String, _ title: String, _ drag: [String: String]) -> some View {
         Image(systemName: "line.3.horizontal")
             .foregroundStyle(moving == plan ? Color.accentColor : Color.secondary)
@@ -955,6 +1002,11 @@ struct ScreenView: View {
             .contentShape(Rectangle())
             .accessibilityElement()
             .accessibilityLabel("Reorder " + title)
+            .accessibilityActions {
+                ForEach(moveCommands(plan)) { action in
+                    Button(action.text) { if let values = action.values { changeQueue(values) } }
+                }
+            }
             .onGeometryChange(for: CGFloat?.self) { moving == nil ? nil : $0.frame(in: .global).midY }
                 action: { handles[plan] = $0 }
             .onDisappear { handles[plan] = nil }
@@ -972,18 +1024,18 @@ struct ScreenView: View {
 
     private func move(to offset: Int) {
         applied["expanded"] = nil
+        feedback = "Loading page"
         applied["offset"] = String(offset)
         list.anchor = nil
         reload()
     }
 
     private func edit(_ form: FilterForm, values: [String: [String]], search: String, apply: Bool) async throws -> FilterForm {
-        // The sheet refreshes its choices after each edit. Only the applied
-        // page can tell us whether committing this draft would change the view.
+        // Choice edits are local until Apply. Compare against the mounted page.
         if apply, let original = page?.filters, original.values == values, original.text == search { return original }
         guard !editing else { throw LiveError.invalid }
-        editing = true
-        defer { editing = false }
+        if apply { editing = true }
+        defer { if apply { editing = false } }
         var query = try form.address(values: values, search: search, searchKey: page?.route == "/cleanup" ? "query" : "q")
         if queue {
             for key in ["view", "origin"] {
@@ -1097,10 +1149,12 @@ struct ScreenView: View {
             let id = op.id.uuidString.lowercased()
             let result = page.sections.first(where: { $0.id == "requests" })?.rows.first(where: { $0.id == id })
             VStack(alignment: .leading, spacing: 6) {
-                if let result, op.dismissible { row(result); links(result) }
+                if let result, op.dismissible, op.reason != "start-paused" { row(result); links(result) }
                 else {
                     Text(op.subjectID == "next" ? "Next eligible ticket" : op.subjectID).font(.headline)
-                    Text(op.reason ?? op.state.rawValue.capitalized).foregroundStyle(.secondary)
+                    let reason = op.reason?.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+                    Text(op.reason == "start-paused" ? "Not sent · retry to continue" : reason ?? op.state.rawValue.capitalized)
+                        .foregroundStyle(.secondary)
                 }
                 HStack(spacing: 4) {
                     if let run = op.jobID.flatMap(Screen.Link.runPath) {
@@ -1179,6 +1233,7 @@ struct ScreenView: View {
 
     private var barTitle: String {
         let visible = page ?? cached
+        if showingEpic { return "Epic" }
         if visible?.route == "/runs/:id", let label = visible?.head?.text, !label.isEmpty { return label }
         let name = pageTitle
         guard let current = currentSection else { return name }
@@ -1187,6 +1242,7 @@ struct ScreenView: View {
 
     private var pageTitle: String {
         guard let visible = page ?? cached else { return title }
+        if visible.route == "/runs/:id", let key = visible.head?.text, !key.isEmpty { return key }
         if visible.route == "/queue", visible.views != nil, !showingEpic { return "Queue" }
         return visible.panel.text
     }
@@ -1255,7 +1311,7 @@ struct ScreenView: View {
     }
 
     private var startFields: [Screen.Form.Field] {
-        guard usesStartMenu, let form = page?.form else { return [] }
+        guard usesStartMenu, let form = (page ?? cached)?.form else { return [] }
         return controls(form)
     }
 
@@ -1374,7 +1430,7 @@ struct ScreenView: View {
             for command in commands ?? [] {
                 let button = presentation(command, path: pagePath, item: row, section: nil)
                 if command.intent == "startOptions" {
-                    if button.active || readOnly { items.append(startMenu(button.label)) }
+                    if destination != "inbox", button.active || readOnly { items.append(startMenu(button.label)) }
                     continue
                 }
                 if command.intent == "selectionMode" && page.selection?.ids.isEmpty != false { continue }
@@ -1408,7 +1464,7 @@ struct ScreenView: View {
             add(promoted, item: head)
         }
         add(choices.filter { direct.contains($0.intent) })
-        if usesStartMenu && !choices.contains(where: { $0.intent == "startOptions" }) {
+        if usesStartMenu && destination != "inbox" && !choices.contains(where: { $0.intent == "startOptions" }) {
             items.append(startMenu("Start options"))
         }
         add(page.form?.buttons)
@@ -1416,6 +1472,9 @@ struct ScreenView: View {
         if let summary { items.append(PageToolbar.button("Run summary", "chart.bar", enabled: !readOnly, action: summary)) }
         let rest = choices.filter { !direct.contains($0.intent) }
         add(rest.filter { $0.intent != "copyLink" })
+        if (queue || page.route == "/sources") && !editingQueue && !items.contains(where: { ($0 as? PageToolbar.Item)?.shortcut?.input == "r" }) {
+            items.append(PageToolbar.button("Refresh", "arrow.clockwise", key: "r", action: reload))
+        }
         if page.route == "/runs/:id", let head = page.head {
             let extra = (head.menu ?? []).filter { command in
                 command.intent == "cleanup" && !ids.contains(command.id) && !choices.contains { $0.id == command.id }
@@ -1493,6 +1552,19 @@ struct ScreenView: View {
         }
     }
 
+    private func finishRefresh() {
+        refreshing?.resume()
+        refreshing = nil
+    }
+
+    private func pullToRefresh() async {
+        guard refreshing == nil, !reviewing, pendingSection == nil else { return }
+        await withCheckedContinuation { continuation in
+            refreshing = continuation
+            reload()
+        }
+    }
+
     private func reload() {
         refreshAfterScroll = false
         liveDirty = false
@@ -1507,6 +1579,7 @@ struct ScreenView: View {
         review = nil
         pending = nil
         if page == nil && cached == nil { failed = false }
+        if applied["review"] == "yes" { feedback = "Preparing review" }
         request += 1
     }
 
@@ -1515,7 +1588,9 @@ struct ScreenView: View {
     }
 
     private func enabled(_ command: Screen.Command, path: String?, item: Screen.Row?, section: String?) -> Bool {
-        guard !readOnly, let page, command.available != false, command.supported, !reviewing else { return false }
+        guard let page = page ?? cached, command.available != false, command.supported, !reviewing, pendingSection == nil else { return false }
+        if readOnly && !["open", "copyText", "copyLink", "collapse", "refresh", "openNew"].contains(command.intent) { return false }
+        if command.intent == "open", !canOpen(item) { return false }
         let ids = page.selection?.ids ?? []
         switch command.intent {
         case "check" where checkingRow != nil: return checkingRow == item?.id
@@ -1637,11 +1712,12 @@ struct ScreenView: View {
         refusal = nil
         success = nil
         Task {
-            defer { reviewing = false; changing = nil }
+            defer { reviewing = false }
             do {
                 try await live.operate(values)
                 success = values["action"] == "report" ? "Decision sent." : "Change saved."
             } catch {
+                changing = nil
                 refusal = "Couldn’t save the change. Refresh and try again."
             }
             reload()
@@ -1649,10 +1725,10 @@ struct ScreenView: View {
     }
 
     private func invoke(_ command: Screen.Command, path: String?, item: Screen.Row?, section: String?) {
-        guard let page, enabled(command, path: path, item: item, section: section) else { return }
+        guard let page = page ?? cached, enabled(command, path: path, item: item, section: section) else { return }
         let generation = request
         let perform = {
-            guard generation == request else { return }
+            guard generation == request, enabled(command, path: path, item: item, section: section) else { return }
             let ids = page.selection?.ids ?? []
             switch command.intent {
             case "check" where checkingRow != nil: cancelInspection()
@@ -1806,7 +1882,7 @@ struct ScreenView: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(label)
-                .disabled(!active && !voice)
+                .disabled(!active && (!voice || readOnly))
                 .help(label)
                 if command.intent == "selectAll" {
                     button.keyboardShortcut("a", modifiers: .command)
@@ -1832,9 +1908,17 @@ struct ScreenView: View {
             : UIColor(red: 0.07, green: 0.41, blue: 0.20, alpha: 1)
     })
 
+    // Avoid light system orange and teal for small text on a light canvas.
+    private static let attentionColor = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemOrange : UIColor(red: 0.65, green: 0.27, blue: 0.02, alpha: 1)
+    })
+    private static let readyColor = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemTeal : UIColor(red: 0.02, green: 0.39, blue: 0.43, alpha: 1)
+    })
+
     private func tint(_ tone: String?) -> Color {
         switch tone {
-        case "attention": .orange
+        case "attention": Self.attentionColor
         case "ok": Self.runningColor
         case "on": .accentColor
         default: .secondary
@@ -1856,15 +1940,15 @@ struct ScreenView: View {
         case "Done", "Finished", "Automation ready", "On", "pass", "Eligible", "Confirmed": ("checkmark.circle.fill", Self.runningColor)
         case "Running", "In progress", "Working", "Repairing": ("waveform.circle.fill", .blue)
         case "Starting", "Queued", "Pending", "Request pending", "Already queued", "Retrying": ("clock.fill", .indigo)
-        case "Needs you", "Needs review", "In review", "Checking match", "Review due", "Repair due": ("bell.fill", .orange)
-        case "Blocked", "Can’t start": ("hand.raised.fill", .pink)
-        case "Held", "Paused", "Automation off", "warn", "Stale registration": ("pause.circle.fill", .orange)
-        case "Failed", "Cancelled", "fail": ("xmark.circle.fill", .red)
-        case "Settled", "Dismissed", "Backlog": ("minus.circle.fill", .secondary)
-        case "Ready", "Unused": ("play.circle", .teal)
+        case "Needs you", "Needs review", "In review", "Checking match", "Review due", "Repair due": ("bell.fill", Self.attentionColor)
+        case "Blocked", "Can’t start": ("hand.raised.fill", Self.attentionColor)
+        case "Held", "Paused", "Automation off", "warn", "Stale registration": ("pause.circle.fill", Self.attentionColor)
+        case "Failed", "fail": ("xmark.circle.fill", .red)
+        case "Settled", "Cancelled", "Dismissed", "Backlog": ("minus.circle.fill", .secondary)
+        case "Ready", "Unused": ("play.circle", Self.readyColor)
         case "In use": ("lock.fill", .blue)
         case "Queue on": ("bolt.circle.fill", Self.runningColor)
-        case "Queue held": ("pause.circle.fill", .orange)
+        case "Queue held": ("pause.circle.fill", Self.attentionColor)
         case "To do", "Open": ("circle.dashed", .secondary)
         case "Waiting": ("hourglass", .purple)
         default: nil
@@ -1893,6 +1977,9 @@ struct ScreenView: View {
         let state = fields.first ?? ""
         let counts = fields.dropFirst().first?.wholeMatch(of: #/([0-9]+) of ([0-9]+) (?:complete|done)/#)
         return VStack(alignment: .leading, spacing: 6) {
+            if head && toolbarPosture?.above == true {
+                Text(verbatim: pageTitle).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }
             if !head { Text(verbatim: item.text).font(.subheadline.weight(.semibold)) }
             if let counts, let value = Int(counts.1), let total = Int(counts.2), value <= total, total > 0 {
                 let members = head ? memberStates(total: total) : []
@@ -1963,10 +2050,10 @@ struct ScreenView: View {
               rows.count == total else { return [] }
         var counts = [String: Int]()
         for row in rows {
-            let name = row.status?.text ?? row.detail?.components(separatedBy: " · ").first ?? ""
+            let name = ticketState(row, first: row.detail?.components(separatedBy: " · ").first) ?? "To do"
             // Group dependency explanations without creating one segment per key.
             let group = stateGroup(name)
-            let label = name.isEmpty ? "No status" : stateStyle(group) == nil ? "Other" : group
+            let label = stateStyle(group) == nil ? "To do" : group
             counts[label, default: 0] += 1
         }
         let order = ["Done", "Finished", "Running", "In progress", "Working", "Repairing", "Starting", "Queued",
@@ -2094,7 +2181,7 @@ struct ScreenView: View {
             worktree(item)
         default:
             VStack(alignment: .leading, spacing: 3) {
-                if let metadata = item.metadata {
+                if let metadata = item.metadata, item.key == nil || Date.forgeTimestamp(metadata) == nil {
                     if let date = Date.forgeTimestamp(metadata) {
                         ForgeTime(date: date).font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
                     } else { Text(verbatim: metadata).font(.caption).foregroundStyle(.secondary) }
@@ -2102,9 +2189,10 @@ struct ScreenView: View {
                 if let key = item.key, item.text.hasPrefix(key + " · ") {
                     let title = String(item.text.dropFirst(key.count + 3))
                     let fields = item.detail?.components(separatedBy: " · ") ?? []
-                    let state = fields.first.flatMap { stateStyle($0) == nil ? nil : $0 }
-                    let trailing = Array(fields.dropFirst(state == nil ? 0 : 1))
-                    ticketLine(key: key, title: title, state: state, fields: queue ? Self.labeled(trailing) : trailing)
+                    let state = ticketState(item, first: fields.first)
+                    let trailing = Array(fields.dropFirst(fields.first == state ? 1 : 0))
+                    ticketLine(key: key, title: title, state: state, fields: queue ? Self.labeled(trailing) : trailing,
+                               stamp: item.metadata.flatMap(Date.forgeTimestamp))
                 } else if let symbol = item.symbol {
                     HStack(spacing: 10) {
                         Image(systemName: Self.symbol(symbol))
@@ -2126,7 +2214,7 @@ struct ScreenView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if let status = item.status, item.enabled == nil || item.buttons?.first?.intent != "operate" {
+                if let status = item.status, item.key.map({ !item.text.hasPrefix($0 + " · ") }) ?? true, item.enabled == nil || item.buttons?.first?.intent != "operate" {
                     stateMark(status.text, tone: status.tone)
                 }
             }
@@ -2322,9 +2410,9 @@ struct ScreenView: View {
         guard tally.count > 0 else { return .secondary }
         switch tally.label {
         case "running": return .blue
-        case "needs you", "need you", "held": return .orange
+        case "needs you", "need you", "held": return Self.attentionColor
         case "queued": return .indigo
-        case "ready": return .teal
+        case "ready": return Self.readyColor
         default: return .accentColor
         }
     }
@@ -2349,8 +2437,15 @@ struct ScreenView: View {
                 }.padding(.vertical, 4)
             }
             if !title.rest.isEmpty {
-                if queue && (title.rest == "Queue on" || title.rest == "Queue held") {
-                    stateMark(title.rest)
+                let parts = title.rest.components(separatedBy: " · ")
+                if queue, let state = parts.first, state == "Queue on" || state == "Queue held" {
+                    stateMark(state)
+                    ForEach(Array(parts.dropFirst()), id: \.self) { part in
+                        let fields = part.split(separator: " ", maxSplits: 1)
+                        if fields.count == 2, let date = Date.forgeTimestamp(String(fields[1])) {
+                            ForgeTime(date: date, countdown: true, prefix: String(fields[0]) + " ").font(.subheadline)
+                        } else { Text(verbatim: part).font(.subheadline) }
+                    }
                 } else { Text(verbatim: title.rest).font(.subheadline.weight(.semibold)).foregroundStyle(.primary) }
             }
             if !idle && paused { stateMark("Paused") }
@@ -2405,8 +2500,12 @@ struct ScreenView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(tally.count) \(tally.label)")
         if let open {
+            let needsAction = (tally.label == "needs you" || tally.label == "need you") && tally.count > 0
+            let jumps = needsAction && page?.sections.first(where: { $0.id == "needs" })?.visibleRows.contains(where: { $0.link?.path?.hasPrefix("/runs/") != true }) == true
             Button {
-                if (tally.label == "needs you" || tally.label == "need you"), tally.count > 0,
+                if tally.label == "running" {
+                    follow("/runs?state=running", false)
+                } else if needsAction,
                    let needs = page?.sections.first(where: { $0.id == "needs" })?.visibleRows,
                    !needs.isEmpty, enabled(open, path: nil, item: item, section: nil) {
                     if needs.count == tally.count && needs.allSatisfy({ $0.link?.path?.hasPrefix("/runs/") == true }) {
@@ -2418,8 +2517,8 @@ struct ScreenView: View {
             } label: { face }
                 .buttonStyle(.plain)
                 .disabled(!enabled(open, path: nil, item: item, section: nil))
-                .accessibilityHint("Opens " + open.text)
-                .help("Open " + open.text)
+                .accessibilityHint(jumps ? "Jumps to Needs you" : needsAction ? "Opens waiting runs" : "Opens " + open.text)
+                .help(jumps ? "Jump to Needs you" : "Open " + open.text)
         } else if let jumpTarget {
             Button { jumpToSection(jumpTarget) } label: { face }
                 .buttonStyle(.plain)
@@ -2469,12 +2568,19 @@ struct ScreenView: View {
     private func detailHeader(_ item: Screen.Row) -> some View {
         let run = page?.route == "/runs/:id"
         let job = jobs[item.id]
-        let provider = FilterSheet.providerImage(job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text)
+        let provider = FilterSheet.providerImage(item.provider ?? job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text)
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 if run, let provider { FilterSheet.mark(provider, size: 18) }
-                if run { Text(verbatim: item.text).font(.headline.monospaced()) }
-                if let status = item.status { stateMark(status.text, tone: status.tone) }
+                if run, let providerName = FilterSheet.provider(item.provider ?? job?["providerDriver"]?.text)?.name {
+                    Text(verbatim: providerName).font(.subheadline.weight(.medium))
+                }
+                if !run, let latest = page?.sections.first(where: { $0.id == "runs" })?.rows.first?.status {
+                    stateMark(latest.text, tone: latest.tone)
+                    if let status = item.status {
+                        Text("Tracker · " + status.text).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } else if let status = item.status { stateMark(status.text, tone: status.tone) }
             }
             if let title = run ? item.detail : item.text, !title.isEmpty {
                 Text(verbatim: title).font(.headline).fixedSize(horizontal: false, vertical: true)
@@ -2558,7 +2664,8 @@ struct ScreenView: View {
                 Label(field.0, systemImage: field.1).font(.footnote.weight(.medium))
                     .foregroundStyle(Color.primary.opacity(0.72))
             }
-            Text(verbatim: value).font(.subheadline.monospaced()).textSelection(.enabled)
+            let owner = fields.first { $0.key == "ownership" }?.options.first { $0.id == value }?.title
+            Text(verbatim: field?.0 == "Owner" ? owner ?? value : value).font(.subheadline.monospaced()).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2604,23 +2711,37 @@ struct ScreenView: View {
         }
     }
 
-    private func ticketLine(key: String, title: String, state: String?, fields: [String]) -> some View {
+    // Prefer server status. Older Queue v1 pages carry only detail text.
+    private func ticketState(_ item: Screen.Row, first: String?) -> String? {
+        if let status = item.status { return status.text }
+        if let first, stateStyle(first) != nil { return first }
+        if item.id.hasPrefix("report-") { return "Needs review" }
+        if item.id.hasPrefix("plan:") { return "Queued" }
+        if showingEpic { return first?.isEmpty == false ? "Held" : "To do" }
+        if queue, ["sessions", "reports"].contains(destination) {
+            return item.buttons?.contains { $0.intent == "review" } == true ? "Ready" : "Held"
+        }
+        if queue, item.menu?.contains(where: { $0.intent == "investigate" }) == true { return "Held" }
+        return nil
+    }
+
+    private func ticketLine(key: String, title: String, state: String?, fields: [String], stamp: Date?) -> some View {
         // Use symbols for ranked fields only. Keep unfamiliar data verbatim.
         let note = fields.map { field -> Text in
             if field.hasPrefix("Predicted ") {
                 return Text("\(Image(systemName: "cpu")) \(field.dropFirst(10))")
             }
-            if ["urgent priority", "high priority", "medium priority", "low priority"].contains(field) {
-                return Text("\(Image(systemName: "flag")) \(field.dropLast(9))")
+            if field.lowercased().hasSuffix(" priority") {
+                return Text("\(Image(systemName: "flag")) \(field)")
             }
-            if ["low difficulty", "med difficulty", "high difficulty"].contains(field) {
-                return Text("\(Image(systemName: "chart.bar")) \(field.dropLast(11))")
+            if field.lowercased().hasSuffix(" difficulty") {
+                return Text("\(Image(systemName: "chart.bar")) \(field)")
             }
             return Text(verbatim: field)
         }.enumerated().reduce(Text("")) { $1.offset == 0 ? $1.element : Text("\($0)  \($1.element)") }
         let dependency = state?.hasPrefix("After ") == true
         return VStack(alignment: .leading, spacing: 5) {
-            ticketHeading(key, state: dependency ? "Blocked" : state)
+            ticketHeading(key, state: dependency ? "Blocked" : state, stamp: stamp)
             Text(verbatim: title).font(.subheadline.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
             if dependency, let state {
@@ -2635,7 +2756,7 @@ struct ScreenView: View {
 
     private func runRow(_ item: Screen.Row) -> some View {
         let job = jobs[item.id]
-        let provider = job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text
+        let provider = item.provider ?? job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text
         let asset = FilterSheet.providerImage(provider)
         let active = job?["state"]?.text == "running"
         let detail = active ? job?["title"]?.text ?? item.detail : item.detail
@@ -2646,6 +2767,9 @@ struct ScreenView: View {
             HStack(spacing: 7) {
                 if let asset { FilterSheet.mark(asset, size: 16) }
                 ticketHeading(item.text, state: item.status?.text, tone: item.status?.tone, stamp: stamp)
+            }
+            if let reason = item.attention, !reason.isEmpty {
+                Text(verbatim: reason).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
             }
             if let detail {
                 Text(verbatim: detail).font(.subheadline.weight(.medium))
@@ -2667,6 +2791,24 @@ struct ScreenView: View {
         return false
     }
 
+    private func canOpen(_ item: Screen.Row?) -> Bool {
+        guard standalone && (offline || failed) else { return true }
+        guard let path = item?.link?.path else { return false }
+        if path.hasPrefix("/runs/") {
+            return live?.preview("/runs/:id", input: ["id": String(path.dropFirst(6))]) != nil
+        }
+        guard let ticket = URLComponents(string: path)?.queryItems?.first(where: { $0.name == "ticket" })?.value else { return false }
+        return live?.preview("/ticket", input: ["id": ticket]) != nil
+    }
+
+    private func rowDescription(_ item: Screen.Row) -> String {
+        let job = jobs[item.id]
+        let provider = FilterSheet.provider(item.provider ?? job?["providerDriver"]?.text)?.name
+        let metadata = item.metadata ?? job?["completedAt"]?.text ?? job?["dismissedAt"]?.text ?? job?["createdAt"]?.text
+        let stamp = metadata.flatMap(Date.forgeTimestamp)?.formatted(date: .abbreviated, time: .standard) ?? metadata
+        return [item.detail, item.status?.text, item.attention, provider, stamp].compactMap { $0 }.joined(separator: ", ")
+    }
+
     @ViewBuilder
     private func row(_ item: Screen.Row) -> some View {
         let selfLink = item.link?.path != nil && item.link?.path == selfRunPath
@@ -2678,7 +2820,7 @@ struct ScreenView: View {
         let activeRow = matchesActiveDetail(item)
         let visibleMenu = selfLink ? item.menu?.filter { $0.intent != "open" } : item.menu
         HStack(spacing: 6) {
-            if let drag = item.drag, let plan = drag["plan"] { handle(plan, item.text, drag) }
+            if let drag = item.drag, let plan = drag["plan"] { handle(plan, item.text, drag).disabled(readOnly) }
             if (item.link != nil && !selfLink && path != nil) || selecting || toggle != nil {
                 let main = Button {
                     if selecting { list.toggle(item.id, in: page?.selection?.ids ?? []) }
@@ -2694,10 +2836,10 @@ struct ScreenView: View {
                         }
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(ReadableRowStyle()).accessibilityLabel(item.text)
-                    .accessibilityValue([item.detail, item.status?.text].compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityValue(rowDescription(item))
                     .accessibilityAddTraits(selected || activeRow ? .isSelected : [])
-                if selecting { main }
-                else { target(main, visibleMenu, path: path, item: item) }
+                if selecting { main.disabled(readOnly) }
+                else { target(main.disabled(!canOpen(item)), visibleMenu, path: path, item: item) }
             } else if let menu = visibleMenu, !menu.isEmpty {
                 target(content(item).accessibilityElement(children: .contain), menu, path: path, item: item)
             } else {
@@ -2708,9 +2850,9 @@ struct ScreenView: View {
                     set: { _ in invoke(action, path: path, item: item, section: nil) }))
                     .labelsHidden().accessibilityLabel(action.text)
                     .disabled(!enabled(action, path: path, item: item, section: nil))
-            } else if !selecting { buttons(item.buttons, path: path, item: item).buttonStyle(.borderless) }
-            if item.link == nil, !selecting, let menu = visibleMenu, !menu.isEmpty,
-               page?.selection != nil || item.links != nil || dashboardRoute != nil && item.enabled == nil {
+            } else if !selecting && !item.id.hasPrefix("report-") { buttons(item.buttons, path: path, item: item).buttonStyle(.borderless) }
+            if (item.link == nil || item.id.hasPrefix("report-")), !selecting, let menu = visibleMenu, !menu.isEmpty,
+               item.id.hasPrefix("report-") || page?.selection != nil || item.links != nil && page?.route != "/runs/:id" || dashboardRoute != nil && item.enabled == nil {
                 if menu.count == 1, menu.first?.symbol != nil {
                     buttons(menu, path: path, item: item).buttonStyle(.borderless)
                 } else {
@@ -2739,13 +2881,13 @@ struct ScreenView: View {
                     Rectangle().fill(color).frame(width: 3).accessibilityHidden(true)
                 }
             })
-        .overlay(alignment: .top) {
-            if let plan = item.drag?["plan"], dropTarget == plan { Rectangle().fill(.tint).frame(height: 3) }
+        .overlay(alignment: (moving.flatMap { handles[$0] } ?? 0) < (dropTarget.flatMap { handles[$0] } ?? 0) ? .bottom : .top) {
+            if let plan = item.drag?["plan"], dropTarget == plan, moving != plan { Rectangle().fill(.tint).frame(height: 3) }
         }
         .listRowSeparator(selecting || (item.links ?? []).isEmpty ? .automatic : .hidden, edges: .bottom)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if !readOnly && !list.selecting {
-                ForEach((item.menu ?? []).filter { $0.swipe == true }) { action in
+                ForEach((item.menu ?? []).filter { $0.swipe == true }.prefix(3)) { action in
                     Button(role: action.destructive == true ? .destructive : nil) {
                         invoke(action, path: path, item: item, section: nil)
                     } label: {
@@ -2875,7 +3017,7 @@ struct StartScreen: View {
         view.recovery = live.recovery
         view.queue = queue
         if screen.companion { view.activeDetailID = activeDetailID }
-        view.operations = screen.dashboardRoute == nil || ["/", "/controls"].contains(screen.dashboardRoute ?? "") ? live.starts : []
+        view.operations = queue || screen.start != nil || ["/", "/controls"].contains(screen.dashboardRoute ?? "") ? live.starts : []
         let sections = ["models", "upNext", "plans", "ticketKeyRevision"] +
             (queue ? ["jobs", "epics", "pinnedEpics", "sessionTickets", "triageResults", "triageReports", "triageMatches", "triageDecision", "epicDetailsRevision"] : [])
         let overview = screen.dashboardRoute != nil
@@ -2885,7 +3027,13 @@ struct StartScreen: View {
         }
         else { view.catalog = live.state.stamp(for: sections) }
         if screen.standalone && screen.address?.hasPrefix("/cleanup") == true {
-            view.revision = live.queuedCleanup + live.cleanups.reduce(0) { $0 + ($1.dismissible ? 2 : 1) }
+            view.revision = live.cleanups.sorted { $0.id.uuidString < $1.id.uuidString }.reduce(live.queuedCleanup) { value, item in
+                var key = Hasher()
+                key.combine(value)
+                key.combine(item.id)
+                key.combine(item.state.rawValue)
+                return key.finalize()
+            }
         }
         return view
     }
@@ -2895,7 +3043,7 @@ struct StartScreen: View {
         layout(rendered(screen, queue: queue))
             .onAppear { if !screen.standalone { live.select(.init(sections: queue || overview ? [.upNext, .epics, .sessionTickets] : [.upNext])) } }
             .onChange(of: phase) { _, next in if !screen.standalone && next == .active { live.foreground() } }
-            .onChange(of: live.connection) { _, next in if next == .signedOut { screen.close() } }
+            .onChange(of: live.connection) { _, next in if !screen.standalone && next == .signedOut { screen.close() } }
             .onDisappear { if !screen.standalone { live.leaveStart() } }
     }
 }

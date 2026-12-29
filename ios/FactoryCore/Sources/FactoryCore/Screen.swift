@@ -97,7 +97,7 @@ public struct Screen: Decodable, Sendable {
         public struct Status: Decodable, Sendable { public let text, tone: String }
         public let id, text: String
         public let drag: [String: String]?
-        public let kind, detail, metadata, symbol, tone: String?
+        public let kind, detail, metadata, symbol, tone, provider, attention: String?
         public let value, total: Int?
         public let enabled: Bool?
         public let required: Bool?

@@ -44,6 +44,14 @@ struct SettingsView: View {
     @State private var dragID = UUID().uuidString
 
     @State private var selectedPath: String?
+    @State private var tokenEditing = false
+
+    // Settings and Sources share unsaved edits, but each navigation stack
+    // owns the section it displays.
+    private var sectionID: String {
+        let id = draft.section(for: selectedPath ?? address) ?? draft.tab
+        return sections.first { $0.id == id }?.id ?? sections.first?.id ?? ""
+    }
 
     private func selectTab(_ id: String) {
         draft.tab = id
@@ -57,19 +65,20 @@ struct SettingsView: View {
 
     private var sections: [Screen.Settings.Tab] {
         let tabs = draft.page?.tabs ?? []
-        guard sources else { return tabs }
+        guard sources else { return tabs.filter { $0.paths?.contains { $0.hasPrefix("/settings") } ?? true } }
         // The Inbox projection and the settings catalog list the same pages
         // in different orders. Keep each control in the same place.
         let order = ["triage", "discovery", "upstream", "sessions"]
-        return tabs.filter { $0.paths?.contains { $0.hasPrefix("/sources") } == true || $0.id == draft.tab }
+        return tabs.filter { $0.paths?.contains { $0.hasPrefix("/sources") } == true }
             .sorted { (order.firstIndex(of: $0.id) ?? order.count) < (order.firstIndex(of: $1.id) ?? order.count) }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            let current = sections.first { $0.id == draft.tab }
+            let current = sections.first { $0.id == sectionID }
             ScreenHeader(heading: title, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems,
                          title: name + (current.map { " · " + $0.text } ?? ""), section: current?.text)
+            ScrollViewReader { proxy in
             List {
                 if let result {
                     let ok = result.hasPrefix("Review started")
@@ -86,7 +95,7 @@ struct SettingsView: View {
                         .listRowBackground(Color(uiColor: FactoryScene.canvas))
                 }
                 if let page = draft.page {
-                    if let tab = page.tabs.first(where: { $0.id == draft.tab }) {
+                    if let tab = page.tabs.first(where: { $0.id == sectionID }) {
                         content(tab)
                     }
                 } else if draft.busy {
@@ -99,13 +108,20 @@ struct SettingsView: View {
                 }
             }
             .forgeList()
-            .id(draft.tab)
+            .onChange(of: selected[sectionID]) { _, id in
+                guard let id else { return }
+                proxy.scrollTo("editor-" + id, anchor: .top)
+            }
+            .id(sectionID)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                ForgeSections(items: sections, selected: draft.tab, title: { $0.text }, choose: pick)
+                if !tokenEditing {
+                    ForgeSections(items: sections, selected: sectionID, title: { $0.text }, choose: pick)
+                }
             }
             .refreshable { await draft.perform(.refresh) }
             .disabled(draft.busy || submitting)
             .scrollDismissesKeyboard(.interactively)
+            }
             .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
                 Button("Keep draft and close") { leave() }
                 Button("Keep editing", role: .cancel) {}
@@ -122,6 +138,11 @@ struct SettingsView: View {
         .background(Color(uiColor: FactoryScene.canvas))
         .interactiveDismissDisabled(draft.busy || draft.changes > 0)
         .task { await draft.open(selectedPath ?? address) }
+        .task(id: draft.message) {
+            guard draft.message == "Settings saved." || draft.message == "Test notification sent." else { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            draft.clearSuccess()
+        }
         .onDisappear { receipt = nil }
         .alert(review?.title ?? "", isPresented: Binding(get: { review != nil },
             set: { if !$0 { review = nil } }), presenting: review) { offer in
@@ -150,7 +171,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var titleActions: some View {
         if !draft.busy && !submitting { editActions }
-        if let tab = draft.page?.tabs.first(where: { $0.id == draft.tab }), let path = tab.paths?.first {
+        if let tab = draft.page?.tabs.first(where: { $0.id == sectionID }), let path = tab.paths?.first {
             Button("Copy page link", systemImage: "link") { copyLink(path) }
         }
     }
@@ -180,13 +201,13 @@ struct SettingsView: View {
         if sources, draft.page?.tabs.contains(where: { $0.id == "sources" }) == true {
             items.append(PageToolbar.button("Source settings", "gearshape") { open("/settings/sources") })
         }
-        if sources, let path = draft.page?.tabs.first(where: { $0.id == draft.tab })?.paths?.first {
+        if sources, let path = draft.page?.tabs.first(where: { $0.id == sectionID })?.paths?.first {
             items.append(PageToolbar.button("Copy page link", "link") { copyLink(path) })
         }
+        for item in items { item.isEnabled = isEnabled && !draft.busy && !submitting }
         if !sources && !pushed {
             items.append(PageToolbar.button("Close settings", "xmark", key: UIKeyCommand.inputEscape, action: requestClose))
         }
-        for item in items { item.isEnabled = isEnabled && !draft.busy && !submitting }
         return items
     }
 
@@ -206,7 +227,7 @@ struct SettingsView: View {
     @ViewBuilder private func content(_ tab: Screen.Settings.Tab) -> some View {
         let rows = tab.groups.filter { $0.parent == nil && $0.order != nil }
         let active = rows.first { $0.id == selected[tab.id] } ?? rows.first
-        if tab.id == "tokens", let tokens { TokenPanel(access: tokens) }
+        if tab.id == "tokens", let tokens { TokenPanel(access: tokens, editor: $tokenEditing) }
         if tab.groups.isEmpty {
             Text("No settings available").foregroundStyle(.secondary)
                 .listRowBackground(Color(uiColor: FactoryScene.canvas))
@@ -234,7 +255,7 @@ struct SettingsView: View {
             }
         }
         if let active {
-            group(active, single: rows.count == 1)
+            group(active, single: rows.count == 1).id("editor-" + active.id)
             ForEach(tab.groups.filter { $0.parent == active.id }) { group($0) }
         }
     }
@@ -357,7 +378,7 @@ struct SettingsView: View {
                 guard let item = values.first, item.hasPrefix(dragID),
                       let source = draft.page?.tabs.flatMap(\.groups).first(where: { dragID + $0.id == item }),
                       source.order == row.order, source.id != row.id else { return false }
-                selected[draft.tab] = row.parent ?? row.id
+                selected[sectionID] = row.parent ?? row.id
                 run(.stage(source.id + ":to:" + row.id))
                 return true
             }
@@ -371,9 +392,20 @@ struct SettingsView: View {
                 if field.refresh == true { run(.refresh) }
             }
         })
+        let adding = field.control == "text" && [".customRank", ".customLimit", ".add"].contains { field.id.hasSuffix($0) }
+        let canAdd = adding && !draft.invalid(field) && draft.values[field.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         VStack(alignment: .leading, spacing: 6) {
-            FilterSheet.editor(field, draft: values, largeText: typeSize.isAccessibilitySize)
-                .autocorrectionDisabled().textInputAutocapitalization(.never)
+            HStack {
+                FilterSheet.editor(field, draft: values, largeText: typeSize.isAccessibilitySize)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .onSubmit { if canAdd { run(.refresh) } }
+                if adding {
+                    Button { run(.refresh) } label: {
+                        Image(systemName: "plus.circle.fill").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.borderless).accessibilityLabel(field.text).help(field.text).disabled(!canAdd)
+                }
+            }
             if draft.invalid(field) { Text("Check " + field.text).foregroundStyle(.red).font(.footnote) }
         }
     }
@@ -426,7 +458,7 @@ struct SettingsView: View {
     private func invoke(_ command: Screen.Command) {
         guard let key = command.target, command.available != false else { return }
         switch command.intent {
-        case "choose": selected[draft.tab] = key
+        case "choose": selected[sectionID] = key
         case "testNotification": run(.testNotification)
         case "external": open(key)
         case "openNew": browser(key)
@@ -449,7 +481,7 @@ struct SettingsView: View {
                 catch { result = "Review unavailable. Refresh the watched releases." }
             }
         case "apply":
-            let tab = draft.tab
+            let tab = sectionID
             let rows = draft.page?.tabs.first { $0.id == tab }?.groups.filter { $0.parent == nil && $0.order != nil } ?? []
             Task {
                 await draft.perform(.stage(key))
@@ -471,7 +503,7 @@ private struct TokenPanel: View {
     @ObservedObject var access: TokenAccess
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var editor = false
+    @Binding var editor: Bool
     @State private var selected: TokenAccess.Item?
     @State private var pending: Screen.Command?
     @State private var values = [String: String]()
@@ -514,7 +546,7 @@ private struct TokenPanel: View {
                     HStack {
                         Button { cancel() } label: {
                             Image(systemName: "xmark")
-                                .frame(minWidth: 36, minHeight: 36)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel("Cancel")
@@ -529,7 +561,7 @@ private struct TokenPanel: View {
                             }
                         } label: {
                             Image(systemName: "checkmark")
-                                .frame(minWidth: 36, minHeight: 36)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel(selected == nil ? "Create token" : "Save token")

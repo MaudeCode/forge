@@ -16,7 +16,7 @@ public struct LiveOperation: Codable, Identifiable, Equatable, Sendable {
     var order: Int?
     var batch: UUID?
     public internal(set) var origin: String?
-    public var needsAttention: Bool { state == .failed || state == .uncertain || (code ?? 0) != 0 || reason == "blocked-ticket-plan-required" }
+    public var needsAttention: Bool { (state == .queued && reason != nil) || state == .failed || state == .uncertain || (code ?? 0) != 0 || reason == "blocked-ticket-plan-required" }
     var absent: Bool?
     public var retryable: Bool { state == .queued || (state == .uncertain && absent == true) }
     public var dismissible: Bool { settled || state == .uncertain }
@@ -39,6 +39,11 @@ public struct LiveOperation: Codable, Identifiable, Equatable, Sendable {
         code = reply.result?.code
         jobID = reply.result?.data?["jobId"]?.text ?? jobID
         reason = reply.result?.data?["reason"]?.text
+    }
+
+    mutating func pauseStart(_ paused: Bool) {
+        guard state == .queued else { return }
+        reason = paused ? "start-paused" : nil
     }
 
     mutating func missing() {

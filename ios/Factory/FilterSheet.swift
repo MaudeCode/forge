@@ -10,6 +10,7 @@ struct FilterSheet: View {
     @State private var path = NavigationPath()
     @State private var busy = false
     @State private var failed = false
+    @State private var catalogRevision = 0
     private let update: (FilterForm, [String: [String]], String, Bool) async throws -> FilterForm
 
     init(form: FilterForm, update: @escaping (FilterForm, [String: [String]], String, Bool) async throws -> FilterForm) {
@@ -26,6 +27,9 @@ struct FilterSheet: View {
                         Self.search(form.searchLabel, text: $text) {
                             if text.utf16.count <= (form.maxLength ?? 4096) { submit(form.values, apply: true) }
                         }
+                    }
+                    if let limit = form.maxLength, text.utf16.count > limit {
+                        Text("Search is limited to \(limit) characters.").font(.footnote).foregroundStyle(.red)
                     }
                 }
                 Section {
@@ -132,7 +136,22 @@ struct FilterSheet: View {
         }
         // Keep the medium sheet's translucent material out from behind the form and its pickers.
         .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
+        .overlay { if busy { ProgressView("Applying filters").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
         .interactiveDismissDisabled(busy)
+        .task(id: catalogRevision) {
+            guard catalogRevision > 0, !busy else { return }
+            // A changed project can offer a new tag catalog. Coalesce rapid
+            // choices without disabling the list or applying the draft.
+            let values = form.values, query = text
+            do {
+                try await Task.sleep(for: .milliseconds(180))
+                let refreshed = try await update(form, values, query, false)
+                guard !Task.isCancelled, !busy, form.values == values else { return }
+                form = refreshed
+            } catch {
+                if !Task.isCancelled && !busy { failed = true }
+            }
+        }
     }
 
     private func summary(_ field: FilterForm.Field) -> String {
@@ -145,13 +164,19 @@ struct FilterSheet: View {
 
     private func submit(_ values: [String: [String]], apply: Bool = false, pop: Bool = false) {
         guard !busy else { return }
+        if !apply {
+            form.select(values)
+            catalogRevision += 1
+            if pop && !path.isEmpty { path.removeLast() }
+            return
+        }
         busy = true
+        catalogRevision += 1
         Task { @MainActor in
             defer { busy = false }
             do {
                 form = try await update(form, values, text, apply)
-                if apply { dismiss() }
-                else if pop && !path.isEmpty { path.removeLast() }
+                dismiss()
             } catch {
                 failed = true
             }
@@ -286,7 +311,8 @@ extension FilterSheet {
 
     static func mark(_ image: UIImage, size: CGFloat = 18) -> some View {
         // SwiftUI discards the tint of a resized vector UIImage.
-        Image(uiImage: image).renderingMode(.template).resizable().scaledToFit()
+        let original = image.renderingMode == .alwaysOriginal && image !== claudeIcon
+        return Image(uiImage: image).renderingMode(original ? .original : .template).resizable().scaledToFit()
             .foregroundStyle(image === claudeIcon ? Color.orange : Color.primary)
             .frame(width: size, height: size).accessibilityHidden(true)
     }
@@ -390,7 +416,7 @@ extension FilterSheet {
                 HStack {
                     Text(verbatim: field.text).foregroundStyle(Color.primary)
                     Spacer()
-                    let all = field.id == "limits" && !names.isEmpty && names.count == choices.count
+                    let all = field.id == "limits" && names.count > 1 && names.count == choices.count
                     if field.id == "limits", names.count == 1, let id = selected.first,
                        let image = optionImage(field.id, value: String(id)) { mark(image) }
                     Text(verbatim: names.isEmpty ? "None" : all ? "All \(names.count)" : names.joined(separator: ", "))
@@ -399,6 +425,8 @@ extension FilterSheet {
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }
             .menuActionDismissBehavior(.disabled)
+            .accessibilityLabel(field.text)
+            .accessibilityValue(names.isEmpty ? "None" : names.joined(separator: ", "))
             .buttonStyle(.borderless)
             .help(field.text)
         case "datetime":

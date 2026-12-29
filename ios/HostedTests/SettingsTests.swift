@@ -122,7 +122,7 @@ final class SettingsTests: XCTestCase {
         try await withWindow(CGSize(width: 840, height: 600), style: .dark, category: .large) { window, scene in
             window.rootViewController = UIHostingController(rootView: SettingsView(draft: draft) { _ in XCTFail() })
             window.makeKeyAndVisible()
-            _ = try await element("Couldn’t load settings. Retry or use the dashboard.", window, scene)
+            _ = try await element("Couldn’t load settings. Pull down to retry.", window, scene)
             peer.failure = false
             try await activateToolbar("Refresh settings", in: window, scene: scene)
             _ = try await element("No settings available", window, scene)

@@ -23,6 +23,7 @@ public final class TokenAccess: ObservableObject {
     }
 
     private let transport: any LiveTransport
+    var sessionExpired: (() -> Void)?
     private var signedOut = false
     private var generation = 0
     @Published public private(set) var catalog: Catalog?
@@ -89,13 +90,13 @@ public final class TokenAccess: ObservableObject {
                 }
                 disclosure = issued.secret
             } else { message = action == .revoke ? "Token revoked." : "Token saved." }
-            do { try await load() } catch { if !signedOut { message = "Token changed. Refresh the list." } }
+            do { try await load() } catch LiveError.revoked { sessionExpired?() } catch { if !signedOut { message = "Token changed. Refresh the list." } }
             return true
         } catch {
             guard !signedOut else { return false }
             switch error as? LiveError {
             case .rejected(let text): message = text
-            case .revoked: catalog = nil; message = "Session expired. Sign in again."
+            case .revoked: catalog = nil; message = "Session expired. Sign in again."; sessionExpired?()
             default: message = "Couldn’t confirm the result. Refresh tokens before trying again."
             }
             return false

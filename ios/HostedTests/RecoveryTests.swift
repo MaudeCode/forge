@@ -71,11 +71,17 @@ final class RecoveryTests: XCTestCase {
             XCTAssertTrue(runs.contains { $0.accessibilityLabel == "Filter runs" })
             let more = try XCTUnwrap(runs.first { $0.menu != nil }?.menu)
             XCTAssertTrue(more.children.allSatisfy { $0 is UIAction })
-            XCTAssertTrue(Set(more.children.map(\.title)).isSuperset(of: ["Refresh", "Copy page link", "Run summary"]))
+            // Discovery offers a ticket start but no free-standing composer.
+            XCTAssertFalse(runs.contains { $0.accessibilityLabel == "Start a run" })
+            XCTAssertTrue(runs.contains { $0.accessibilityLabel == "Refresh" })
+            XCTAssertTrue(Set(more.children.map(\.title)).isSuperset(of: ["Copy page link", "Run summary"]))
 
             controller.openLink(URL(string: "factory://queue")!)
             _ = try await self.element("Queue on", window, scene)
-            let queue = try items()
+            let queue: [UIBarButtonItem] = try await self.rendered("live Queue menu", scene: scene) {
+                guard let bar = try? items(), bar.contains(where: { $0.accessibilityLabel == "Start options" && $0.isEnabled }) else { return nil }
+                return bar
+            }
             XCTAssertFalse(queue.contains { $0.accessibilityLabel == "Select tickets" }, "Do not waste a slot on unavailable selection")
             let options = try XCTUnwrap(queue.first { $0.accessibilityLabel == "Start options" }?.menu,
                                         "Start options must open directly from the system bar")
@@ -288,9 +294,13 @@ final class RecoveryTests: XCTestCase {
             XCTAssertTrue(live.starts.isEmpty)
             XCTAssertTrue(review.accessibilityActivate())
             _ = try await self.element("Start APP-8?", window, scene)
-            try await self.cancelAlert(in: window, scene: scene)
+            try await self.activateToolbar("Cancel", in: window, scene: scene)
+            let _: Bool = try await self.rendered("closed Start review", scene: scene) {
+                sheet.presentedViewController == nil ? true : nil
+            }
             window.frame.size = CGSize(width: 669, height: 951)
-            _ = try await self.element("Label limits", window, scene)
+            let limits = try await self.element("Override limits", window, scene)
+            XCTAssertEqual(limits.accessibilityValue, "Label limits")
             XCTAssertEqual(window.find(UITextField.self) { $0.text == "8" }?.text, field.text)
             XCTAssertTrue(live.starts.isEmpty)
             sheet.dismiss(animated: false)

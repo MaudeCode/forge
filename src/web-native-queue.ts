@@ -2,7 +2,7 @@ import { z } from "zod";
 import { providerName, ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
 import { planTickets, type Plan, type PlanTicket } from "./store.ts";
 import { dispatchProviderSchema } from "./config.ts";
-import { command, copyKey, fold, ticketLink, pagedSection, section, filterFields, groups, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
+import { command, copyKey, fold, ticketLink, pagedSection, section, filterFields, groups, textChunks, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
 import { inboxScreen, relatedReport } from "./web-native-inbox.ts";
 import { origin, originRows, composeScreen, limits, memberAccess, receiptRows, startFields, type Context } from "./web-native-start.ts";
 
@@ -79,6 +79,8 @@ export function queueChange(ctx: Context, raw: unknown) {
   }
 }
 
+export const sessionRemoval = "Only the session list changes. Removed entries stay off the list even if reported again.";
+const queueStatus = (text: string) => ({ text, tone: "neutral" });
 const open = command("open", "Open ticket", "arrow.right");
 const select = { ...command("select", "Select", "checkmark.circle"), alternate: { text: "Deselect", symbol: "minus.circle" } };
 const review = (key: string, text: string, plan?: string, investigate = false) =>
@@ -123,7 +125,11 @@ export function memberRow(ctx: Context, plan: Plan, member: PlanTicket, pending:
       { action: "dismiss", plan: plan.id, target: member.id, revision: planStamp(plan) },
       "Skip " + key + " in this plan. The ticket stays unchanged.")] : [],
     copyKey];
-  return { id: plan.id + ":" + member.id, key, text: key + " · " + member.title, detail, link: ticketLink(key), menu };
+  const state = member.done || plan.dismissed?.includes(member.id) || job ? status!
+    : pending.has(key) ? "Request pending" : access.blocked || access.ahead.length ? "Blocked"
+    : member.hold || member.runnable === false || member.automationReady === false ? "Held"
+    : member.note || plan.epic?.after || member.umbrella ? "Waiting" : "Ready";
+  return { id: plan.id + ":" + member.id, status: queueStatus(state), key, text: key + " · " + member.title, detail, link: ticketLink(key), menu };
 }
 
 function pinCommand(id: string, pinned: boolean) {
@@ -141,7 +147,10 @@ export function personalQueue(ctx: Context, pending: Set<string>, overview = fal
         ? [review(target.key, "Start now", plan.id)] : [],
       ...planCommands(ctx, plan, overview), ...key ? [copyKey] : [],
     ];
-    const row = { id: "plan:" + plan.id, key, link: plan.epic ? epicLink(plan.epic.id) : key ? ticketLink(key) : undefined, menu,
+    const row = { id: "plan:" + plan.id, key,
+      status: queueStatus(key && pending.has(key) ? "Request pending" : plan.epic?.after?.cancelled ? "Blocked"
+        : plan.queued || plan.epic?.after ? "Queued" : "Running"),
+      link: plan.epic ? epicLink(plan.epic.id) : key ? ticketLink(key) : undefined, menu,
       drag: !overview && ctx.plans.length > 1 ? { plan: plan.id, revision: stamp(order(ctx)) } : undefined,
       text: plan.epic?.title ?? (plan.queued ? key + " · " + target?.title : "Chain to " + key),
       detail: [planChoice(ctx, plan), plan.queued ? target?.note : members.filter(t => t.done).length + " of " + members.length + " done",
@@ -203,7 +212,7 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
     const detail = [busy && "Request pending", held ? t.reason : t.after.length ? "After " + t.after.join(", ") : "Ready",
       t.holdReason, t.model && "Predicted " + t.model, t.priority && t.priority !== "none" && t.priority + " priority",
       t.difficulty && t.difficulty + " difficulty"].filter(Boolean).join(" · ");
-    return { id: key, key, text: [key, t.title].filter(Boolean).join(" · "), detail, link: ticketLink(key),
+    return { id: key, key, status: queueStatus(busy ? "Request pending" : held ? "Held" : t.after.length ? "Blocked" : "Ready"), text: [key, t.title].filter(Boolean).join(" · "), detail, link: ticketLink(key),
       menu: [open, ...busy ? [] : start, ...!held && !busy ? [select] : [], copyKey], buttons: busy ? [] : start.slice(-1) };
   });
   const mine = personalQueue(ctx, pending);
@@ -211,8 +220,8 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
   const sections = [section("mine", "Your queue", mine, ctx.plans.length), requests, section("next", "Up next", next),
     section("manual", "Manual only", manual), section("held", "Held back", held)];
   const active = enabled(ctx), schedule = ctx.config.schedule;
-  const toggle = change(active ? "Pause queue" : "Resume queue", active ? "pause" : "play",
-    { action: active ? "pause" : "resume", revision: stamp([active]) }, "Running work will be unchanged.");
+  const toggle = { ...change(active ? "Pause queue" : "Resume queue", active ? "pause" : "play",
+    { action: active ? "pause" : "resume", revision: stamp([active]) }, "Running work will be unchanged."), destructive: active };
   const form = { id: "options", trigger: "submit", buttons: [],
     fields: startFields(ctx, input.model ?? "auto", input.provider ?? "auto", input.limits ?? limits.join(",")) };
   const views = [
@@ -227,12 +236,12 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
     alternate: { text: "Done selecting tickets", symbol: "checkmark" } };
   if (inboxView) {
     const reports = inboxScreen(ctx, params, true);
-    return { ...base, views, ...reports, form,
-      panel: { ...reports.panel, buttons: [toggle], menu: [...reports.panel.menu, toggle, options] } };
+    return { ...base, views, ...reports,
+      panel: { ...reports.panel, buttons: [toggle], menu: [...reports.panel.menu, toggle] } };
   }
   const normal = { ...base, views, sections, state: sections.some(s => s.rows.length) ? "ready" : "empty",
     message: !up ? "The queue has not been read yet." : !next.length && !manual.length ? "No ready tickets match." : undefined,
-    panel: { text: "Queue", buttons: [toggle], menu: [command("filter", "Filter queue", "line.3.horizontal.decrease"), toggle, options, selectionMode] },
+    panel: { text: "Queue", buttons: [toggle], menu: [command("filter", "Filter queue", "line.3.horizontal.decrease"), toggle, options, selectionMode, ...base.panel.buttons] },
     head: { id: "summary", text: [active ? "Queue on" : "Queue held", schedule?.offAt && "Holds " + schedule.offAt,
       schedule?.onAt && "Starts " + schedule.onAt].filter(Boolean).join(" · "),
       detail: ctx.plans.length + " queued · " + (next.length + manual.length) + " ready · " + held.length + " held" },
@@ -326,7 +335,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
       ...!plan && !e.denial && !pending.has("epic-" + id) ? [command("review", "Run Epic", "play.fill", { epic: id, review: "yes" })] : [],
       ...plan && !finished ? planCommands(ctx, plan) : [],
     ];
-    const row = { id: "epic:" + id, text: title, detail, link: epicLink(id), menu };
+    const row = { id: "epic:" + id, status: queueStatus(state), text: title, detail, link: epicLink(id), menu };
     const members = (selected || visible) ? shown.map(t => memberRow(ctx, plan ?? {
       id, tickets, state: "done", createdAt: "", model: "auto", overrideLimits: [],
     }, t, pending)) : [];
@@ -341,9 +350,12 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
       return { state: "error", message: "Epic unavailable. Refresh to try again.", sections: [], selection: undefined, filters: undefined,
         panel: { text: "Epic", buttons: [command("refresh", "Refresh", "arrow.clockwise")] }, form: undefined, head: undefined };
     const href = data.url && safeLink(data.url);
-    const info = [data.description, data.acceptanceCriteria].flatMap((body, i) => body
-      ? [{ id: "notes" + i, text: i ? "Acceptance" : "Description", detail: body.slice(0,4096) }] : []);
-    const discussion = data.comments.map(c => ({ id: c.id, text: c.author, metadata: c.createdAt, detail: c.body.slice(0,4096) }));
+    const paragraphs = (id: string, text: string, body?: string | null, metadata?: string) =>
+      textChunks(body).map((detail, index) =>
+        ({ id: index ? id + ":" + index : id, text, metadata, detail }));
+    const info = [data.description, data.acceptanceCriteria].flatMap((body, i) =>
+      paragraphs("notes" + i, i ? "Acceptance" : "Description", body));
+    const discussion = data.comments.flatMap(c => paragraphs(c.id, c.author, c.body, c.createdAt));
     const choices = ctx.plans.filter(p => p.epic && p.epic.id !== selected);
     const menu = item?.row.menu ?? [];
     const canStart = !data.archived && menu.some(c => c.intent === "review");
@@ -354,11 +366,12 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
         ...stale ? [{ value: input.afterPlanId, text: "Plan no longer active", available: false }] : []] });
     return { state: "ready", filters: undefined, selection: undefined, message: undefined,
       panel: { text: data.title, menu: menu.filter(c => canStart || c.intent !== "review") },
-      head: { id: selected, text: [data.status, data.priority, data.assignee, data.archived && "Archived"].filter(Boolean).join(" · ") || data.title,
+      head: { id: selected, status: item?.row.status, text: [data.status, data.priority, data.assignee, data.archived && "Archived"].filter(Boolean).join(" · ") || data.title,
         detail: item?.row.detail ?? "No plan available", links: href ? [{ id: "tracker", text: "Open in tracker", href, menu: [
           command("openNew", "Open in tracker", "safari"), command("copyLink", "Copy link", "link")] }] : [] },
       form: canStart ? { id: "epic", trigger: "submit", fields, buttons: menu.filter(c => c.intent === "review") } : undefined,
-      sections: [section("members", "Tickets", item?.members ?? []), section("notes", "Notes", info), section("discussion", "Discussion", discussion)] };
+      sections: [section("members", "Tickets", item?.members ?? []), section("notes", "Notes", info, [data.description, data.acceptanceCriteria].filter(Boolean).length),
+        section("discussion", "Discussion", discussion, data.comments.length)] };
   }
   items.sort((a,b) => Number(!!a.finished) - Number(!!b.finished) || (sort === "project"
     ? a.project - b.project || a.rank - b.rank || a.number - b.number
@@ -380,7 +393,6 @@ export function sessionLink(sources: readonly { at: string; threadId: string }[]
 function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: ReturnType<typeof originRows>[number][],
   pending: Set<string>, selection: object[], inbox: boolean) {
   const sessions = source === "sessions";
-  const removal = "Only the session list changes. Removed entries stay off the list even if reported again.";
   const rows = tickets.map(t => {
     const { key } = t, event = t.event?.data;
 
@@ -402,19 +414,21 @@ function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: Retur
       ...job ? [{ ...command("run", "Open run", "arrow.right"), subjectId: job.id }] : [],
       ...sessions ? [change("Remove", "minus.circle", {
         action: "remove", target: t.id, revision: stamp([t.id, key, ctx.revision]),
-      }, key + " · " + removal)] : [], select, copyKey];
+      }, key + " · " + sessionRemoval)] : [], select, copyKey];
     const project = ctx.config.projects.find(p => p.trackerProjectId === t.projectId)?.name ?? t.projectId;
     const priority = PRIORITIES.find(([value]) => value === t.priority)?.[1];
     const difficulty = DIFFICULTIES.find(([value]) => value === t.difficulty)?.[1];
     return { id: key, key, text: key + " · " + t.title, link: ticketLink(key), menu, buttons: run, links,
       kind: "timeline", metadata: t.createdAt,
+      status: queueStatus(pending.has(key) ? "Request pending" : job ? stateLabel(job.state) : busy ? "Already queued"
+        : t.unavailable ? "Blocked" : hold || t.automationReady === false ? "Held" : "Ready"),
       detail: [reason, t.refreshError && "Tracker read failed", ...new Set(t.sources.map(s => s.title || "Session")),
         event?.ticket && "From " + event.ticket, project, priority && priority + " priority", difficulty && difficulty + " difficulty"]
         .filter(Boolean).join(" · ").slice(0,4096) };
   });
   const menu = [...selection];
   if (sessions) menu.splice(2, 0, { ...command("removeSelected", "Remove selected", "minus.circle"), destructive: true,
-    dialog: { title: "Remove selected tickets?", message: removal, confirm: "Remove" } });
+    dialog: { title: "Remove selected tickets?", message: sessionRemoval, confirm: "Remove" } });
   return { state: rows.length ? "ready" : "empty", sections: [section(source, sessions ? "Sessions" : "Reports", rows)],
     message: (sessions && ctx.status.sessionTickets?.error?.message) || (rows.length ? undefined : "No matching tickets."),
     selection: { matches: groups(rows.map(row => row.id)), menu } };

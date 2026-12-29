@@ -428,6 +428,19 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertEqual(restored.starts.filter(\.retryable).map(\.subjectID), ["APP-10"])
     }
 
+    func testLostPromptPausesTheBatchUntilExplicitRetry() async throws {
+        let peer = Peer(), file = try directory().appending(path: "saved")
+        let store = try LiveStore(file: file, transport: peer)
+        defer { store.suspend() }
+        try store.apply(JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"ticketKeyRevision":"one"}}"#.utf8)), source: .live)
+        peer.read = { _ in throw LiveError.unavailable }
+        try store.enqueue(reviewed(["APP-8", "APP-9"]))
+        await store.reconciliation?.value
+        XCTAssertEqual(peer.requests.count, 1, "A lost prompt must not dispatch the next ticket")
+        let restored = try LiveStore(file: file, transport: peer)
+        XCTAssertEqual(restored.starts.filter { $0.needsAttention && $0.retryable }.map(\.subjectID), ["APP-8", "APP-9"])
+    }
+
     func testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts() async throws {
         let peer = Peer(), file = try directory().appending(path: "saved")
         let store = try LiveStore(file: file, transport: peer)
