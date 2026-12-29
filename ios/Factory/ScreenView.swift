@@ -24,6 +24,7 @@ struct ScreenView: View {
     var start: LiveStore?
     var queue = false
     var dashboardRoute: String?
+    var paletteColors: [String: UIColor] = [:]
     var initialStart = [String: String]()
     var reviewStart: ([String: String]) -> Void = { _ in }
     var account: (String, String) -> Void = { _, _ in }
@@ -452,7 +453,10 @@ struct ScreenView: View {
         let prefix = subject + " · "
         let model = lines.first.flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
         let notes = Array(lines.dropFirst(model == nil ? 0 : 1))
-        let provider = decision.items.first?.parameters["provider"] ?? "auto"
+        let parameters = decision.items.first?.parameters
+        let provider = parameters?["provider"] ?? "auto"
+        let preset = parameters?["model"] ?? "auto"
+        let driver = preset == "auto" ? provider : presetDrivers[preset]
         let bypass = notes.contains { $0.hasPrefix("Override ") }
         let large = typeSize.isAccessibilitySize || notes.count > 2 || keys.count > 3
         return ScrollView {
@@ -474,10 +478,14 @@ struct ScreenView: View {
                 }
                 if let model {
                     HStack(spacing: 9) {
-                        Image(systemName: "cpu").foregroundStyle(.secondary).accessibilityHidden(true)
+                        if let image = FilterSheet.providerImage(driver) ?? UIImage(systemName: "cpu") {
+                            FilterSheet.mark(image)
+                        }
                         Text(provider == "auto" ? "Model" : "Provider").foregroundStyle(Color.primary.opacity(0.76))
                         Spacer(minLength: 8)
-                        Text(verbatim: model).fontWeight(.semibold)
+                        if preset != "auto", let name = FilterSheet.provider(driver)?.name {
+                            Text(verbatim: name + " · " + model).fontWeight(.semibold)
+                        } else { Text(verbatim: model).fontWeight(.semibold) }
                     }
                     .font(.subheadline).accessibilityElement(children: .combine)
                 }
@@ -605,7 +613,8 @@ struct ScreenView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             let selection = field.id == "provider" || field.id == "model"
                             let input = FilterSheet.editor(field, draft: selection ? controlValues : $draft, largeText: typeSize.isAccessibilitySize,
-                                                           showSegmentTitle: form.id != "ticket")
+                                                           showSegmentTitle: form.id != "ticket",
+                                                           drivers: field.id == "model" ? presetDrivers : [:], palette: paletteColors)
                             if field.id == "tickets" {
                                 input.autocorrectionDisabled().textInputAutocapitalization(.never)
                                     .submitLabel(.go)
@@ -961,7 +970,8 @@ struct ScreenView: View {
                         ForEach(field.active, id: \.self) { value in
                             let text = field.options.first { $0.id == value }?.title ?? value
                             let remaining = field.multiple ? field.selected.filter { $0 != value } : field.reset
-                            chip(field.label + " · " + text, form, form.values.merging([field.key: remaining]) { _, new in new }, form.text)
+                            chip(field.label + " · " + text, form, form.values.merging([field.key: remaining]) { _, new in new }, form.text,
+                                 image: FilterSheet.optionImage(field.key, value: value))
                         }
                     }
                 }
@@ -974,12 +984,18 @@ struct ScreenView: View {
         }
     }
 
-    private func chip(_ text: String, _ form: FilterForm, _ values: [String: [String]], _ search: String, reset: Bool = false) -> some View {
+    private func chip(_ text: String, _ form: FilterForm, _ values: [String: [String]], _ search: String, reset: Bool = false, image: UIImage? = nil) -> some View {
         let label = reset ? text : "Remove " + text
-        return Button(text, systemImage: reset ? "arrow.counterclockwise" : "xmark.circle.fill") {
+        return Button {
             Task {
                 do { _ = try await edit(form, values: values, search: search, apply: true) }
                 catch { unavailable() }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if let image { FilterSheet.mark(image, size: 15) }
+                Text(verbatim: text)
+                Image(systemName: reset ? "arrow.counterclockwise" : "xmark.circle.fill")
             }
         }.disabled(editing || inspection != nil).buttonStyle(.bordered).buttonBorderShape(.capsule).help(label).accessibilityLabel(label)
     }
@@ -1147,7 +1163,7 @@ struct ScreenView: View {
     }
 
     private var providerIDs: Set<String> {
-        guard let form = page?.form, form.fields.contains(where: { $0.id == "model" }),
+        guard let form = (page ?? cached)?.form, form.fields.contains(where: { $0.id == "model" }),
               let provider = form.fields.first(where: { $0.id == "provider" && $0.supported }) else { return [] }
         return Set(provider.choices(draft).map(\.id))
     }
@@ -1195,23 +1211,28 @@ struct ScreenView: View {
         return (filters.text.isEmpty ? 0 : 1) + filters.fields.reduce(0) { $0 + $1.active.count }
     }
 
-    private var changedStartOptionsCount: Int {
-        startFields.reduce(0) { count, field in
-            let current = draft[field.id] ?? field.initial
-            switch field.id {
-            case "model", "provider": return count + (current != "auto" ? 1 : 0)
-            case "afterPlanId": return count + (current != "none" ? 1 : 0)
-            case "limits":
-                let all = Set(field.choices(draft).map(\.id))
-                let picked = Set(current.split(separator: ",").map(String.init))
-                return count + (picked != all ? 1 : 0)
-            default: return count
-            }
-        }
+    private var presetDrivers: [String: String] { store?.presetDrivers(providerIDs) ?? [:] }
+
+    // A named preset implies its provider, even though the wire provider is
+    // Auto. The badge counts only selected, available limit overrides.
+    private var startIndicator: (image: UIImage?, driver: String, count: Int, description: String) {
+        let form = (page ?? cached)?.form
+        let values = page == nil ? (form?.initial ?? [:]) : draft
+        let model = values["model"] ?? "auto"
+        let driver = model == "auto" ? values["provider"] ?? "auto" : presetDrivers[model] ?? ""
+        let selected = Set((values["limits"] ?? "").split(separator: ",").map(String.init))
+        let limits = form?.fields.first { $0.id == "limits" && $0.available != false }
+        let count = limits?.choices(values).filter { selected.contains($0.id) }.count ?? 0
+        let provider = FilterSheet.provider(driver)?.name ?? (driver == "auto" ? "Auto" : nil)
+        let name = model == "auto" ? nil : form?.fields.first { $0.id == "model" }?.options?.first { $0.id == model }?.text
+        let summary = [provider, name, count == 1 ? "1 override" : "\(count) overrides"].compactMap { $0 }.joined(separator: ", ")
+        return (FilterSheet.providerImage(driver) ?? UIImage(systemName: "cpu"), driver, count, summary)
     }
 
-    private func startMenu(_ label: String, symbol: String) -> UIBarButtonItem {
+    private func startMenu(_ label: String) -> UIBarButtonItem {
         let binding = controlValues
+        let drivers = presetDrivers
+        let indicator = startIndicator
         let groups = startFields.map { field in
             let multi = field.control == "chips"
             let selected = (binding.wrappedValue[field.id] ?? field.initial).split(separator: ",").map(String.init)
@@ -1220,6 +1241,8 @@ struct ScreenView: View {
                 // A limit is one of several. Keep the menu open and show the
                 // new checkmark, so the rest can be set in the same visit.
                 UIAction(title: option.text,
+                         image: FilterSheet.optionImage(field.id, value: option.id, drivers: drivers),
+                         identifier: UIAction.Identifier(field.id + ":" + option.id + ":" + (drivers[option.id] ?? "")),
                          attributes: field.available == false ? .disabled : multi ? .keepsMenuPresented : [],
                          state: selected.contains(option.id) ? .on : .off) { action in
                     if multi {
@@ -1229,17 +1252,29 @@ struct ScreenView: View {
                     } else { binding.wrappedValue[field.id] = option.id }
                 }
             }
-            let group = UIMenu(title: field.text, options: multi ? .displayInline : .singleSelection, children: actions)
-            if !multi { group.subtitle = choices.first { selected.contains($0.id) }?.text }
+            let current = choices.first { selected.contains($0.id) }
+            if field.id == "provider", choices.count <= 4, !typeSize.isAccessibilitySize,
+               actions.allSatisfy({ $0.image != nil }) {
+                let title = field.text + (current.map { " · " + $0.text } ?? "")
+                let group = UIMenu(title: title, identifier: UIMenu.Identifier(field.id), options: [.displayInline, .singleSelection], children: actions)
+                group.preferredElementSize = .small
+                return group
+            }
+            let image = multi ? nil : current.flatMap { FilterSheet.optionImage(field.id, value: $0.id, drivers: drivers) }
+            let identity = multi ? field.id : field.id + ":" + (current?.id ?? "")
+            let group = UIMenu(title: field.text, image: image, identifier: UIMenu.Identifier(identity),
+                               options: multi ? .displayInline : .singleSelection, children: actions)
+            if !multi { group.subtitle = current?.text }
             return group
         }
-        let item = PageToolbar.Item(image: UIImage(systemName: symbol), menu: UIMenu(title: label, children: groups))
-        item.symbol = symbol
+        let item = PageToolbar.Item(image: indicator.image, menu: UIMenu(title: label, identifier: UIMenu.Identifier("forge.start"), children: groups))
+        item.symbol = indicator.driver
         item.keepsMenu = true
         item.isEnabled = !readOnly
         item.accessibilityLabel = label
+        item.accessibilityValue = indicator.description
         item.title = label
-        if changedStartOptionsCount > 0 { item.badge = .count(changedStartOptionsCount) }
+        if indicator.count > 0 { item.badge = .count(indicator.count) }
         return item
     }
 
@@ -1263,7 +1298,7 @@ struct ScreenView: View {
             for command in commands ?? [] {
                 let button = presentation(command, path: pagePath, item: row, section: nil)
                 if command.intent == "startOptions" {
-                    if button.active || readOnly { items.append(startMenu(button.label, symbol: button.symbol)) }
+                    if button.active || readOnly { items.append(startMenu(button.label)) }
                     continue
                 }
                 if command.intent == "selectionMode" && page.selection?.ids.isEmpty != false { continue }
@@ -1298,7 +1333,7 @@ struct ScreenView: View {
         }
         add(choices.filter { direct.contains($0.intent) })
         if usesStartMenu && !choices.contains(where: { $0.intent == "startOptions" }) {
-            items.append(startMenu("Start options", symbol: "slider.horizontal.3"))
+            items.append(startMenu("Start options"))
         }
         add(page.form?.buttons)
         add(primary)
@@ -1326,12 +1361,21 @@ struct ScreenView: View {
                     .help(exit).keyboardShortcut(.cancelAction)
             }
             if !startFields.isEmpty {
-                Menu("Start options", systemImage: "slider.horizontal.3") {
+                let indicator = startIndicator
+                Menu {
                     ForEach(startFields) { field in
-                        FilterSheet.control(field, draft: controlValues, largeText: typeSize.isAccessibilitySize)
+                        FilterSheet.control(field, draft: controlValues, largeText: typeSize.isAccessibilitySize, drivers: presetDrivers)
                             .disabled(field.available == false)
                     }
-                }.help("Start options")
+                } label: {
+                    FilterSheet.optionLabel("Start options", image: indicator.image)
+                        .overlay(alignment: .topTrailing) {
+                            if indicator.count > 0 {
+                                Text(String(indicator.count)).font(.caption2.bold()).foregroundStyle(.white)
+                                    .frame(minWidth: 17, minHeight: 17).background(.red, in: Circle()).offset(x: 8, y: -6)
+                            }
+                        }
+                }.accessibilityValue(indicator.description).help("Start options")
             }
             buttons(page?.panel.buttons, path: pagePath)
             if let menu = page?.panel.menu?.filter({ $0.intent != "startOptions" }), !menu.isEmpty {
@@ -1654,13 +1698,28 @@ struct ScreenView: View {
         return (label, Self.symbol(alternate?.symbol ?? command.symbol), active, destructive)
     }
 
+    private func actionImage(_ command: Screen.Command, item: Screen.Row?) -> UIImage? {
+        if command.intent == "review", let driver = command.values?["provider"] {
+            return FilterSheet.providerImage(driver)
+        }
+        if command.intent == "editPlan", command.values?["field"] == "provider", item?.id.hasPrefix("plan:") == true {
+            return FilterSheet.providerImage(item?.detail?.components(separatedBy: " · ").first)
+        }
+        if command.intent == "startOptions" { return startIndicator.image }
+        return nil
+    }
+
     private func buttons(_ commands: [Screen.Command]?, path: String? = nil, item: Screen.Row? = nil,
                          section: String? = nil, menu: Bool = false, voice: Bool = false) -> some View {
         ForEach(commands ?? []) { command in
             let (label, symbol, active, destructive) = presentation(command, path: path, item: item, section: section)
             if menu {
-                Button(label, systemImage: symbol, role: destructive ? .destructive : nil) {
+                Button(role: destructive ? .destructive : nil) {
                     invoke(command, path: path, item: item, section: section)
+                } label: {
+                    if let image = actionImage(command, item: item) {
+                        FilterSheet.optionLabel(label, image: image)
+                    } else { Label(label, systemImage: symbol) }
                 }.disabled(!active && !voice).help(label)
             } else {
                 let button = Button(role: destructive ? .destructive : nil) {
@@ -1704,22 +1763,6 @@ struct ScreenView: View {
         case "on": .accentColor
         default: .secondary
         }
-    }
-
-    private func providerAsset(for name: String?) -> String? {
-        switch name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "claudeagent", "claude": "claude"
-        case "codex", "openai": "openai"
-        case "antigravity": "antigravity"
-        default: nil
-        }
-    }
-
-    private func providerMark(_ asset: String, size: CGFloat) -> some View {
-        Image(asset).resizable().scaledToFit()
-            .foregroundStyle(asset == "claude" ? Color.orange : .primary)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
     }
 
     // Queue v1 carries the execution state in the first detail field. Only
@@ -1782,12 +1825,12 @@ struct ScreenView: View {
                         if pinned { Image(systemName: "pin.fill").foregroundStyle(.tint).accessibilityHidden(true) }
                         if item.id.hasPrefix("plan:") {
                             HStack(spacing: 6) {
-                                if let asset = providerAsset(for: state) {
-                                    providerMark(asset, size: 14)
+                                if let asset = FilterSheet.providerImage(state) {
+                                    FilterSheet.mark(asset, size: 14)
                                 } else {
                                     Image(systemName: "cpu").foregroundStyle(.tint).accessibilityHidden(true)
                                 }
-                                Text(verbatim: state)
+                                Text(verbatim: FilterSheet.providerName(state))
                             }
                             .font(.footnote.weight(.medium))
                         } else { stateMark(state) }
@@ -1808,10 +1851,10 @@ struct ScreenView: View {
                 if fields.count > 2 {
                     let extra = fields.dropFirst(2)
                     let text = extra.joined(separator: " · ")
-                    if let first = extra.first, let asset = providerAsset(for: first) {
+                    if let first = extra.first, let asset = FilterSheet.providerImage(first) {
                         HStack(spacing: 5) {
-                            providerMark(asset, size: 13)
-                            Text(verbatim: text)
+                            FilterSheet.mark(asset, size: 13)
+                            Text(verbatim: FilterSheet.providerName(text))
                         }
                         .font(.footnote).foregroundStyle(.secondary)
                     } else {
@@ -2020,13 +2063,13 @@ struct ScreenView: View {
 
     private func capacity(_ section: Screen.Section, paused: Bool) -> some View {
         let rows = section.visibleRows
-        let providers = rows.filter { providerAsset(for: $0.id) != nil }
+        let providers = rows.filter { FilterSheet.provider($0.id) != nil }
         let visible = rows.filter { item in
             if item.id == "host", item.kind == "meter" { return false }
             return !providers.contains { item.id.hasPrefix($0.id + "-") }
         }
         return ForEach(visible) { item in
-            if let asset = providerAsset(for: item.id) {
+            if let asset = FilterSheet.providerImage(item.id) {
                 let windows = rows.filter { $0.id.hasPrefix(item.id + "-") }
                 providerRow(item, asset: asset, windows: windows, paused: paused)
             } else {
@@ -2036,7 +2079,7 @@ struct ScreenView: View {
         }
     }
 
-    private func providerRow(_ item: Screen.Row, asset: String, windows: [Screen.Row], paused: Bool) -> some View {
+    private func providerRow(_ item: Screen.Row, asset: UIImage, windows: [Screen.Row], paused: Bool) -> some View {
         let parts = item.text.components(separatedBy: " · ")
         let name = parts.first ?? item.text
         let lines = (item.detail ?? "").split(separator: "\n").map(String.init)
@@ -2047,7 +2090,7 @@ struct ScreenView: View {
         } label: {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 9) {
-                    providerMark(asset, size: 21)
+                    FilterSheet.mark(asset, size: 21)
                     Text(verbatim: name).font(.headline)
                     Spacer(minLength: 0)
                     if parts.count > 1 {
@@ -2299,10 +2342,10 @@ struct ScreenView: View {
     private func detailHeader(_ item: Screen.Row) -> some View {
         let run = page?.route == "/runs/:id"
         let job = jobs[item.id]
-        let provider = providerAsset(for: job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text)
+        let provider = FilterSheet.providerImage(job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text)
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
-                if run, let provider { providerMark(provider, size: 18) }
+                if run, let provider { FilterSheet.mark(provider, size: 18) }
                 if run { Text(verbatim: item.text).font(.headline.monospaced()) }
                 if let status = item.status { stateMark(status.text, tone: status.tone) }
             }
@@ -2320,7 +2363,11 @@ struct ScreenView: View {
     private func fact(_ item: Screen.Row) -> some View {
         let date = item.metadata.flatMap(Date.forgeTimestamp)
         let value = date?.formatted(date: .abbreviated, time: .shortened) ?? item.detail ?? item.metadata
-        let label = Text(verbatim: item.text).font(.subheadline).foregroundStyle(Color.primary.opacity(0.75))
+        let image = item.text == "Provider" ? FilterSheet.providerImage(value) : nil
+        let label = HStack(spacing: 6) {
+            if let image { FilterSheet.mark(image) }
+            Text(verbatim: item.text).font(.subheadline).foregroundStyle(Color.primary.opacity(0.75))
+        }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 16) {
                 label.fixedSize()
@@ -2420,13 +2467,13 @@ struct ScreenView: View {
     private func runRow(_ item: Screen.Row) -> some View {
         let job = jobs[item.id]
         let provider = job?["providerDriver"]?.text ?? job?["modelSelection"]?["instanceId"]?.text
-        let asset = providerAsset(for: provider)
+        let asset = FilterSheet.providerImage(provider)
         let active = job?["state"]?.text == "running"
         let detail = active ? job?["title"]?.text ?? item.detail : item.detail
         let stamp = item.metadata.flatMap(Date.forgeTimestamp)?.formatted(date: .abbreviated, time: .shortened)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
-                if let asset { providerMark(asset, size: 16) }
+                if let asset { FilterSheet.mark(asset, size: 16) }
                 ticketHeading(item.text, state: item.status?.text, tone: item.status?.tone)
             }
             if let detail {

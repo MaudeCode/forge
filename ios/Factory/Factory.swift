@@ -200,8 +200,8 @@ struct PageToolbar: UIViewControllerRepresentable {
     final class Item: UIBarButtonItem {
         var shortcut: (input: String, invoke: () -> Void)?
         var symbol: String?
-        // The menu's actions write through a binding that outlives a render,
-        // so the installed menu can stay when only its checkmarks change.
+        // The actions write through a binding that outlives a render. Keep
+        // the menu on live ticks, but refresh UIKit's visible checks on edits.
         var keepsMenu = false
     }
 
@@ -219,11 +219,11 @@ struct PageToolbar: UIViewControllerRepresentable {
         for pair in pairs where pair.0 !== pair.1 {
             guard let old = pair.0 as? Item, let new = pair.1 as? Item else { continue }
             old.shortcut = new.shortcut
+            old.accessibilityValue = new.accessibilityValue
             if old.isEnabled != new.isEnabled { old.isEnabled = new.isEnabled }
             old.badge = new.badge
             if let menu = new.menu {
-                if old.keepsMenu, let current = old.menu, shape(current) == shape(menu) { copy(menu, to: current) }
-                else { old.menu = menu }
+                if !old.keepsMenu || old.menu.map(shape) != shape(menu) { old.menu = menu }
             } else {
                 let image = new.image, title = new.title
                 old.primaryAction = new.primaryAction
@@ -235,20 +235,14 @@ struct PageToolbar: UIViewControllerRepresentable {
     }
 
     private static func shape(_ menu: UIMenu) -> [String] {
-        var result = [menu.title]
+        var result = [menu.identifier.rawValue, menu.title]
         for child in menu.children {
             if let group = child as? UIMenu { result += ["("] + shape(group) + [")"] }
-            else { result.append(child.title + ((child as? UIAction)?.attributes.contains(.disabled) == true ? " (off)" : "")) }
+            else if let action = child as? UIAction {
+                result += [action.identifier.rawValue, action.title, String(action.attributes.rawValue), String(action.state.rawValue)]
+            }
         }
         return result
-    }
-
-    private static func copy(_ fresh: UIMenu, to shown: UIMenu) {
-        if shown.subtitle != fresh.subtitle { shown.subtitle = fresh.subtitle }
-        for (old, new) in zip(shown.children, fresh.children) {
-            if let old = old as? UIMenu, let new = new as? UIMenu { copy(new, to: old) }
-            else if let old = old as? UIAction, let new = new as? UIAction, old.state != new.state { old.state = new.state }
-        }
     }
 
     static func button(_ label: String, _ symbol: String?, key: String? = nil, enabled: Bool = true,
@@ -1338,21 +1332,44 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func applyAccent() {
-        func color(_ hex: String?) -> UIColor? {
-            guard let hex, hex.first == "#", hex.count == 7, let rgb = UInt32(hex.dropFirst(), radix: 16) else { return nil }
-            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
-                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        view.tintColor = accent(defaults.string(forKey: "factoryPalette") ?? "factory")
+    }
+
+    private func accent(_ name: String) -> UIColor? {
+        func color(_ raw: String?) -> UIColor? {
+            guard let raw else { return nil }
+            if raw.first == "#", raw.count == 7, let rgb = UInt32(raw.dropFirst(), radix: 16) {
+                return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                               blue: CGFloat(rgb & 255) / 255, alpha: 1)
+            }
+            // The dashboard also sends numeric oklch(L C h). Convert the
+            // polar coordinates to Oklab, then to linear sRGB.
+            guard raw.hasPrefix("oklch("), raw.hasSuffix(")") else { return nil }
+            let parts = raw.dropFirst(6).dropLast().split(separator: " ")
+            guard parts.count == 3, let lightness = Double(parts[0]), (0...1).contains(lightness),
+                  let chroma = Double(parts[1]), (0...1).contains(chroma),
+                  let hue = Double(parts[2]), hue.isFinite else { return nil }
+            let radians = hue.truncatingRemainder(dividingBy: 360) * .pi / 180
+            let a = chroma * cos(radians), b = chroma * sin(radians)
+            func cube(_ x: Double) -> Double { x * x * x }
+            let l = cube(lightness + 0.3963377774 * a + 0.2158037573 * b)
+            let m = cube(lightness - 0.1055613458 * a - 0.0638541728 * b)
+            let s = cube(lightness - 0.0894841775 * a - 1.2914855480 * b)
+            let red = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+            let green = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+            let blue = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+            return UIColor(Color(.sRGBLinear, red: red, green: green, blue: blue))
         }
-        let palette = accents[defaults.string(forKey: "factoryPalette") ?? "factory"]
-        guard let light = color(palette?["light"]), let dark = color(palette?["dark"]) else {
-            view.tintColor = nil
-            return
-        }
-        view.tintColor = UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+        let palette = accents[name]
+        guard let light = color(palette?["light"]), let dark = color(palette?["dark"]) else { return nil }
+        return UIColor { $0.userInterfaceStyle == .dark ? dark : light }
     }
 
     private func configureDashboard(_ screen: inout ScreenView, entry: Screen.Entry, live: LiveStore) {
         screen.dashboardRoute = entry.route
+        if entry.route == "/controls" {
+            for name in accents.keys { screen.paletteColors[name] = accent(name) }
+        }
         screen.reviewStart = { [weak self] values in
             guard let self, self.live === live else { return }
             if self.nativePath != nil {

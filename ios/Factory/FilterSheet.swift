@@ -31,9 +31,21 @@ struct FilterSheet: View {
                 Section {
                     ForEach(form.fields) { field in
                         NavigationLink(value: field.key) {
-                            LabeledContent(field.label) {
-                                Text(summary(field)).foregroundStyle(field.active.isEmpty ? Self.detailColor : Color.accentColor)
-                                    .lineLimit(2).multilineTextAlignment(.trailing)
+                            LabeledContent {
+                                HStack(spacing: 6) {
+                                    if field.selected.count == 1, let value = field.selected.first,
+                                       let image = Self.optionImage(field.key, value: value) {
+                                        Self.mark(image, size: 16)
+                                    }
+                                    Text(summary(field)).foregroundStyle(field.active.isEmpty ? Self.detailColor : Color.primary)
+                                        .fontWeight(field.active.isEmpty ? .regular : .semibold)
+                                        .lineLimit(2).multilineTextAlignment(.trailing)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    if let image = Self.filterSymbol(field.key) { Self.mark(image) }
+                                    Text(verbatim: field.label)
+                                }
                             }.font(.subheadline).frame(minHeight: 34)
                         }
                     }
@@ -73,7 +85,7 @@ struct FilterSheet: View {
                         Section {
                             ForEach(shown) { option in
                                 let selected = field.selected.contains(option.id)
-                                Self.choice(option.title, selected: selected) {
+                                Self.choice(option.title, selected: selected, image: Self.optionImage(key, value: option.id)) {
                                     var values = form.values
                                     if field.multiple {
                                         values[key] = selected ? field.selected.filter { $0 != option.id } : field.selected + [option.id]
@@ -172,9 +184,10 @@ extension FilterSheet {
         }
     }
 
-    static func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    static func choice(_ title: String, selected: Bool, image: UIImage? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
+                if let image { mark(image) }
                 Text(verbatim: title).foregroundStyle(Color(uiColor: .label))
                 Spacer()
                 if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
@@ -194,15 +207,85 @@ extension FilterSheet {
         draft.wrappedValue[field.id] = ids.joined(separator: ",")
     }
 
+    // UIKit rail items and SwiftUI choices share the same provider artwork.
+    // A model name alone never identifies the provider of a custom instance.
+    static func provider(_ raw: String?) -> (name: String, asset: String)? {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "claudeagent", "claude": ("Claude", "claude")
+        case "codex", "openai": ("Codex", "openai")
+        case "antigravity": ("Antigravity", "antigravity")
+        default: nil
+        }
+    }
+
     static func providerName(_ raw: String) -> String {
         let fields = raw.components(separatedBy: " · ")
-        guard let driver = fields.first, let name = ["claudeAgent": "Claude", "codex": "Codex", "antigravity": "Antigravity"][driver] else { return raw }
-        return ([name] + fields.dropFirst().filter { $0 != driver }).joined(separator: " · ")
+        guard let driver = fields.first, let info = provider(driver) else { return raw }
+        return ([info.name] + fields.dropFirst().filter { $0 != driver }).joined(separator: " · ")
+    }
+
+    private static let claudeIcon = UIImage(named: "claude")?.withTintColor(.systemOrange, renderingMode: .alwaysOriginal)
+
+    static func providerImage(_ driver: String?) -> UIImage? {
+        if driver == "auto" { return UIImage(systemName: "bolt.fill") }
+        guard let info = provider(driver) else { return nil }
+        return info.asset == "claude" ? claudeIcon : UIImage(named: info.asset)
+    }
+
+    static func filterSymbol(_ key: String) -> UIImage? {
+        let symbol = ["providers": "cpu", "projects": "folder", "tags": "tag", "tagsNot": "tag.slash",
+                      "tagMode": "square.stack", "difficulties": "chart.bar", "priorities": "flag",
+                      "epicTickets": "square.stack.3d.up", "order": "arrow.up.arrow.down", "state": "circle.dotted"][key]
+        return symbol.flatMap { UIImage(systemName: $0) }
+    }
+
+    static func optionImage(_ key: String, value: String, text: String? = nil,
+                            drivers: [String: String] = [:]) -> UIImage? {
+        if key.hasSuffix(".provider") {
+            return providerImage(text?.components(separatedBy: " · ").first ?? value)
+        }
+        if key == "provider" || key == "providers" { return providerImage(value) }
+        if key == "model" || key.hasSuffix(".model") {
+            return providerImage(value == "auto" ? value : drivers[value]) ?? UIImage(systemName: "cpu")
+        }
+        let symbol: String?
+        switch key {
+        case "limits": symbol = ["idle": "clock", "reserve": "gauge.with.dots.needle.67percent",
+                                 "labels": "tag", "providers": "square.stack.3d.up"][value]
+        case "project": symbol = "folder"
+        case "afterPlanId": symbol = value == "none" ? "bolt" : "arrow.turn.down.right"
+        case "state": symbol = ["open": "play.circle", "waiting": "bell", "complete": "checkmark.circle",
+                                "dismissed": "minus.circle", "all": "tray.full"][value]
+        case "order": symbol = ["newest": "arrow.down", "oldest": "arrow.up", "priority": "flag", "queue": "list.number",
+                                "project": "folder", "title": "textformat.abc"][value]
+        case "appearance": symbol = ["light": "sun.max", "dark": "moon", "system": "circle.lefthalf.filled"][value]
+        case "priorities": symbol = value == "none" ? "flag.slash" : value == "urgent" ? "exclamationmark.2" : "flag"
+        case "difficulties": symbol = ["low": "1.circle", "med": "2.circle", "high": "3.circle"][value]
+        case "schedule.on", "schedule.off":
+            if let split = value.firstIndex(of: "@") { return providerImage(String(value[..<split])) }
+            symbol = ["manual": "hand.tap", "at": "calendar.badge.clock"][value]
+        case "kind": symbol = ["all": "list.bullet", "runs": "play.circle", "cleanup": "trash"][value]
+        default: return nil
+        }
+        return symbol.flatMap { UIImage(systemName: $0) }
+    }
+
+    static func mark(_ image: UIImage, size: CGFloat = 18) -> some View {
+        // SwiftUI discards the tint of a resized vector UIImage.
+        Image(uiImage: image).renderingMode(.template).resizable().scaledToFit()
+            .foregroundStyle(image === claudeIcon ? Color.orange : Color.primary)
+            .frame(width: size, height: size).accessibilityHidden(true)
+    }
+
+    @ViewBuilder static func optionLabel(_ title: String, image: UIImage?) -> some View {
+        if let image {
+            Label { Text(verbatim: title) } icon: { Image(uiImage: image) }
+        } else { Text(verbatim: title) }
     }
 
     // Keep labels in place as a draft changes, including the first keystroke.
     static func editor(_ field: Screen.Form.Field, draft: Binding<[String: String]>,
-                       largeText: Bool, showSegmentTitle: Bool = true) -> some View {
+                       largeText: Bool, showSegmentTitle: Bool = true, drivers: [String: String] = [:], palette: [String: UIColor] = [:]) -> some View {
         let showTitle = field.control == "text" ||
             (field.control == "segment" && showSegmentTitle && !largeText && field.choices(draft.wrappedValue).count <= 3)
         return VStack(alignment: .leading, spacing: 6) {
@@ -210,7 +293,7 @@ extension FilterSheet {
                 Text(verbatim: field.text).font(.footnote.weight(.medium))
                     .foregroundStyle(Color.primary.opacity(0.76)).accessibilityHidden(true)
             }
-            control(field, draft: draft, largeText: largeText)
+            control(field, draft: draft, largeText: largeText, drivers: drivers, palette: palette)
                 .disabled(field.available == false)
         }
         .font(.subheadline)
@@ -219,7 +302,7 @@ extension FilterSheet {
     }
 
     @ViewBuilder
-    static func control(_ field: Screen.Form.Field, draft: Binding<[String: String]>, largeText: Bool) -> some View {
+    static func control(_ field: Screen.Form.Field, draft: Binding<[String: String]>, largeText: Bool, drivers: [String: String] = [:], palette: [String: UIColor] = [:]) -> some View {
         let value = Binding(get: { draft.wrappedValue[field.id] ?? field.initial },
                             set: { draft.wrappedValue[field.id] = $0 })
         let choices = field.choices(draft.wrappedValue)
@@ -237,37 +320,68 @@ extension FilterSheet {
             Toggle(field.text, isOn: Binding(get: { value.wrappedValue == "true" },
                                              set: { value.wrappedValue = String($0) }))
         case "segment", "picker":
+            let segmented = field.control == "segment" && choices.count <= 3 && !largeText
             let picker = Picker(field.text, selection: value) {
                 if !choices.contains(where: { $0.id == value.wrappedValue }) {
                     Text(value.wrappedValue.isEmpty ? "Select" : value.wrappedValue).tag(value.wrappedValue)
                 }
                 ForEach(choices) { option in
-                    Text(verbatim: field.id.hasSuffix(".provider") ? providerName(option.text) : option.text).tag(option.value)
+                    let title = field.id.hasSuffix(".provider") ? providerName(option.text) : option.text
+                    let swatch = field.id == "palette" ? palette[option.id].flatMap {
+                        UIImage(systemName: "circle.fill")?.withTintColor($0, renderingMode: .alwaysOriginal)
+                    } : nil
+                    let icon = swatch ?? optionImage(field.id, value: option.id, text: option.text, drivers: drivers)
+                    optionLabel(title, image: segmented ? nil : icon).tag(option.value)
                 }
             }
-            if field.control == "segment", choices.count <= 3, !largeText {
+            if segmented {
                 picker.pickerStyle(.segmented)
+            } else if let current = choices.first(where: { $0.id == value.wrappedValue }),
+                      field.id == "palette" || optionImage(field.id, value: current.id, text: current.text, drivers: drivers) != nil {
+                Menu {
+                    picker.pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(verbatim: field.text)
+                        Spacer(minLength: 6)
+                        if field.id == "palette", let color = palette[current.id] {
+                            Circle().fill(Color(uiColor: color)).frame(width: 14, height: 14)
+                        } else if let icon = optionImage(field.id, value: current.id, text: current.text, drivers: drivers) {
+                            mark(icon)
+                        }
+                        Text(verbatim: field.id.hasSuffix(".provider") ? providerName(current.text) : current.text)
+                            .fontWeight(.medium).multilineTextAlignment(.trailing)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(field.text)
             } else { picker.pickerStyle(.menu) }
         case "chips":
             let selected = value.wrappedValue.split(separator: ",").map(String.init)
             let names = choices.filter { selected.contains($0.id) }.map(\.text)
             Menu {
                 ForEach(choices) { option in
-                    Toggle(option.text, isOn: Binding(get: {
+                    Toggle(isOn: Binding(get: {
                         (draft.wrappedValue[field.id] ?? field.initial).split(separator: ",").contains(Substring(option.id))
                     }, set: { enabled in
                         let current = (draft.wrappedValue[field.id] ?? field.initial).split(separator: ",")
                         if current.contains(Substring(option.id)) != enabled { toggle(option.id, in: field, draft: draft) }
-                    }))
+                    })) {
+                        optionLabel(option.text, image: optionImage(field.id, value: option.id))
+                    }
                 }
             } label: {
                 HStack {
                     Text(verbatim: field.text).foregroundStyle(Color.primary)
                     Spacer()
                     let all = field.id == "limits" && !names.isEmpty && names.count == choices.count
+                    if field.id == "limits", names.count == 1, let id = selected.first,
+                       let image = optionImage(field.id, value: String(id)) { mark(image) }
                     Text(verbatim: names.isEmpty ? "None" : all ? "All \(names.count)" : names.joined(separator: ", "))
-                        .multilineTextAlignment(.trailing)
-                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.primary).fontWeight(.medium).multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }
             .menuActionDismissBehavior(.disabled)
@@ -298,6 +412,9 @@ extension FilterSheet {
                     } else {
                         HStack(spacing: 8) {
                             HStack {
+                                if field.id.hasPrefix("concurrency."), let image = providerImage(field.text) {
+                                    mark(image)
+                                }
                                 Text(verbatim: field.text)
                                 Spacer()
                                 if field.control == "slots" {

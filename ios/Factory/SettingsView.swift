@@ -216,7 +216,7 @@ struct SettingsView: View {
             Section {
                 ForEach(rows) { row in
                     HStack {
-                        FilterSheet.choice(row.text, selected: row.id == active?.id) { selected[tab.id] = row.id }
+                        FilterSheet.choice(row.text, selected: row.id == active?.id, image: providerIcon(row)) { selected[tab.id] = row.id }
                         if !row.menu.isEmpty {
                             Menu { commands(row.menu) } label: {
                                 Image(systemName: "ellipsis.circle")
@@ -247,6 +247,16 @@ struct SettingsView: View {
         "session": "bubble.left.and.bubble.right", "upstream": "shippingbox", "unconfigured": "shippingbox",
         "repair": "wrench", "access": "key"
     ]
+
+    private func providerIcon(_ group: Group) -> UIImage? {
+        if group.id.hasPrefix("quota.") {
+            return FilterSheet.providerImage(group.text.components(separatedBy: " · ").first)
+        }
+        guard let field = group.fields.first(where: { $0.id.hasSuffix(".provider") }) else { return nil }
+        let id = draft.values[field.id] ?? field.initial
+        let option = field.choices(draft.values).first { $0.id == id }
+        return FilterSheet.optionImage(field.id, value: id, text: option?.text)
+    }
 
     // Only quota readings and discovery dates are machine-formatted in v1.
     private func summary(_ group: Group, _ text: String) -> String {
@@ -301,7 +311,9 @@ struct SettingsView: View {
             }
         } header: {
             HStack(spacing: 8) {
-                if let icon = Self.groupIcons[kind] {
+                if let image = providerIcon(group) {
+                    FilterSheet.mark(image)
+                } else if let icon = Self.groupIcons[kind] {
                     Image(systemName: icon).foregroundStyle(.tint).accessibilityHidden(true)
                 }
                 Text(verbatim: group.text)
