@@ -17,6 +17,101 @@ struct LiveSettingsView: View {
     }
 }
 
+extension Screen.Settings.Tab {
+    // Projects also owns the bare /settings alias. Use the specific link so
+    // the chosen section survives a reorder in the server catalog.
+    var controlPath: String? {
+        let paths = self.paths ?? []
+        return paths.first { $0.hasPrefix("/settings/") && Dashboard.isPagePath($0) }
+            ?? paths.first { $0 == "/settings" }
+    }
+
+    var controlSymbol: String { ForgeSections<Self>.symbol(id) }
+}
+
+// The same destinations are shortcuts on Controls and a list beside a wide
+// editor. Observe the shared draft here so its catalog can arrive independently.
+struct ControlLinks: View {
+    @ObservedObject var draft: SettingsDraft
+    var tools = [Screen.Row]()
+    var selection: String?
+    var online = true
+    let open: (String) -> Void
+    let browser: (String) -> Void
+    let copy: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @State private var requested = false
+    private var sidebar: Bool { selection != nil }
+
+    var body: some View {
+        Group {
+            // Reserve the grid while fetching its first catalog. Never put
+            // a temporary Settings button where a different shortcut will land.
+            if !sidebar && online && draft.page == nil && (!requested || draft.busy) {
+                ProgressView("Loading controls").frame(maxWidth: .infinity, minHeight: 206)
+            } else {
+                links
+            }
+        }
+        .task(id: online) {
+            guard online, !sidebar, draft.page == nil else { return }
+            await draft.perform(.status)
+            requested = true
+        }
+    }
+
+    static func toolSymbol(_ symbol: String?, path: String) -> String {
+        path == "/cleanup" ? "externaldrive" : ScreenView.symbol(symbol)
+    }
+
+    private var links: some View {
+        let tabs = draft.page?.tabs.filter { $0.controlPath != nil } ?? []
+        let columns = sidebar || typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 4) {
+            ForEach(tabs) { tab in
+                if let path = tab.controlPath {
+                    link(tab.text, symbol: tab.controlSymbol, path: path, selected: selection == tab.id)
+                }
+            }
+            ForEach(tools) { item in
+                if let path = item.link?.path, path != "/settings" || tabs.isEmpty {
+                    link(item.text, symbol: Self.toolSymbol(item.symbol, path: path), path: path)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func link(_ text: String, symbol: String, path: String, selected: Bool = false) -> some View {
+        let horizontal = sidebar || typeSize.isAccessibilitySize
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 5))
+        return Button { if !selected { open(path) } } label: {
+            layout {
+                Image(systemName: symbol)
+                    .font(.title3.weight(.medium)).foregroundStyle(.tint)
+                    .frame(width: 26, height: 26).accessibilityHidden(true)
+                Text(verbatim: text)
+                    .font(horizontal ? .subheadline.weight(.medium) : .footnote.weight(.semibold))
+                    .multilineTextAlignment(horizontal ? .leading : .center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if horizontal { Spacer(minLength: 0) }
+            }
+            .padding(.horizontal, horizontal ? 10 : 2)
+            .frame(maxWidth: .infinity, minHeight: horizontal ? 46 : 66)
+            .background(selected ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(text)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(text)
+        .screenMenu([], includeLinks: true) { _, _ in
+            Button("Open in browser", systemImage: "safari") { browser(path) }
+            Button("Copy link", systemImage: "link") { copy(path) }
+        }
+    }
+}
+
 struct SettingsView: View {
     typealias Group = Screen.Settings.Group
     @ObservedObject var draft: SettingsDraft
@@ -45,6 +140,7 @@ struct SettingsView: View {
 
     @State private var selectedPath: String?
     @State private var tokenEditing = false
+    @State private var wide = false
 
     // Settings and Sources share unsaved edits, but each navigation stack
     // owns the section it displays.
@@ -55,7 +151,7 @@ struct SettingsView: View {
 
     private func selectTab(_ id: String) {
         draft.tab = id
-        if let path = draft.page?.tabs.first(where: { $0.id == id })?.paths?.first {
+        if let tab = draft.page?.tabs.first(where: { $0.id == id }), let path = tab.controlPath ?? tab.paths?.first {
             selectedPath = path
             onTabChange?(path)
         }
@@ -63,9 +159,11 @@ struct SettingsView: View {
 
     private var sources: Bool { address?.hasPrefix("/sources") == true }
 
+    private var direct: Bool { !sources && close != nil }
+
     private var sections: [Screen.Settings.Tab] {
         let tabs = draft.page?.tabs ?? []
-        guard sources else { return tabs.filter { $0.paths?.contains { $0.hasPrefix("/settings") } ?? true } }
+        guard sources else { return tabs.filter { $0.paths == nil || $0.controlPath != nil } }
         // The Inbox projection and the settings catalog list the same pages
         // in different orders. Keep each control in the same place.
         let order = ["triage", "discovery", "upstream", "sessions"]
@@ -75,10 +173,55 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            let current = sections.first { $0.id == sectionID }
+            let current = direct ? nil : sections.first { $0.id == sectionID }
             ScreenHeader(heading: title, actions: header, scene: sources ? "/sources" : "/settings", commands: close == nil ? nil : toolbarItems,
                          title: name + (current.map { " · " + $0.text } ?? ""), section: current?.text)
-            ScrollViewReader { proxy in
+            HStack(spacing: 0) {
+                if direct && wide && sections.count > 1 && !tokenEditing {
+                    ScrollView {
+                        ControlLinks(draft: draft, selection: sectionID, open: { path in
+                            if let id = draft.section(for: path) { selectTab(id) }
+                        }, browser: browser, copy: copyLink)
+                        .padding(10)
+                    }
+                    .frame(width: 204)
+                    .disabled(draft.busy || submitting)
+                    Divider()
+                }
+                editor
+            }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 600 && !typeSize.isAccessibilitySize } action: { wide = $0 }
+            .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
+                Button("Keep draft and close") { leave() }
+                Button("Keep editing", role: .cancel) {}
+            }
+            .confirmationDialog("Discard unsaved changes?", isPresented: $discarding, titleVisibility: .visible) {
+                Button("Discard changes", role: .destructive) { selected = [:]; run(.discard) }
+            }
+            .alert(confirm?.dialog?.title ?? "", isPresented: Binding(get: { confirm != nil },
+                set: { if !$0 { confirm = nil } }), presenting: confirm) { command in
+                Button(command.dialog?.confirm ?? command.text, role: .destructive) { invoke(command) }
+                Button("Cancel", role: .cancel) {}
+            } message: { command in Text(verbatim: command.dialog?.message ?? "") }
+        }
+        .background(Color(uiColor: FactoryScene.canvas))
+        .interactiveDismissDisabled(draft.busy || draft.changes > 0)
+        .task { await draft.open(selectedPath ?? address) }
+        .task(id: draft.message) {
+            guard draft.message == "Settings saved." || draft.message == "Test notification sent." else { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            draft.clearSuccess()
+        }
+        .onDisappear { receipt = nil }
+        .alert(review?.title ?? "", isPresented: Binding(get: { review != nil },
+            set: { if !$0 { review = nil } }), presenting: review) { offer in
+            Button("Review now") { submit(offer) }
+            Button("Cancel", role: .cancel) {}
+        } message: { offer in Text(verbatim: offer.consequence) }
+    }
+
+    private var editor: some View {
+        ScrollViewReader { proxy in
             List {
                 if let result {
                     let ok = result.hasPrefix("Review started")
@@ -114,41 +257,14 @@ struct SettingsView: View {
             }
             .id(sectionID)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !tokenEditing {
+                if !direct && !tokenEditing {
                     ForgeSections(items: sections, selected: sectionID, title: { $0.text }, choose: pick)
                 }
             }
             .refreshable { await draft.perform(.refresh) }
             .disabled(draft.busy || submitting)
             .scrollDismissesKeyboard(.interactively)
-            }
-            .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
-                Button("Keep draft and close") { leave() }
-                Button("Keep editing", role: .cancel) {}
-            }
-            .confirmationDialog("Discard unsaved changes?", isPresented: $discarding, titleVisibility: .visible) {
-                Button("Discard changes", role: .destructive) { selected = [:]; run(.discard) }
-            }
-            .alert(confirm?.dialog?.title ?? "", isPresented: Binding(get: { confirm != nil },
-                set: { if !$0 { confirm = nil } }), presenting: confirm) { command in
-                Button(command.dialog?.confirm ?? command.text, role: .destructive) { invoke(command) }
-                Button("Cancel", role: .cancel) {}
-            } message: { command in Text(verbatim: command.dialog?.message ?? "") }
         }
-        .background(Color(uiColor: FactoryScene.canvas))
-        .interactiveDismissDisabled(draft.busy || draft.changes > 0)
-        .task { await draft.open(selectedPath ?? address) }
-        .task(id: draft.message) {
-            guard draft.message == "Settings saved." || draft.message == "Test notification sent." else { return }
-            do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            draft.clearSuccess()
-        }
-        .onDisappear { receipt = nil }
-        .alert(review?.title ?? "", isPresented: Binding(get: { review != nil },
-            set: { if !$0 { review = nil } }), presenting: review) { offer in
-            Button("Review now") { submit(offer) }
-            Button("Cancel", role: .cancel) {}
-        } message: { offer in Text(verbatim: offer.consequence) }
     }
 
     private func pick(_ tab: Screen.Settings.Tab) {
@@ -157,7 +273,7 @@ struct SettingsView: View {
     }
 
     private var name: String {
-        let heading = sources ? "Sources" : "Settings"
+        let heading = direct ? sections.first(where: { $0.id == sectionID })?.text ?? "Settings" : sources ? "Sources" : "Settings"
         return draft.changes == 0 ? heading : heading + " · \(draft.changes)"
     }
 
@@ -307,6 +423,7 @@ struct SettingsView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .screenMenu(group.menu) { menu, _ in commands(menu) }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
             ForEach(group.dates ?? [], id: \.text) { stamp in
@@ -314,6 +431,7 @@ struct SettingsView: View {
                     let future = ["Next check", "Cooldown ends", "Weekly reset", "Resets"].contains(stamp.text)
                     LabeledContent(stamp.text) { ForgeTime(date: date, countdown: future) }
                         .font(.subheadline)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         .listRowBackground(Color(uiColor: FactoryScene.canvas))
                 }
             }
@@ -464,7 +582,7 @@ struct SettingsView: View {
         case "openNew": browser(key)
         case "copyLink": copyLink(key)
         case "section":
-            if sources, let path = draft.page?.tabs.first(where: { $0.id == key })?.paths?.first, !path.hasPrefix("/sources") {
+            if let path = draft.page?.tabs.first(where: { $0.id == key })?.paths?.first, sources != path.hasPrefix("/sources") {
                 open(path)
             } else {
                 selectTab(key)

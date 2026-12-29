@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 private final class SettingsPeer: LiveTransport {
     var tab = "new"
+    var sections: String?
     var groups = ""
     var failure = false
     var refusedSwitch = false
@@ -27,9 +28,10 @@ private final class SettingsPeer: LiveTransport {
         }
         if case .tokens = request { XCTFail("Cancelled action reached token service") }
         guard case .screen = request, !failure else { throw LiveError.unavailable }
+        let tabs = sections ?? #"{"id":"\#(tab)","text":"Operations","groups":[\#(groups)]}"#
         return Data("""
         {"version":1,"route":"/settings","presentation":"native","base":"\(String(repeating: "a", count: 64))",
-         "requires":["settings.v1"],"changes":0,"tabs":[{"id":"\(tab)","text":"Operations","groups":[\(groups)]}]}
+         "requires":["settings.v1"],"changes":0,"tabs":[\(tabs)]}
         """.utf8)
     }
     func events(_ sections: Set<LiveSection>, receive: @MainActor @Sendable (LiveFrame) throws -> Void) async throws {
@@ -39,6 +41,36 @@ private final class SettingsPeer: LiveTransport {
 
 @MainActor
 final class SettingsTests: XCTestCase {
+    func testControlsOpensTheRequestedEditorDirectly() async throws {
+        let peer = SettingsPeer()
+        peer.sections = """
+        {"id":"projects","text":"Projects","paths":["/settings","/settings/projects"],"groups":[]},
+        {"id":"repair","text":"Repair","paths":["/settings/repair"],"groups":[]},
+        {"id":"discovery","text":"Discovery","paths":["/sources?view=discovery"],"groups":[]}
+        """
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let live = try LiveStore(file: file, transport: peer)
+        live.dashboardConnection(true)
+        let page = try Screen.decode(Data("""
+        {"route":"/controls","version":1,"presentation":"native","requires":["controls"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Controls"},
+         "sections":[{"id":"destinations","rows":[{"id":"/settings","text":"Settings",
+           "link":{"route":"/settings","presentation":"native"}}]}]}
+        """.utf8), route: "/controls")
+        try await withWindow(CGSize(width: 390, height: 700), style: .dark, category: .large) { window, scene in
+            var opened: String?
+            let view = ScreenView(title: "Controls", load: { _ in page }, follow: { path, _ in opened = path },
+                                  close: {}, standalone: true, dashboardRoute: "/controls", live: live)
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let repair = try await element("Repair", window, scene)
+            XCTAssertNil(visibleElement("Discovery", in: window))
+            XCTAssertTrue(repair.accessibilityActivate())
+            XCTAssertEqual(opened, "/settings/repair")
+        }
+    }
+
     func testCompactEditingExposesSaveAndProtectsDeparture() async throws {
         let peer = SettingsPeer()
         peer.groups = """

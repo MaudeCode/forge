@@ -651,6 +651,9 @@ struct ScreenView: View {
 
     private func rows(_ page: Screen) -> some View {
         let paused = Self.paused(page)
+        let directory = standalone && page.route == "/controls" && live != nil
+            ? page.sections.first { $0.id == "destinations" && $0.visibleRows.contains { $0.link?.path == "/settings" } }
+            : nil
         return Group {
             if standalone, failed || offline {
                 HStack(spacing: 8) {
@@ -680,6 +683,12 @@ struct ScreenView: View {
                         .listRowSeparator(.hidden)
                 } else { row(head) }
                 links(head)
+            }
+            if let directory, let live {
+                ControlLinks(draft: live.settings, tools: directory.visibleRows, online: !offline,
+                             open: navigate, browser: browser, copy: { follow($0, true) })
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 8, trailing: 12))
+                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
             if let progress {
                 ProgressView(progress)
@@ -718,7 +727,7 @@ struct ScreenView: View {
                     }
                 }
             }
-            let sections = visibleSections(page)
+            let sections = visibleSections(page).filter { $0.id != directory?.id }
             if let message = page.message {
                 pageNotice(page, message: message, empty: sections.isEmpty)
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))

@@ -1708,7 +1708,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         guard let index, nativeTabs.indices.contains(index) else { return nil }
         let tab = nativeTabs[index]
         guard let url = dashboard.localPage(tab.route) else { return nil }
-        let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry, settingsEntry].compactMap { $0 }
+        let settings = live?.settings.page?.tabs.filter { $0.controlPath != nil } ?? []
+        let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry].compactMap { $0 }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions = [
                 UIAction(title: "Open " + tab.text, image: UIImage(systemName: "arrow.right")) { [weak self] _ in self?.selectTab(index) },
@@ -1716,11 +1717,18 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 UIAction(title: "Copy link", image: UIImage(systemName: "link")) { _ in UIPasteboard.general.url = url }
             ]
             if tab.route == "/controls" {
+                let shortcuts = settings.compactMap { section -> UIAction? in
+                    guard let path = section.controlPath else { return nil }
+                    return UIAction(title: section.text, image: UIImage(systemName: section.controlSymbol)) { [weak self] _ in
+                        self?.showNative(path)
+                    }
+                }
                 actions += more.map { entry in
-                    UIAction(title: entry.text, image: UIImage(systemName: ScreenView.symbol(entry.symbol))) { [weak self] _ in
+                    UIAction(title: entry.text, image: UIImage(systemName: ControlLinks.toolSymbol(entry.symbol, path: entry.route))) { [weak self] _ in
                         self?.showNative(entry.route)
                     }
                 }
+                actions += shortcuts
             }
             return UIMenu(children: actions)
         }
