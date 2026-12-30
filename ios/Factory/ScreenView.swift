@@ -108,6 +108,11 @@ struct ScreenView: View {
     @State private var cached: Screen?
     mutating func seedPreview(_ prepared: Screen) {
         _cached = State(initialValue: prepared)
+        if prepared.sections.contains(where: \.isEpicTail) {
+            var initial = Screen.ListState()
+            initial.reconcile(prepared, address: address.flatMap { URLComponents(string: $0)?.percentEncodedQuery } ?? "")
+            _list = State(initialValue: initial)
+        }
     }
 
     @State private var completedRead: Int?
@@ -157,6 +162,8 @@ struct ScreenView: View {
     @State private var scrolling = false
     @State private var refreshAfterScroll = false
     @State private var focusedSection: String?
+    var epicProjectOrder = [String]()
+    @State private var arrangingProjects = false
     @State private var list = Screen.ListState()
 
     private static let symbols = NSCache<NSString, NSNumber>()
@@ -280,7 +287,7 @@ struct ScreenView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let views = (page ?? cached)?.mobileOrigins, !showingEpic, !editingQueue, !list.selecting {
+            if let views = (page ?? cached)?.mobileOrigins, !showingEpic, !editingQueue, !list.selecting, !arrangingProjects {
                 ForgeSections(items: views, selected: pendingSection ?? destination, title: { $0.text }, count: { $0.count }, choose: choose)
             }
         }
@@ -353,6 +360,12 @@ struct ScreenView: View {
             if scrolling { refreshAfterScroll = true }
             else { refreshLivePage() }
         }
+        .onChange(of: arrangingProjects) { _, active in
+            if !active && refreshAfterScroll {
+                refreshAfterScroll = false
+                refreshLivePage()
+            }
+        }
         .onChange(of: operations) { old, new in
             guard review == nil, pending == nil, !reviewing else { return }
             if overview, page != nil, old != new { refreshLivePage(); return }
@@ -375,6 +388,7 @@ struct ScreenView: View {
             if !preferences.isEmpty { draft.merge(preferences) { _, new in new } }
         }
         .onDisappear {
+            arrangingProjects = false
             finishRefresh()
             if refreshAfterScroll || settling != nil || liveDirty { completedRead = nil }
             refreshAfterScroll = false
@@ -447,6 +461,9 @@ struct ScreenView: View {
             }
             if standalone, page == nil, !requested, pendingSection == nil {
                 cached = preview(input)
+                if let cached, cached.sections.contains(where: \.isEpicTail) {
+                    list.reconcile(cached, address: input["address"] ?? "")
+                }
             }
             if requested { feedback = "Preparing review" }
             let sentDraft = draft
@@ -738,6 +755,7 @@ struct ScreenView: View {
         // Disable cached actions, not the scroll view they live in.
         List { AnyView(rows(page)) }
             .disabled(pendingSection != nil)
+            .environment(\.editMode, .constant(arrangingProjects ? .active : .inactive))
             .forgeList()
             .onGeometryChange(for: Bool.self) { $0.size.width >= 640 } action: { wideRows = $0 }
             .scrollDismissesKeyboard(.interactively)
@@ -820,7 +838,7 @@ struct ScreenView: View {
             }
             if standalone {
                 destinationBody(page.destinationData(in: records, inspecting: inspectingFolder, epic: showingEpic,
-                                                     editingPlan: planEditor), page: page, paused: paused)
+                                                     editingPlan: planEditor, projectOrder: epicProjectOrder), page: page, paused: paused)
             } else {
                 if let form = page.form, !usesStartMenu { formFields(form) }
                 recordList(records, page: page, paused: paused)
@@ -862,6 +880,8 @@ struct ScreenView: View {
                 recordList(planOrder ? members : memberSections(tickets), page: page, paused: paused)
             }
             recordList(brief + comments, page: page, paused: paused)
+        case let .epics(groups) where arrangingProjects:
+            projectOrdering(groups.compactMap(\.epicProject))
         case let .epics(groups), let .imports(groups):
             if let form = page.form, !usesStartMenu { formFields(form) }
             recordList(groups, page: page, paused: paused)
@@ -1058,6 +1078,62 @@ struct ScreenView: View {
         .listRowBackground(Color(uiColor: FactoryScene.canvas))
     }
 
+    private var canArrangeProjects: Bool {
+        guard standalone, queue, !showingEpic, !editingQueue, let page, page.groupsByProject else { return false }
+        let names = page.sections.compactMap(\.epicProject)
+        return names.count > 1 && Set(names).isSubset(of: Set(epicProjectOrder))
+    }
+
+    private func arrange(_ names: [String]?) {
+        do {
+            try live?.arrangeEpicProjects(names)
+        } catch {
+            refusal = "Couldn’t save the project order. Refresh Epics and try again."
+        }
+    }
+
+    private func projectOrdering(_ names: [String]) -> some View {
+        Section {
+            ForEach(names, id: \.self) { name in
+                Label(name, systemImage: "folder")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
+            }
+            .onMove { source, target in
+                var order = names
+                order.move(fromOffsets: source, toOffset: target)
+                arrange(order)
+            }
+        } footer: {
+            Text("This order applies only to Epics on this device.")
+        }
+    }
+
+    private func toggleFold(_ id: String) {
+        if !list.folded.insert(id).inserted { list.folded.remove(id) }
+    }
+
+    private func epicDisclosure(_ section: Screen.Section, heading: Screen.Heading) -> some View {
+        let folded = list.folded.contains(section.id)
+        return Button { toggleFold(section.id) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: heading.symbol ?? "tray").frame(width: 22)
+                Text(verbatim: heading.text).font(.subheadline.weight(.medium).monospacedDigit())
+                Spacer()
+                Image(systemName: folded ? "chevron.forward" : "chevron.down")
+                    .font(.footnote.weight(.semibold))
+            }
+            .foregroundStyle(Color.primary.opacity(0.75))
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .accessibilityValue(folded ? "Collapsed" : "Expanded")
+        .accessibilityAddTraits(.isHeader)
+        .listRowBackground(Color(uiColor: FactoryScene.canvas))
+    }
+
     private func recordList(_ sections: [Screen.Section], page: Screen, paused: Bool) -> some View {
         Group {
             let only = sections.count == 1 ? sections.first : nil
@@ -1068,7 +1144,9 @@ struct ScreenView: View {
             ForEach(sections) { section in
                 let host = page.route == "/" && section.id == "capacity"
                     ? section.visibleRows.first { $0.id == "host" && $0.kind == "meter" } : nil
+                let tail = standalone && queue && section.isEpicTail
                 Section {
+                    if tail { epicDisclosure(section, heading: page.savedAt == nil ? section.mobileHeading : section.heading ?? section.mobileHeading) }
                     if soleList || (inspectingFolder && section.role == "folder") || !list.folded.contains(section.id) {
                         let related = relatedRequests(section.id)
                         if !related.isEmpty { requestRows(page, related).disabled(readOnly) }
@@ -1102,7 +1180,7 @@ struct ScreenView: View {
                         }
                     }
                 } header: {
-                    if !soleList, !(inspectingFolder && section.role == "folder"), let heading = (standalone && page.savedAt == nil ? section.mobileHeading : section.heading) {
+                    if !tail, !soleList, !(inspectingFolder && section.role == "folder"), let heading = (standalone && page.savedAt == nil ? section.mobileHeading : section.heading) {
                         HStack {
                             if let collapse = heading.menu?.first(where: { $0.intent == "collapse" }) {
                                 let button = presentation(collapse, path: nil, item: nil, section: section.id)
@@ -1647,6 +1725,7 @@ struct ScreenView: View {
 
     private var pageTitle: String {
         guard let visible = page ?? cached else { return title }
+        if arrangingProjects { return "Project order" }
         if planEditor { return initialStart["field"] == "provider" ? "Plan model" : "Plan overrides" }
         if inspectingFolder { return "Worktree" }
         if visible.route == "/runs/:id", let key = visible.head?.text, !key.isEmpty { return key }
@@ -1836,6 +1915,17 @@ struct ScreenView: View {
         if let toggleList {
             items.append(PageToolbar.button(listHidden ? "Show list" : "Hide list", "sidebar.left", action: toggleList))
         }
+        if arrangingProjects {
+            items.append(PageToolbar.button("Done reordering", "checkmark", key: UIKeyCommand.inputEscape) {
+                arrangingProjects = false
+            })
+            items.append(PageToolbar.button("Reset project order", "arrow.counterclockwise",
+                                            enabled: live?.hasEpicOrder == true) { arrange(nil) })
+            return items
+        }
+        if canArrangeProjects {
+            items.append(PageToolbar.button("Reorder projects", "arrow.up.arrow.down") { arrangingProjects = true })
+        }
         // Keep the rail geometry across preview, refresh and recovery.
         // A preview can describe the buttons but cannot invoke them.
         if let compose, !companion, !list.selecting, !editingQueue, !showingEpic {
@@ -1959,7 +2049,7 @@ struct ScreenView: View {
         guard review == nil, pending == nil, page != nil, !reviewing, moving == nil,
               !editingQueue, !offline else { return }
         // A delayed refresh can become due after another fling has begun.
-        if scrolling { refreshAfterScroll = true; return }
+        if scrolling || arrangingProjects { refreshAfterScroll = true; return }
         // A burst of live ticks must not cancel and restart the read in
         // flight, or reload the list more than once a second.
         if reading != nil { liveDirty = true; return }
@@ -2230,7 +2320,7 @@ struct ScreenView: View {
             case "done": list.finish()
             case "copySelected": copyLinks(ids.filter(list.selected.contains).compactMap(Screen.Link.runPath))
             case "collapse":
-                if let section, !list.folded.insert(section).inserted { list.folded.remove(section) }
+                if let section { toggleFold(section) }
             case "stopJob": reviewAction(command, page: page)
             default: break
             }
@@ -3450,6 +3540,7 @@ struct StartScreen: View {
         view.offline = live.connection == .offline
         view.recovery = live.recovery
         view.queue = queue
+        if queue { view.epicProjectOrder = live.epicProjectOrder }
         if screen.companion { view.activeDetailID = activeDetailID }
         view.operations = queue || screen.start != nil || ["/", "/controls"].contains(screen.dashboardRoute ?? "") ? live.starts : []
         let sections = ["models", "upNext", "plans", "ticketKeyRevision"] +

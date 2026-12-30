@@ -173,6 +173,37 @@ public final class LiveStore: ObservableObject {
         return address
     }
 
+    // This is a display preference, independent of Forge's scheduling order.
+    // Keep IDs on disk so renaming a project does not reset the arrangement.
+    private var epicIDs: [String] {
+        let preferred = (cache.epicProjectOrder ?? []).filter { state.projectNames[$0] != nil }
+        let known = Set(preferred)
+        return preferred + state.projectOrder.filter { !known.contains($0) }
+    }
+
+    public var epicProjectOrder: [String] { epicIDs.compactMap { state.projectNames[$0] } }
+    public var hasEpicOrder: Bool { cache.epicProjectOrder != nil }
+
+    public func arrangeEpicProjects(_ visible: [String]?) throws {
+        guard connection != .signedOut else { throw LiveError.revoked }
+        var next = cache
+        if let visible {
+            let names = Set(visible)
+            let ids = epicIDs
+            let selected = ids.filter { names.contains(state.projectNames[$0] ?? "") }
+            guard selected.count == visible.count, names.count == visible.count,
+                  Set(selected.compactMap { state.projectNames[$0] }) == names else { throw LiveError.invalid }
+            let byName = Dictionary(uniqueKeysWithValues: selected.compactMap { id in
+                state.projectNames[id].map { ($0, id) }
+            })
+            var replacements = visible.compactMap { byName[$0] }.makeIterator()
+            let slots = Set(selected)
+            next.epicProjectOrder = ids.map { slots.contains($0) ? replacements.next() ?? $0 : $0 }
+        } else { next.epicProjectOrder = nil }
+        try next.save(file)
+        cache = next
+    }
+
     public func rememberWaiting(_ count: Int) {
         guard connection != .signedOut, count >= 0, cache.waiting != count else { return }
         cache.waiting = count

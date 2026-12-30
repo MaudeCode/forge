@@ -63,6 +63,7 @@ struct LiveCache: Codable {
     var queueKeys: [String]?
     var startDraft: [String: String]?
     var recentProjects: [String]?
+    var epicProjectOrder: [String]?
     var tabAddresses: [String: String]?
     var runs = [String: String]()
     var operations = [UUID: LiveOperation]()

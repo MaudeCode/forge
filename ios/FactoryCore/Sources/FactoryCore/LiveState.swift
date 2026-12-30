@@ -61,6 +61,7 @@ public struct LiveState: Sendable {
     public private(set) var projectRuns = [String: [LiveRun]]()
     public private(set) var repairRuns = [String: Workflow.ID]()
     public private(set) var projectNames = [String: String]()
+    private(set) var projectOrder = [String]()
     public private(set) var version, now, runtimeName, runtimeShortName: String?
     public var ticketKeyRevision: String? { status["ticketKeyRevision"]?.text }
 
@@ -131,8 +132,12 @@ public struct LiveState: Sendable {
             next.clock += 1
             next.configMark = next.clock
             next.projectNames = [:]
+            next.projectOrder = []
             for project in next.config?["projects"]?.elements ?? [] {
-                if let id = project["trackerProjectId"]?.text { next.projectNames[id] = project["name"]?.text }
+                if let id = project["trackerProjectId"]?.text, let name = project["name"]?.text ?? project["key"]?.text {
+                    if next.projectNames[id] == nil { next.projectOrder.append(id) }
+                    next.projectNames[id] = name
+                }
             }
         }
         self = next

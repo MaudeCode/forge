@@ -52,7 +52,8 @@ extension Screen {
 
     // The buckets below are stable data identities, not labels or positions.
     // A server may shuffle its collections without moving a single task.
-    public func destinationData(in records: [Section], inspecting: Bool, epic: Bool, editingPlan: Bool) -> DestinationData {
+    public func destinationData(in records: [Section], inspecting: Bool, epic: Bool, editingPlan: Bool,
+                                projectOrder: [String] = []) -> DestinationData {
         func take(_ names: String...) -> [Section] {
             names.flatMap { name in
                 records.filter { $0.role == name }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
@@ -65,8 +66,11 @@ extension Screen {
         case "/queue" where editingPlan: return .plan
         case "/queue" where epic || records.contains(where: { $0.id == "members" }):
             return .epic(members: take("members"), brief: take("notes"), comments: take("discussion"))
-        case "/queue" where records.contains(where: { $0.id.hasPrefix("group-") }):
-            return .epics(records.filter { $0.id.hasPrefix("group-") }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending })
+        case "/queue" where records.contains(where: { $0.role == "group" }):
+            let order = groupsByProject ? projectOrder : ["Pinned", "Running", "Queued", "Ready", "Can’t start", "Blocked"]
+            let groups = records.filter { $0.role == "group" }
+            // A stable sort keeps the original order while the catalog loads.
+            return .epics(groups.sorted { $0.epicRank(order) < $1.epicRank(order) })
         case "/queue" where records.contains(where: { ["sessions", "reports"].contains($0.id) }):
             return .imports(take("sessions", "reports", "requests"))
         case _ where route == "/sources" || (route == "/queue" && records.contains(where: {
@@ -95,7 +99,27 @@ extension Screen {
     }
 }
 
+extension Screen {
+    public var groupsByProject: Bool {
+        let order = filters?.fields.first { $0.key == "order" }?.selected.first
+        return order == nil || order == "project"
+    }
+}
+
 extension Screen.Section {
+    public var epicProject: String? {
+        guard role == "group", !isEpicTail else { return nil }
+        return String(id.dropFirst(6))
+    }
+
+    public var isEpicTail: Bool { id == "group-Finished" || id == "group-No project" }
+
+    fileprivate func epicRank(_ order: [String]) -> Int {
+        if id == "group-Finished" { return order.count + 2 }
+        if id == "group-No project" { return order.count + 1 }
+        return order.indexOf(epicProject ?? "")
+    }
+
     public var role: String {
         if id.hasPrefix("group-") { return "group" }
         let stem = id.reversed().drop(while: { $0.isNumber }).reversed()
@@ -146,8 +170,12 @@ extension Screen.Section {
         let counted = ["group", "needs", "working", "ci", "mine", "next", "manual", "held", "members", "discussion", "matched", "issues"]
         let count = role == "group" ? visibleRows.filter { $0.id.hasPrefix("epic:") }.count : visibleRows.count
         let label = counted.contains(role) ? title + " · " + String(count) : title
-        return Screen.Heading(text: label, symbol: role.hasPrefix("members.") ? heading?.symbol : nil,
-                              buttons: heading?.buttons, menu: heading?.menu)
+        let symbol: String? = switch id {
+        case "group-Finished": "checkmark.circle"
+        case "group-No project": "tray"
+        default: role.hasPrefix("members.") ? heading?.symbol : nil
+        }
+        return Screen.Heading(text: label, symbol: symbol, buttons: heading?.buttons, menu: heading?.menu)
     }
 }
 

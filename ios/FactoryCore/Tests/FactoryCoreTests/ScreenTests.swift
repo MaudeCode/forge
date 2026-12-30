@@ -137,6 +137,27 @@ final class ScreenTests: XCTestCase {
 }
 
 extension ScreenTests {
+    func testEpicGroupsKeepUnassignedAndFinishedOutOfTheProjectList() throws {
+        let sections = ["Finished", "Zulu", "No project", "Atlas"].map {
+            #"{"id":"group-\#($0)","rows":[{"id":"epic:\#($0)","text":"Task"}]}"#
+        }
+        let page = try Screen.decode(Data("""
+        {"version":1,"presentation":"native","route":"/queue","requires":[],"revision":"groups",
+         "layout":"list","state":"ready","panel":{"text":"Queue"},"sections":[\(sections.joined(separator: ","))]}
+        """.utf8), route: "/queue")
+        guard case .epics(let groups) = page.destinationData(in: page.sections, inspecting: false, epic: false, editingPlan: false)
+        else { return XCTFail("Missing Epic groups") }
+        XCTAssertEqual(groups.map(\.id), ["group-Zulu", "group-Atlas", "group-No project", "group-Finished"])
+        var list = Screen.ListState()
+        list.reconcile(page, address: "view=epics")
+        XCTAssertEqual(list.folded, ["group-No project", "group-Finished"])
+        list.folded.remove("group-Finished")
+        list.reconcile(page, address: "view=epics")
+        XCTAssertEqual(list.folded, ["group-No project"], "A refresh must respect an explicit expansion")
+        list.reconcile(page, address: "view=epics&q=Task")
+        XCTAssertTrue(list.folded.isEmpty, "Searching should reveal matches in every group")
+    }
+
     func testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews() throws {
         func list(_ ids: [String], visible: String) throws -> Screen {
             let matches = String(decoding: try JSONEncoder().encode([ids]), as: UTF8.self)

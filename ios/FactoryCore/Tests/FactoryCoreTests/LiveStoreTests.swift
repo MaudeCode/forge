@@ -197,6 +197,28 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertNil(try open("first").lastKnownStatus)
     }
 
+    func testEpicOrderKeepsHiddenProjectsInPlaceAndFollowsProjectIDsAcrossLaunches() throws {
+        let peer = Peer(), file = try directory().appending(path: "session")
+        func open(_ last: String) throws -> LiveStore {
+            let store = try LiveStore(file: file, transport: peer)
+            let frame = try JSONDecoder().decode(LiveFrame.self, from: Data("""
+            {"status":{},"config":{"projects":[{"trackerProjectId":"A","name":"Zulu"},
+              {"trackerProjectId":"B","name":"Hidden"},{"trackerProjectId":"C","name":"\(last)"}]}}
+            """.utf8))
+            try store.apply(frame, source: .live)
+            return store
+        }
+        let store = try open("Atlas")
+        XCTAssertEqual(store.epicProjectOrder, ["Zulu", "Hidden", "Atlas"])
+        try store.arrangeEpicProjects(["Atlas", "Zulu"])
+        let restored = try open("Renamed")
+        XCTAssertEqual(restored.epicProjectOrder, ["Renamed", "Hidden", "Zulu"])
+        XCTAssertThrowsError(try restored.arrangeEpicProjects(["Finished", "Zulu"]))
+        try restored.arrangeEpicProjects(nil)
+        XCTAssertEqual(try open("Renamed").epicProjectOrder, ["Zulu", "Hidden", "Renamed"])
+        XCTAssertTrue(peer.requests.isEmpty, "Changing the view order must not change the scheduler")
+    }
+
     func testFirstTabVisitUsesOnlyAnUnchangedPreparedReadOnce() async throws {
         for route in ["/", "/queue", "/runs", "/sources", "/controls"] {
             try await verifyPreparedVisit(route)

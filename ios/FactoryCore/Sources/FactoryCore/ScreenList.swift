@@ -124,6 +124,7 @@ extension Screen {
         public private(set) var selecting = false
         public var expanded = Set<String>()
         public var folded = Set<String>()
+        private var seenEpicTails = Set<String>()
         public var anchor: String?
         public var offset = 0
         public init() {}
@@ -137,6 +138,16 @@ extension Screen {
             selected.formIntersection(ids)
             if ids.isEmpty { finish() }
             folded.formIntersection(screen.sections.map(\.id))
+            if screen.route == "/queue" {
+                let tails = Set(screen.sections.filter(\.isEpicTail).map(\.id))
+                let query = URLComponents(string: "/queue?" + address)?.queryItems ?? []
+                let revealing = query.contains { part in
+                    ["q", "open", "projects", "tags", "tagsNot", "difficulties", "priorities"].contains(part.name) &&
+                        part.value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                }
+                if !revealing { folded.formUnion(tails.subtracting(seenEpicTails)) }
+                seenEpicTails = tails
+            }
             offset = screen.pagination?.offset ?? 0
             if let anchor, !screen.sections.contains(where: { $0.rows.contains { $0.id == anchor } }) {
                 self.anchor = nil
