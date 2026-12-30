@@ -219,6 +219,69 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertTrue(peer.requests.isEmpty, "Changing the view order must not change the scheduler")
     }
 
+    func testEpicDisclosureFollowsProjectIdentityThroughPreviewFiltersAndRelaunch() async throws {
+        let peer = Peer(), file = try directory().appending(path: "session")
+        let url = try XCTUnwrap(URL(string: "https://forge.example"))
+        let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+            "Set-Cookie": "factory_session=installed; Path=/; HttpOnly; Secure"
+        ], for: url).first)
+        func open() throws -> LiveStore {
+            try LiveStore(file: file, transport: peer, tabCache: LiveTabCache(file: file, cookie: cookie))
+        }
+        func configure(_ store: LiveStore, _ name: String) throws {
+            try store.apply(JSONDecoder().decode(LiveFrame.self, from: Data("""
+            {"status":{},"config":{"projects":[{"trackerProjectId":"B","name":"Zulu"},
+             {"trackerProjectId":"A","name":"\(name)"}]}}
+            """.utf8)), source: .live)
+        }
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/queue","text":"Queue"}"#.utf8))
+        let input = ["address": "view=epics"]
+        func response(_ name: String) -> Data {
+            Data("""
+            {"version":1,"presentation":"native","route":"/queue","requires":[],"revision":"one",
+             "state":"ready","layout":"list","panel":{"text":"Queue"},"sections":[
+             {"id":"group-\(name)","rows":[{"id":"epic:a","text":"Task"}]},
+             {"id":"group-Zulu","rows":[{"id":"epic:z","text":"Second task"}]},
+             {"id":"group-Finished","rows":[{"id":"epic:b","text":"Completed"}]}]}
+            """.utf8)
+        }
+        let store = try open()
+        try configure(store, "Atlas")
+        try store.arrangeEpicProjects(["Atlas", "Zulu"])
+        peer.read = { _ in response("Atlas") }
+        let page = try await store.screen(entry, input: input)
+        try store.rememberEpicFold("group-Atlas", folded: true, in: page)
+        try store.rememberEpicFold("group-Finished", folded: false, in: page)
+        let custom = try open()
+        await custom.restoreTabPreviews()
+        XCTAssertEqual(custom.epicProjectOrder, ["Atlas", "Zulu"])
+        // Reset after the screen was cached. Neither order nor folds should
+        // depend on another screen fetch before the process exits.
+        try store.arrangeEpicProjects(nil)
+        let next = try open()
+        await next.restoreTabPreviews()
+        let preview = try XCTUnwrap(next.preview("/queue", input: input))
+        guard case .epics(let groups) = preview.destinationData(in: preview.sections, inspecting: false,
+            epic: false, editingPlan: false, projectOrder: next.epicProjectOrder) else { return XCTFail("Expected Epics") }
+        XCTAssertEqual(groups.compactMap(\.epicProject), ["Zulu", "Atlas"], "Match the live order before the catalog loads")
+        var list = Screen.ListState()
+        list.reconcile(preview, address: "view=epics", epicFolds: next.epicFolds(in: preview))
+        XCTAssertEqual(list.folded, ["group-Atlas"])
+        try configure(next, "Renamed")
+        let renamed = try Screen.decode(response("Renamed"), route: "/queue")
+        let folds = next.epicFolds(in: renamed)
+        list.reconcile(renamed, address: "view=epics&q=Task", epicFolds: folds)
+        XCTAssertTrue(list.folded.isEmpty)
+        list.reconcile(renamed, address: "view=epics", epicFolds: folds)
+        XCTAssertEqual(list.folded, ["group-Renamed"])
+        try next.rememberEpicFold("group-Renamed", folded: false, in: renamed)
+        let again = try open()
+        try configure(again, "Renamed")
+        XCTAssertEqual(again.epicFolds(in: renamed)["group-Renamed"], false)
+        again.logout()
+        XCTAssertTrue(try open().epicFolds(in: renamed).isEmpty)
+    }
+
     func testFirstTabVisitUsesOnlyAnUnchangedPreparedReadOnce() async throws {
         for route in ["/", "/queue", "/runs", "/sources", "/controls"] {
             try await verifyPreparedVisit(route)

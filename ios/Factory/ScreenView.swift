@@ -202,11 +202,15 @@ struct ScreenView: View {
     @State private var page: Screen?
     @State private var failed = false
     @State private var cached: Screen?
+    private func reconcile(_ state: inout Screen.ListState, with screen: Screen, address: String) {
+        state.reconcile(screen, address: address, epicFolds: live?.epicFolds(in: screen) ?? [:])
+    }
+
     mutating func seedPreview(_ prepared: Screen) {
         _cached = State(initialValue: prepared)
-        if prepared.sections.contains(where: \.isEpicTail) {
+        if prepared.sections.contains(where: { $0.role == "group" }) {
             var initial = Screen.ListState()
-            initial.reconcile(prepared, address: address.flatMap { URLComponents(string: $0)?.percentEncodedQuery } ?? "")
+            reconcile(&initial, with: prepared, address: address.flatMap { URLComponents(string: $0)?.percentEncodedQuery } ?? "")
             _list = State(initialValue: initial)
         }
     }
@@ -563,8 +567,8 @@ struct ScreenView: View {
             }
             if standalone, page == nil, !requested, pendingSection == nil {
                 cached = preview(input)
-                if let cached, cached.sections.contains(where: \.isEpicTail) {
-                    list.reconcile(cached, address: input["address"] ?? "")
+                if let cached, cached.sections.contains(where: { $0.role == "group" }) {
+                    reconcile(&list, with: cached, address: input["address"] ?? "")
                 }
             }
             if requested { feedback = "Preparing review" }
@@ -613,14 +617,19 @@ struct ScreenView: View {
                     applied["address"] = query
                 }
                 let foldedMembers = list.folded.filter { $0.hasPrefix("members.") }
-                list.reconcile(result, address: query)
+                reconcile(&list, with: result, address: query)
                 if showingEpic { list.folded.formUnion(foldedMembers) }
                 if queue, let origin = queryValue("origin", in: query) {
                     let failures = operations.filter { $0.origin == origin && $0.needsAttention && !recovered.contains($0.id) }
                     list.recover(Set(failures.map(\.subjectID)), in: result.selection?.ids ?? [])
                     recovered.formUnion(failures.map(\.id))
                 }
-                if let opened { list.expanded = [opened] }
+                if let opened {
+                    list.expanded = [opened]
+                    if let group = result.sections.first(where: { $0.rows.contains { $0.id == "epic:" + opened } }) {
+                        list.folded.remove(group.id)
+                    }
+                }
                 if queue, !planEditor, opened != nil || request > 0 { save(list, true) }
             }
             if page == nil, standalone {
@@ -1288,6 +1297,12 @@ struct ScreenView: View {
 
     private func toggleFold(_ id: String) {
         if !list.folded.insert(id).inserted { list.folded.remove(id) }
+        guard queue, !list.revealingEpicMatches, let screen = page ?? cached else { return }
+        do {
+            try live?.rememberEpicFold(id, folded: list.folded.contains(id), in: screen)
+        } catch {
+            refusal = "Couldn’t save the Epics layout on this device."
+        }
     }
 
     private func epicDisclosure(_ section: Screen.Section, heading: Screen.Heading) -> some View {
@@ -1716,7 +1731,7 @@ struct ScreenView: View {
             focusedSection = nil
             applied = ["address": query]
             applied["reserve"] = input["reserve"]
-            list.reconcile(next, address: query)
+            reconcile(&list, with: next, address: query)
             page = next
             save(list, true)
             pending = nil

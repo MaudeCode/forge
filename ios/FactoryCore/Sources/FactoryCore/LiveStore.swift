@@ -81,7 +81,10 @@ public final class LiveStore: ObservableObject {
         previews.append((page.route, input, page))
         if let address = LiveTabCache.address(page.route, input) {
             restored[page.route] = nil
-            tabCache?.save(page, address: address)
+            // Save the configured order. The latest local override (including
+            // a reset) is applied when the preview is displayed.
+            tabCache?.save(page, address: address, epicKeys: epicKeys(in: page),
+                           projectOrder: page.route == "/queue" ? state.projectOrder.compactMap { state.projectNames[$0] } : [])
         }
         guard page.route == "/queue", (input["address"] ?? "").isEmpty, (input["offset"] ?? "0") == "0",
               let next = page.sections.first(where: { $0.id == "next" }) else { return }
@@ -181,8 +184,48 @@ public final class LiveStore: ObservableObject {
         return preferred + state.projectOrder.filter { !known.contains($0) }
     }
 
-    public var epicProjectOrder: [String] { epicIDs.compactMap { state.projectNames[$0] } }
+    public var epicProjectOrder: [String] {
+        // A drag may be newer than the last saved screen. Apply its IDs
+        // before the first live frame, leaving other groups in snapshot order.
+        if state.config == nil, let saved = restored["/queue"], let order = cache.epicProjectOrder {
+            return order.compactMap { id in
+                saved.page.sections.first { saved.epicKeys[$0.id] == "project:" + id }?.epicProject
+            }
+        }
+        return epicIDs.compactMap { state.projectNames[$0] }
+    }
     public var hasEpicOrder: Bool { cache.epicProjectOrder != nil }
+
+    // The server labels groups by name. Store choices by tracker ID so
+    // renaming a project or reusing its old name cannot transfer a fold.
+    private func epicKeys(in page: Screen) -> [String: String] {
+        guard page.route == "/queue" else { return [:] }
+        if page.savedAt != nil { return restored[page.route]?.epicKeys ?? [:] }
+        var keys = [String: String]()
+        for section in page.sections where section.role == "group" {
+            if section.isEpicTail || !page.groupsByProject {
+                keys[section.id] = section.id
+            } else if let name = section.epicProject,
+                      let id = state.projectNames.first(where: { $0.value == name })?.key {
+                keys[section.id] = "project:" + id
+            }
+        }
+        return keys
+    }
+
+    public func epicFolds(in page: Screen) -> [String: Bool] {
+        guard let folds = cache.epicFolds else { return [:] }
+        return epicKeys(in: page).compactMapValues { folds[$0] }
+    }
+
+    public func rememberEpicFold(_ section: String, folded: Bool, in page: Screen) throws {
+        guard connection != .signedOut else { throw LiveError.revoked }
+        guard let key = epicKeys(in: page)[section], cache.epicFolds?[key] != folded else { return }
+        var next = cache
+        next.epicFolds = (next.epicFolds ?? [:]).merging([key: folded]) { _, value in value }
+        try next.save(file)
+        cache = next
+    }
 
     public func arrangeEpicProjects(_ visible: [String]?) throws {
         guard connection != .signedOut else { throw LiveError.revoked }

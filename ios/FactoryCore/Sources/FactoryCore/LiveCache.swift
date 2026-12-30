@@ -64,6 +64,7 @@ struct LiveCache: Codable {
     var startDraft: [String: String]?
     var recentProjects: [String]?
     var epicProjectOrder: [String]?
+    var epicFolds: [String: Bool]?
     var tabAddresses: [String: String]?
     var runs = [String: String]()
     var operations = [UUID: LiveOperation]()
@@ -111,6 +112,7 @@ struct LiveTabCache: Sendable {
     struct Preview: Sendable {
         let address: String
         let page: Screen
+        let epicKeys: [String: String]
     }
 
     private static let io = DispatchQueue(label: "Forge.tabPreviews", qos: .utility)
@@ -155,14 +157,22 @@ struct LiveTabCache: Sendable {
         return values
     }
 
-    private static func encode(_ page: Screen, address: String) throws -> Data {
+    private static func encode(_ page: Screen, address: String, epicKeys: [String: String],
+                               projectOrder: [String]) throws -> Data {
         var remaining = 40
         var sections = [[String: Any]]()
         // Collection order differs between the installed and data protocols.
         // Give decisions priority over inventory and completed work.
         let order = ["needs", "issues", "automation", "mine", "working", "ci", "next", "manual", "held"]
-        let ordered = page.sections.sorted {
-            (order.firstIndex(of: $0.id) ?? order.count) < (order.firstIndex(of: $1.id) ?? order.count)
+        let ordered: [Screen.Section]
+        if page.route == "/queue", case .epics(let groups) = page.destinationData(
+            in: page.sections, inspecting: false, epic: false, editingPlan: false, projectOrder: projectOrder
+        ) {
+            ordered = groups
+        } else {
+            ordered = page.sections.sorted {
+                (order.firstIndex(of: $0.id) ?? order.count) < (order.firstIndex(of: $1.id) ?? order.count)
+            }
         }
         for section in ordered where remaining > 0 && !["requests", "capacity"].contains(section.id) {
             let rows = section.visibleRows.prefix(remaining).enumerated().compactMap { index, row -> [String: Any]? in
@@ -185,6 +195,11 @@ struct LiveTabCache: Sendable {
             "revision": "saved", "state": "ready", "sections": sections,
             "savedAddress": address, "savedAt": Date().timeIntervalSince1970
         ]
+        // The first paint can precede the live project catalog. Keep the
+        // section-to-project mapping with its encrypted display snapshot.
+        if !epicKeys.isEmpty {
+            document["epicKeys"] = epicKeys.filter { key, _ in sections.contains { $0["id"] as? String == key } }
+        }
         if let head = page.head, head.supported {
             document["head"] = display(head, id: head.id == "summary" ? "summary" : "saved")
         }
@@ -192,11 +207,11 @@ struct LiveTabCache: Sendable {
         return try JSONSerialization.data(withJSONObject: document)
     }
 
-    func save(_ page: Screen, address: String) {
+    func save(_ page: Screen, address: String, epicKeys: [String: String], projectOrder: [String]) {
         Self.io.async {
             let path = file(page.route)
             do {
-                let data = try Self.encode(page, address: address)
+                let data = try Self.encode(page, address: address, epicKeys: epicKeys, projectOrder: projectOrder)
                 guard data.count <= Self.limit, let sealed = try AES.GCM.seal(data, using: key,
                     authenticating: Data(page.route.utf8)).combined else { throw LiveError.invalid }
                 try LiveCache.write(sealed, to: path)
@@ -223,7 +238,8 @@ struct LiveTabCache: Sendable {
                               let time = json["savedAt"] as? Double else { throw LiveError.invalid }
                         var page = try Screen.decode(data, route: route)
                         page.savedAt = Date(timeIntervalSince1970: time)
-                        result[route] = Preview(address: address, page: page)
+                        let keys = json["epicKeys"] as? [String: String] ?? [:]
+                        result[route] = Preview(address: address, page: page, epicKeys: keys)
                     } catch CocoaError.fileReadNoPermission { continue }
                     catch { try? FileManager.default.removeItem(at: path) }
                 }

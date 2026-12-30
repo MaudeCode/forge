@@ -124,12 +124,13 @@ extension Screen {
         public private(set) var selecting = false
         public var expanded = Set<String>()
         public var folded = Set<String>()
-        private var seenEpicTails = Set<String>()
+        private var seenEpicGroups = Set<String>()
+        public private(set) var revealingEpicMatches = false
         public var anchor: String?
         public var offset = 0
         public init() {}
 
-        public mutating func reconcile(_ screen: Screen, address: String) {
+        public mutating func reconcile(_ screen: Screen, address: String, epicFolds: [String: Bool] = [:]) {
             if self.address != address {
                 self = Self()
                 self.address = address
@@ -139,14 +140,20 @@ extension Screen {
             if ids.isEmpty { finish() }
             folded.formIntersection(screen.sections.map(\.id))
             if screen.route == "/queue" {
-                let tails = Set(screen.sections.filter(\.isEpicTail).map(\.id))
+                let groups = screen.sections.filter { $0.role == "group" }
                 let query = URLComponents(string: "/queue?" + address)?.queryItems ?? []
-                let revealing = query.contains { part in
+                revealingEpicMatches = query.contains { part in
                     ["q", "open", "projects", "tags", "tagsNot", "difficulties", "priorities"].contains(part.name) &&
                         part.value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 }
-                if !revealing { folded.formUnion(tails.subtracting(seenEpicTails)) }
-                seenEpicTails = tails
+                if !revealingEpicMatches {
+                    // Restore on entry. A live update must not undo a tap or
+                    // close the project containing a deep-linked epic.
+                    for group in groups where !seenEpicGroups.contains(group.id) {
+                        if epicFolds[group.id] ?? group.isEpicTail { folded.insert(group.id) }
+                    }
+                }
+                seenEpicGroups = Set(groups.map(\.id))
             }
             offset = screen.pagination?.offset ?? 0
             if let anchor, !screen.sections.contains(where: { $0.rows.contains { $0.id == anchor } }) {
