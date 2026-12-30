@@ -1229,6 +1229,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         }
         if let url = dashboard.localPage(path) { rememberPage(url) }
         live.select(.init(sections: [.upNext, .epics, .sessionTickets]))
+        if first, base != "/", !ProcessInfo.processInfo.isLowPowerModeEnabled,
+           let home = dashboardEntries.first(where: { $0.route == "/" }) {
+            live.prepareNow(home)
+        }
     }
 
     private func back() {

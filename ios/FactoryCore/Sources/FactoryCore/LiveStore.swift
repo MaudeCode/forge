@@ -181,7 +181,52 @@ public final class LiveStore: ObservableObject {
 
     public func dismissIssue(_ id: String) { dismissedIssues.insert(id) }
 
+    // A launch restored away from Now can do the first read before the tap.
+    // Consume it once, only for the identical live session, inputs and revisions.
+    // A changed or expired result remains a display-only preview.
+    private var nowAfterConnect: Screen.Entry?
+    private(set) var preparingNow: Task<Void, Never>?
+    private var preparedNow: (page: Screen, stamp: LiveStamp, started: ContinuousClock.Instant)?
+
+    public func prepareNow(_ entry: Screen.Entry) {
+        guard entry.route == "/", entry.valid, connection != .offline, connection != .signedOut,
+              preparingNow == nil else { return }
+        // A launch starts without a baseline. Reading before the first live
+        // frame would invalidate the result as soon as that frame arrives.
+        guard canWrite else {
+            nowAfterConnect = entry
+            return
+        }
+        let input = requestInput(overview: true)
+        preparingNow = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let snapshot = state
+            let started = ContinuousClock.now
+            do {
+                let page = try await fetchScreen(entry, input: input)
+                guard !Task.isCancelled, page.state == "ready", page.decision == nil, page.form == nil,
+                      page.cleanup == nil else { return }
+                preparedNow = (page, snapshot.stamp(for: page.invalidateOn, input: input), started)
+            } catch LiveError.revoked {
+                if !Task.isCancelled { logout() }
+            } catch { /* The first foreground visit still retries normally. */ }
+        }
+    }
+
     public func screen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
+        if entry.route == "/" {
+            let prepared = preparedNow
+            clearPreparedNow()
+            if let prepared, entry.valid, canWrite, prepared.started.duration(to: .now) < .seconds(30),
+               prepared.stamp == state.stamp(for: prepared.page.invalidateOn, input: input) {
+                try Task.checkCancellation()
+                return prepared.page
+            }
+        }
+        return try await fetchScreen(entry, input: input)
+    }
+
+    private func fetchScreen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
         guard entry.valid, connection != .signedOut else { throw LiveError.invalid }
         var input = input
         if entry.route == "/activity", input["kind"] == nil { input["kind"] = journalKind }
@@ -315,7 +360,15 @@ public final class LiveStore: ObservableObject {
         readFailed = false
     }
 
+    private func clearPreparedNow() {
+        nowAfterConnect = nil
+        preparingNow?.cancel()
+        preparingNow = nil
+        preparedNow = nil
+    }
+
     public func suspend() {
+        clearPreparedNow()
         if let draftWrite {
             draftWrite.cancel()
             self.draftWrite = nil
@@ -421,6 +474,10 @@ public final class LiveStore: ObservableObject {
         // Publish the successful reconnect even if SwiftUI coalesces the intermediate states.
         if !canWrite { recovery += 1 }
         if connection != source { connection = source }
+        if let entry = nowAfterConnect, canWrite {
+            nowAfterConnect = nil
+            prepareNow(entry)
+        }
         if selection.history { history.mergeLive(frame.status["jobs"]) }
         if frame.delta != true || frame.status["jobs"] != nil { jobsByID.removeAll(keepingCapacity: true) }
         if case .array(let jobs) = frame.status["jobs"] {

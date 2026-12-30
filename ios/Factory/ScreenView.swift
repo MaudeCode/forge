@@ -727,7 +727,7 @@ struct ScreenView: View {
 
     private func pageList(_ page: Screen) -> some View {
         // Disable cached actions, not the scroll view they live in.
-        List { rows(page) }
+        List { AnyView(rows(page)) }
             .disabled(pendingSection != nil)
             .forgeList()
             .onGeometryChange(for: Bool.self) { $0.size.width >= 640 } action: { wideRows = $0 }
@@ -792,15 +792,15 @@ struct ScreenView: View {
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
             if !operations.isEmpty && !editingQueue && !overview { requests(page).disabled(readOnly) }
-            if standalone, let showRepairs, !readOnly, let snapshot {
+            if standalone, let showRepairs, let snapshot {
                 if page.route == "/" {
                     let attention = snapshot.workflows.values.filter { $0.needsAttention || $0.repairing }
                     if !attention.isEmpty {
-                        repairShortcut(attention, open: showRepairs)
+                        repairShortcut(attention, open: showRepairs).disabled(readOnly)
                     }
                 } else if page.route == "/runs/:id", let id = page.head?.id,
                           let workflow = snapshot.repairRuns[id].flatMap({ snapshot.workflows[$0] }) {
-                    repairShortcut([workflow], open: showRepairs)
+                    repairShortcut([workflow], open: showRepairs).disabled(readOnly)
                 }
             }
             let records = visibleSections(page)
@@ -821,13 +821,16 @@ struct ScreenView: View {
     }
 
     // Transport order does not define navigation, prominence, or field placement.
-    @ViewBuilder private func destinationBody(_ data: Screen.DestinationData, page: Screen, paused: Bool) -> some View {
+    // Keep the type boundary at the destination. Otherwise constructing any
+    // list specializes every tab's nested view types on the first frame.
+    // Individual rows and sections still use typed, lazy ForEach content.
+    private func destinationBody(_ data: Screen.DestinationData, page: Screen, paused: Bool) -> AnyView {
         switch data {
-        case .now, .backlog, .epic, .epics, .imports: workBody(data, page: page, paused: paused)
-        case .ticket, .intake: intakeBody(data, page: page, paused: paused)
-        case .runs, .attempt, .summary: runBody(data, page: page, paused: paused)
-        case .start, .plan: startBody(data, page: page, paused: paused)
-        case .controls, .journal, .storage, .folder, .unavailable: toolsBody(data, page: page, paused: paused)
+        case .now, .backlog, .epic, .epics, .imports: AnyView(workBody(data, page: page, paused: paused))
+        case .ticket, .intake: AnyView(intakeBody(data, page: page, paused: paused))
+        case .runs, .attempt, .summary: AnyView(runBody(data, page: page, paused: paused))
+        case .start, .plan: AnyView(startBody(data, page: page, paused: paused))
+        case .controls, .journal, .storage, .folder, .unavailable: AnyView(toolsBody(data, page: page, paused: paused))
         }
     }
 

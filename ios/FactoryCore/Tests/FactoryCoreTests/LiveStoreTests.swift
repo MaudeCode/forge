@@ -197,6 +197,44 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertNil(try open("first").lastKnownStatus)
     }
 
+    func testFirstNowVisitUsesOnlyAnUnchangedPreparedReadOnce() async throws {
+        let home = Screen.Entry(route: "/", text: "Now", symbol: "house")
+        let peer = Peer()
+        var revision = 0
+        peer.read = { request in
+            guard case .screen = request else { throw LiveError.invalid }
+            revision += 1
+            return Data("""
+            {"contract":"forge.data.v1","version":1,"route":"/","requires":[],"state":"ready",
+             "revision":"\(revision)","invalidateOn":["jobs"],"actions":{},"collections":{}}
+            """.utf8)
+        }
+        let store = try LiveStore(file: directory().appending(path: "session"), transport: peer)
+        let input = store.requestInput(overview: true)
+        store.prepareNow(home)
+        await store.preparingNow?.value
+        let connected = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"jobs":[{"id":"a"}]}}"#.utf8))
+        try store.apply(connected, source: .live)
+        await store.preparingNow?.value
+        let initial = try await store.screen(home, input: input)
+        XCTAssertEqual(initial.revision, "1", "The first visit must not wait on a second request")
+        let refresh = try await store.screen(home, input: input)
+        XCTAssertEqual(refresh.revision, "2")
+
+        store.prepareNow(home)
+        await store.preparingNow?.value
+        let frame = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"jobs":[]}}"#.utf8))
+        try store.apply(frame, source: .live)
+        let changed = try await store.screen(home, input: input)
+        XCTAssertEqual(changed.revision, "4", "A live change invalidates prepared actions")
+
+        store.prepareNow(home)
+        await store.preparingNow?.value
+        store.dismissIssue("issue")
+        let updated = try await store.screen(home, input: store.requestInput(overview: true))
+        XCTAssertEqual(updated.revision, "6", "A local change invalidates prepared actions")
+    }
+
     func testLastQueueSurvivesRelaunchWithoutTitlesOrCommands() async throws {
         let file = try directory().appending(path: "session"), peer = Peer()
         let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/queue","text":"Queue"}"#.utf8))
