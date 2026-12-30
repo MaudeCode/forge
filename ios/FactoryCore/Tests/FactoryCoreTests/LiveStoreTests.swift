@@ -166,7 +166,16 @@ final class LiveStoreTests: XCTestCase {
         """.utf8) }
         let first = try open("one")
         await first.settings.open("/settings/projects")
-        first.settings.update(["projects.0.baseBranch":"next"])
+        first.settings.update(["projects.0.baseBranch":"ne"])
+        let reply = try XCTUnwrap(peer.read)
+        peer.read = { request in
+            // Finish typing after the background request has left the editor.
+            first.settings.update(["projects.0.baseBranch":"next"])
+            return try reply(request)
+        }
+        await first.settings.perform(.status)
+        peer.read = reply
+        XCTAssertEqual(first.settings.values["projects.0.baseBranch"], "next")
         first.suspend()
         let other = try open("two")
         await other.settings.open("/settings/projects")

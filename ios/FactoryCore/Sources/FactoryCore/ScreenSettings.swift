@@ -250,7 +250,6 @@ public final class SettingsDraft: ObservableObject {
             }
             let load = saving ? Request(input: .init(base: nil, edits: [])) : request
             var next: Screen.Settings
-            var local = preserveInput ? pending : [:]
             do {
                 let data = try await transport.send(.screen(JSONEncoder().encode(load)))
                 guard !signedOut, statusRead == token else { return }
@@ -268,6 +267,9 @@ public final class SettingsDraft: ObservableObject {
                 next = try await Screen.Settings.decode(data)
                 guard !signedOut, statusRead == token else { return }
             }
+            // A background read leaves the editor enabled throughout transport and decoding.
+            // Merge what is in the editor now, before replacing its field definitions.
+            var local = preserveInput ? pending : [:]
             let base = page?.base ?? next.base
             if page == nil, let saved = localCache?.readLocal(LocalDraft.self, name: "settings-draft") {
                 if saved.base == next.base {
