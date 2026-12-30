@@ -2,6 +2,10 @@ import SwiftUI
 import FactoryCore
 
 struct FilterSheet: View {
+    static func needsFullHeight(_ form: FilterForm, accessibilitySize: Bool) -> Bool {
+        form.fields.count > 4 || accessibilitySize
+    }
+
     private static let detailColor = Color(uiColor: .label).opacity(0.8)
     @Environment(\.dismiss) private var dismiss
     @State private var form: FilterForm
@@ -39,17 +43,6 @@ struct FilterSheet: View {
                 }
                 Section {
                     ForEach(form.fields) { field in
-                        if !field.multiple, (2...3).contains(field.options.count),
-                           field.selected.count == 1, field.options.allSatisfy({ $0.title.count <= 12 }) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(field.label).font(.subheadline)
-                                Picker(field.label, selection: Binding(get: { field.selected.first ?? "" }, set: { id in
-                                    submit(form.values.merging([field.key: [id]]) { _, new in new })
-                                })) {
-                                    ForEach(field.options) { option in Text(option.title).tag(option.id) }
-                                }.pickerStyle(.segmented)
-                            }
-                        } else {
                         if !field.multiple && (2...3).contains(field.options.count) && field.selected.count == 1 &&
                             field.options.allSatisfy({ $0.title.count <= 14 }) {
                             VStack(alignment: .leading, spacing: 6) {
@@ -79,7 +72,7 @@ struct FilterSheet: View {
                                     }
                                 }.font(.subheadline).frame(minHeight: 34)
                             }
-                            }
+                            .accessibilityLabel(Text(verbatim: field.label + ", " + summary(field)))
                         }
                     }
                 }

@@ -421,7 +421,7 @@ struct ScreenView: View {
                 FilterSheet(form: form) { current, values, search, apply in
                     try await edit(current, values: values, search: search, apply: apply)
                 }
-                .presentationDetents(form.fields.count > 4 || typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+                .presentationDetents(FilterSheet.needsFullHeight(form, accessibilitySize: typeSize.isAccessibilitySize) ? [.large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
             }
         }
@@ -900,6 +900,9 @@ struct ScreenView: View {
 
     private func contents(_ page: Screen) -> some View {
         pageList(page)
+            // An edge-to-edge List extends its cells into the system rail
+            // when a split detail folds. Keep the detail list inside its pane.
+            .padding(.horizontal, page.layout == "detail" ? 4 : 0)
             .sensoryFeedback(trigger: success) { _, message in message == nil ? nil : .success }
             .sensoryFeedback(trigger: refusal ?? problem) { _, message in message == nil ? nil : .error }
             .id([list.address ?? "", String(list.offset)])
@@ -1059,7 +1062,9 @@ struct ScreenView: View {
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
                     .listRowSeparator(.hidden)
             }
-            if standalone {
+            // Negotiated extension routes carry native controls and rows, but
+            // have no built-in destination to arrange them by collection role.
+            if standalone && !Screen.Entry.extensionRoute(page.route) {
                 destinationBody(page.destinationData(in: records, inspecting: inspectingFolder, epic: showingEpic,
                                                      editingPlan: planEditor, projectOrder: previewOrder ?? epicProjectOrder), page: page, paused: paused)
             } else {
@@ -3461,6 +3466,7 @@ struct ScreenView: View {
             }
             if let title = run ? item.detail : item.text, !title.isEmpty {
                 Text(verbatim: title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
             }
             if let note = run ? item.metadata : item.detail, !note.isEmpty {
                 Text(verbatim: run ? note : ticketMetadata(note, item: item))
@@ -3469,6 +3475,7 @@ struct ScreenView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
     }
 
     private func ticketMetadata(_ note: String, item: Screen.Row) -> String {

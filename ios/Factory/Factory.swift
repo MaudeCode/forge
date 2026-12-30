@@ -1824,7 +1824,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 return try await self.readFilters(path, draft: ["values": values, "text": text, "apply": apply])
             })
             sheet.modalPresentationStyle = .pageSheet
-            sheet.sheetPresentationController?.detents = [.medium(), .large()]
+            let fullHeight = FilterSheet.needsFullHeight(form, accessibilitySize: traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+            sheet.sheetPresentationController?.detents = fullHeight ? [.large()] : [.medium(), .large()]
             sheet.sheetPresentationController?.prefersGrabberVisible = true
             filterPath = path
             filterSheet = sheet

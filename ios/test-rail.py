@@ -311,7 +311,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     item["link"]["input"] = {"id": "APP-8"}
                 page = {"presentation": "native", "version": 1, "route": body["route"], "requires": ["screen.v1"],
                         "layout": "list", "state": "ready", "revision": "one", "panel": {"text": "Runs" if runs else "Recent"},
-                        "sections": [{"id": "work", "rows": [item]}]}
+                        "sections": [{"id": "runs" if runs else "work", "rows": [item]}]}
                 if runs:
                     page["panel"]["buttons"] = [{"intent": "refresh", "text": "Refresh", "symbol": "arrow.clockwise"}]
                     page["panel"]["menu"] = [{"intent": "filter", "text": "Filter runs", "symbol": "line.3.horizontal.decrease"},
@@ -351,8 +351,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
                                        {"id": "tickets", "text": "Ticket number or key", "control": "text", "value": values.get("tickets", "8")},
                                        {"id": "limits", "text": "Override limits", "control": "chips", "value": values.get("limits", "labels"),
                                         "options": [{"value": "labels", "text": "Label limits"}]}]}, "sections": []}
-                if values.get("review") == "yes" and values.get("tickets") == "8" and values.get("limits") == "labels":
-                    page["decision"] = {"title": "Start APP-8?", "message": "Override label limits", "confirm": "Override and start",
+                if values.get("review") == "yes" and values.get("tickets") == "8" and values.get("limits") == "":
+                    page["decision"] = {"title": "Start APP-8?", "message": "Respect all limits", "confirm": "Start",
                                         "items": [{"subjectId": "APP-8", "revision": "e" * 64, "parameters": {"ticket": "APP-8"}}]}
                 return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
             if body.get("route") != "/runs/:id" or 1 not in body["versions"]:

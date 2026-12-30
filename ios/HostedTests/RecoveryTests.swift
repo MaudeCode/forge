@@ -165,7 +165,7 @@ final class RecoveryTests: XCTestCase {
             XCTAssertNil(self.shortcut("f", in: controller))
             XCTAssertNil(self.shortcut("s", in: controller))
             self.enterText("review.md", in: field)
-            _ = try await self.element("Settings · 1", window, scene)
+            _ = try await self.element("Projects · Unsaved", window, scene)
             try self.press("s", in: controller)
             _ = try await self.element("Settings saved.", window, scene)
             XCTAssertNil(self.shortcut("s", in: controller))
@@ -318,7 +318,7 @@ final class RecoveryTests: XCTestCase {
             }
             window.frame.size = CGSize(width: 669, height: 951)
             let limits = try await self.element("Override limits", window, scene)
-            XCTAssertEqual(limits.accessibilityValue, "Label limits")
+            XCTAssertEqual(limits.accessibilityValue, "None", "Opening a ticket link must not turn on overrides")
             XCTAssertEqual(window.find(UITextField.self) { $0.text == "8" }?.text, field.text)
             XCTAssertTrue(live.starts.isEmpty)
             sheet.dismiss(animated: false)

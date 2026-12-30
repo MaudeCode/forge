@@ -81,7 +81,7 @@ final class ScreenViewTests: XCTestCase {
     private func document(changed: Bool, empty: Bool = false) throws -> Screen {
         let search = #"{"id":"query","text":"\#(changed ? "Find runs" : "Search work")","control":"search","value":""}"#
         let extra = changed ? #",{"value":"waiting","text":"Waiting"}"# : ""
-        let state = #"{"id":"state","control":"segment","text":"State","value":"open","options":[{"value":"open","text":"Open"}\#(extra)]}"#
+        let state = #"{"id":"state","control":"segment","text":"State","value":"open","options":[{"value":"open","text":"Open"},{"value":"closed","text":"Closed"}\#(extra)]}"#
         let fields = (changed ? [state, search] : [search, state]).joined(separator: ",")
         let contents = empty ? #""state":"empty","message":"No recent work""# : """
         "state":"ready","form":{"id":"filters","trigger":"submit","fields":[\(fields)],"buttons":[
