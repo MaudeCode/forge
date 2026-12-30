@@ -2,7 +2,7 @@
   "surface": "/settings/repair",
   "owner": "hosted/repair",
   "build": "forge-dashboard-v1",
-  "revision": "68a3cb1e15c3f60dcaf536dca6ba98b7ec897df58a8db624ab2d087727ecf225",
+  "revision": "7a89dd6c6ebb25351cd4ad8a26077ca52ad5119b734875488bcd542eb8b1e822",
   "result": "passed",
   "passed": [
     "configure.immediate-switch",

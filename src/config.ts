@@ -106,8 +106,8 @@ export const configSchema = z.preprocess(migrateConfigKeys, z.object({
     discoveryPromptFile: absolute.optional(),
     // Automatic runs follow the skill's phone and device validation, as manual runs do, instead of agent-only visual validation.
     phoneValidation: z.boolean().default(false),
-    // Runs may take the live actions this repository's instructions approve on baseBranch without asking.
-    repositoryApprovals: z.boolean().default(false),
+    // Runs may make the live changes this repository's instructions allow on baseBranch without asking first.
+    autoDeploy: z.boolean().default(false),
     // Workflow files (for example ci.yml) whose failed runs on baseBranch start a repair; none means not watched.
     repairWorkflows: z.array(z.string().trim().min(1)).refine(files => new Set(files).size === files.length, 'Workflows must be unique').default([]),
     repairPromptFile: absolute.optional(),

@@ -143,7 +143,7 @@ function Setup({ index, project }) {
       <${Field} label="Repository path on your Mac" hint=${`Must match the ${runtimeShortName()} project's workspace root, or ${runtimeShortName()} cannot create worktrees for its runs.`}><${Input} mono path=${[...p, "repoPath"]} /><//>
       ${pathMismatch && html`<p class="hint section-hint tone-attention">${runtimeShortName()} works in <code>${runtimeProject.workspaceRoot}</code>. Dispatch fails until these match.
         <${Button} variant="ghost" size="sm" icon="sync" label=${`Use ${runtimeShortName()}'s path`} onClick=${() => set([...p, "repoPath"], runtimeProject.workspaceRoot)} /></p>`}
-      <${Toggle} path=${[...p, "repositoryApprovals"]} label="Use approvals in the repository" hint=${`Runs take the live actions this repository's instructions approve on ${project.baseBranch} without asking you. Everything else still asks.`} />
+      <${Toggle} path=${[...p, "autoDeploy"]} label="Auto-deploy" hint=${`Runs deploy without asking you when this repository's instructions on ${project.baseBranch} allow it. They still ask about anything else.`} />
     <//>
     <${Section} title="Tickets">
       <div>
