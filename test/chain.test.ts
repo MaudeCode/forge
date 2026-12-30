@@ -422,13 +422,20 @@ test('an Epic starts every free member at once and the rest as their blockers fi
   assert.deepEqual(titles(f), ['FIX-1', 'FIX-2', 'FIX-3'], 'it starts once its blocker is finished in Kanvil');
   assert.equal((f.launches[2] as any).modelSelection.model, 'fixture-sol', 'a later launch keeps the chosen model');
   const groups = f.launches.map(l => (l as any).group);
-  assert.deepEqual(groups.map(g => g?.name), ['Epic: FIX epic', 'Epic: FIX epic', 'Epic: FIX epic'], 'every Epic run joins the Epic\'s group, not the project\'s');
+  assert.deepEqual(groups.map(g => g?.name), ['Epic: Launch', 'Epic: Launch', 'Epic: Launch'], 'every Epic run joins the group named after its Epic, not the project\'s');
   assert.equal(new Set(groups.map(g => g.id)).size, 1, 'a later run rejoins the same group');
   assert.match((f.launches[2] as any).initialMessage.text, /Started by a chain the user requested/);
   finishTicket(f, 'b'); finishTicket(f, 'c'); await advance(f);
   assert.equal(plan(f).state, 'done');
   assert.equal(f.launches.length, 3, 'a plan with no target launches nothing extra');
   assert.deepEqual(f.store.events(20).filter(e => e.kind.startsWith('plan.')).map(e => e.text).toReversed(), ['Epic Launch started with 3 tickets', 'Epic Launch finished']);
+});
+
+test('an Epic title T3 would refuse as a group name is cut to one line of 80 characters', async t => {
+  const f = epicFixture(t, 'a');
+  f.epics[0].title = `Launch\n${'x'.repeat(90)}`;
+  await startEpic(f);
+  assert.deepEqual(f.launches.map(l => (l as any).group.name), [`Epic: Launch ${'x'.repeat(66)}…`]);
 });
 
 test('an Epic applies its overrides on every pass, and limits it did not override still cap it', async t => {

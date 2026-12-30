@@ -24,7 +24,7 @@ The integration uses application APIs that can change between T3 builds. Matchin
 
 T3 hosts that predate protocol negotiation (v1) are not supported. When T3 rejects the protocol header, the client reads `/.well-known/t3/environment` and reports `T3 orchestration protocol mismatch` with the version the server requires.
 
-Dispatch launches a thread over RPC with a `worktree` workspace strategy. T3 creates the worktree from the project's workspace root, which must match the configured `repoPath`, and runs the project's setup script. The plain HTTP dispatcher does not prepare worktrees. Each launch also names a T3 thread group (Labs → Thread groups; T3 ignores it while the setting is off). A run joins a group named after its project, and a ticket started by a running Epic joins `Epic: <project> <first 8 characters of the Epic ID>` instead.
+Dispatch launches a thread over RPC with a `worktree` workspace strategy. T3 creates the worktree from the project's workspace root, which must match the configured `repoPath`, and runs the project's setup script. The plain HTTP dispatcher does not prepare worktrees. Each launch also names a T3 thread group (Labs → Thread groups; T3 ignores it while the setting is off). A run joins a group named after its project, and a ticket started by a running Epic joins `Epic: <Epic title>` instead, cut to T3's 80-character limit. An Epic has one group per project.
 
 Group IDs are hashed from the project and Epic, so every later run rejoins the same group. The scheduler validates the fields it consumes and stops affected dispatches when the contract is incompatible. It does not edit T3's database or fall back to driving its UI.
 
