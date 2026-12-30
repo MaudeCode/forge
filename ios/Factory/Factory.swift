@@ -657,6 +657,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                         return
                     }
                 }
+                // Only a confirmed session can display saved private rows.
+                if status.signedIn == true, !nativeTabs.isEmpty {
+                    await live?.restoreTabPreviews()
+                    try Task.checkCancellation()
+                }
                 loadPage(dashboard.resolve(launchURL, restoring: lastPage))
                 launchURL = nil
             } catch {

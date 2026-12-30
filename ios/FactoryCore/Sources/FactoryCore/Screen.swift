@@ -179,6 +179,8 @@ public struct Screen: Decodable, Sendable {
         let pages: [[Item]]?
         public var targets: [Item] { items + (pages ?? []).flatMap { $0 } }
     }
+    // Set only by the device after reading a protected, display-only snapshot.
+    public internal(set) var savedAt: Date?
     public let cleanup: Cleanup?
     public struct Destination: Decodable, Sendable, Identifiable {
         public let id, text, address: String

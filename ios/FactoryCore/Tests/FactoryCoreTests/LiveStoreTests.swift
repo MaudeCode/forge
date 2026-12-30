@@ -276,8 +276,16 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertEqual(explicit.badges?["/"], 3, "Manual refresh must still contact Forge")
     }
 
-    func testLastQueueSurvivesRelaunchWithoutTitlesOrCommands() async throws {
-        let file = try directory().appending(path: "session"), peer = Peer()
+    func testRelaunchRestoresProtectedQueueRowsWithoutRestoringCommands() async throws {
+        let root = try directory(), peer = Peer()
+        func open(_ session: String = "installed", host: String = "forge.example") throws -> LiveStore {
+            let origin = try XCTUnwrap(URL(string: "https://" + host))
+            let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+                "Set-Cookie": "factory_session=\(session); Path=/; HttpOnly; Secure"
+            ], for: origin).first)
+            let file = LiveCache.file(root, dashboard: Dashboard(origin: origin), cookie: cookie)
+            return try LiveStore(file: file, transport: peer, tabCache: LiveTabCache(file: file, cookie: cookie))
+        }
         let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/queue","text":"Queue"}"#.utf8))
         peer.read = { _ in Data("""
         {"version":1,"presentation":"native","route":"/queue","requires":["lists"],"revision":"one",
@@ -285,17 +293,39 @@ final class LiveStoreTests: XCTestCase {
           {"id":"APP-8","key":"APP-8","text":"APP-8 · private title","menu":[{"intent":"review","text":"Start"}]},
           {"id":"other","key":"invalid key","text":"private details"}]}]}
         """.utf8) }
-        let store = try LiveStore(file: file, transport: peer)
+        let store = try open()
         _ = try await store.screen(entry, input: [:])
         XCTAssertEqual(store.preview("/queue", input: [:])?.sections.first?.rows.first?.text, "APP-8 · private title")
         XCTAssertNil(store.preview("/queue", input: ["address": "view=epics"]))
-        let reopened = try LiveStore(file: file, transport: peer)
+        let reopened = try open()
         XCTAssertNil(reopened.preview("/queue", input: [:]))
-        XCTAssertTrue(reopened.lastKnownStatus?.contains("APP-8") == true, "Show the last known Queue without a connection")
-        let saved = try String(contentsOf: file, encoding: .utf8)
-        for value in ["private", "invalid key", "review", "Start"] { XCTAssertFalse(saved.contains(value)) }
+        await reopened.restoreTabPreviews()
+        let page = try XCTUnwrap(reopened.preview("/queue", input: [:]))
+        let ticket = try XCTUnwrap(page.sections.first?.visibleRows.first)
+        XCTAssertEqual(ticket.text, "APP-8 · private title")
+        XCTAssertNotNil(page.savedAt)
+        XCTAssertNil(ticket.menu)
+        XCTAssertNil(ticket.link)
+        XCTAssertNil(reopened.preview("/queue", input: ["address": "view=epics"]))
+        XCTAssertNil(reopened.preview("/queue", input: ["review": "yes"]))
+        XCTAssertTrue(reopened.lastKnownStatus?.contains("APP-8") == true)
+        for case let url as URL in try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)).allObjects {
+            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                let data = try Data(contentsOf: url)
+                for value in ["private", "invalid key", "review", "Start", "installed"] {
+                    XCTAssertNil(data.range(of: Data(value.utf8)))
+                }
+            }
+        }
+        for other in [try open("other"), try open(host: "another.example")] {
+            await other.restoreTabPreviews()
+            XCTAssertNil(other.preview("/queue", input: [:]))
+        }
         reopened.logout()
-        XCTAssertNil(try LiveStore(file: file, transport: peer).lastKnownStatus)
+        let signedOut = try open()
+        await signedOut.restoreTabPreviews()
+        XCTAssertNil(signedOut.preview("/queue", input: [:]))
+        XCTAssertNil(signedOut.lastKnownStatus)
     }
 
     func testFailedPollBacksOffAndRevocationEndsRecovery() async throws {

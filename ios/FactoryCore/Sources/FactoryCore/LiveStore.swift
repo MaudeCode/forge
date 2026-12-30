@@ -44,9 +44,21 @@ public final class LiveStore: ObservableObject {
     // while a new read is pending, never a response to a command or review.
     private var previews = [(route: String, input: [String: String], page: Screen)]()
 
+    private let tabCache: LiveTabCache?
+    private var restored = [String: LiveTabCache.Preview]()
+
+    public func restoreTabPreviews() async {
+        guard let tabCache, connection != .signedOut else { return }
+        let pages = await tabCache.load()
+        guard connection != .signedOut, !Task.isCancelled else { return }
+        restored = pages
+    }
+
     public func preview(_ route: String, input: [String: String]) -> Screen? {
         guard connection != .signedOut else { return nil }
-        return previews.last { $0.route == route && $0.input == input }?.page
+        if let hit = previews.last(where: { $0.route == route && $0.input == input }) { return hit.page }
+        guard let saved = restored[route], LiveTabCache.address(route, input) == saved.address else { return nil }
+        return saved.page
     }
 
     public func summary(for subject: String) -> Screen.Row? {
@@ -67,6 +79,10 @@ public final class LiveStore: ObservableObject {
         guard page.state != "error" else { return }
         if previews.count >= 10 { previews.removeFirst() }
         previews.append((page.route, input, page))
+        if let address = LiveTabCache.address(page.route, input) {
+            restored[page.route] = nil
+            tabCache?.save(page, address: address)
+        }
         guard page.route == "/queue", (input["address"] ?? "").isEmpty, (input["offset"] ?? "0") == "0",
               let next = page.sections.first(where: { $0.id == "next" }) else { return }
         let keys = next.rows.prefix(6).compactMap(\.key).filter { Screen.Link.ticketPath($0) != nil }
@@ -96,13 +112,15 @@ public final class LiveStore: ObservableObject {
     public convenience init(dashboard: Dashboard, cookie: HTTPCookie, directory: URL) throws {
         guard dashboard.isSession(cookie), !cookie.value.isEmpty, (cookie.expiresDate ?? .distantFuture) > Date()
             else { throw LiveError.revoked }
-        try self.init(file: LiveCache.file(directory, dashboard: dashboard, cookie: cookie),
-                      transport: LiveHTTP(transport: SessionTransport(dashboard: dashboard), cookie: cookie))
+        let file = LiveCache.file(directory, dashboard: dashboard, cookie: cookie)
+        try self.init(file: file, transport: LiveHTTP(transport: SessionTransport(dashboard: dashboard), cookie: cookie),
+                      tabCache: LiveTabCache(file: file, cookie: cookie))
     }
 
-    init(file: URL, transport: any LiveTransport,
+    init(file: URL, transport: any LiveTransport, tabCache: LiveTabCache? = nil,
          wait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) throws {
         self.wait = wait
+        self.tabCache = tabCache
         self.file = file
         tokens = TokenAccess(transport: transport)
         settings = SettingsDraft(transport: transport)
@@ -292,6 +310,8 @@ public final class LiveStore: ObservableObject {
         guard var page = try? await Screen.read(data, route: entry.route) else {
             try Task.checkCancellation()
             previews.removeAll { $0.route == entry.route }
+            restored[entry.route] = nil
+            tabCache?.discard(entry.route)
             throw LiveError.missing
         }
         try Task.checkCancellation()
@@ -444,6 +464,8 @@ public final class LiveStore: ObservableObject {
         connection = .signedOut
         tabCounts = [:]
         previews.removeAll()
+        restored.removeAll()
+        tabCache?.discard()
         cache = LiveCache()
         state = LiveState()
         drivers = [:]

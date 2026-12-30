@@ -756,11 +756,11 @@ struct ScreenView: View {
     private func rows(_ page: Screen) -> some View {
         let paused = Self.paused(page)
         return Group {
-            if standalone, failed || offline {
+            if standalone, failed || offline || page.savedAt != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "clock.arrow.circlepath").accessibilityHidden(true)
-                    if let readAt {
-                        ForgeTime(date: readAt, prefix: "Saved ", suffix: " · actions paused")
+                    if let savedAt = page.savedAt ?? readAt {
+                        ForgeTime(date: savedAt, prefix: "Saved ", suffix: failed || offline ? " · actions paused" : " · refreshing")
                     } else { Text("Saved copy · actions paused") }
                 }
                 .font(.footnote.weight(.medium)).foregroundStyle(.orange)
@@ -1102,7 +1102,7 @@ struct ScreenView: View {
                         }
                     }
                 } header: {
-                    if !soleList, !(inspectingFolder && section.role == "folder"), let heading = (standalone ? section.mobileHeading : section.heading) {
+                    if !soleList, !(inspectingFolder && section.role == "folder"), let heading = (standalone && page.savedAt == nil ? section.mobileHeading : section.heading) {
                         HStack {
                             if let collapse = heading.menu?.first(where: { $0.intent == "collapse" }) {
                                 let button = presentation(collapse, path: nil, item: nil, section: section.id)
@@ -2588,9 +2588,11 @@ struct ScreenView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         case _ where showingEpic && item.id == page?.head?.id:
             epic(item, head: true)
-        case _ where item.link?.path?.hasPrefix("/queue?epic=") == true:
+        case _ where item.link?.path?.hasPrefix("/queue?epic=") == true ||
+            (cached?.savedAt != nil && item.id.hasPrefix("saved-epic-")):
             epic(item, head: false)
-        case _ where item.link?.path?.hasPrefix("/runs/") == true:
+        case _ where item.link?.path?.hasPrefix("/runs/") == true ||
+            (cached?.savedAt != nil && item.id.hasPrefix("saved-run-")):
             runRow(item)
         case _ where page?.route == "/cleanup" && item.key != nil:
             worktree(item)
