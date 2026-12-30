@@ -71,6 +71,7 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
 @Observable final class ToolbarPosture {
     var above = false
     var ticketRevision = 0
+    var settingsPath: String?
 }
 
 extension EnvironmentValues {
@@ -95,8 +96,11 @@ private final class DashboardHost: UIHostingController<AnyView> {
         let heading = above ? primary?.heading : nil
         if navigationItem.title != heading { navigationItem.title = heading }
     }
-    weak var primary: PageToolbar.Bridge?
-    weak var companion: PageToolbar.Bridge?
+    // During an animated pop both generations of the inspector can still be
+    // children. Removing the outgoing bridge must reveal the previous owner.
+    private var primary: PageToolbar.Bridge? {
+        children.lazy.compactMap { $0 as? PageToolbar.Bridge }.last { $0.installed && !$0.companion }
+    }
 
     // Publish after the SwiftUI update. Installing observable UIKit items
     // synchronously here can feed layout changes back into the same update.
@@ -128,10 +132,7 @@ private final class DashboardHost: UIHostingController<AnyView> {
     }
 
     var commands: [UIBarButtonItem] {
-        let main = primary?.items ?? []
-        return main + (companion?.items ?? []).filter { extra in
-            !main.contains { $0.accessibilityLabel == extra.accessibilityLabel }
-        }
+        primary?.items ?? []
     }
 }
 
@@ -146,6 +147,12 @@ struct PageToolbar: UIViewControllerRepresentable {
         var items = [UIBarButtonItem]()
         var companion = false
         var heading: String?
+        var installed = false
+        override func willMove(toParent parent: UIViewController?) {
+            if parent == nil { uninstall() }
+            super.willMove(toParent: parent)
+        }
+
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             install()
@@ -153,8 +160,13 @@ struct PageToolbar: UIViewControllerRepresentable {
 
         func install() {
             guard let page = parent as? DashboardHost else { return }
-            if companion { page.companion = self } else { page.primary = self }
+            installed = true
             page.scheduleToolbar()
+        }
+
+        func uninstall() {
+            installed = false
+            (parent as? DashboardHost)?.scheduleToolbar()
         }
     }
 
@@ -166,10 +178,7 @@ struct PageToolbar: UIViewControllerRepresentable {
         controller.install()
     }
     static func dismantleUIViewController(_ controller: Bridge, coordinator: ()) {
-        guard let page = controller.parent as? DashboardHost else { return }
-        if page.companion === controller { page.companion = nil }
-        if page.primary === controller { page.primary = nil }
-        page.scheduleToolbar()
+        controller.uninstall()
     }
 
     // Pack after joining both panes. Keep menu buttons directly accessible
@@ -481,6 +490,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var nativeTabs = [Screen.Entry]()
     private weak var pressedTab: UIView?
     private var nativePath: String?
+    private var sourcePages = [String: DashboardHost]()
     private var catalogWarmup: Task<Void, Never>?
     private var currentTab = "/"
     private var dashboardEntries = [Screen.Entry]()
@@ -680,6 +690,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         removeDetail()
         screenSheet?.dismiss(animated: false)
         startSheet?.dismiss(animated: false)
+        sourcePages.removeAll()
         live?.logout()
         live = nil
     }
@@ -894,7 +905,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         // Leave room for the title on horizontal bars. In the rail the
         // Queue menu and ticket actions can stay directly accessible.
         let limit: Int
-        if verticalTabs && items.contains(where: { $0.menu != nil }) { limit = 5 }
+        if verticalTabs && URLComponents(string: page.address)?.path == "/queue" && nav.viewControllers.count == 1 {
+            limit = 4
+        } else if verticalTabs && items.contains(where: { $0.menu != nil }) { limit = 5 }
         else if verticalTabs && nav.viewControllers.count > 1 { limit = 4 }
         else { limit = 3 }
         let commands = Array(items.prefix(lead)) + PageToolbar.visibleItems(Array(items.dropFirst(lead)), limit: limit)
@@ -964,7 +977,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 content.setToolbarItems(nil, animated: false)
                 if page != nil { content.navigationItem.leftBarButtonItem = lead }
                 content.navigationItem.setRightBarButtonItems(Array(items.dropFirst(lead == nil ? 0 : 1).reversed()),
-                    animated: content.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil && !UIAccessibility.isReduceMotionEnabled)
+                    animated: !verticalTabs && content.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil && !UIAccessibility.isReduceMotionEnabled)
             } else {
                 if left != nil { content.navigationItem.leftBarButtonItem = nil }
                 if adaptive { content.navigationItem.rightBarButtonItems = nil }
@@ -1132,6 +1145,25 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             else { nav.popToViewController(existing, animated: !UIAccessibility.isReduceMotionEnabled) }
             return
         }
+        if base == "/settings", settingsEditor == nil, initial.isEmpty,
+           let settings = nav.viewControllers.compactMap({ $0 as? DashboardHost }).last(where: {
+               !$0.localDetail && $0.address.hasPrefix("/settings")
+           }) {
+            settings.chrome.settingsPath = path
+            settings.address = path
+            nav.popToViewController(settings, animated: !UIAccessibility.isReduceMotionEnabled)
+            restore(settings)
+            return
+        }
+        let sourceRoot = opensTab && base == "/sources" && initial.isEmpty
+        if sourceRoot, let retained = sourcePages[entry.route],
+           retained.address == path || entry.route == "/settings" {
+            retained.address = path
+            if entry.route == "/settings" { retained.chrome.settingsPath = path }
+            if previous !== retained { installRoot(retained, in: nav, transition: true) }
+            restore(retained)
+            return
+        }
         let rootVisit = opensTab && initial.isEmpty
         let localDetail = settingsEditor != nil || initial["edit"] != nil || initial["expanded"] != nil
         let push = !rootVisit && !sibling && previous != nil && (previous?.address != path || localDetail) && !replacing
@@ -1220,6 +1252,39 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 configureDashboard(&screen, entry: entry, live: live)
             }
             var host = StartScreen(live: live, screen: screen, queue: entry.route == "/queue")
+            if subject == nil, !localDetail, ["/queue", "/runs", "/cleanup", "/", "/sources"].contains(entry.route) {
+                host.inspector = { [weak self, weak live] path, fields in
+                    guard let self, let live, self.live === live, self.dashboard.localPage(path) != nil,
+                          let parts = URLComponents(string: path) else { return nil }
+                    let query = parts.queryItems ?? []
+                    let item: Screen.Entry?
+                    var id: String?
+                    if let key = query.first(where: { $0.name == "ticket" })?.value, Screen.Link.ticketPath(key) != nil {
+                        item = self.ticketEntry
+                        id = key.uppercased()
+                    } else if parts.path.hasPrefix("/runs/") {
+                        item = self.detailEntry
+                        id = String(parts.path.dropFirst(6))
+                    } else if parts.path == "/queue", query.contains(where: { $0.name == "epic" }), fields.isEmpty {
+                        item = self.queueEntry
+                    } else if parts.path == "/cleanup", fields["expanded"] != nil {
+                        item = self.storageEntry
+                    } else { return nil }
+                    guard let item, item.valid else { return nil }
+                    var detail = self.screenView(item, live: live, run: id, address: path)
+                    detail.queue = item.route == "/queue"
+                    detail.initialStart = fields
+                    detail.opening = id.flatMap { live.summary(for: $0) }
+                    detail.standalone = true
+                    detail.systemBars = true
+                    detail.back = true
+                    detail.save = { _, _ in }
+                    detail.openDetail = { [weak self] path, input in
+                        self?.showNative(path, initial: input, drillDown: true)
+                    }
+                    return detail
+                }
+            }
             if subject != nil, let parent = entry.route == "/ticket" ? queueEntry : listEntry {
                 var parentAddress = URLComponents()
                 parentAddress.path = parent.route
@@ -1232,7 +1297,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                         ?? live.tabAddress("/runs", dashboard: dashboard)
                     parentAddress.percentEncodedQuery = URLComponents(string: origin)?.percentEncodedQuery
                 }
-                var companion = screenView(parent, live: live, address: parentAddress.string, fromListPane: true)
+                var companion = screenView(parent, live: live, address: parentAddress.string,
+                                           titleOverride: Screen.mobileTitle(parent.route), fromListPane: true)
                 companion.standalone = true
                 companion.systemBars = true
                 companion.companion = true
@@ -1242,7 +1308,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             root = mounted(host)
         }
         if rootVisit {
-            nav.setViewControllers([root], animated: false)
+            if sourceRoot { sourcePages[entry.route] = root }
+            installRoot(root, in: nav, transition: sourceRoot && previous != nil && prepared == nil)
         } else if push {
             nav.pushViewController(root, animated: !UIAccessibility.isReduceMotionEnabled)
         } else if !sibling {
@@ -1269,6 +1336,14 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         if let url = dashboard.localPage(path) { rememberPage(url) }
         live.select(.init(sections: [.upNext, .epics, .sessionTickets]))
         if first { prepareTabs(live) }
+    }
+
+    private func installRoot(_ root: DashboardHost, in nav: UINavigationController, transition: Bool) {
+        let install = { nav.setViewControllers([root], animated: false) }
+        if transition && !UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(with: nav.view, duration: 0.18, options: [.transitionCrossDissolve, .allowUserInteraction],
+                              animations: install)
+        } else { install() }
     }
 
     private func back() {
@@ -1304,6 +1379,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private func rollback(_ path: String) {
         let url = dashboard.localPage(path) ?? dashboard.resolve(nil, restoring: lastPage)
         catalogWarmup?.cancel()
+        sourcePages.removeAll()
         nativeTabs = []
         nativePath = nil
         live?.suspend()
@@ -1514,7 +1590,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         guard nativePath != nil else { command(job ? "openSession" : "openThread", path: id); return }
         perform(live) {
             let url = try await live.sessionLink(id, job: job)
-            if self.live === live { _ = await UIApplication.shared.open(url) }
+            if self.live === live, !(await UIApplication.shared.open(url)) {
+                throw LiveError.rejected("Couldn’t open this session. Check that T3 Code is installed.")
+            }
         }
     }
 
@@ -1748,6 +1826,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     @objc private func pageShortcut(_ shortcut: UIKeyCommand) {
         // The tab, selection, or draft can change after UIKit discovers a key.
         guard let input = shortcut.input else { return }
+        if input == UIKeyCommand.inputEscape, let responder = view.window?.firstTextResponder {
+            responder.resignFirstResponder()
+            return
+        }
         pageShortcuts[input]?()
     }
 
@@ -2165,4 +2247,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+}
+
+private extension UIView {
+    var firstTextResponder: UIView? {
+        if isFirstResponder && self is UITextInput { return self }
+        return subviews.lazy.compactMap(\.firstTextResponder).first
+    }
 }

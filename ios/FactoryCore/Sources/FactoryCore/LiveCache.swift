@@ -64,6 +64,8 @@ struct LiveCache: Codable {
     var startDraft: [String: String]?
     var recentProjects: [String]?
     var epicProjectOrder: [String]?
+    // Preserve the existing installed-session key from the first Epics build.
+    var sectionFolds: [String: Bool]?
     var epicFolds: [String: Bool]?
     var tabAddresses: [String: String]?
     var runs = [String: String]()
@@ -117,6 +119,21 @@ struct LiveTabCache: Sendable {
 
     private static let io = DispatchQueue(label: "Forge.tabPreviews", qos: .utility)
     private static let routes = ["/", "/queue", "/runs", "/sources", "/controls"]
+    // Only fixed, read-only destinations may be warmed. Never treat filter
+    // text, detail addresses or server-supplied paths as file names.
+    static let queueSections = ["next": "", "epics": "view=epics", "sessions": "origin=sessions",
+                                "reports": "origin=reports", "inbox": "origin=inbox"]
+
+    static func slot(_ route: String, _ address: String) -> String {
+        guard route == "/queue" else { return route }
+        if address.isEmpty { return route }
+        return "/queue-" + (queueSections.first { $0.value == address }?.key ?? "filtered")
+    }
+
+    private static var slots: [String] {
+        routes + queueSections.values.filter { !$0.isEmpty }.map { slot("/queue", $0) } + ["/queue-filtered"]
+    }
+
     private static let limit = 128 * 1024
     private let directory: URL
     private let key: SymmetricKey
@@ -197,6 +214,14 @@ struct LiveTabCache: Sendable {
         ]
         // The first paint can precede the live project catalog. Keep the
         // section-to-project mapping with its encrypted display snapshot.
+        if page.route == "/queue", let views = page.mobileOrigins {
+            document["views"] = views.compactMap { view -> [String: Any]? in
+                guard queueSections[view.id] == view.address else { return nil }
+                var item: [String: Any] = ["id": view.id, "address": view.address, "text": view.text]
+                if let count = view.count { item["count"] = count }
+                return item
+            }
+        }
         if !epicKeys.isEmpty {
             document["epicKeys"] = epicKeys.filter { key, _ in sections.contains { $0["id"] as? String == key } }
         }
@@ -209,7 +234,7 @@ struct LiveTabCache: Sendable {
 
     func save(_ page: Screen, address: String, epicKeys: [String: String], projectOrder: [String]) {
         Self.io.async {
-            let path = file(page.route)
+            let path = file(Self.slot(page.route, address))
             do {
                 let data = try Self.encode(page, address: address, epicKeys: epicKeys, projectOrder: projectOrder)
                 guard data.count <= Self.limit, let sealed = try AES.GCM.seal(data, using: key,
@@ -226,8 +251,9 @@ struct LiveTabCache: Sendable {
         await withCheckedContinuation { continuation in
             Self.io.async {
                 var result = [String: Preview]()
-                for route in Self.routes {
-                    let path = file(route)
+                for slot in Self.slots {
+                    let route = slot.hasPrefix("/queue-") ? "/queue" : slot
+                    let path = file(slot)
                     guard let size = try? path.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                           size <= Self.limit + 64 else { continue }
                     do {
@@ -239,7 +265,7 @@ struct LiveTabCache: Sendable {
                         var page = try Screen.decode(data, route: route)
                         page.savedAt = Date(timeIntervalSince1970: time)
                         let keys = json["epicKeys"] as? [String: String] ?? [:]
-                        result[route] = Preview(address: address, page: page, epicKeys: keys)
+                        result[Self.slot(route, address)] = Preview(address: address, page: page, epicKeys: keys)
                     } catch CocoaError.fileReadNoPermission { continue }
                     catch { try? FileManager.default.removeItem(at: path) }
                 }
@@ -251,7 +277,10 @@ struct LiveTabCache: Sendable {
     func discard(_ route: String? = nil) {
         Self.io.sync {
             if let route, !Self.routes.contains(route) { return }
-            try? FileManager.default.removeItem(at: route.map(file) ?? directory)
+            guard let route else { try? FileManager.default.removeItem(at: directory); return }
+            for slot in Self.slots where slot == route || slot.hasPrefix(route + "-") {
+                try? FileManager.default.removeItem(at: file(slot))
+            }
         }
     }
 }

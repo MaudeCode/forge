@@ -250,8 +250,8 @@ final class LiveStoreTests: XCTestCase {
         try store.arrangeEpicProjects(["Atlas", "Zulu"])
         peer.read = { _ in response("Atlas") }
         let page = try await store.screen(entry, input: input)
-        try store.rememberEpicFold("group-Atlas", folded: true, in: page)
-        try store.rememberEpicFold("group-Finished", folded: false, in: page)
+        try store.rememberFold("group-Atlas", folded: true, in: page)
+        try store.rememberFold("group-Finished", folded: false, in: page)
         let custom = try open()
         await custom.restoreTabPreviews()
         XCTAssertEqual(custom.epicProjectOrder, ["Atlas", "Zulu"])
@@ -265,21 +265,21 @@ final class LiveStoreTests: XCTestCase {
             epic: false, editingPlan: false, projectOrder: next.epicProjectOrder) else { return XCTFail("Expected Epics") }
         XCTAssertEqual(groups.compactMap(\.epicProject), ["Zulu", "Atlas"], "Match the live order before the catalog loads")
         var list = Screen.ListState()
-        list.reconcile(preview, address: "view=epics", epicFolds: next.epicFolds(in: preview))
+        list.reconcile(preview, address: "view=epics", sectionFolds: next.sectionFolds(in: preview))
         XCTAssertEqual(list.folded, ["group-Atlas"])
         try configure(next, "Renamed")
         let renamed = try Screen.decode(response("Renamed"), route: "/queue")
-        let folds = next.epicFolds(in: renamed)
-        list.reconcile(renamed, address: "view=epics&q=Task", epicFolds: folds)
+        let folds = next.sectionFolds(in: renamed)
+        list.reconcile(renamed, address: "view=epics&q=Task", sectionFolds: folds)
         XCTAssertTrue(list.folded.isEmpty)
-        list.reconcile(renamed, address: "view=epics", epicFolds: folds)
+        list.reconcile(renamed, address: "view=epics", sectionFolds: folds)
         XCTAssertEqual(list.folded, ["group-Renamed"])
-        try next.rememberEpicFold("group-Renamed", folded: false, in: renamed)
+        try next.rememberFold("group-Renamed", folded: false, in: renamed)
         let again = try open()
         try configure(again, "Renamed")
-        XCTAssertEqual(again.epicFolds(in: renamed)["group-Renamed"], false)
+        XCTAssertEqual(again.sectionFolds(in: renamed)["group-Renamed"], false)
         again.logout()
-        XCTAssertTrue(try open().epicFolds(in: renamed).isEmpty)
+        XCTAssertTrue(try open().sectionFolds(in: renamed).isEmpty)
     }
 
     func testFirstTabVisitUsesOnlyAnUnchangedPreparedReadOnce() async throws {
@@ -382,10 +382,21 @@ final class LiveStoreTests: XCTestCase {
         _ = try await store.screen(entry, input: [:])
         XCTAssertEqual(store.preview("/queue", input: [:])?.sections.first?.rows.first?.text, "APP-8 · private title")
         XCTAssertNil(store.preview("/queue", input: ["address": "view=epics"]))
+        let next = try XCTUnwrap(store.queuePreview(""))
+        try store.rememberFold("next", folded: true, in: next)
+        peer.read = { _ in Data("""
+        {"version":1,"presentation":"native","route":"/queue","requires":["lists"],"revision":"two",
+         "state":"ready","layout":"list","panel":{"text":"Queue"},"sections":[{"id":"sessions","rows":[
+          {"id":"APP-9","text":"private session"}]}]}
+        """.utf8) }
+        _ = try await store.screen(entry, input: ["address": "origin=sessions"])
         let reopened = try open()
         XCTAssertNil(reopened.preview("/queue", input: [:]))
         await reopened.restoreTabPreviews()
         let page = try XCTUnwrap(reopened.preview("/queue", input: [:]))
+        XCTAssertEqual(reopened.sectionFolds(in: page)["next"], true)
+        XCTAssertEqual(reopened.queuePreview("origin=sessions")?.sections.first?.id, "sessions")
+        XCTAssertNil(reopened.queuePreview("origin=sessions&q=private"))
         let ticket = try XCTUnwrap(page.sections.first?.visibleRows.first)
         XCTAssertEqual(ticket.text, "APP-8 · private title")
         XCTAssertNotNil(page.savedAt)
@@ -410,6 +421,7 @@ final class LiveStoreTests: XCTestCase {
         let signedOut = try open()
         await signedOut.restoreTabPreviews()
         XCTAssertNil(signedOut.preview("/queue", input: [:]))
+        XCTAssertNil(signedOut.queuePreview("origin=sessions"))
         XCTAssertNil(signedOut.lastKnownStatus)
     }
 

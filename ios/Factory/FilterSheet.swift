@@ -11,6 +11,7 @@ struct FilterSheet: View {
     @State private var busy = false
     @State private var failed = false
     @State private var catalogRevision = 0
+    @State private var staleCatalog = false
     private let update: (FilterForm, [String: [String]], String, Bool) async throws -> FilterForm
 
     init(form: FilterForm, update: @escaping (FilterForm, [String: [String]], String, Bool) async throws -> FilterForm) {
@@ -22,6 +23,10 @@ struct FilterSheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             Form {
+                if staleCatalog {
+                    Button("Retry updating choices", systemImage: "arrow.clockwise") { catalogRevision += 1 }
+                        .disabled(busy)
+                }
                 if !form.searchLabel.isEmpty {
                     Section {
                         Self.search(form.searchLabel, text: $text) {
@@ -107,6 +112,11 @@ struct FilterSheet: View {
                     .navigationTitle(field.label)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(form.title == nil ? "Apply filters" : "Apply options", systemImage: "checkmark") {
+                                submit(form.values, apply: true)
+                            }.disabled(busy || text.utf16.count > (form.maxLength ?? 4096))
+                        }
                         if field.multiple {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button("Clear " + field.label.lowercased(), systemImage: "arrow.counterclockwise") {
@@ -148,8 +158,9 @@ struct FilterSheet: View {
                 let refreshed = try await update(form, values, query, false)
                 guard !Task.isCancelled, !busy, form.values == values else { return }
                 form = refreshed
+                staleCatalog = false
             } catch {
-                if !Task.isCancelled && !busy { failed = true }
+                if !Task.isCancelled && !busy { staleCatalog = true }
             }
         }
     }

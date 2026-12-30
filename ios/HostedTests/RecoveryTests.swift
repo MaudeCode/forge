@@ -58,6 +58,23 @@ final class RecoveryTests: XCTestCase {
         }
     }
 
+    func testWideQueueKeepsItsListWhenSelectingATicket() async throws {
+        try await mount("queue", size: CGSize(width: 951, height: 669), style: .dark,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            let ticket = try await self.element("APP-8 · Preserve the saved workspace", window, scene)
+            let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
+            let list = try XCTUnwrap(nav.topViewController)
+            XCTAssertTrue(ticket.accessibilityActivate())
+            _ = try await self.element("Check build 8", window, scene)
+            _ = try await self.element("Resize panes", window, scene)
+            XCTAssertTrue(nav.topViewController === list, "Opening the inspector must not push another copy of Queue")
+            try self.press(UIKeyCommand.inputEscape, in: controller)
+            let _: Bool = try await self.rendered("dismiss the inspector", scene: scene) {
+                self.visibleElement("Resize panes", in: window) == nil && nav.topViewController === list ? true : nil
+            }
+        }
+    }
+
     func testDuoToolbarOpensStartChoicesAndKeepsRunActionsFlat() async throws {
         try await mount("runs", size: CGSize(width: 390, height: 665), style: .dark,
                         category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in

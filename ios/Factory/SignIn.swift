@@ -89,8 +89,6 @@ struct SignIn: View {
 
     private func connect() {
         editing = false
-        let input = code
-        code = ""
-        submit(input)
+        submit(code)
     }
 }

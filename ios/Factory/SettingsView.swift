@@ -43,14 +43,31 @@ struct ControlLinks: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var requested = false
+    @State private var reviewingDraft = false
+    @State private var discardingDraft = false
     private var sidebar: Bool { selection != nil }
 
     var body: some View {
         VStack(spacing: 4) {
             if !sidebar && draft.changes > 0 {
-                Label("Unsaved changes · " + draft.changedItems.joined(separator: ", "), systemImage: "pencil.circle")
-                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
+                Button { reviewingDraft = true } label: {
+                    HStack {
+                        Label("Unsaved changes · " + draft.changedItems.joined(separator: ", "), systemImage: "pencil.circle")
+                        Spacer()
+                        Image(systemName: "chevron.forward")
+                    }
+                    .font(.subheadline.weight(.medium)).padding(8).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .disabled(draft.busy || !online)
+                .confirmationDialog("Review unsaved settings", isPresented: $reviewingDraft, titleVisibility: .visible) {
+                    Button("Save all changes") { Task { await draft.perform(.save) } }
+                    Button("Discard all changes", role: .destructive) { discardingDraft = true }
+                    Button("Keep editing", role: .cancel) {}
+                } message: { Text(draft.changedItems.joined(separator: ", ")) }
+                .alert("Discard all unsaved settings?", isPresented: $discardingDraft) {
+                    Button("Discard changes", role: .destructive) { Task { await draft.perform(.discard) } }
+                    Button("Cancel", role: .cancel) {}
+                }
             }
             // Reserve the grid while fetching its first catalog. Never put
             // a temporary Settings button where a different shortcut will land.
@@ -169,6 +186,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var presentedEditor: Group?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var ordering = false
     @State private var confirm: Screen.Command?
     @State private var leaving = false
@@ -177,6 +195,8 @@ struct SettingsView: View {
     @State private var dragID = UUID().uuidString
 
     @State private var selectedPath: String?
+    @State private var inspected = [String]()
+    @Environment(\.toolbarPosture) private var posture
     @State private var wide = false
 
     // Settings and Sources share unsaved edits, but each navigation stack
@@ -198,8 +218,10 @@ struct SettingsView: View {
     private var active: Group? { currentTab?.groups.first { $0.id == editorID } }
 
     private func editItem(_ id: String) {
-        guard let tab = currentTab, let item = tab.groups.first(where: { $0.id == id }) else { return }
-        if let pushEditor, let path = tab.controlPath ?? tab.paths?.first {
+        guard !ordering, let tab = currentTab, let item = tab.groups.first(where: { $0.id == id }) else { return }
+        if wide, editorID == nil {
+            withAnimation(reduceMotion ? nil : .snappy) { inspected = [id] }
+        } else if let pushEditor, let path = tab.controlPath ?? tab.paths?.first {
             pushEditor(path, id)
         } else {
             presentedEditor = item
@@ -238,6 +260,13 @@ struct SettingsView: View {
                     Divider()
                 }
                 editor
+                    .frame(maxWidth: inspected.isEmpty ? .infinity : (wide ? 295 : 0))
+                    .clipped().accessibilityHidden(!wide && !inspected.isEmpty)
+                if let id = inspected.last, let tab = currentTab {
+                    Divider()
+                    inspection(id, in: tab)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
             .onGeometryChange(for: Bool.self) { $0.size.width >= 600 && !typeSize.isAccessibilitySize } action: { wide = $0 }
             .confirmationDialog("Leave with unsaved settings?", isPresented: $leaving, titleVisibility: .visible) {
@@ -264,7 +293,17 @@ struct SettingsView: View {
             SettingsView(draft: draft, tokens: tokens, live: live, address: selectedPath ?? address,
                          editorID: item.id, browser: browser, copyLink: copyLink, open: open)
         }
-        .onChange(of: sectionID) { _, _ in ordering = false }
+        .onChange(of: sectionID) { _, _ in ordering = false; inspected = [] }
+        .onChange(of: draft.message) { _, message in
+            if message == "Settings saved.", let id = inspected.last,
+               currentTab?.groups.contains(where: { $0.id == id }) != true { inspected = [] }
+        }
+        .onChange(of: posture?.settingsPath) { _, path in
+            guard let path, let id = draft.section(for: path) else { return }
+            posture?.settingsPath = nil
+            inspected = []
+            selectTab(id)
+        }
         .task(id: draft.message) {
             guard draft.message == "Settings saved." || draft.message == "Test notification sent." else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
@@ -278,6 +317,36 @@ struct SettingsView: View {
         } message: { offer in Text(verbatim: offer.consequence) }
     }
 
+    private func inspection(_ id: String, in tab: Screen.Settings.Tab) -> some View {
+        var detail = self
+        detail.editorID = id
+        detail.pushEditor = { path, child in
+            if tab.paths?.contains(path) == true {
+                withAnimation(reduceMotion ? nil : .snappy) { inspected.append(child) }
+            } else { pushEditor?(path, child) }
+        }
+        let target = detail
+        return VStack(spacing: 0) {
+            HStack {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy) { _ = inspected.popLast() }
+                } label: {
+                    Image(systemName: inspected.count > 1 ? "chevron.backward" : "xmark").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(inspected.count > 1 ? "Back" : "Close editor")
+                Text(target.active?.text ?? tab.text).font(.headline)
+                Spacer()
+            }
+            List { target.content(tab) }.forgeList().id(id)
+        }
+        .disabled(draft.busy || submitting)
+    }
+
+    private func refreshSettings() async {
+        if sectionID == "tokens", let tokens { await tokens.perform(.list) }
+        else { await draft.perform(draft.changes > 0 ? .status : .refresh) }
+    }
+
     private var editor: some View {
         SwiftUI.Group {
             if sectionID == "tokens", let tokens {
@@ -287,7 +356,10 @@ struct SettingsView: View {
             }
         }
         .forgeList()
+        .environment(\.editMode, .constant(ordering ? .active : .inactive))
         .id(sectionID)
+        .transition(.opacity.combined(with: .offset(y: 5)))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: sectionID)
         .safeAreaPadding(.bottom, typing == nil ? 0 : 16)
         .safeAreaInset(edge: .top, spacing: 0) {
             if let message = draft.message {
@@ -304,7 +376,7 @@ struct SettingsView: View {
                 ForgeSections(items: sections, selected: sectionID, title: { $0.text }, choose: pick)
             }
         }
-        .refreshable { await draft.perform(.refresh) }
+        .refreshable { await refreshSettings() }
         .disabled(draft.busy || submitting)
         .scrollDismissesKeyboard(.interactively)
     }
@@ -384,13 +456,20 @@ struct SettingsView: View {
             items.append(PageToolbar.button("Discard changes", "arrow.uturn.backward") { discarding = true })
             items.append(PageToolbar.button("Save changes", "checkmark.circle.fill", key: "s") { save() })
         }
-        if editorID == nil, let tab = currentTab, tab.groups.filter({ $0.parent == nil && $0.order != nil }).count > 1 {
+        if editorID == nil, inspected.isEmpty, let tab = currentTab, tab.groups.filter({ $0.parent == nil && $0.order != nil }).count > 1 {
             items.append(PageToolbar.button(ordering ? "Finish reordering" : "Reorder", ordering ? "checkmark.circle" : "arrow.up.arrow.down") {
                 ordering.toggle()
             })
         }
-        if draft.changes == 0 {
-            items.append(PageToolbar.button("Refresh settings", "arrow.clockwise", key: "r") { run(.refresh) })
+        if !inspected.isEmpty {
+            items.insert(PageToolbar.button("Close editor", "xmark", key: UIKeyCommand.inputEscape) {
+                withAnimation(reduceMotion ? nil : .snappy) { _ = inspected.popLast() }
+            }, at: 0)
+        }
+        if draft.changes == 0 || sectionID == "tokens" {
+            items.append(PageToolbar.button(sectionID == "tokens" ? "Refresh tokens" : "Refresh settings", "arrow.clockwise", key: "r") {
+                Task { await refreshSettings() }
+            })
         }
         if sources, draft.page?.tabs.contains(where: { $0.id == "sources" }) == true {
             items.append(PageToolbar.button("Source settings", "gearshape") { open("/settings/sources") })
@@ -408,7 +487,7 @@ struct SettingsView: View {
     private var header: some View {
         HStack(spacing: 0) {
             editActions
-            Button("Refresh settings", systemImage: "arrow.clockwise") { run(.refresh) }
+            Button("Refresh settings", systemImage: "arrow.clockwise") { Task { await refreshSettings() } }
                 .frame(minWidth: 44, minHeight: 44).help("Refresh settings")
             Button("Close settings", systemImage: "xmark", action: requestClose).frame(minWidth: 44, minHeight: 44).help("Close settings")
         }.labelStyle(.iconOnly).disabled(draft.busy || submitting)
@@ -451,7 +530,18 @@ struct SettingsView: View {
         switch tab.domain {
         case .projects, .models:
             ForEach(records.filter { $0.order == nil }) { group($0) }
-            Section { ForEach(records.filter { $0.order != nil }) { itemLink($0) } }
+            let items = records.filter { $0.order != nil }
+            Section {
+                ForEach(items) { itemLink($0) }
+                    .onMove { source, target in
+                        guard source.count == 1, let from = source.first else { return }
+                        let to = target > from ? target - 1 : target
+                        guard items.indices.contains(to), from != to,
+                              items[from].order == items[to].order else { return }
+                        run(.stage(items[from].id + ":to:" + items[to].id))
+                    }
+                    .moveDisabled(!ordering)
+            }
         case .limits:
             let core = ["schedule", "concurrency", "timing"]
             Section {
@@ -516,6 +606,18 @@ struct SettingsView: View {
         if direct && !record.fields.isEmpty { itemLink(record) } else { group(record) }
     }
 
+    @State private var openExplanations = Set<String>()
+
+    private func disclosure(_ key: String) -> Binding<Bool> {
+        let key = "settings:" + key
+        return Binding(get: {
+            live?.folded(key).map { !$0 } ?? openExplanations.contains(key)
+        }, set: { expanded in
+            if expanded { openExplanations.insert(key) } else { openExplanations.remove(key) }
+            try? live?.rememberFold(key, folded: !expanded)
+        })
+    }
+
     private func notifications(_ record: Group) -> some View {
         let fields = record.mobileFields
         let intake = fields.filter { $0.id.hasPrefix("cowtail.intake") }
@@ -533,7 +635,7 @@ struct SettingsView: View {
                 Section("Intake notifications") { ForEach(intake) { control($0) } }
             }
             if let help = record.detail {
-                DisclosureGroup("Delivery timing") { Text(verbatim: help).font(.footnote).foregroundStyle(.secondary) }
+                DisclosureGroup("Delivery timing", isExpanded: disclosure("delivery")) { Text(verbatim: help).font(.footnote).foregroundStyle(.secondary) }
             }
         }
         .listRowBackground(Color(uiColor: FactoryScene.canvas))
@@ -608,6 +710,9 @@ struct SettingsView: View {
                 }
                 itemLink(catalog.preferences, title: "Repair settings", detail: scheduleSummary, icon: "clock")
             }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+            Text("Automation changes immediately. Save to apply workflow and schedule edits.")
+                .font(.footnote).foregroundStyle(.secondary)
+                .listRowBackground(Color(uiColor: FactoryScene.canvas))
             if !watching.isEmpty {
                 Section {
                     ForEach(watching) { project in repairLink(project) }
@@ -659,7 +764,9 @@ struct SettingsView: View {
 
     private func repairLink(_ project: RepairCatalog.Project) -> some View {
         let subtitle = project.watches.isEmpty ? project.location :
-            project.watches.map { $0.option.text }.joined(separator: " · ")
+            project.watches.map { watch in
+                watch.status == "Failed" ? watch.option.text + " (failed)" : watch.option.text
+            }.joined(separator: " · ")
         return itemLink(project.record, detail: subtitle, icon: "folder", status: project.status)
     }
 
@@ -717,7 +824,7 @@ struct SettingsView: View {
             if let workflow, !workflow.failedJobs.isEmpty {
                 Section("Failed jobs") {
                     ForEach(Array(workflow.failedJobs.enumerated()), id: \.offset) { _, job in
-                        Label(job, systemImage: "xmark.circle.fill").tint(.red)
+                        Label { Text(job) } icon: { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
                     }
                 }.listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
@@ -792,9 +899,10 @@ struct SettingsView: View {
                 .frame(minHeight: 48).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel(name).accessibilityValue([status, detail].compactMap { $0 }.joined(separator: ", "))
-            if ordering && row.order != nil { handle(row) }
         }
         .screenMenu(row.menu) { menu, _ in commands(menu) }
+        .accessibilityAddTraits(inspected.contains(row.id) ? .isSelected : [])
+        .background(inspected.contains(row.id) ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 10))
         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
         .listRowBackground(Color(uiColor: FactoryScene.canvas))
     }
@@ -930,7 +1038,7 @@ struct SettingsView: View {
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
             if !custom.isEmpty {
-                DisclosureGroup("Custom labels") {
+                DisclosureGroup("Custom labels", isExpanded: disclosure("labels." + (draft.values[group.id + ".tracker"] ?? group.id))) {
                     ForEach(custom) { control($0) }
                 }
                 .listRowBackground(Color(uiColor: FactoryScene.canvas))

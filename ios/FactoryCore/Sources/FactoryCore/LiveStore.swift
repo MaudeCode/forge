@@ -57,7 +57,8 @@ public final class LiveStore: ObservableObject {
     public func preview(_ route: String, input: [String: String]) -> Screen? {
         guard connection != .signedOut else { return nil }
         if let hit = previews.last(where: { $0.route == route && $0.input == input }) { return hit.page }
-        guard let saved = restored[route], LiveTabCache.address(route, input) == saved.address else { return nil }
+        guard let address = LiveTabCache.address(route, input),
+              let saved = restored[LiveTabCache.slot(route, address)], address == saved.address else { return nil }
         return saved.page
     }
 
@@ -80,7 +81,7 @@ public final class LiveStore: ObservableObject {
         if previews.count >= 10 { previews.removeFirst() }
         previews.append((page.route, input, page))
         if let address = LiveTabCache.address(page.route, input) {
-            restored[page.route] = nil
+            restored[LiveTabCache.slot(page.route, address)] = nil
             // Save the configured order. The latest local override (including
             // a reset) is applied when the preview is displayed.
             tabCache?.save(page, address: address, epicKeys: epicKeys(in: page),
@@ -129,6 +130,8 @@ public final class LiveStore: ObservableObject {
         settings = SettingsDraft(transport: transport)
         self.transport = transport
         cache = try LiveCache.read(file)
+        if cache.sectionFolds == nil { cache.sectionFolds = cache.epicFolds }
+        cache.epicFolds = nil
         settings.sessionExpired = { [weak self] in self?.logout() }
         tokens.sessionExpired = { [weak self] in self?.logout() }
     }
@@ -187,7 +190,7 @@ public final class LiveStore: ObservableObject {
     public var epicProjectOrder: [String] {
         // A drag may be newer than the last saved screen. Apply its IDs
         // before the first live frame, leaving other groups in snapshot order.
-        if state.config == nil, let saved = restored["/queue"], let order = cache.epicProjectOrder {
+        if state.config == nil, let saved = restored["/queue-epics"], let order = cache.epicProjectOrder {
             return order.compactMap { id in
                 saved.page.sections.first { saved.epicKeys[$0.id] == "project:" + id }?.epicProject
             }
@@ -200,7 +203,7 @@ public final class LiveStore: ObservableObject {
     // renaming a project or reusing its old name cannot transfer a fold.
     private func epicKeys(in page: Screen) -> [String: String] {
         guard page.route == "/queue" else { return [:] }
-        if page.savedAt != nil { return restored[page.route]?.epicKeys ?? [:] }
+        if page.savedAt != nil { return restored.values.first { $0.page.savedAt == page.savedAt && $0.page.route == page.route }?.epicKeys ?? [:] }
         var keys = [String: String]()
         for section in page.sections where section.role == "group" {
             if section.isEpicTail || !page.groupsByProject {
@@ -213,18 +216,34 @@ public final class LiveStore: ObservableObject {
         return keys
     }
 
-    public func epicFolds(in page: Screen) -> [String: Bool] {
-        guard let folds = cache.epicFolds else { return [:] }
-        return epicKeys(in: page).compactMapValues { folds[$0] }
+    public func sectionFolds(in page: Screen) -> [String: Bool] {
+        guard let folds = cache.sectionFolds else { return [:] }
+        let projects = epicKeys(in: page)
+        var result = projects.compactMapValues { folds[$0] }
+        for section in page.sections where section.role != "group" {
+            result[section.id] = folds[page.route + ":" + section.id]
+        }
+        return result
     }
 
-    public func rememberEpicFold(_ section: String, folded: Bool, in page: Screen) throws {
+    public func folded(_ key: String) -> Bool? { cache.sectionFolds?[key] }
+
+    public func rememberFold(_ key: String, folded: Bool) throws {
         guard connection != .signedOut else { throw LiveError.revoked }
-        guard let key = epicKeys(in: page)[section], cache.epicFolds?[key] != folded else { return }
+        guard cache.sectionFolds?[key] != folded else { return }
         var next = cache
-        next.epicFolds = (next.epicFolds ?? [:]).merging([key: folded]) { _, value in value }
+        next.sectionFolds = (next.sectionFolds ?? [:]).merging([key: folded]) { _, value in value }
         try next.save(file)
         cache = next
+    }
+
+    public func rememberFold(_ section: String, folded: Bool, in page: Screen) throws {
+        if section.hasPrefix("group-") {
+            guard let key = epicKeys(in: page)[section] else { return }
+            try rememberFold(key, folded: folded)
+        } else {
+            try rememberFold(page.route + ":" + section, folded: folded)
+        }
     }
 
     public func arrangeEpicProjects(_ visible: [String]?) throws {
@@ -370,9 +389,46 @@ public final class LiveStore: ObservableObject {
         }
     }
 
-    private func requestScreen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
+    private var warmingSections = [String: Task<Void, Never>]()
+
+    // These are display previews, never authority to submit a command.
+    public func queuePreview(_ address: String) -> Screen? {
+        guard connection != .signedOut else { return nil }
+        if let hit = previews.last(where: {
+            $0.route == "/queue" && LiveTabCache.address($0.route, $0.input) == address
+        }) { return hit.page }
+        return preview("/queue", input: ["address": address])
+    }
+
+    private func prepareSections(_ page: Screen, entry: Screen.Entry, input: [String: String]) {
+        guard entry.route == "/queue", let views = page.views, page.state != "error",
+              let address = LiveTabCache.address(entry.route, input), canWrite,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        for view in views where LiveTabCache.queueSections[view.id] == view.address && view.address != address {
+            let target = view.address
+            guard warmingSections[target] == nil, !previews.contains(where: {
+                $0.route == entry.route && LiveTabCache.address($0.route, $0.input) == target
+            }) else { continue }
+            var values = input.filter { ["provider", "model", "limits", "afterPlanId"].contains($0.key) }
+            values.merge(requestInput(overview: false)) { _, value in value }
+            values["address"] = target
+            values["expanded"] = ""
+            warmingSections[target] = Task(priority: .utility) { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                defer { if !Task.isCancelled { warmingSections[target] = nil } }
+                do { _ = try await requestScreen(entry, input: values, warming: true) }
+                catch LiveError.revoked { if !Task.isCancelled { logout() } }
+                catch { /* Retry on the foreground visit. */ }
+            }
+        }
+    }
+
+    private func requestScreen(_ entry: Screen.Entry, input: [String: String], warming: Bool = false) async throws -> Screen {
         guard entry.valid, connection != .signedOut else { throw LiveError.invalid }
         var input = input
+        if entry.route == "/queue", !warming {
+            warmingSections.removeValue(forKey: input["address"] ?? "")?.cancel()
+        }
         if entry.route == "/activity", input["kind"] == nil { input["kind"] = journalKind }
         let body = try JSONSerialization.data(withJSONObject: [
             "route": entry.route, "versions": [1], "capabilities": Screen.capabilities, "input": input,
@@ -383,8 +439,9 @@ public final class LiveStore: ObservableObject {
         // A legacy or incompatible projection returns to the mounted dashboard.
         guard var page = try? await Screen.read(data, route: entry.route) else {
             try Task.checkCancellation()
+            if warming { throw LiveError.missing }
             previews.removeAll { $0.route == entry.route }
-            restored[entry.route] = nil
+            restored = restored.filter { $0.value.page.route != entry.route }
             tabCache?.discard(entry.route)
             throw LiveError.missing
         }
@@ -393,6 +450,7 @@ public final class LiveStore: ObservableObject {
         if let recent = cache.recentProjects { page.filters?.prioritizeProjects(recent) }
         if entry.route == "/activity" { journalKind = page.form?.initial["kind"] }
         remember(page, input: input)
+        if !warming { prepareSections(page, entry: entry, input: input) }
         return page
     }
 
@@ -511,6 +569,8 @@ public final class LiveStore: ObservableObject {
         controlsRead = nil
         for task in preparingTabs.values { task.cancel() }
         preparingTabs.removeAll()
+        for task in warmingSections.values { task.cancel() }
+        warmingSections.removeAll()
         afterConnect.removeAll()
         preparedTabs.removeAll()
         if let draftWrite {
