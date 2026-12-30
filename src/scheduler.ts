@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { basename, join } from 'node:path';
 import { githubRepoPattern, PROVIDERS, ticketKeyPattern, formatBytes } from '../web/lib/format.js';
 import { authHeld } from './provider-auth.ts';
-import { SUPPORTED_DRIVERS, providerKey, providerMeta, loadConfig, type Config, type OverrideLimits, type DispatchProvider, type ProviderConfigKey, type Project } from './config.ts';
+import { SUPPORTED_DRIVERS, allowsProvider, providerKey, providerMeta, loadConfig, type Config, type OverrideLimits, type DispatchProvider, type ProviderConfigKey, type Project } from './config.ts';
 import { setGitHubClient, openPullRequests, repositoryRefs, ticketArtifacts, branchConflict } from './git-verify.ts';
 import type { GitHub } from './github-client.ts';
 import { dropAnswersHeldAgain, holdAnswerSchema, answerByRequest, clearHold, answerFor, dropAnswer, type HoldAnswer } from './hold-answer.ts';
@@ -268,10 +268,10 @@ export async function cycle(c: Config, store: Store, options: CycleOptions = {},
   return options.ticket ? store.exclusive([`manual-ticket:${options.ticket.trim().toUpperCase()}`], run) : run();
 }
 
-// A provider narrows automatic selection. Only naming a preset opts into manual-only models.
+// A provider choice, one or several, narrows automatic selection. Only naming a preset opts into manual-only models.
 function dispatchModels(c: Config, instances: Map<string, string>, { model, provider }: Pick<CycleOptions, 'model' | 'provider'>) {
   if (model && model !== 'auto') return c.models.filter(preset => preset.id === model);
-  return c.models.filter(preset => preset.automatic && (!provider || instances.get(preset.model.instanceId) === provider));
+  return c.models.filter(preset => preset.automatic && allowsProvider(provider, instances.get(preset.model.instanceId)));
 }
 
 // A start's decision with those of the models it tried.
@@ -675,7 +675,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     const reservations = () => store.instanceReservations(preset.model.instanceId);
     const readSelectedQuota = (refresh = false) => readModelQuota(runtime, c, reservations(), preset.id, manualPolicy, refresh);
     const quota = await readSelectedQuota();
-    if (plan && quota.driver !== plan.driver || options.provider && quota.driver !== options.provider) return decision('provider-mapping-changed');
+    if (plan && quota.driver !== plan.driver || !allowsProvider(options.provider, quota.driver)) return decision('provider-mapping-changed');
     const isManualCodex = manualPolicy && quota.provider === 'Codex';
     // The owner's own start on a model they named, with the reserve override, spends account credits past an
     // exhausted allowance. Auto selection keeps moving on to a model that still has allowance.
@@ -812,7 +812,7 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         if (next && nextProject) { queue.selected = next; project = nextProject; continue; }
         return decision(refusal.reason, refusal);
       }
-      if (plan && currentQuota.driver !== plan.driver || options.provider && currentQuota.driver !== options.provider) return decision('provider-mapping-changed');
+      if (plan && currentQuota.driver !== plan.driver || !allowsProvider(options.provider, currentQuota.driver)) return decision('provider-mapping-changed');
       if (authBlocked(currentQuota.driver)) return decision('provider-auth-expired');
       const currentManualCodex = manualPolicy && currentQuota.provider === 'Codex';
       if (!currentQuota.hasAllowance && !spendCredits) return decision(currentManualCodex ? 'codex-quota-exhausted' : 'quota-exhausted', { quota: currentQuota });

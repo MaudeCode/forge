@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { reportRows, ticketLink, safeLink, planLaunchBlock, OVERRIDES, PROVIDERS, boundedTicketKeyPattern, openTickets, operationText, parseTicketInput,
+import { providerName, reportRows, ticketLink, safeLink, planLaunchBlock, OVERRIDES, PROVIDERS, boundedTicketKeyPattern, openTickets, operationText, parseTicketInput,
   queueTickets, ticketKey, ticketRefusal } from "../web/lib/format.js";
 import { holdAnswerSchema } from "./hold-answer.ts";
 import { readOperation } from "./operations.ts";
 import { modelId, nativeJobs, startState, ticket, versioned } from "./web-native-offers.ts";
-import type { Config } from "./config.ts";
+import { dispatchProviderSchema, type Config } from "./config.ts";
 import type { readStatus } from "./status.ts";
 import { planTickets, type Plan } from "./store.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
@@ -144,13 +144,13 @@ export function composeItem(context: Context, parameters: Parameters) {
   const answering = !plan && !choice && answerable;
   if (!!answering !== (answer !== undefined) || (answering && answering.holdReason && !answer?.trim())) return;
   const preset = context.data.models.find(m => m.id === model);
-  const driver = PROVIDERS.find(p => p.driver === provider);
-  if ((model !== "auto" && !preset) || (provider !== "auto" && (!driver || model !== "auto"))) return;
+  const drivers = provider === "auto" ? undefined : dispatchProviderSchema.safeParse(provider).data;
+  if ((model !== "auto" && !preset) || (provider !== "auto" && (!drivers || model !== "auto"))) return;
   const selected = selection ? selection.split(",") : [];
   const overrideLimits = limits.filter(id => selected.includes(id));
   if (overrideLimits.length !== selected.length) return;
   const dispatch = {
-    ticket, ticketKeyRevision: context.revision, model, provider: driver?.driver, overrideLimits, chain,
+    ticket, ticketKeyRevision: context.revision, model, provider: drivers, overrideLimits, chain,
     reconcile: investigating ? true as const : undefined,
     answer: answering && answer !== undefined ? { text: answer.trim(), holdReason: answering.holdReason ?? null, automationReady: !!answering.automationReady } : undefined,
   };
@@ -165,7 +165,7 @@ export function composeItem(context: Context, parameters: Parameters) {
       : "Run eligible members and outside blockers as they become ready.";
     const action = versioned({ subjectId: "epic-" + epic, available: true, denial: undefined, title, consequence, parameters },
       [entry, preset, before?.epic, dispatch]);
-    return { action, dispatch: { ...dispatch, epic, afterPlanId }, name: preset?.name ?? driver?.name ?? "Auto" };
+    return { action, dispatch: { ...dispatch, epic, afterPlanId }, name: preset?.name ?? (drivers ? providerName(drivers) : "Auto") };
   }
   const title = investigating ? `Investigate ${ticket}?` : chain === "first" ? `Run the first blocker of ${ticket}?`
     : chain ? `Run the chain to ${ticket}?` : answering ? `Answer and start ${ticket}?` : `Start ${ticket || "the next eligible ticket"}?`;
@@ -178,7 +178,7 @@ export function composeItem(context: Context, parameters: Parameters) {
     : answering ? "Save the answer as a ticket comment, clear the hold and start work." : "";
   const action = versioned({ subjectId: ticket || "next", available: true, denial: undefined, title, consequence, parameters },
     [context.revision, row, hold, original?.[0].id, parameters.plan, member, preset, prior?.tree, prior?.refusal, dispatch]);
-  return { action, dispatch, name: preset?.name ?? driver?.name ?? "Auto" };
+  return { action, dispatch, name: preset?.name ?? (drivers ? providerName(drivers) : "Auto") };
 }
 
 const draft = z.strictObject({
@@ -244,8 +244,9 @@ function parseTickets(text: string, project: string, keys: string[]) {
 export function startFields(context: Context, preset: string, provider: string, selection: string) {
   const { data } = context;
   return [
-    { id: "provider", text: "Provider", control: "picker", required: true, value: provider, when: { field: "model", equals: "auto" },
-      options: [auto, ...PROVIDERS.map(p => ({ value: p.driver, text: p.name }))] },
+    // Chips hold several values joined by commas, as a provider choice does. None picked is Auto.
+    { id: "provider", text: "Providers · Auto if none", control: "chips", value: provider === "auto" ? "" : provider, when: { field: "model", equals: "auto" },
+      options: PROVIDERS.map(p => ({ value: p.driver, text: p.name })) },
     { id: "model", text: "Model preset", control: "picker", required: true, value: preset,
       options: [auto, ...data.models.map(m => ({ value: m.id, text: m.name }))] },
     { id: "limits", text: "Override limits", control: "chips", value: selection,
@@ -283,7 +284,7 @@ export function composeScreen(context: Context, raw: unknown, linked: boolean) {
   const link = linked && boundedTicketKeyPattern.test(input.link ?? "") ? ticketKey(input.link) : "";
   const project = input.project ?? (link.split("-")[0] || keys[0]!);
   const tickets = input.tickets ?? (link.split("-")[1] ?? "");
-  const preset = input.model ?? "auto", provider = preset === "auto" ? input.provider ?? "auto" : "auto";
+  const preset = input.model ?? "auto", provider = preset === "auto" && input.provider || "auto";
   const selection = input.limits ?? limits.join(",");
   const prior = input.source ? context.receipt(input.source) : undefined;
   const names = input.investigate ? [input.investigate] : prior?.input ? [prior.input.ticket] : parseTickets(tickets, project, keys);

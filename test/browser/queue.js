@@ -11,8 +11,9 @@ import { Runs } from "../../web/views/Runs.js";
 import { Queue } from "../../web/views/Queue.js";
 import { navigate, visitTab, route, ticketPanel, openTicket, closeTicket, epicPanel, closeEpic } from "../../web/lib/router.js";
 import { TicketPanel } from "../../web/views/TicketPanel.js";
+import { PlanEditor } from "../../web/components/QueueShell.js";
 // Up next and Epics are on the Queue page, run history on Runs; the fixture shows whichever the address names.
-const Views = () => (route.value.page === "/queue" ? html`<${Queue} />` : html`<${Runs} />`);
+const Views = () => html`${route.value.page === "/queue" ? html`<${Queue} />` : html`<${Runs} />`}<${PlanEditor} />`;
 import { Confirmation } from "../../web/ui/index.js";
 
 const root = document.querySelector("#root");
@@ -338,7 +339,7 @@ async function runsControls() {
   await showProjects();
   catalog.value = [];
   config.value = { ...config.value, models: [...config.value.models, { id: "preset-work", name: "Work", model: { instanceId: "work-codex", model: "work" } }] };
-  const providers = () => root.querySelector('[role="radiogroup"][aria-label="Start provider"]');
+  const providers = () => root.querySelector('[role="group"][aria-label="Start provider"]');
   const limits = () => [...root.querySelectorAll('[role="group"][aria-label="Override limits"] button')];
   assert(providers(), "Runs exposes the shared Start provider header");
   assert(limits().length === 4, "Runs exposes all shared override choices");
@@ -483,14 +484,14 @@ async function queueTransitions() {
   firstMenu.querySelector('button[aria-label="Change provider for APP-1"]').click(); await settle();
   const providerDialog = () => [...document.querySelectorAll('dialog[open]')].find(d => d.textContent.includes('Change provider for APP-1'));
   assert(providerDialog(), 'Change provider opens its dialog');
-  assert(providerDialog().querySelector('[role="radio"][aria-label="Codex"][aria-checked="true"]'), 'a plan pinned to Sol selects its provider');
+  assert(providerDialog().querySelector('[aria-label="Codex"][aria-pressed="true"]'), 'a plan pinned to Sol selects its provider');
   const modelCombo = () => providerDialog().querySelector('[role="combobox"][aria-label^="Model"]');
   assert(modelCombo()?.textContent.trim() === 'Sol', 'the Model picker appears once a provider is selected and shows the current model');
   const saveProvider = () => byText('button', 'Save', providerDialog());
   assert(saveProvider().disabled, 'Save stays disabled until provider or model changes');
-  providerDialog().querySelector('[role="radio"][aria-label="Auto"]').click(); await settle();
+  providerDialog().querySelector('[aria-label="Provider"] [aria-label="Auto"]').click(); await settle();
   assert(!modelCombo() && !saveProvider().disabled, 'Auto hides the Model picker and enables Save');
-  providerDialog().querySelector('[role="radio"][aria-label="Codex"]').click(); await settle();
+  providerDialog().querySelector('[aria-label="Provider"] [aria-label="Codex"]').click(); await settle();
   assert(modelCombo()?.textContent.trim() === 'Auto' && !saveProvider().disabled, 'selecting Codex reveals its Model picker defaulted to Auto');
   const oldFetch = window.fetch, cancelled = [], providerPosts = [];
   window.fetch = async (url, init) => {
@@ -820,6 +821,26 @@ async function epicPanelTest() {
     assert(JSON.stringify(posts) === JSON.stringify([["/api/plans/moving-plan/overrides", { overrideLimits: ["labels", "reserve"] }]]), `changing a chip saves the plan's overrides: ${JSON.stringify(posts)}`);
     chip("label limits").click(); await settle();
     assert(JSON.stringify(posts[1][1]) === JSON.stringify({ overrideLimits: [] }), `the last override can be turned off: ${JSON.stringify(posts[1])}`);
+    // So are its providers and model: providers add up, and a model needs exactly one of them.
+    const runsOn = (name) => panel().querySelector(`[aria-label="Provider"] [aria-label="${name}"]`), model = () => panel().querySelector('[role="combobox"][aria-label^="Model"]');
+    const saved = async (choice) => {
+      const [url, body] = posts.pop();
+      assert(url === "/api/plans/moving-plan/provider" && JSON.stringify(body) === JSON.stringify(choice), `the Epic's plan takes ${JSON.stringify(choice)}: ${url} ${JSON.stringify(body)}`);
+      status.value = { ...status.value, plans: status.value.plans.map((p) => p.id === "moving-plan" ? { ...p, provider: undefined, ...choice } : p) }; await settle();
+    };
+    assert(runsOn("Codex").getAttribute("aria-pressed") === "true" && model()?.textContent.trim() === "Sol", "a running Epic shows the provider and model it runs on");
+    runsOn("Antigravity").click(); await settle();
+    await saved({ model: "auto", provider: "codex,antigravity" });
+    assert(!model() && epicSection("Moving").querySelector(".epic-choice").textContent.startsWith("Codex and Antigravity"), "two providers offer no single model, and the row names both");
+    assert(fits(), "the provider controls stay inside the viewport");
+    runsOn("Antigravity").click(); await settle();
+    await saved({ model: "auto", provider: "codex" });
+    model().click(); await settle();
+    byText('[role="option"]', "Sol", panel()).click(); await settle();
+    await saved({ model: "preset-sol" });
+    runsOn("Auto").click(); await settle();
+    await saved({ model: "auto" });
+    assert(runsOn("Auto").getAttribute("aria-pressed") === "true" && runsOn("Codex").getAttribute("aria-pressed") === "false", "Auto clears the picked providers");
     assert(byText("button", "Cancel Epic", panel()), "a running Epic can be cancelled from its panel");
     // A ticket opens over the Epic and closing it returns to the Epic.
     panel().querySelector(".chain-row").click(); await settle();
@@ -860,6 +881,34 @@ async function epicPanelTest() {
     assert(panel()?.querySelector(".ticket-title")?.textContent === "Epic" && panel().textContent.includes(epicDescription), "an unlisted Epic with no title still shows its details");
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { releaseEpic?.(); if (ticketPanel.value) closeTicket(); if (epicPanel.value) closeEpic(); window.fetch = oldFetch; window.history.replaceState(null, "", oldUrl); operations.value = []; setSessionProvider("auto"); setSessionOverrides(["idle", "reserve", "labels"]); }
+}
+// A running Epic's settings from its row's context menu; one that has not started has none to change.
+async function editEpicFromMenu() {
+  const oldFetch = window.fetch, posts = [];
+  window.fetch = async (url, init) => {
+    if (url.startsWith?.("/api/plans/")) { posts.push([url, JSON.parse(init.body)]); return Response.json({ ok: true }); }
+    return Response.json({ ...filterState, status: status.value });
+  };
+  const menu = async (title) => {
+    epicSection(title).querySelector("a.next-ticket").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 200 })); await settle();
+    return root.querySelector(".context-menu:popover-open");
+  };
+  const dialog = () => root.querySelector("dialog[open]");
+  const choose = async (field) => { (await menu("Moving")).querySelector(`[aria-label="Change ${field} for Epic Moving"]`).click(); await settle(); };
+  const save = async () => { byText("button", "Save", dialog()).click(); await until(() => !dialog()); };
+  try {
+    await showEpics();
+    await choose("overrides");
+    assert(dialog().querySelector('[aria-label="Override label limits"]').getAttribute("aria-pressed") === "true" && !dialog().querySelector('[aria-label="Provider"]') && byText("button", "Save", dialog()).disabled, "the editor starts on the Epic's own overrides");
+    dialog().querySelector('[aria-label="Override quota reserve"]').click(); await settle();
+    await save();
+    await choose("provider");
+    dialog().querySelector('[aria-label="Provider"] [aria-label="Claude"]').click(); await settle();
+    await save();
+    assert(JSON.stringify(posts) === JSON.stringify([["/api/plans/moving-plan/overrides", { overrideLimits: ["labels", "reserve"] }], ["/api/plans/moving-plan/provider", { model: "auto", provider: "claudeAgent,codex" }]]), `the menu saves the running Epic's settings: ${JSON.stringify(posts)}`);
+    assert(!(await menu("Launch")).querySelector('[aria-label^="Change "]'), "an Epic not yet started offers no running settings");
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { window.fetch = oldFetch; }
 }
 // Epics spread over two configured projects and none, for the By project groups.
 async function showProjectEpics() {
@@ -1422,7 +1471,7 @@ async function paging() {
   more.click(); await settle();
   assert(count() === 63 && !more.isConnected, "the last page completes the second group");
 }
-window.queueTests = { paging, showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, countTabs, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { editEpicFromMenu, paging, showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, countTabs, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

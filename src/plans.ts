@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { QUOTA_HOLDS, isHoldCode } from '../web/lib/format.js';
-import { overridableLimits, providerDisplayName, type OverridableLimit, type Config, type OverrideLimits, type DispatchProvider } from './config.ts';
+import { allowsProvider, overridableLimits, providerDisplayName, type OverridableLimit, type Config, type OverrideLimits, type DispatchProvider } from './config.ts';
 import { cachedRead, ticketStateBlock, NOT_INCLUDED_HOLD, taskOwners, activeEpicPlans, readLimiter, QUEUED_RUN_HOLD, NO_DIFFICULTY_HOLD, type Queue, type Skipped } from './inventory.ts';
 import { safeError, log } from './log.ts';
 import { taskDifficulty, automationHold, ticketLabelRank, compareTicketPriority, acceptsDifficulty, type Hold, type Candidate } from './policy.ts';
@@ -232,7 +232,7 @@ export function setPlanOverrides(store: Store, id: string, overrideLimits: Overr
   plan.overrideLimits = [...skips({ manual: true, overrideLimits })]; store.savePlan(plan);
   return { ok: true, planId: id, overrideLimits: plan.overrideLimits };
 }
-// The provider or model an active queued run, chain or Epic runs on, changed after it started.
+// The providers or model an active queued run, chain or Epic runs on, changed after it started.
 // A named model preset carries its own provider; otherwise model is "auto" with an optional provider filter.
 export function setPlanProvider(c: Config, store: Store, id: string, choice: { provider?: DispatchProvider; model?: string } = {}) {
   const plan = store.plan(id);
@@ -443,7 +443,7 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
       if (queuedElsewhere.has(t.id)) { note(t, QUEUED_RUN_HOLD); continue; }
       if (t.launchBlock && !t.launchBlock.conflict) { note(t, t.launchBlock); continue; }
       if (!c.queue.enabled) { note(t, { code: 'queue-held', reason: 'Queued runs are held' }); continue; }
-      if (providerDriver && plan.provider && providerDriver !== plan.provider) continue;
+      if (providerDriver && !allowsProvider(plan.provider, providerDriver)) continue;
       if (!t.runnable) { note(t, NOT_INCLUDED_HOLD); continue; }
       const candidates = dispatchModels(c, instances, plan);
       const compatible = plan.model === 'auto' ? candidates.filter(model => acceptsDifficulty(model, t as Candidate)) : candidates;
@@ -467,7 +467,7 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
         try {
           for (const preset of available) {
             if (stored()?.state !== 'active' || plan.dismissed?.includes(t.id)) break;
-            if (plan.model !== 'auto' ? preset.id !== plan.model : plan.provider && instances.get(preset.model.instanceId) !== plan.provider) continue;
+            if (plan.model !== 'auto' ? preset.id !== plan.model : !allowsProvider(plan.provider, instances.get(preset.model.instanceId))) continue;
             const result = await dispatchOne(c, store, { manual: true, continuation, dryRun, agent: plan.agent, ticket: t.key, auto: plan.model === 'auto', model: preset.id, provider: plan.provider, overrideLimits: plan.overrideLimits }, undefined, { runtime, tracker, currentConfig, decide }, dryRun ? undefined : plan.id, preview);
             results.push(preview ? dispatchPreview(result, t.key) : result);
             if (preview && result.reason === 'would-dispatch') break;

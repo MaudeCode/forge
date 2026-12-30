@@ -4,9 +4,9 @@ import { epicClick, epicPanel } from "../lib/router.js";
 import { statusSection, needSection, pendingEpic, jobs, busy, actions, config } from "../lib/store.js";
 import { Button, Select, Icon, Mark, Tag, Meta, Facts, Empty, Text, RelativeTime, Section } from "../ui/index.js";
 import { matchesRunFilters } from "./ListFilters.js";
-import { planProgress, CancelPlan, PanelBar, foldTo, Fold } from "./QueueShell.js";
+import { planProgress, CancelPlan, EditPlan, PanelBar, foldTo, Fold } from "./QueueShell.js";
 import { TicketRow, PlanRows, Operations } from "./Rows.js";
-import { startOptions, requestStart, planModel, StartOptions, OverrideChips } from "./StartControls.js";
+import { startOptions, requestStart, planModel, planChoice, StartOptions, OverrideChips, ProviderModelFields } from "./StartControls.js";
 
 // How far through its tickets an Epic is, for its progress ring.
 const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tickets.filter((t) => t.done || epic.dismissed?.includes(t.id)).length) / epic.tickets.length) : 0);
@@ -96,7 +96,8 @@ const epicNote = (epic) => {
   const hidden = epic.restrictedCount ?? 0;
   return epic.state ? epic.state === "active" && hidden > 0 && `${hidden} ticket${hidden === 1 ? "" : "s"} in projects Forge cannot read keep this Epic open.` : epic.startBlock?.message;
 };
-// `extra` adds actions beside a running Epic's Cancel, such as its place in the Queued list.
+// `extra` adds actions beside a running Epic's Cancel, such as its place in the Queued list. `menu` keeps them all behind
+// the row's More button; without it, what only a context menu offers stays off the row, and the Epic's panel has it.
 export function EpicRow({ epic, show, narrowed, extra, menu = false }) {
   const id = epicId(epic);
   const running = epic.state === "active", started = !!epic.state;
@@ -115,9 +116,9 @@ export function EpicRow({ epic, show, narrowed, extra, menu = false }) {
       mark=${html`<${Mark} tone=${tone} progress=${percentDone(epic)} label=${`${label}${progress ? `, ${progress}` : ""}`} />`}
       badge=${html`<${Tag} tone=${tone}>${label}<//>`}
       actions=${!started && html`<${EpicStart} epic=${epic} />`}
-      openLabel="Open Epic" context=${html`<${EpicPin} epic=${epic} />`}
+      openLabel="Open Epic" context=${html`<${EpicPin} epic=${epic} />${running && !menu && html`<${EditPlan} plan=${epic} />`}`}
       menu=${menu}
-      secondaryActions=${running && html`${extra}<${CancelPlan} plan=${epic} title=${`Cancel Epic ${epic.title}?`} label="Cancel Epic" icon="x" class="next-run" danger=${menu} />`}>
+      secondaryActions=${running && html`${extra}${menu && html`<${EditPlan} plan=${epic} />`}<${CancelPlan} plan=${epic} title=${`Cancel Epic ${epic.title}?`} label="Cancel Epic" icon="x" class="next-run" danger=${menu} />`}>
       ${progress && html`<span class="epic-progress">${progress}</span>`}
       ${running && html`<span class="epic-choice">${epic.epic.after ? `After ${epic.epic.after.title}` : `${planModel(epic)} · ${overrideText(epic.overrideLimits)}`}</span>`}
     <//>
@@ -125,7 +126,7 @@ export function EpicRow({ epic, show, narrowed, extra, menu = false }) {
   </div>`;
 }
 // One Epic in the side panel: its state, its start or the controls of its run, and its tickets, which open over it.
-// A running Epic's overrides are its plan's own and can be changed; one not started uses the page's start choices.
+// A running Epic's providers, model and overrides are its plan's own and can be changed; one not started uses the page's start choices.
 export const epicById = (id) => { const { open, finished } = epicLists(); return [...open, ...finished].find((epic) => epicId(epic) === id); };
 export function EpicDetail({ epic, detail }) {
   const [afterPlanId, setAfterPlanId] = useState("");
@@ -134,9 +135,9 @@ export function EpicDetail({ epic, detail }) {
   const options = [["", "No wait"], ...choices.map(p => [p.id, p.epic.title])];
   if (stale) options.push([afterPlanId, "Plan no longer active"]);
   const running = epic?.state === "active", note = epic && epicNote(epic);
-  const { label, tone, progress } = epic ? epicSummary(epic) : {};
+  const { label, tone, progress } = epic ? epicSummary(epic) : {}, runsOn = planChoice(running ? epic : null);
   const tracker = safeLink(detail?.url), done = percentDone(epic);
-  return html`<${PanelBar} tone=${tone} progress=${epic ? done : undefined} label=${label} detail=${progress} options=${epic && !epic.state && html`<${StartOptions} />`}>
+  return html`<${PanelBar} tone=${tone} progress=${epic ? done : undefined} label=${label} detail=${progress} options=${epic && !epic.state && html`<${StartOptions} />`} context=${running && html`<${EditPlan} plan=${epic} />`}>
       ${epic && html`<${EpicPin} epic=${epic} />`}
       ${tracker && html`<a class="btn btn-icon btn-ghost" href=${tracker} target="_blank" rel="noopener noreferrer" aria-label="Open in tracker" title="Open in tracker"><${Icon} name="issueOpened" /></a>`}
       ${epic && !epic.state && html`<${EpicStart} epic=${epic} panel afterPlanId=${afterPlanId} stale=${stale} />`}
@@ -148,9 +149,10 @@ export function EpicDetail({ epic, detail }) {
       ["Forge", html`<p class="ticket-meta epic-state"><${Tag} tone=${tone}>${label}<//>${progress && html`<span class="muted">${progress}</span>`}</p>
         ${note && html`<p class="ticket-line tone-attention">${note}</p>`}`],
       ["Start after", !epic.state && options.length > 1 ? html`<${Select} label="Start after" value=${afterPlanId} options=${options} onChange=${setAfterPlanId} />` : null],
-      ["Runs on", running ? planModel(epic) : null],
+      ["Runs on", running ? html`<${ProviderModelFields} ...${runsOn} disabled=${busy.value}
+        onProvider=${(provider) => actions.planProvider(epic.id, { provider })} onModel=${(model) => actions.planProvider(epic.id, { ...runsOn, model })} />` : null],
       ["Overrides", running ? html`<${OverrideChips} value=${epic.overrideLimits} disabled=${busy.value} onChange=${(limits) => actions.planOverrides(epic.id, limits)} />
-        <p class="hint">A change applies to the tickets this Epic starts next.</p>` : null],
+        <p class="hint">Changes apply to the tickets this Epic starts next.</p>` : null],
     ]} />`}
     <h4>Tickets</h4>
     ${epic?.tickets.length ? html`<div class="epic-tickets"><${PlanRows} plan=${epic} /></div>` : html`<${Empty}>No tickets Forge can read.<//>`}

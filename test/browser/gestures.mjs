@@ -13,9 +13,10 @@ const pin = ["Pin Epic", "Unpin Epic"];
 const epic = ["Open Epic", ...pin, "Show tickets", "Hide tickets", ...link];
 const member = [...ticket, force, ...fix];
 const reorder = ["Edit", "Move up", "Move down"];
-const queue = ["Change provider for :key", "Move :key to the top", "Cancel queued run"];
-const chain = ["Change provider for chain to :key", "Move chain to :key to the top", "Cancel chain"];
-const moving = ["Change provider for Epic Moving", "Move Epic Moving to the top", "Cancel Epic"];
+const queue = ["Change provider for :key", "Change overrides for :key", "Move :key to the top", "Cancel queued run"];
+const chain = ["Change provider for chain to :key", "Change overrides for chain to :key", "Move chain to :key to the top", "Cancel chain"];
+const edit = ["Change provider for Epic Moving", "Change overrides for Epic Moving"];
+const moving = [...edit, "Move Epic Moving to the top", "Cancel Epic"];
 const sessions = [start, "!" + start, "Open the session that reported :key in T3 Code", "Remove :key from Session tickets"];
 const reports = [start, "!" + start, "Open the report :key"];
 const model = ["Enable automatic runs", "Disable automatic runs", "Remove model", "!Keep at least one model"];
@@ -57,8 +58,9 @@ const models = { ...page("Refresh catalog", "Add model"), "detail-head": model, 
 const storage = { ...page("Filter worktrees", "Select worktrees", "Done selecting worktrees", "Refresh cleanup inventory", "Delete unused worktrees"), "cleanup-row": inspect };
 const now = {
   machine: ["Provider limits", "Models", "Start the next eligible ticket on Codex anyway, overriding its limits"],
-  "now-row": ["Open", "Open run", ...run, "Open queue", "Cancel queued run", "Cancel chain", "Open Epic", ...pin,
-    "Cancel Epic", "Open ticket", ...fix, ...request, ...decision, ...link],
+  "now-row": ["Open", "Open run", ...run, "Open queue", "Change provider for :key", "Change overrides for :key", "Cancel queued run",
+    "Change provider for chain to :key", "Change overrides for chain to :key", "Cancel chain", "Open Epic", ...pin,
+    "Change provider for Epic Billing v2", "Change overrides for Epic Billing v2", "Cancel Epic", "Open ticket", ...fix, ...request, ...decision, ...link],
 };
 const triageMenus = {
   ...page("Pause inbox triage", "Resume inbox triage", "Start options"),
@@ -88,7 +90,7 @@ export const scenarios = [
   ["conflict", "/queue", "queue", "Investigate and fix in T3", { ...queuePage, next: [...ticket, start], held: [...ticket, ...fix], "swipe:next": [start] }, "showProjects"],
   ["holds", "/queue", "queue", "menu|held", { ...queuePage, next: [...ticket, start], held: [...ticket, start, ...fix], "swipe:next": [start] }, "showHolds"],
   ...["epics", "expanded"].map(state => [state, "/queue?view=epics", "queue", state === "epics" ? "!Run Epic" : "Unpin Epic",
-    { ...queuePage, next: [...epic, ...epicActions], "chain-row": member, "swipe:next": epicActions }, "showEpics", { pinnedEpics: state === "expanded" ? ["launch"] : [] }]),
+    { ...queuePage, next: [...epic, ...edit, ...epicActions], "chain-row": member, "swipe:next": epicActions }, "showEpics", { pinnedEpics: state === "expanded" ? ["launch"] : [] }]),
   ["epicPanel", "?epic=:id", "queue", "menu|panel-bar", {
     "panel-bar": [...pin, "Open in tracker", "Run Epic", "Queue Epic", "Cancel Epic", "Copy link"], "chain-row": member,
   }, "showEpics"],

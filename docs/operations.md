@@ -67,7 +67,7 @@ forge dispatch --override-limits
 forge dispatch --override labels
 ```
 
-Use your own ticket key and configured model ID. With `--model auto`, choosing a provider such as `--provider codex` restricts selection to that provider’s automatic presets, even with limit overrides. Add `--override-limits` to intentionally exceed scheduler thresholds. A provider choice cannot be combined with an explicit model ID. Omitting the ticket selects the next eligible one. To run a manual-only preset, specify its model ID. Manual dispatch starts ticket work, never discovery.
+Use your own ticket key and configured model ID. With `--model auto`, choosing a provider such as `--provider codex` restricts selection to that provider’s automatic presets, even with limit overrides. Join several with commas, as in `--provider claudeAgent,antigravity`, to use any of them and no other. Add `--override-limits` to intentionally exceed scheduler thresholds. A provider choice cannot be combined with an explicit model ID. Omitting the ticket selects the next eligible one. To run a manual-only preset, specify its model ID. Manual dispatch starts ticket work, never discovery.
 
 Run owner commands such as `forge dispatch`, `forge plan-override` and `forge plan-provider` outside unfinished Forge worktrees. If Forge cannot verify a run's directory, use the signed-in web app or wait until the directory is known.
 
@@ -127,7 +127,7 @@ forge dispatch --epic NEXT_EPIC_ID --after-plan PLAN_ID
 forge plan-cancel PLAN_ID
 forge plan-override PLAN_ID --override reserve,labels
 forge plan-order PLAN_ID PLAN_ID
-forge plan-provider PLAN_ID --provider antigravity
+forge plan-provider PLAN_ID --provider claudeAgent,antigravity
 forge plan-dismiss PLAN_ID TASK_ID
 ```
 
@@ -139,11 +139,11 @@ Use the earlier Epic’s active plan ID from `forge status` with `--after-plan`,
 
 `plan-order`, or `/api/plans/order` with `{ "ids": [...] }`, sets which queued runs, chains and running Epics are offered free slots first: the named plans in the order given, then any other active plan. Queue's Queued section sends it when a row is dragged. A plan started later joins the end.
 
-`plan-provider`, or `/api/plans/<id>/provider` with `{ "model": "auto", "provider": "codex" }`, changes what an active queued run, chain or Epic runs on from its next launch. `--provider codex|claudeAgent|antigravity` keeps automatic model selection within that provider, `--model MODEL_ID` names one configured preset, and no flag returns it to Auto. A provider and a model ID cannot be combined.
+`plan-provider`, or `/api/plans/<id>/provider` with `{ "model": "auto", "provider": "codex" }`, changes what an active queued run, chain or Epic runs on from its next launch. `--provider` takes one or more of `claudeAgent`, `codex` and `antigravity`, separated by commas, and keeps automatic model selection within them. `--model MODEL_ID` names one configured preset, and no flag returns it to Auto. A provider and a model ID cannot be combined.
 
 `plan-dismiss`, or `/api/plans/<id>/dismiss` with `{ "taskId": "..." }`, leaves one unfinished ticket out of an active plan. The plan skips it and stops waiting on it; the tracker ticket is unchanged. A ticket with an open run is refused: stop or settle the run first. Dismissing the target of a queued run cancels that run, and the plan finishes when no other ticket is left.
 
-`--epic`, or `epic` on `/api/dispatch`, starts a Kanvil Epic with one model, provider and override choice. It cannot be combined with `--ticket`, `--chain` or `--upstream`. Every ticket that can start does, within the limits you did not override, and the rest start as their blockers finish. A blocker outside the Epic joins the run and is marked as outside. Native readiness, holds, hard allowance, duplicate checks and merge gates still apply to each launch.
+`--epic`, or `epic` on `/api/dispatch`, starts a Kanvil Epic with one model or provider choice, which can name several providers, and one override choice. It cannot be combined with `--ticket`, `--chain` or `--upstream`. Every ticket that can start does, within the limits you did not override, and the rest start as their blockers finish. A blocker outside the Epic joins the run and is marked as outside. Native readiness, holds, hard allowance, duplicate checks and merge gates still apply to each launch.
 
 A start is refused, and no run is created, when the Epic is archived, already running or has no unfinished tickets, when an unfinished ticket or blocker is in a project missing from the Forge config or disabled, when the Epic has tickets in projects Forge cannot read, or when an unfinished ticket or blocker is on hold or has automation readiness off. A held parent ticket with unfinished children is the one exception, because its children carry the work: they run, the parent does not, and the Epic stays open until you close the parent. Overrides never waive these, and pausing automatic runs is not a reason: you can still send an Epic while they are off. If a ticket loses readiness after the Epic starts, it waits and the rest continue. `status.epics` reports the same answer for each open Epic.
 
@@ -157,7 +157,7 @@ Select the row to read the reason and list its tickets with their state and what
 
 Set the page's provider and override controls, then press Run; the model is chosen automatically. An Epic that cannot start has Run disabled, and its reason names the projects to add or enable, the tickets to fix, or how many tickets Forge cannot read; overrides do not change this. It updates by itself when the cause clears.
 
-A running Epic shows its recorded model and overrides, any hidden tickets keeping it open, and Cancel Epic. Each Epic appears once: an Epic run again after a cancelled run shows only the later run.
+A running Epic shows its providers or model, its overrides, any hidden tickets keeping it open, and Cancel Epic. Open it to change the providers, model or overrides in its panel, or right-click it on Epics, Your queue or Now and choose **Change provider** or **Change overrides**. Changes in the panel are saved at once, and those in a menu's dialog when you choose Save. Each applies to the tickets it starts next; running tickets keep what they started with. Each Epic appears once: an Epic run again after a cancelled run shows only the later run.
 
 Each Epic sits under the project that has most of its tickets. Groups follow the project order in Settings → Projects. Within each project, pinned Epics come first, followed by Running, Ready and Can't start. Within each of those groups, titles that start with a number come first in numeric order (1, 2, 10). Ties and unnumbered titles keep their queue order.
 
@@ -173,7 +173,7 @@ The **Sessions** view of the web app's Queue page lists tickets that your T3 ses
 
 Run starts the ticket through the shared **Run now** path, with the model chosen at dispatch.
 
-The start options choose the provider: Auto, Claude, Codex or Antigravity. Choosing a provider limits the start to its automatic presets, highest-ranked first, that accept the ticket's difficulty; its Model picker can name one preset instead.
+The start options choose the providers: Auto, or any of Claude, Codex and Antigravity. Select a second one, such as Claude and Antigravity, to use both; select it again to drop it, and Auto clears them all. The start is limited to the chosen providers' automatic presets, highest-ranked first, that accept the ticket's difficulty. With one provider chosen, its Model picker can name one preset instead.
 
 Four override chips select which limits to skip for individual and bulk starts: idle time, quota reserve, label limits and provider limits. A highlighted chip means override; the chips' names and pressed states are available to assistive technology. All four stay editable whichever provider is chosen, and switching providers keeps your selection.
 

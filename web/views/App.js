@@ -7,6 +7,7 @@ import { confirmAction } from "../lib/confirmation.js";
 import { THEMES, APPEARANCES, theme, choose, appearance } from "../lib/theme.js";
 import { display, useBodyClass } from "../lib/display.js";
 import { Login } from "./Login.js";
+import { PlanEditor } from "../components/QueueShell.js";
 import { OperationActions, Operations } from "../components/Rows.js";
 import { Composer } from "../components/StartControls.js";
 import { Now } from "./Now.js";
@@ -330,6 +331,7 @@ export function App() {
     <${TicketPanel} />
     <${Blocked} />
     <${Confirmation} />
+    <${PlanEditor} />
     ${dirty.value && html`<${SaveBar} count=${changes.value} busy=${busy.value} onDiscard=${actions.revert} onSave=${actions.save} />`}
     <${Toast} notice=${notice.value} onDone=${() => message("")} />
     ${offline}`;

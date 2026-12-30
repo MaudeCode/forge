@@ -934,6 +934,9 @@ h2 .help {
 .facts dd {
   overflow-wrap: anywhere;
 }
+.facts .field:last-child {
+  margin-bottom: 0;
+}
 
 .timeline section {
   margin-bottom: var(--space-3);

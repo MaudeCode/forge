@@ -2,7 +2,7 @@
   "surface": "/settings/tokens",
   "owner": "hosted/tokens",
   "build": "forge-dashboard-v1",
-  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "revision": "66d44af498f99d639b7a706ce6b08bfe87ff39406322b263d36ebde20242b2c1",
   "result": "passed",
   "passed": [
     "list.empty",

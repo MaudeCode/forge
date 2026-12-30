@@ -175,7 +175,7 @@ for (const model of ['auto', 'sol']) test(`manual ${model} rechecks provider cap
   assert.equal(f.store.plan(result.planId as string)?.target?.key, 'FIX-1');
 });
 
-for (const provider of ['codex', 'claudeAgent', 'antigravity'] as const) test(`manual provider choice selects only automatic ${provider} presets and preserves difficulty`, async t => {
+for (const provider of ['codex', 'claudeAgent', 'antigravity', 'claudeAgent,antigravity'] as const) test(`manual provider choice selects only automatic ${provider} presets and preserves difficulty`, async t => {
   const f = dispatchFixture(t);
   f.c.concurrency = { claude: 0, codex: 0, antigravity: 0 };
   f.c.models = [
@@ -190,7 +190,7 @@ for (const provider of ['codex', 'claudeAgent', 'antigravity'] as const) test(`m
   t.mock.method(f.t3, 'provider', async (id: string) => f.provider(id));
   const result = await cycle(f.c, f.store, { manual: true, ticket: 'FIX-1', model: 'auto', provider, overrideLimits: true }, { runtime: f.t3, tracker: f.kanvil });
   assert.equal(result.reason, 'dispatched');
-  assert.equal((f.launches[0] as any).modelSelection.instanceId, provider);
+  assert.equal((f.launches[0] as any).modelSelection.instanceId, provider.split(',')[0], 'the highest-ranked preset of the chosen providers');
   assert.equal(f.store.jobs()[0].modelSelection?.model, provider === 'codex' ? 'fixture-astra' : provider === 'antigravity' ? 'gemini-4-neon' : 'fixture-claude');
 });
 

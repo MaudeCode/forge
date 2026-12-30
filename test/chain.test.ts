@@ -891,6 +891,28 @@ test('a concurrent provider lane preserves another lane’s launch block and not
   assert.deepEqual(refusal(), first);
 });
 
+test('an Epic changed to two providers runs on both and never on a third', async t => {
+  const f = epicFixture(t, 'a', 'b');
+  const drivers = ['claudeAgent', 'codex', 'antigravity'];
+  setConfig(f, () => {
+    const [sol] = f.c.models;
+    f.c.models = drivers.map(id => ({ ...structuredClone(sol), id: id.toLowerCase(), model: { ...sol.model, instanceId: id, model: f.provider(id).models[0].slug } }));
+    f.c.concurrency = { claude: 0, codex: 0, antigravity: 0 };
+  });
+  t.mock.method(f.t3, 'providers', async () => drivers.map(id => f.provider(id)));
+  t.mock.method(f.t3, 'provider', async (id: string) => f.provider(id));
+  assert.equal((await startEpic(f)).reason, 'plan-started');
+  assert.equal(f.launches.length, 0, 'every provider is Off');
+  setPlanProvider(f.c, f.store, plan(f).id, { provider: 'claudeAgent,antigravity' });
+  setConfig(f, () => { f.c.concurrency = { claude: 1, codex: 1, antigravity: 1 }; });
+  const lane = (driver: string) => runPlans(f.c, f.store, f.t3, f.kanvil, new Map(drivers.map(id => [id, id])), projectRuns(f.threads), undefined, driver);
+  await lane('codex');
+  assert.equal(f.launches.length, 0, 'the provider left out has a free slot and takes nothing');
+  await lane('antigravity');
+  await lane('claudeAgent');
+  assert.deepEqual(f.launches.map((launch: any) => launch.modelSelection.instanceId), ['antigravity', 'claudeAgent']);
+});
+
 for (const kind of ['queued', 'chain']) test(`${kind} automatic selection tries every available model and keeps a forced provider`, async t => {
   const f = dispatchFixture(t);
   f.c.models.unshift({ ...structuredClone(f.c.models[0]), id: 'first', model: { instanceId: 'other-codex', model: 'fixture-sol', options: [] } });

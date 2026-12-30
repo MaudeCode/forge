@@ -2,7 +2,7 @@
   "surface": "/queue?view=epics",
   "owner": "hosted/epics",
   "build": "forge-dashboard-v1",
-  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "revision": "66d44af498f99d639b7a706ce6b08bfe87ff39406322b263d36ebde20242b2c1",
   "result": "passed",
   "passed": [
     "group.pinned",
@@ -84,7 +84,11 @@
     "expanded.next.Cancel Epic",
     "expanded.swipe:next.Run Epic",
     "expanded.swipe:next.!Run Epic",
-    "expanded.swipe:next.Cancel Epic"
+    "expanded.swipe:next.Cancel Epic",
+    "epics.next.Change provider for Epic Moving",
+    "epics.next.Change overrides for Epic Moving",
+    "expanded.next.Change provider for Epic Moving",
+    "expanded.next.Change overrides for Epic Moving"
   ],
   "groups": [
     {
@@ -207,6 +211,16 @@
         "Server projection and FactoryCore decode · epics",
         "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact",
         "HostedTests/ScreenViewTests/testRowAndNestedLinkExposeIndependentActionsAndCancelKeepsSelection"
+      ]
+    },
+    {
+      "from": 80,
+      "count": 4,
+      "tests": [
+        "a running Epic offers its provider and override forms on native Now and Epics",
+        "web:parity.epics",
+        "web:parity.expanded",
+        "web:queue.editEpicFromMenu"
       ]
     }
   ]

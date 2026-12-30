@@ -83,7 +83,7 @@ export const surfaces = {
   "/queue": surface(403, "test/browser/queue.js", "queue", {
     next: "counts pause scheduled ready manual-only held-only folds predicted filtered empty include-epic pending answer investigate",
     start: "single bulk override denied", orderPlans: "drag keyboard move-top optimistic conflict-rollback",
-    planProvider: "queued chain active-epic future-only", planOverrides: "change preserve-running",
+    planProvider: "queued chain active-epic several future-only", planOverrides: "change preserve-running",
     cancelPlan: "queued chain epic confirm decline", dismissPlanTicket: "blocked excluded multiple-plans",
   }),
   "/queue?view=epics": surface(403, "test/browser/queue.js", "epics", {
@@ -173,7 +173,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 // A new surface must be exercised on the client before it can join the list.
 const installed = "forge-dashboard-v1";
 export const migration = {
-  reviewed: "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  reviewed: "66d44af498f99d639b7a706ce6b08bfe87ff39406322b263d36ebde20242b2c1",
   default: nativeDefault ? "native" : "legacy",
   installed,
   builds: { [installed]: { capabilities: [

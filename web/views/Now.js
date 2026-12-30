@@ -6,7 +6,7 @@ import { follow, ticketClick, useViewState, ticketPanel } from "../lib/router.js
 import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, ticketKey } from "../lib/format.js";
 import { ActionRow, Icon, Link, RelativeTime } from "../ui/index.js";
 import { Machine } from "../components/Machine.js";
-import { CancelPlan, DismissPlanTicket, planProgress } from "../components/QueueShell.js";
+import { CancelPlan, DismissPlanTicket, EditPlan, planProgress } from "../components/QueueShell.js";
 import { decide, reportRow } from "../components/Reports.js";
 import { EpicPin } from "../components/Epics.js";
 import { runActions, OperationActions, requestName } from "../components/Rows.js";
@@ -67,7 +67,7 @@ function Plan({ plan }) {
   const stop = html`<${CancelPlan} plan=${plan} title=${cancel} label=${epic ? "Cancel Epic" : plan.queued ? "Cancel queued run" : "Cancel chain"} icon="x" class="next-run" />`;
   return html`<${Row} icon="checklist" iconLabel=${epic ? "Epic" : plan.queued ? "Queued run" : "Chain"} id=${key} title=${title} note=${plan.queued ? holdNote(planHold(plan.target)) ?? "starts when a slot is free" : `${epic ? "Epic" : "Chain"} · ${planProgress(plan)}`}
     href=${epic ? `/queue?view=epics&open=${encodeURIComponent(plan.epic.id)}` : "/queue"}
-    openLabel=${epic ? "Open Epic" : "Open queue"} end=${stop} menu=${html`${epic && html`<${EpicPin} epic=${plan} />`}${stop}`} />`;
+    openLabel=${epic ? "Open Epic" : "Open queue"} end=${stop} menu=${html`${epic && html`<${EpicPin} epic=${plan} />`}<${EditPlan} plan=${plan} />${stop}`} />`;
 }
 
 // A section shows its first rows and expands in place, so every counted item and its action stays reachable here:

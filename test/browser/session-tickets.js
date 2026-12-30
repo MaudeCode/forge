@@ -459,13 +459,13 @@ async function providerChoice() {
   calls = [];
   setSessionProvider('auto'); setSessionOverrides(['labels']);
   await show();
-  const radios = () => root.querySelectorAll('[role="radiogroup"][aria-label="Start provider"] button');
+  const chips = () => root.querySelectorAll('[role="group"][aria-label="Start provider"] button');
   const limits = () => [...root.querySelectorAll('[role="group"][aria-label="Override limits"] button')];
   await startOptionsPanel();
-  const radio = name => [...radios()].find(control => control.getAttribute('aria-label') === name);
-  assert([...radios()].map(control => control.getAttribute('aria-label')).join() === 'Auto,Claude,Codex,Antigravity' && [...radios()].every(control => !control.textContent.trim() && control.querySelector('svg')), 'the panel shows icon-only Auto, Claude, Codex and Antigravity choices');
-  for (const control of radios()) assert(touchTarget(control), 'provider choices have touch targets');
-  radio('Codex').click(); await settle();
+  const provider = name => [...chips()].find(control => control.getAttribute('aria-label') === name);
+  assert([...chips()].map(control => control.getAttribute('aria-label')).join() === 'Auto,Claude,Codex,Antigravity' && [...chips()].every(control => !control.textContent.trim() && control.querySelector('svg')), 'the panel shows icon-only Auto, Claude, Codex and Antigravity choices');
+  for (const control of chips()) assert(touchTarget(control), 'provider choices have touch targets');
+  provider('Codex').click(); await settle();
   assert(limits().every(control => !control.disabled), 'an explicit provider keeps limit overrides editable');
   assert(limits().filter(control => control.getAttribute('aria-pressed') === 'true').length === 1, 'selecting a provider preserves the selected overrides');
   for (const control of limits()) {
@@ -478,22 +478,25 @@ async function providerChoice() {
   assert(JSON.parse(localStorage.getItem('factorySessionOverrides')).join() === 'labels,idle', 'editing overrides with a provider persists the selection');
   button('Run APP-2 now').click(); await settle();
   assert(calls[0].input.provider === 'codex' && calls[0].input.model === 'auto' && calls[0].input.overrideLimits.join() === 'labels,idle', 'Codex captures its provider choice and selected overrides');
-  radio('Claude').click(); await settle();
+  provider('Claude').click(); await settle();
+  assert(localStorage.getItem('factorySessionProvider') === 'claudeAgent,codex', 'a second provider joins the first in catalog order');
+  provider('Codex').click(); await settle();
   assert(limits().every(control => !control.disabled) && limits().filter(control => control.getAttribute('aria-pressed') === 'true').length === 2, 'switching providers preserves editable overrides');
   for (const control of limits().filter(control => control.getAttribute('aria-pressed') === 'true')) { control.click(); await settle(); }
   button('Select tickets').click(); await settle();
   button('Select APP-5').click(); button('Select APP-1').click(); await settle();
   button('Run selected tickets').click(); await settle();
-  radio('Auto').click(); await settle();
+  provider('Claude').click(); await settle();
+  assert(provider('Auto').getAttribute('aria-pressed') === 'true', 'dropping the last provider returns to Auto');
   assert(limits().every(control => !control.disabled && control.getAttribute('aria-pressed') === 'false'), 'Auto keeps the empty override selection');
   limits()[3].click(); await settle();
   release();
   await until(() => operations.value.every(op => op.state === 'done')); await settle();
   assert(calls.filter(c => ['APP-5', 'APP-1'].includes(c.input?.ticket)).length === 2 && calls.filter(c => ['APP-5', 'APP-1'].includes(c.input?.ticket)).every(c => c.input.provider === 'claudeAgent' && Array.isArray(c.input.overrideLimits) && c.input.overrideLimits.length === 0), 'bulk starts retain Claude and no overrides after later edits');
-  setSessionProvider('antigravity'); await show();
-  assert(radio('Antigravity').getAttribute('aria-checked') === 'true', 'provider choices survive remount');
+  setSessionProvider('claudeAgent,antigravity'); await show();
+  assert(provider('Antigravity').getAttribute('aria-pressed') === 'true' && provider('Claude').getAttribute('aria-pressed') === 'true', 'provider choices survive remount');
   assert(limits().every(control => !control.disabled) && limits()[3].getAttribute('aria-pressed') === 'true' && limits().filter(control => control.getAttribute('aria-pressed') === 'true').length === 1, 'override edits survive remount with a selected provider');
-  assert(localStorage.getItem('factorySessionProvider') === 'antigravity', 'the provider choice is saved');
+  assert(localStorage.getItem('factorySessionProvider') === 'claudeAgent,antigravity', 'the provider choice is saved');
   setSessionProvider('auto'); setSessionOverrides(['idle', 'reserve', 'labels']); await show();
   return 'provider choice checks passed';
 }

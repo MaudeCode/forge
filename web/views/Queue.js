@@ -1,25 +1,23 @@
 // Everything that can start: what the owner queued, the scheduler's Up next list, Epics, and the tickets that came
 // from T3 sessions and inbox reports. The automatic queue and the owner's own stay visibly apart.
-import { useState, html, useLayoutEffect } from "../lib/h.js";
+import { html, useLayoutEffect } from "../lib/h.js";
 import { queueTickets, queueHeld } from "../lib/format.js";
 import { search, navigate, viewAddress, visitView } from "../lib/router.js";
 import { statusSection, actions, busy, pendingRun, needSection } from "../lib/store.js";
 import { ActionRow, Button, Mark, RowBody, Meta, SortableList, Segmented } from "../ui/index.js";
 import { epicLists, EpicRow, openEpics, showGroupOf, matchEpics, Epics } from "../components/Epics.js";
 import { carryListFilters, filtersIn, matchesRunFilters, useListFilters, QUEUE_ORDERS, EPIC_ORDERS, useListOrder, RunFilters } from "../components/ListFilters.js";
-import { planName, CancelPlan, planProgress, Fold, PlanProviderDialog, QueuePage } from "../components/QueueShell.js";
+import { planName, CancelPlan, EditPlan, planProgress, Fold, QueuePage } from "../components/QueueShell.js";
 import { narrowedBy, reportTickets, workingReports, ReadyReports, InboxReports } from "../components/Reports.js";
 import { ticketTarget, PlanRows, RowActions, swipeActions, Operations, UpNext } from "../components/Rows.js";
 import { SessionTickets } from "../components/SessionTickets.js";
-import { forceStart, planProviderIcon, planProviderBadge, startOptions } from "../components/StartControls.js";
+import { forceStart, planProviderBadge, startOptions } from "../components/StartControls.js";
 
 // What the owner started that waits for or holds slots: queued runs, chains and running Epics, in the order the
 // scheduler offers them free slots. Dragging a row's handle, or the arrow keys on it, changes that order.
 function Queued() {
   const plans = (statusSection("plans").value ?? []).filter((p) => p.state === "active");
-  const [providerPlanId, setProviderPlanId] = useState(null);
   if (!plans.length) return null;
-  const editingPlan = providerPlanId ? plans.find((p) => p.id === providerPlanId) ?? null : null;
   const epics = epicLists([]).open;
   const move = (from, to) => { const ids = plans.map((p) => p.id); ids.splice(to, 0, ...ids.splice(from, 1)); actions.orderPlans(ids); };
   // A queued run waits on a limit or on its model's allowance. Starting it now asks again with every limit overridden and
@@ -27,13 +25,11 @@ function Queued() {
   const startNow = (p) => forceStart(p.target.key);
   // Any item but the first can jump the line; a drag or the arrow keys on its handle place it exactly.
   const top = (p, i) => i > 0 && html`<${Button} variant="ghost" size="sm" icon="arrowUp" class="btn-icon next-run" label=${`Move ${planName(p)} to the top`} onClick=${() => move(i, 0)}><span class="next-action-label">Move to the top</span><//>`;
-  const changeProvider = (p) => html`<${Button} variant="ghost" size="sm" icon=${planProviderIcon(p)} class="btn-icon next-run" label=${`Change provider for ${planName(p)}`} disabled=${busy.value} onClick=${() => setProviderPlanId(p.id)}><span class="next-action-label">Change provider</span><//>`;
   const item = (p, i) => {
-    const options = html`${top(p, i)}${changeProvider(p)}`;
-    if (p.epic) return html`<${EpicRow} epic=${epics.find((e) => e.id === p.id)} show=${() => true} menu extra=${options} />`;
+    if (p.epic) return html`<${EpicRow} epic=${epics.find((e) => e.id === p.id)} show=${() => true} menu extra=${top(p, i)} />`;
     const key = p.target.key, label = p.queued ? `More actions for ${key}` : `More actions for the chain to ${key}`;
     const start = p.queued && html`<${Button} size="sm" icon="play" class="next-run" label=${`Start ${key} now: every limit overridden`} disabled=${busy.value || pendingRun(key)} onClick=${() => startNow(p)} />`;
-    const rest = html`${options}<${CancelPlan} plan=${p} title=${p.queued ? `Cancel the queued run for ${key}?` : `Cancel the chain to ${key}?`} label=${p.queued ? "Cancel queued run" : "Cancel chain"} class="next-run" danger />`;
+    const rest = html`${top(p, i)}<${EditPlan} plan=${p} /><${CancelPlan} plan=${p} title=${p.queued ? `Cancel the queued run for ${key}?` : `Cancel the chain to ${key}?`} label=${p.queued ? "Cancel queued run" : "Cancel chain"} class="next-run" danger />`;
     const members = html`<${PlanRows} plan=${p} />`;
     return html`<${ActionRow} class="queued-run" label=${label} link=${ticketTarget(p.target)} openLabel="Open ticket" menu=${html`${start}${rest}`}>
       ${p.queued ? members : html`<div class="chain-row"><${Mark} label="Chain" /><${RowBody} title=${html`Chain to <b class="key">${key}</b>`}><${Meta} model=${planProviderBadge(p)}><span>${planProgress(p)}</span><//><//></div>`}
@@ -44,7 +40,6 @@ function Queued() {
   return html`<${Fold} id="queue.mine" class="queued" title="Your queue" count=${plans.length} hint=${plans.length > 1 && "The top row gets the next free slot. Drag a handle to reorder, or focus it and press the arrow keys."}>
     <${SortableList} label="Queued, in the order they start" items=${plans} keyOf=${planName} onMove=${move}
       render=${(p, i, grip) => html`<div class="queued-item" onTouchStart=${p.epic ? undefined : swipeActions}>${plans.length > 1 && grip}<div class="queued-body">${item(p, i)}</div></div>`} />
-    <${PlanProviderDialog} plan=${editingPlan} onClose=${() => setProviderPlanId(null)} />
   <//>`;
 }
 

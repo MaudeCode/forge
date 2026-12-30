@@ -54,7 +54,7 @@ export const tools: Record<string, Tool> = {
     input: agentDispatchInput.extend({
       overrideLimits: z.union([z.literal(true), z.array(z.enum(overridableLimits)).min(1)]).optional().describe('true for every limit, or the limits to lift for this dispatch and its chain or plan. Not available to Forge runs'),
       model: z.string().max(64).optional().describe('auto or a model preset ID. Not available to Forge runs'),
-      provider: dispatchProviderSchema.optional().describe('With automatic model selection: the provider to use. Not available to Forge runs'),
+      provider: dispatchProviderSchema.optional().describe('With automatic model selection: the provider to use, or several joined by commas (claudeAgent, codex, antigravity). Not available to Forge runs'),
     }),
     command: input => {
       const owner = input.overrideLimits !== undefined || input.model !== undefined || input.provider !== undefined;

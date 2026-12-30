@@ -1330,6 +1330,7 @@ a.now-main:hover {
 .queue-columns :is(.slots, .chips) button {
   min-height: 38px;
   display: flex;
+  align-items: center;
   justify-content: flex-start;
   gap: 10px;
   padding: 8px 10px;
