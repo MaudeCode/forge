@@ -48,7 +48,8 @@ final class RecoveryTests: XCTestCase {
             controller.openLink(URL(string: "factory://queue")!)
             let summary = try await self.element("Queue on", window, scene)
             let tab = try await self.element("Up next · 228", window, scene)
-            XCTAssertLessThanOrEqual(tab.accessibilityFrame.maxY, summary.accessibilityFrame.minY)
+            XCTAssertLessThanOrEqual(summary.accessibilityFrame.maxY, tab.accessibilityFrame.minY,
+                                     "Queue status must stay above the bottom section switcher")
             let queue = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
             let list = try XCTUnwrap(queue.topViewController)
             controller.tabBarController(controller, didSelect: queue)

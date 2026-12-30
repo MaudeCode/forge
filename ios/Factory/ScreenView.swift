@@ -46,6 +46,91 @@ struct ForgeTime: View {
     }
 }
 
+// List hosts its section headers separately from the page. Hit-test in
+// window coordinates, and keep the hold on the scroll view during reuse.
+private struct ProjectPress: UIViewRepresentable {
+    typealias Update = (String, UIGestureRecognizer.State, CGPoint) -> Void
+
+    @MainActor final class Headers: NSObject, UIGestureRecognizerDelegate {
+        let views = NSHashTable<Marker>.weakObjects()
+        private var source: String?
+        private var update: Update?
+        lazy var press: UILongPressGestureRecognizer = {
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(held))
+            press.minimumPressDuration = 0.4
+            press.delegate = self
+            return press
+        }()
+        var scroll: UIScrollView? { press.view as? UIScrollView }
+        var originY: CGFloat {
+            guard let scroll else { return 0 }
+            return scroll.convert(scroll.bounds, to: nil).minY
+        }
+
+        func target(_ point: CGPoint) -> String? {
+            views.allObjects.filter { $0.window != nil }.min {
+                abs($0.convert($0.bounds, to: nil).midY - point.y) < abs($1.convert($1.bounds, to: nil).midY - point.y)
+            }?.name
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let marker = views.allObjects.first(where: {
+                $0.window != nil && $0.bounds.contains(gestureRecognizer.location(in: $0))
+            }) else { return false }
+            source = marker.name
+            update = marker.update
+            return true
+        }
+
+        @objc func held(_ press: UILongPressGestureRecognizer) {
+            guard let source else { return }
+            update?(source, press.state, press.location(in: nil))
+            if press.state != .began && press.state != .changed {
+                self.source = nil
+                update = nil
+            }
+        }
+    }
+
+    final class Marker: UIView {
+        var name = ""
+        var action: (() -> Void)?
+        var update: Update?
+        weak var headers: Headers?
+
+        @objc func tapped() { action?() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, let headers else { return }
+            var parent = superview
+            while let view = parent, !(view is UIScrollView) { parent = view.superview }
+            if let parent, parent !== headers.scroll { parent.addGestureRecognizer(headers.press) }
+        }
+    }
+
+    let headers: Headers
+    let name: String
+    let tap: () -> Void
+    let update: Update
+
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.headers = headers
+        let tap = UITapGestureRecognizer(target: marker, action: #selector(Marker.tapped))
+        tap.require(toFail: headers.press)
+        marker.addGestureRecognizer(tap)
+        return marker
+    }
+
+    func updateUIView(_ view: Marker, context: Context) {
+        view.name = name
+        view.action = tap
+        view.update = update
+        headers.views.add(view)
+    }
+}
+
 struct ScreenView: View {
     let title: String
     let load: ([String: String]) async throws -> Screen
@@ -163,7 +248,9 @@ struct ScreenView: View {
     @State private var refreshAfterScroll = false
     @State private var focusedSection: String?
     var epicProjectOrder = [String]()
-    @State private var arrangingProjects = false
+    @State private var projectHeaders = ProjectPress.Headers()
+    @State private var projectPoint = CGPoint.zero
+    @State private var draggedProject: String?
     @State private var list = Screen.ListState()
 
     private static let symbols = NSCache<NSString, NSNumber>()
@@ -287,8 +374,10 @@ struct ScreenView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let views = (page ?? cached)?.mobileOrigins, !showingEpic, !editingQueue, !list.selecting, !arrangingProjects {
+            if let views = (page ?? cached)?.mobileOrigins, !showingEpic, !editingQueue, !list.selecting {
                 ForgeSections(items: views, selected: pendingSection ?? destination, title: { $0.text }, count: { $0.count }, choose: choose)
+                    .opacity(draggedProject == nil ? 1 : 0)
+                    .animation(.easeOut(duration: 0.15), value: draggedProject != nil)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -360,8 +449,8 @@ struct ScreenView: View {
             if scrolling { refreshAfterScroll = true }
             else { refreshLivePage() }
         }
-        .onChange(of: arrangingProjects) { _, active in
-            if !active && refreshAfterScroll {
+        .onChange(of: draggedProject) { _, project in
+            if project == nil && refreshAfterScroll {
                 refreshAfterScroll = false
                 refreshLivePage()
             }
@@ -388,7 +477,8 @@ struct ScreenView: View {
             if !preferences.isEmpty { draft.merge(preferences) { _, new in new } }
         }
         .onDisappear {
-            arrangingProjects = false
+            draggedProject = nil
+            dropTarget = nil
             finishRefresh()
             if refreshAfterScroll || settling != nil || liveDirty { completedRead = nil }
             refreshAfterScroll = false
@@ -755,7 +845,6 @@ struct ScreenView: View {
         // Disable cached actions, not the scroll view they live in.
         List { AnyView(rows(page)) }
             .disabled(pendingSection != nil)
-            .environment(\.editMode, .constant(arrangingProjects ? .active : .inactive))
             .forgeList()
             .onGeometryChange(for: Bool.self) { $0.size.width >= 640 } action: { wideRows = $0 }
             .scrollDismissesKeyboard(.interactively)
@@ -768,7 +857,47 @@ struct ScreenView: View {
             }
             .scrollPosition(id: $list.anchor, anchor: .top)
             .refreshable { await pullToRefresh() }
+            .overlay {
+                if let name = draggedProject {
+                    GeometryReader { proxy in
+                        let y = min(proxy.size.height - 28, max(28, projectPoint.y - projectHeaders.originY))
+                        Label(name, systemImage: "folder.fill").font(.headline)
+                            .lineLimit(1).padding(.horizontal).frame(height: 46)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                            .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+                            .position(x: proxy.size.width / 2, y: y)
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .sensoryFeedback(.impact(weight: .medium), trigger: draggedProject) { _, next in next != nil }
+            .task(id: draggedProject) {
+                guard draggedProject != nil, let scroll = projectHeaders.scroll else { return }
+                while !Task.isCancelled {
+                    let y = scroll.convert(projectPoint, from: nil).y - scroll.bounds.minY
+                    let delta = min(0, y - 32) + max(0, y - scroll.bounds.height + 56)
+                    let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+                    if delta != 0 {
+                        let offset = scroll.contentOffset.y + max(-9, min(9, delta / 4))
+                        scroll.contentOffset.y = max(-scroll.adjustedContentInset.top, min(bottom, offset))
+                        dropTarget = projectHeaders.target(projectPoint)
+                    }
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+    }
 
+    private func dragProject(_ name: String, state: UIGestureRecognizer.State, point: CGPoint) {
+        switch state {
+        case .began, .changed:
+            draggedProject = name
+            projectPoint = point
+            dropTarget = projectHeaders.target(point)
+        default:
+            if state == .ended, draggedProject == name, let target = projectHeaders.target(point) { moveProject(name, to: target) }
+            draggedProject = nil
+            dropTarget = nil
+        }
     }
 
     private func rows(_ page: Screen) -> some View {
@@ -880,8 +1009,6 @@ struct ScreenView: View {
                 recordList(planOrder ? members : memberSections(tickets), page: page, paused: paused)
             }
             recordList(brief + comments, page: page, paused: paused)
-        case let .epics(groups) where arrangingProjects:
-            projectOrdering(groups.compactMap(\.epicProject))
         case let .epics(groups), let .imports(groups):
             if let form = page.form, !usesStartMenu { formFields(form) }
             recordList(groups, page: page, paused: paused)
@@ -1092,21 +1219,38 @@ struct ScreenView: View {
         }
     }
 
-    private func projectOrdering(_ names: [String]) -> some View {
-        Section {
-            ForEach(names, id: \.self) { name in
-                Label(name, systemImage: "folder")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
+    private func moveProject(_ source: String, to target: String) {
+        guard source != target, canArrangeProjects, let page else { return }
+        let visible = Set(page.sections.compactMap(\.epicProject))
+        var names = epicProjectOrder.filter(visible.contains)
+        guard let from = names.firstIndex(of: source), let to = names.firstIndex(of: target) else { return }
+        names.remove(at: from)
+        names.insert(source, at: to)
+        withAnimation(.snappy) { arrange(names) }
+    }
+
+    private func projectHeader(_ button: some View, name: String, names: [String], tap: @escaping () -> Void) -> some View {
+        let targeted = dropTarget == name && draggedProject != nil && draggedProject != name
+        let down = (draggedProject.flatMap { names.firstIndex(of: $0) } ?? 0) < (names.firstIndex(of: name) ?? 0)
+        return button
+            .allowsHitTesting(false)
+            .frame(minHeight: 44)
+            .background(targeted ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(alignment: down ? .bottom : .top) {
+                if targeted { Capsule().fill(.tint).frame(height: 3) }
             }
-            .onMove { source, target in
-                var order = names
-                order.move(fromOffsets: source, toOffset: target)
-                arrange(order)
+            .opacity(draggedProject == name ? 0.45 : 1)
+            .overlay {
+                ProjectPress(headers: projectHeaders, name: name, tap: tap, update: dragProject)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
             }
-        } footer: {
-            Text("This order applies only to Epics on this device.")
-        }
+            .accessibilityHint("Drag to reorder projects")
+            .accessibilityActions {
+                if let index = names.firstIndex(of: name) {
+                    if index > 0 { Button("Move up") { moveProject(name, to: names[index - 1]) } }
+                    if index + 1 < names.count { Button("Move down") { moveProject(name, to: names[index + 1]) } }
+                }
+            }
     }
 
     private func toggleFold(_ id: String) {
@@ -1136,6 +1280,7 @@ struct ScreenView: View {
 
     private func recordList(_ sections: [Screen.Section], page: Screen, paused: Bool) -> some View {
         Group {
+            let projects = canArrangeProjects ? sections.compactMap(\.epicProject) : []
             let only = sections.count == 1 ? sections.first : nil
             let soleList = (only?.id == "runs" && page.route == "/runs" || only?.heading?.text == page.panel.text || only?.id == "events" && page.route == "/activity" ||
                             only?.id == destination && page.views != nil)
@@ -1184,9 +1329,8 @@ struct ScreenView: View {
                         HStack {
                             if let collapse = heading.menu?.first(where: { $0.intent == "collapse" }) {
                                 let button = presentation(collapse, path: nil, item: nil, section: section.id)
-                                Button {
-                                    invoke(collapse, path: nil, item: nil, section: section.id)
-                                } label: {
+                                let toggle = { invoke(collapse, path: nil, item: nil, section: section.id) }
+                                let disclosure = Button(action: toggle) {
                                     HStack {
                                         sectionTitle(heading, id: section.id, host: host)
                                         Image(systemName: button.symbol).font(.footnote.weight(.semibold))
@@ -1195,8 +1339,12 @@ struct ScreenView: View {
                                 .disabled(!button.active).help(button.label)
                                 .accessibilityValue(button.label)
                                 .accessibilityAddTraits(.isHeader)
-                                .screenMenu(heading.menu ?? []) { commands, voice in
-                                    buttons(commands, section: section.id, menu: true, voice: voice)
+                                if !projects.isEmpty, let name = section.epicProject {
+                                    projectHeader(disclosure, name: name, names: projects, tap: toggle)
+                                } else {
+                                    disclosure.screenMenu(heading.menu ?? []) { commands, voice in
+                                        buttons(commands, section: section.id, menu: true, voice: voice)
+                                    }
                                 }
                             } else {
                                 target(sectionTitle(heading, id: section.id, host: host), heading.menu, section: section.id)
@@ -1725,7 +1873,6 @@ struct ScreenView: View {
 
     private var pageTitle: String {
         guard let visible = page ?? cached else { return title }
-        if arrangingProjects { return "Project order" }
         if planEditor { return initialStart["field"] == "provider" ? "Plan model" : "Plan overrides" }
         if inspectingFolder { return "Worktree" }
         if visible.route == "/runs/:id", let key = visible.head?.text, !key.isEmpty { return key }
@@ -1915,16 +2062,8 @@ struct ScreenView: View {
         if let toggleList {
             items.append(PageToolbar.button(listHidden ? "Show list" : "Hide list", "sidebar.left", action: toggleList))
         }
-        if arrangingProjects {
-            items.append(PageToolbar.button("Done reordering", "checkmark", key: UIKeyCommand.inputEscape) {
-                arrangingProjects = false
-            })
-            items.append(PageToolbar.button("Reset project order", "arrow.counterclockwise",
-                                            enabled: live?.hasEpicOrder == true) { arrange(nil) })
-            return items
-        }
-        if canArrangeProjects {
-            items.append(PageToolbar.button("Reorder projects", "arrow.up.arrow.down") { arrangingProjects = true })
+        if canArrangeProjects, live?.hasEpicOrder == true {
+            items.append(PageToolbar.button("Reset project order", "arrow.counterclockwise") { arrange(nil) })
         }
         // Keep the rail geometry across preview, refresh and recovery.
         // A preview can describe the buttons but cannot invoke them.
@@ -2049,7 +2188,7 @@ struct ScreenView: View {
         guard review == nil, pending == nil, page != nil, !reviewing, moving == nil,
               !editingQueue, !offline else { return }
         // A delayed refresh can become due after another fling has begun.
-        if scrolling || arrangingProjects { refreshAfterScroll = true; return }
+        if scrolling || draggedProject != nil { refreshAfterScroll = true; return }
         // A burst of live ticks must not cancel and restart the read in
         // flight, or reload the list more than once a second.
         if reading != nil { liveDirty = true; return }
