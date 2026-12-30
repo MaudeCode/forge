@@ -105,8 +105,9 @@ export const actions = {
       await post(`/api/plans/${id}/overrides`, { overrideLimits });
       await refreshAfterMutation();
       message("Overrides saved. They apply to the tickets started next.");
+      return true;
     }),
-  // The provider or model a queued run, chain or running Epic runs on from its next start on.
+  // The providers or model a queued run, chain or running Epic runs on from its next start on.
   planProvider: (id, { provider, model = "auto" } = {}) =>
     run(async () => {
       const payload = model !== "auto" ? { model } : { model: "auto", ...(provider && provider !== "auto" ? { provider } : {}) };

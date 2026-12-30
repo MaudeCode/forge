@@ -439,12 +439,12 @@ test("native composer keeps link entry inert and separates an empty start from a
   assert.equal(linked.decision, undefined);
   assert.equal((await read({ link: "", review: "yes" }, "/start")).decision, undefined);
   assert.equal((await review("8")).decision.items[0].subjectId, "APP-8");
-  const next = await review("", { provider: "codex", model: "auto", limits: "" });
+  const next = await review("", { provider: "antigravity,claudeAgent", model: "auto", limits: "" });
   const id = randomUUID(), item = next.decision.items[0];
   const { confirmation } = await (await send(item, id)).json();
   try {
     assert.equal((await send(item, id, confirmation)).status, 202);
-    assert.deepEqual(f.calls.map(call => call.input), [{ manual: true, model: "auto", provider: "codex", requestId: id }]);
+    assert.deepEqual(f.calls.map(call => call.input), [{ manual: true, model: "auto", provider: "claudeAgent,antigravity", requestId: id }]);
   } finally { f.finish({ code: 0, data: { reason: "dispatched" } }); }
 });
 
@@ -963,7 +963,7 @@ test("a plan's overrides, provider, order and dismissals reach the scheduler onl
   assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"model":"auto"}' })).status, 200);
   assert.deepEqual(calls.at(-1), { args: ["plan-provider", "p-1", "-"], input: {} }, "auto clears the provider and model");
   assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"codex","model":"sol"}' })).status, 400, "provider plus explicit model is refused");
-  assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"other"}' })).status, 400, "an unknown provider is refused");
+  assert.equal((await request("/api/plans/p-1/provider", { method: "POST", headers: { Cookie: cookie }, body: '{"provider":"codex,other"}' })).status, 400, "an unknown provider is refused, alone or beside a known one");
   assert.deepEqual(calls.at(-1), { args: ["plan-provider", "p-1", "-"], input: {} }, "and never reaches the scheduler");
   assert.equal((await request("/api/plans/order", { method: "POST", headers: { Cookie: cookie }, body: '{"ids":["p-2","p-1"]}' })).status, 200);
   assert.deepEqual(calls.at(-1)?.args, ["plan-order", "p-2", "p-1"], "the owner's queue order goes to the scheduler as plan IDs");
@@ -1594,6 +1594,22 @@ async function dashboardFixture(t: TestContext) {
   });
   return { f, read, change };
 }
+
+test("a running Epic offers its provider and override forms on native Now and Epics", async t => {
+  const { f, read } = await dashboardFixture(t);
+  const epic = { id: "one", title: "First" };
+  f.queue = { epics: [{ ...epic, tickets: [] }],
+    plans: [{ id: "1", state: "active", model: "auto", provider: "claudeAgent,antigravity", overrideLimits: ["labels"], tickets: [], epic }] };
+  const edits = (page: any) => page.sections.flatMap((s: any) => s.rows).find((r: any) => r.text === "First").menu.filter((c: any) => c.values?.edit);
+  const now = edits(await read("/")), epics = edits(await read("/queue", { address: "view=epics" }));
+  // Now has no form of its own: `review` with a plan opens Queue on installed apps.
+  assert.deepEqual(now.map((c: any) => c.intent + ":" + c.target), ["review:provider", "review:overrides"]);
+  assert.deepEqual(epics.map((c: any) => c.intent + ":" + c.target), ["editPlan:provider", "editPlan:overrides"]);
+  const forms = await Promise.all([...now, ...epics].map((c: any) => read("/queue", c.values)));
+  assert.deepEqual(forms.map(page => page.form.fields.map((field: any) => field.id)),
+    [["provider", "model"], ["limits"], ["provider", "model"], ["limits"]]);
+  assert.deepEqual([forms[0].form.fields[0].value, forms[1].form.fields[0].value], ["claudeAgent,antigravity", "labels"]);
+});
 
 test("native Now moves a live run and its badges together", async t => {
   const { f, read } = await dashboardFixture(t);

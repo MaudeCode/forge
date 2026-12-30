@@ -2,7 +2,7 @@
   "surface": "/queue",
   "owner": "hosted/queue",
   "build": "forge-dashboard-v1",
-  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "revision": "66d44af498f99d639b7a706ce6b08bfe87ff39406322b263d36ebde20242b2c1",
   "result": "passed",
   "passed": [
     "next.counts",
@@ -132,7 +132,14 @@
     "queue.swipe:queued-item.Cancel chain",
     "next.include-epic",
     "dismissPlanTicket.multiple-plans",
-    "orderPlans.optimistic"
+    "orderPlans.optimistic",
+    "planProvider.several",
+    "queue.next.Change overrides for Epic Moving",
+    "queue.queued-run.Change overrides for :key",
+    "queue.queued-run.Change overrides for chain to :key",
+    "queue.swipe:next.Change overrides for Epic Moving",
+    "queue.swipe:queued-item.Change overrides for :key",
+    "queue.swipe:queued-item.Change overrides for chain to :key"
   ],
   "groups": [
     {
@@ -357,6 +364,25 @@
         "native queue refuses a move against a replaced plan without sending a command",
         "Server projection and FactoryCore decode · queue",
         "HostedTests/ScreenViewTests/testQueueHandleLeavesTheRowMenuAndTicketTargetIntact"
+      ]
+    },
+    {
+      "from": 128,
+      "count": 1,
+      "tests": [
+        "an Epic changed to two providers runs on both and never on a third",
+        "native composer keeps link entry inert and separates an empty start from a named one",
+        "web:queue.epicPanel"
+      ]
+    },
+    {
+      "from": 129,
+      "count": 6,
+      "tests": [
+        "a running Epic offers its provider and override forms on native Now and Epics",
+        "native queue refuses a move against a replaced plan without sending a command",
+        "web:parity.queue",
+        "web:queue.editEpicFromMenu"
       ]
     }
   ]

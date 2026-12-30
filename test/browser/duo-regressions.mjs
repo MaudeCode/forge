@@ -438,7 +438,7 @@ await runBrowsers(async (browser, name) => {
         await installRail(page);
         const options = page.getByRole("button", { name: /^Start options: / });
         await options.tap();
-        await page.getByRole("radio", { name: "Codex", exact: true }).tap();
+        await page.getByRole("button", { name: "Codex", exact: true }).tap();
         await page.getByRole("button", { name: /^Start options: Codex/ }).tap();
         assert.equal(await options.getAttribute("aria-expanded"), "false", "the closing tap must not reopen the panel");
       }],
@@ -449,7 +449,7 @@ await runBrowsers(async (browser, name) => {
         assert.deepEqual(await page.evaluate(() => window.railItems.map(a => a.path.split("#")[1])), ["filter", "select"]);
         const options = page.getByRole("button", { name: /^Start options: / });
         await options.tap();
-        await page.getByRole("radio", { name: "Codex", exact: true }).tap();
+        await page.getByRole("button", { name: "Codex", exact: true }).tap();
         assert.match(await options.getAttribute("aria-label"), /^Start options: Codex, /);
         await page.keyboard.press("Escape");
         await page.getByRole("button", { name: "Run APP-2 now" }).tap();

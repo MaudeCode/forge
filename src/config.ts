@@ -186,9 +186,14 @@ export const overridableLimits = optionValues(OVERRIDES);
 export type OverridableLimit = typeof overridableLimits[number];
 export const overrideLimitsSchema = z.union([z.boolean(), z.array(z.enum(overridableLimits))]);
 export type OverrideLimits = z.infer<typeof overrideLimitsSchema>;
-// Manual provider routing is limited to the supported Forge drivers.
-export const dispatchProviderSchema = z.enum(SUPPORTED_DRIVERS);
+// Manual provider routing: one supported driver, or several joined by commas. Catalog order and no repeats, so equal choices compare equal.
+const drivers = SUPPORTED_DRIVERS.join('|');
+export const dispatchProviderSchema = z.preprocess(value => typeof value !== 'string' ? value
+  : [...new Set(value.split(',').map(driver => driver.trim()))].toSorted((a, b) => SUPPORTED_DRIVERS.indexOf(a as ProviderDriver) - SUPPORTED_DRIVERS.indexOf(b as ProviderDriver)).join(','),
+z.string().regex(new RegExp(`^(${drivers})(,(${drivers}))*$`), `Invalid option: expected one or more of ${SUPPORTED_DRIVERS.join(', ')}, separated by commas`));
 export type DispatchProvider = z.infer<typeof dispatchProviderSchema>;
+// Whether a provider choice lets this driver run. No choice is Auto, which allows every driver.
+export const allowsProvider = (choice: DispatchProvider | undefined, driver = '') => !choice || choice.split(',').includes(driver);
 
 /** One validated reading per process. Watch the directory so atomic file replacement is visible too. */
 export class ConfigCache {

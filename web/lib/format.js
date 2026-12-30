@@ -343,8 +343,12 @@ export const PROVIDERS = /** @type {const} */ ([
   { driver: "codex", name: "Codex", concurrency: "codex", icon: "openai" },
   { driver: "antigravity", name: "Antigravity", concurrency: "antigravity", icon: "antigravity" },
 ]);
-export const providerName = (driver) => PROVIDERS.find((p) => p.driver === driver)?.name ?? driver;
-export const providerIcon = (driver) => PROVIDERS.find((p) => p.driver === driver)?.icon ?? "claude";
+// A provider choice is one driver or several joined by commas in the order above; both read as names and one glyph.
+const sentence = new Intl.ListFormat("en-GB");
+export const providerName = (choice) => sentence.format((choice ?? "").split(",").map((driver) => PROVIDERS.find((p) => p.driver === driver)?.name ?? driver));
+export const providerIcon = (choice) => choice?.includes(",") ? "versions" : PROVIDERS.find((p) => p.driver === choice)?.icon ?? "claude";
+// The choice for a list of picked drivers; none, or any the catalog does not know, is Auto.
+export const providerChoice = (drivers) => PROVIDERS.filter((p) => drivers.includes(p.driver)).map((p) => p.driver).join(",") || "auto";
 export const providerOf = (job) =>
   job.providerDriver || (PROVIDERS.find((p) => p.driver === job.modelSelection?.instanceId)?.driver ?? "claudeAgent");
 

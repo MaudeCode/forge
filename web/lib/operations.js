@@ -1,6 +1,6 @@
 import { computed, signal } from "./h.js";
 import { api, post } from "./api.js";
-import { clone, uuid, ticketKey, cleanupOperationState, OVERRIDES, PROVIDERS } from "./format.js";
+import { clone, uuid, ticketKey, cleanupOperationState, OVERRIDES, providerChoice } from "./format.js";
 import { authenticated, blocked, refreshAfterMutation, message, operations, serverOffset, statusSection } from "./state.js";
 
 const storage = globalThis.localStorage;
@@ -14,7 +14,7 @@ export function setSessionOverrides(value) {
 }
 let savedSessionProvider;
 try { savedSessionProvider = storage?.getItem("factorySessionProvider"); } catch {}
-export const sessionProvider = signal(PROVIDERS.some(p => p.driver === savedSessionProvider) ? savedSessionProvider : "auto");
+export const sessionProvider = signal(providerChoice((savedSessionProvider ?? "").split(",")));
 // A model preset narrows the provider choice to one model; "auto" lets the scheduler pick among the provider's automatic ones.
 let savedSessionModel;
 try { savedSessionModel = storage?.getItem("factorySessionModel"); } catch {}

@@ -1,9 +1,9 @@
 import { html, computed, useState, useEffect, useRef } from "../lib/h.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { OVERRIDES, providerName, ticketKey, parseTicketInput, openTickets, PROVIDERS, providerIcon, overrideText } from "../lib/format.js";
+import { OVERRIDES, providerName, ticketKey, parseTicketInput, openTickets, PROVIDERS, providerIcon, providerChoice, overrideText } from "../lib/format.js";
 import { useViewState } from "../lib/router.js";
 import { config, startRun, live, busy, actions, pendingRun, jobs, statusSection, knownDriver, providers, catalog, sessionProvider, sessionModel, sessionOverrides, setSessionOverrides, setSessionProvider, setSessionModel, runtimeShortName } from "../lib/store.js";
-import { Switch, Select, Button, Icon, Segmented, Chips, Popover } from "../ui/index.js";
+import { Switch, Select, Button, Icon, Chips, Popover } from "../ui/index.js";
 
 // UI confirmation belongs before enqueueing. Keep the store's replay and idempotency
 // boundary unchanged. A selection is one decision, even if it starts several tickets.
@@ -82,9 +82,8 @@ export function startHold(t) {
   return null;
 }
 
-// Shared provider picker choices and plan provider display, used by Start options and Your queue.
-export const PROVIDER_OPTIONS = [["auto", "Auto"], ...PROVIDERS.map(p => [p.driver, p.name])];
-export const PROVIDER_ICONS = Object.fromEntries([["auto", "zap"], ...PROVIDERS.map(p => [p.driver, providerIcon(p.driver)])]);
+// Shared provider picker choices and plan provider display, used by Start options, Your queue and a running Epic.
+const PROVIDER_OPTIONS = [["auto", "Auto", "zap"], ...PROVIDERS.map(p => [p.driver, p.name, p.icon])];
 export const planModel = (plan) => plan.provider ? providerName(plan.provider) : plan.model === "auto" ? "Auto" : config.value.models.find((m) => m.id === plan.model)?.name ?? plan.model;
 export const planProviderIcon = (plan) => {
   if (plan.provider) return providerIcon(plan.provider);
@@ -101,7 +100,7 @@ export const planProviderBadge = (plan) => {
 };
 
 // Manual starts share independent provider, model and limit override choices.
-// Ticket lists share the choice. A model is one of the chosen provider's presets; a named preset carries its own provider,
+// Ticket lists share the choice. A model is one of the presets of the only chosen provider; a named preset carries its own provider,
 // so a preset on an instance T3's catalog has not named yet is offered under no provider.
 export const providerModels = (provider) => !provider || provider === "auto" ? [] : config.value.models.filter(m => knownDriver(m.model.instanceId) === provider);
 export const startModel = (provider, model) => providerModels(provider).some(m => m.id === model) ? model : "auto";
@@ -118,9 +117,14 @@ export function ProviderModelFields({ provider, model, onProvider, onModel, prov
   // A preset on a custom instance needs T3's catalog to find its provider. A failed read leaves those presets unoffered.
   const custom = config.value.models.some(m => !knownDriver(m.model.instanceId));
   useEffect(() => { if (provider !== "auto" && custom && !providers.value.length) catalog().catch(() => {}); }, [provider, custom]);
+  // Providers add up; Auto stands alone, and dropping the last provider returns to it.
+  const pick = (picked) => {
+    const next = provider !== "auto" && picked.includes("auto") ? "auto" : providerChoice(picked);
+    if (next !== provider) onProvider(next);
+  };
   return html`
     <div class="field">${providerField && html`<span class="field-label">${providerField}</span>`}
-      <${Segmented} icons=${PROVIDER_ICONS} named=${named} label=${providerLabel} value=${provider} disabled=${disabled} onChange=${onProvider} options=${PROVIDER_OPTIONS} /></div>
+      <${Chips} label=${providerLabel} value=${provider ? provider.split(",") : []} disabled=${disabled} onChange=${pick} options=${PROVIDER_OPTIONS.map(([id, name, icon]) => [id, html`<${Icon} name=${icon} />${named && html` ${name}`}`, name])} /></div>
     ${models.length > 0 && html`<div class="field"><span class="field-label">Model</span><${Select} label=${modelLabel} value=${selected} disabled=${disabled} onChange=${onModel} options=${[["auto", "Auto"], ...models.map(m => [m.id, m.name])]} /></div>`}
   `;
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
+import { providerName, ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
 import { planTickets, type Plan, type PlanTicket } from "./store.ts";
 import { dispatchProviderSchema } from "./config.ts";
 import { command, copyKey, fold, ticketLink, pagedSection, section, filterFields, groups, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
@@ -22,7 +22,7 @@ const mutation = z.strictObject({
   model: modelId.optional(), provider: z.string().optional(), limits: z.string().optional(),
 });
 
-const planChoice = (ctx: Context, plan: Plan) => plan.provider ??
+const planChoice = (ctx: Context, plan: Plan) => plan.provider ? providerName(plan.provider) :
   ctx.data.models.find(model => model.id === plan.model)?.name ?? (plan.model === "auto" ? "Auto" : plan.model);
 const enabled = (ctx: Context) => ctx.config.queue?.enabled ?? true;
 const order = (ctx: Context) => ctx.plans.map(p => p.id);
@@ -89,17 +89,20 @@ const change = (text: string, symbol: string, values: Record<string, string>, me
     destructive: true, dialog: { title: text + "?", message, confirm: text },
   } });
 
-function planCommands(ctx: Context, plan: Plan) {
+// Now has no edit form or drag order. Its `review` command opens Queue with these values.
+function planCommands(ctx: Context, plan: Plan, overview = false) {
   const ids = order(ctx), index = ids.indexOf(plan.id), revision = stamp(ids);
   const move = (text: string, symbol: string, to: number) => ({
     ...change(text, symbol, { action: "move", revision, plan: plan.id, target: ids[to] }), target: text,
   });
   const cancel = plan.epic ? "Cancel Epic" : plan.queued ? "Cancel queued run" : "Cancel chain";
+  const edit = (text: string, symbol: string, field: string) =>
+    command(overview ? "review" : "editPlan", text, symbol, { edit: plan.id, field, ...overview && { plan: plan.id } });
   return [
-    ...index > 0 ? [move("Move up", "arrow.up", index - 1), { ...move("Move to the top", "arrow.up.to.line", 0), swipe: true }] : [],
-    ...index < ids.length - 1 ? [move("Move down", "arrow.down", index + 1)] : [],
-    command("editPlan", "Change provider", "cpu", { edit: plan.id, field: "provider" }),
-    command("editPlan", "Change overrides", "slider.horizontal.3", { edit: plan.id, field: "overrides" }),
+    ...!overview && index > 0 ? [move("Move up", "arrow.up", index - 1), { ...move("Move to the top", "arrow.up.to.line", 0), swipe: true }] : [],
+    ...!overview && index < ids.length - 1 ? [move("Move down", "arrow.down", index + 1)] : [],
+    edit("Change provider", "cpu", "provider"),
+    edit("Change overrides", "slider.horizontal.3", "overrides"),
     change(cancel, "xmark", { action: "cancel", plan: plan.id, revision: planStamp(plan) },
       (plan.epic?.title ?? plan.target?.key) + " · Running tickets will finish."),
   ];
@@ -136,7 +139,7 @@ export function personalQueue(ctx: Context, pending: Set<string>, overview = fal
       ...key ? [open] : [],
       ...plan.queued && target && memberAccess(ctx, plan, target).start && !pending.has(target.key)
         ? [review(target.key, "Start now", plan.id)] : [],
-      ...planCommands(ctx, plan).filter(c => !overview || c.values?.action === "cancel"), ...key ? [copyKey] : [],
+      ...planCommands(ctx, plan, overview), ...key ? [copyKey] : [],
     ];
     const row = { id: "plan:" + plan.id, key, link: plan.epic ? epicLink(plan.epic.id) : key ? ticketLink(key) : undefined, menu,
       drag: !overview && ctx.plans.length > 1 ? { plan: plan.id, revision: stamp(order(ctx)) } : undefined,

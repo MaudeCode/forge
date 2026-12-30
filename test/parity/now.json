@@ -2,7 +2,7 @@
   "surface": "/",
   "owner": "hosted/now",
   "build": "forge-dashboard-v1",
-  "revision": "7c3caeac9ff672c1ac357bb078c2b152387e0d6b7dc6fda10ccf3c883b008098",
+  "revision": "66d44af498f99d639b7a706ce6b08bfe87ff39406322b263d36ebde20242b2c1",
   "result": "passed",
   "passed": [
     "inspect.last-decision",
@@ -114,7 +114,25 @@
     "blocked.now-row.Triage :key again",
     "blocked.now-row.Close :key",
     "blocked.now-row.Open in new tab",
-    "blocked.now-row.Copy link"
+    "blocked.now-row.Copy link",
+    "home.now-row.Change provider for :key",
+    "home.now-row.Change overrides for :key",
+    "home.now-row.Change provider for chain to :key",
+    "home.now-row.Change overrides for chain to :key",
+    "home.now-row.Change provider for Epic Billing v2",
+    "home.now-row.Change overrides for Epic Billing v2",
+    "desktop.now-row.Change provider for :key",
+    "desktop.now-row.Change overrides for :key",
+    "desktop.now-row.Change provider for chain to :key",
+    "desktop.now-row.Change overrides for chain to :key",
+    "desktop.now-row.Change provider for Epic Billing v2",
+    "desktop.now-row.Change overrides for Epic Billing v2",
+    "blocked.now-row.Change provider for :key",
+    "blocked.now-row.Change overrides for :key",
+    "blocked.now-row.Change provider for chain to :key",
+    "blocked.now-row.Change overrides for chain to :key",
+    "blocked.now-row.Change provider for Epic Billing v2",
+    "blocked.now-row.Change overrides for Epic Billing v2"
   ],
   "groups": [
     {
@@ -199,6 +217,16 @@
         "FactoryCoreTests/LiveStoreTests/testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts",
         "HostedTests/ScreenViewTests/testNowOpensTheSelectedEpicInContext",
         "HostedTests/Tour/testPresentation · now (390, 669 and 951 pt)"
+      ]
+    },
+    {
+      "from": 110,
+      "count": 18,
+      "tests": [
+        "a running Epic offers its provider and override forms on native Now and Epics",
+        "web:parity.home",
+        "web:parity.desktop",
+        "web:parity.blocked"
       ]
     }
   ]

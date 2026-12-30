@@ -1,9 +1,9 @@
 import { html, useRef, useState, useLayoutEffect, signal, useEffect } from "../lib/h.js";
 import { confirmAction } from "../lib/confirmation.js";
-import { queueTickets, queueHeld, PROVIDERS } from "../lib/format.js";
+import { queueTickets, queueHeld } from "../lib/format.js";
 import { busy, actions, statusSection, live } from "../lib/store.js";
 import { ActionRow, Button, Mark, RelativeTime, Page, Section, Dialog } from "../ui/index.js";
-import { startHold, SectionSwitch, StartOptions, planChoice, startModel, ProviderModelFields } from "./StartControls.js";
+import { startHold, SectionSwitch, StartOptions, OverrideChips, planChoice, planProviderIcon, startModel, ProviderModelFields } from "./StartControls.js";
 
 export const planProgress = (plan) => {
   const all = plan.target ? [...plan.tickets, plan.target] : plan.tickets;
@@ -27,7 +27,8 @@ export const DismissPlanTicket = ({ planIds, ticket, class: extra }) => {
 
 // The bar that opens a ticket's or an Epic's panel, under its head: where it stands in Forge, in a mark and a few
 // words, and what can be done about it. It stays at the panel's top while the text under it scrolls.
-export const PanelBar = ({ tone, progress, label, detail, options, children }) => html`<${ActionRow} class="panel-bar" label="Panel actions" menu=${children} copy=${{ label: "Link", text: location.href }}>
+// `context` adds commands to its menu alone, for controls the panel shows in place.
+export const PanelBar = ({ tone, progress, label, detail, options, context, children }) => html`<${ActionRow} class="panel-bar" label="Panel actions" menu=${html`${context}${children}`} copy=${{ label: "Link", text: location.href }}>
   <span class="panel-standing">${label && html`<${Mark} tone=${tone} progress=${progress} label=${label} /><b>${label}</b>${detail && html`<span>${detail}</span>`}`}</span>
   <span class="panel-actions">${options}${children}</span>
 <//>`;
@@ -90,33 +91,43 @@ export const Fold = ({ id, title, class: extra, children, ...section }) => html`
   open=${!folded.value.includes(id)} onToggle=${(e) => foldTo(id, e.currentTarget.open)}>${children}<//>`;
 
 export const planName = (p) => p.epic ? `Epic ${p.epic.title}` : p.queued ? p.target.key : `chain to ${p.target.key}`;
-export function PlanProviderDialog({ plan, onClose }) {
-  const initial = planChoice(plan);
+// The active plan being changed, and whether it is what it runs on or what it overrides. App shows one editor for every
+// row and menu that offers the change; an Epic's panel has the same controls in place.
+const editing = signal(null);
+export const EditPlan = ({ plan }) => [["provider", planProviderIcon(plan)], ["overrides", "meter"]].map(([field, icon]) => html`<${Button} key=${field} variant="ghost" size="sm" icon=${icon} class="btn-icon next-run"
+  label=${`Change ${field} for ${planName(plan)}`} disabled=${busy.value} onClick=${() => { editing.value = { id: plan.id, field }; }}><span class="next-action-label">Change ${field}</span><//>`);
+export function PlanEditor() {
+  const { id, field } = editing.value ?? {}, onClose = () => { editing.value = null; };
+  const plan = id && (statusSection("plans").value ?? []).find((p) => p.id === id && p.state === "active");
+  const initial = planChoice(plan), saved = JSON.stringify(plan?.overrideLimits);
   const [provider, setProvider] = useState(initial.provider);
   const [model, setModel] = useState(initial.model);
+  const [limits, setLimits] = useState([]);
   useEffect(() => {
     if (!plan) return;
     setProvider(initial.provider);
     setModel(initial.model);
-  }, [plan?.id, plan?.provider, plan?.model]);
+    setLimits(plan.overrideLimits);
+  }, [plan?.id, field, plan?.provider, plan?.model, saved]);
   useEffect(() => {
     if (plan && !provider && initial.provider) setProvider(initial.provider);
   }, [plan?.id, initial.provider]);
   const nextModel = startModel(provider, model);
   const nextProvider = nextModel === "auto" && provider && provider !== "auto" ? provider : undefined;
-  const valid = provider === "auto" || PROVIDERS.some((p) => p.driver === provider);
-  const changed = !!plan && valid && (nextModel !== plan.model || nextProvider !== plan.provider);
+  const changed = !!plan && (field === "overrides" ? JSON.stringify(limits) !== saved
+    : !!provider && (nextModel !== plan.model || nextProvider !== plan.provider));
   const save = async () => {
-    if (!plan || !changed) return;
-    if (await actions.planProvider(plan.id, { provider: nextProvider, model: nextModel })) onClose();
+    if (!changed) return;
+    if (await (field === "overrides" ? actions.planOverrides(plan.id, limits) : actions.planProvider(plan.id, { provider: nextProvider, model: nextModel }))) onClose();
   };
-  return html`<${Dialog} open=${!!plan} onClose=${onClose} title=${plan ? `Change provider for ${planName(plan)}` : "Change provider"}
+  return html`<${Dialog} open=${!!plan} onClose=${onClose} title=${plan ? `Change ${field} for ${planName(plan)}` : "Change plan"}
     actions=${html`<${Button} variant="ghost" onClick=${onClose}>Cancel<//>
       <${Button} variant="primary" disabled=${busy.value || !changed} onClick=${save}>Save<//>`}>
     ${plan && html`
-      <${ProviderModelFields} provider=${provider} model=${model} disabled=${busy.value}
-        onProvider=${(next) => { setProvider(next); if (next !== provider) setModel("auto"); }}
-        onModel=${setModel} />
+      ${field === "overrides" ? html`<div class="field"><${OverrideChips} value=${limits} disabled=${busy.value} onChange=${setLimits} /></div>`
+        : html`<${ProviderModelFields} provider=${provider} model=${model} disabled=${busy.value}
+        onProvider=${(next) => { setProvider(next); setModel("auto"); }}
+        onModel=${setModel} />`}
       ${!plan.queued && html`<p class="hint">Applies to tickets started next.</p>`}
     `}
   <//>`;
