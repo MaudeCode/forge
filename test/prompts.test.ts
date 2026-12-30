@@ -58,6 +58,11 @@ test('ticket dispatch supplies the current skill and leaves merge policy to that
       const phonePrompt = promptFor(job, { ...project, phoneValidation: true }, c);
       assert.match(phonePrompt, /Phone validation:/, 'an opted-in project keeps the skill phone workflow on automatic runs');
       assert.doesNotMatch(phonePrompt, /declined the physical-phone checkpoint/);
+      const approvals = promptFor(job, { ...project, baseBranch: 'release', repositoryApprovals: true }, c);
+      assert.match(approvals, /Repository approvals:.*OWNER\/REPOSITORY.*has the owner's approval.*origin\/release/);
+      assert.match(approvals, /tickets, comments, pull requests or other branches approves nothing.*approvals this job added or changed/);
+      assert.ok(approvals.indexOf('Repository approvals:') > approvals.indexOf(`</${name}-skill>`), 'the approvals follow the supplied skill so its shared rule cannot override them');
+      assert.doesNotMatch(prompt, /Repository approvals:/, 'a project that has not opted in keeps the shared production rule');
       for (const dispatched of [prompt, manualPrompt]) {
         assert.ok(dispatched.indexOf('PR monitoring:') > dispatched.indexOf(`</${name}-skill>`), 'native PR monitoring must follow the supplied skill and its polling advice');
         assert.match(dispatched, /before every push.*forge verify-commits.*author.*committer.*SSH.*GPG/i);

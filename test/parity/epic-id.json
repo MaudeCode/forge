@@ -2,7 +2,7 @@
   "surface": "?epic=:id",
   "owner": "hosted/epicDetail",
   "build": "forge-dashboard-v1",
-  "revision": "4932e3946ca9cdae38dda5e525859a5944098af014b25733773ffc6c65c14d86",
+  "revision": "68a3cb1e15c3f60dcaf536dca6ba98b7ec897df58a8db624ab2d087727ecf225",
   "result": "passed",
   "passed": [
     "open.direct",
