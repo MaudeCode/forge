@@ -46,10 +46,10 @@ struct ForgeTime: View {
     }
 }
 
-// List hosts its section headers separately from the page. Hit-test in
-// window coordinates, and keep the hold on the scroll view during reuse.
+// Keep the hold on the list when headers are recycled. Measure the finger
+// and every header in the same scroll view, including on an unfolded Duo.
 private struct ProjectPress: UIViewRepresentable {
-    typealias Update = (String, UIGestureRecognizer.State, CGPoint) -> Void
+    typealias Update = (String, UIGestureRecognizer.State, CGFloat) -> Void
 
     @MainActor final class Headers: NSObject, UIGestureRecognizerDelegate {
         let views = NSHashTable<Marker>.weakObjects()
@@ -62,21 +62,29 @@ private struct ProjectPress: UIViewRepresentable {
             return press
         }()
         var scroll: UIScrollView? { press.view as? UIScrollView }
-        var originY: CGFloat {
-            guard let scroll else { return 0 }
-            return scroll.convert(scroll.bounds, to: nil).minY
-        }
+        private var grabOffset: CGFloat = 0
 
-        func target(_ point: CGPoint) -> String? {
-            views.allObjects.filter { $0.window != nil }.min {
-                abs($0.convert($0.bounds, to: nil).midY - point.y) < abs($1.convert($1.bounds, to: nil).midY - point.y)
-            }?.name
+        // Open the gap as the lifted centre enters a neighbour, before the
+        // two labels overlap completely. Only cross in the travel direction
+        // so a neighbour sliding into the old gap cannot undo the move.
+        func crossed(by source: String, in order: [String], y: CGFloat, down: Bool) -> String? {
+            guard let scroll, let start = order.firstIndex(of: source) else { return nil }
+            let position = y + scroll.bounds.minY
+            var end = start
+            for view in views.allObjects where view.window != nil && view.isDescendant(of: scroll) {
+                guard let index = order.firstIndex(of: view.name) else { continue }
+                let frame = view.convert(view.bounds, to: scroll)
+                if down && index > end && frame.minY <= position { end = index }
+                if !down && index < end && frame.maxY >= position { end = index }
+            }
+            return start == end ? nil : order[end]
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let marker = views.allObjects.first(where: {
                 $0.window != nil && $0.bounds.contains(gestureRecognizer.location(in: $0))
             }) else { return false }
+            grabOffset = marker.bounds.midY - gestureRecognizer.location(in: marker).y
             source = marker.name
             update = marker.update
             return true
@@ -84,7 +92,10 @@ private struct ProjectPress: UIViewRepresentable {
 
         @objc func held(_ press: UILongPressGestureRecognizer) {
             guard let source else { return }
-            update?(source, press.state, press.location(in: nil))
+            if let scroll {
+                let y = press.location(in: scroll).y - scroll.bounds.minY + grabOffset
+                update?(source, press.state, y)
+            }
             if press.state != .began && press.state != .changed {
                 self.source = nil
                 update = nil
@@ -249,7 +260,8 @@ struct ScreenView: View {
     @State private var focusedSection: String?
     var epicProjectOrder = [String]()
     @State private var projectHeaders = ProjectPress.Headers()
-    @State private var projectPoint = CGPoint.zero
+    @State private var projectY: CGFloat = 0
+    @State private var previewOrder: [String]?
     @State private var draggedProject: String?
     @State private var list = Screen.ListState()
 
@@ -478,7 +490,7 @@ struct ScreenView: View {
         }
         .onDisappear {
             draggedProject = nil
-            dropTarget = nil
+            previewOrder = nil
             finishRefresh()
             if refreshAfterScroll || settling != nil || liveDirty { completedRead = nil }
             refreshAfterScroll = false
@@ -858,14 +870,17 @@ struct ScreenView: View {
             .scrollPosition(id: $list.anchor, anchor: .top)
             .refreshable { await pullToRefresh() }
             .overlay {
-                if let name = draggedProject {
+                if let name = draggedProject, let section = page.sections.first(where: { $0.epicProject == name }) {
                     GeometryReader { proxy in
-                        let y = min(proxy.size.height - 28, max(28, projectPoint.y - projectHeaders.originY))
-                        Label(name, systemImage: "folder.fill").font(.headline)
-                            .lineLimit(1).padding(.horizontal).frame(height: 46)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                            .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
-                            .position(x: proxy.size.width / 2, y: y)
+                        HStack {
+                            sectionTitle(section.mobileHeading, id: section.id, host: nil)
+                            Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14).frame(minHeight: 48)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                        .shadow(color: .black.opacity(0.18), radius: 7, y: 3)
+                        .padding(.horizontal, 8)
+                        .position(x: proxy.size.width / 2, y: min(proxy.size.height - 26, max(26, projectY)))
                     }
                     .allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -874,30 +889,47 @@ struct ScreenView: View {
             .task(id: draggedProject) {
                 guard draggedProject != nil, let scroll = projectHeaders.scroll else { return }
                 while !Task.isCancelled {
-                    let y = scroll.convert(projectPoint, from: nil).y - scroll.bounds.minY
+                    let y = projectY
                     let delta = min(0, y - 32) + max(0, y - scroll.bounds.height + 56)
                     let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
                     if delta != 0 {
                         let offset = scroll.contentOffset.y + max(-9, min(9, delta / 4))
                         scroll.contentOffset.y = max(-scroll.adjustedContentInset.top, min(bottom, offset))
-                        dropTarget = projectHeaders.target(projectPoint)
+                        previewMove(down: delta > 0)
                     }
                     try? await Task.sleep(for: .milliseconds(16))
                 }
             }
     }
 
-    private func dragProject(_ name: String, state: UIGestureRecognizer.State, point: CGPoint) {
+    private func dragProject(_ name: String, state: UIGestureRecognizer.State, y: CGFloat) {
         switch state {
-        case .began, .changed:
-            draggedProject = name
-            projectPoint = point
-            dropTarget = projectHeaders.target(point)
+        case .began:
+            projectY = y
+            previewOrder = visibleProjects
+            withAnimation(.snappy) { draggedProject = name }
+        case .changed:
+            guard draggedProject == name, y != projectY else { return }
+            let down = y > projectY
+            projectY = y
+            previewMove(down: down)
         default:
-            if state == .ended, draggedProject == name, let target = projectHeaders.target(point) { moveProject(name, to: target) }
-            draggedProject = nil
-            dropTarget = nil
+            // Persist exactly the gap the user saw. A final hit test here can
+            // choose a different section while the list is still animating.
+            withAnimation(.snappy) {
+                if state == .ended, draggedProject == name, let previewOrder, previewOrder != visibleProjects {
+                    arrange(previewOrder)
+                }
+                draggedProject = nil
+                previewOrder = nil
+            }
         }
+    }
+
+    private func previewMove(down: Bool) {
+        guard let name = draggedProject, let previewOrder,
+              let target = projectHeaders.crossed(by: name, in: previewOrder, y: projectY, down: down) else { return }
+        moveProject(name, to: target)
     }
 
     private func rows(_ page: Screen) -> some View {
@@ -967,7 +999,7 @@ struct ScreenView: View {
             }
             if standalone {
                 destinationBody(page.destinationData(in: records, inspecting: inspectingFolder, epic: showingEpic,
-                                                     editingPlan: planEditor, projectOrder: epicProjectOrder), page: page, paused: paused)
+                                                     editingPlan: planEditor, projectOrder: previewOrder ?? epicProjectOrder), page: page, paused: paused)
             } else {
                 if let form = page.form, !usesStartMenu { formFields(form) }
                 recordList(records, page: page, paused: paused)
@@ -1219,27 +1251,28 @@ struct ScreenView: View {
         }
     }
 
+    private var visibleProjects: [String] {
+        let visible = Set(page?.sections.compactMap(\.epicProject) ?? [])
+        return epicProjectOrder.filter(visible.contains)
+    }
+
     private func moveProject(_ source: String, to target: String) {
-        guard source != target, canArrangeProjects, let page else { return }
-        let visible = Set(page.sections.compactMap(\.epicProject))
-        var names = epicProjectOrder.filter(visible.contains)
+        guard source != target, canArrangeProjects else { return }
+        var names = previewOrder ?? visibleProjects
         guard let from = names.firstIndex(of: source), let to = names.firstIndex(of: target) else { return }
         names.remove(at: from)
         names.insert(source, at: to)
-        withAnimation(.snappy) { arrange(names) }
+        withAnimation(.snappy(duration: 0.22)) {
+            if draggedProject != nil { previewOrder = names }
+            else { arrange(names) }
+        }
     }
 
     private func projectHeader(_ button: some View, name: String, names: [String], tap: @escaping () -> Void) -> some View {
-        let targeted = dropTarget == name && draggedProject != nil && draggedProject != name
-        let down = (draggedProject.flatMap { names.firstIndex(of: $0) } ?? 0) < (names.firstIndex(of: name) ?? 0)
         return button
             .allowsHitTesting(false)
             .frame(minHeight: 44)
-            .background(targeted ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(alignment: down ? .bottom : .top) {
-                if targeted { Capsule().fill(.tint).frame(height: 3) }
-            }
-            .opacity(draggedProject == name ? 0.45 : 1)
+            .opacity(draggedProject == name ? 0 : 1)
             .overlay {
                 ProjectPress(headers: projectHeaders, name: name, tap: tap, update: dragProject)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
@@ -1292,7 +1325,8 @@ struct ScreenView: View {
                 let tail = standalone && queue && section.isEpicTail
                 Section {
                     if tail { epicDisclosure(section, heading: page.savedAt == nil ? section.mobileHeading : section.heading ?? section.mobileHeading) }
-                    if soleList || (inspectingFolder && section.role == "folder") || !list.folded.contains(section.id) {
+                    let lifted = draggedProject != nil && section.epicProject == draggedProject
+                    if !lifted && (soleList || (inspectingFolder && section.role == "folder") || !list.folded.contains(section.id)) {
                         let related = relatedRequests(section.id)
                         if !related.isEmpty { requestRows(page, related).disabled(readOnly) }
                         // SwiftUI can identify single-cell rows without building the whole
