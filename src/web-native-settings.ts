@@ -197,7 +197,7 @@ function projects(r: Registry, c: Config, { sources, status, original }: Context
   add.actions.push(r.action("addProject", "Add project", "plus", () => c.projects.push({
     name: "New project", enabled: false, trackerProjectId: "", runtimeProjectId: "", key: "", repoPath: "",
     githubRepo: "", baseBranch: "main", readyStatuses: ["todo"], doneStatuses: ["done"],
-    priorityLabels: [], labelLimits: {}, upstreams: [], phoneValidation: false, repositoryApprovals: false, repairWorkflows: [],
+    priorityLabels: [], labelLimits: {}, upstreams: [], phoneValidation: false, autoDeploy: false, repairWorkflows: [],
   }), sources ? undefined : "Refresh to add a project"));
   c.projects.forEach((p, i) => {
     const id = "projects." + i, d = status.discovery.find(x => x.projectId === p.trackerProjectId);
@@ -216,7 +216,7 @@ function projects(r: Registry, c: Config, { sources, status, original }: Context
       r.text(row, id + "." + key, name, p[key], v => p[key] = v);
     text("name", "Name");
     r.field(row, { id: id + ".enabled", control: "toggle", text: "Automatic work", value: String(p.enabled) }, v => p.enabled = v === "true");
-    r.field(row, { id: id + ".repositoryApprovals", control: "toggle", text: "Use approvals in the repository", value: String(p.repositoryApprovals) }, v => p.repositoryApprovals = v === "true");
+    r.field(row, { id: id + ".autoDeploy", control: "toggle", text: "Auto-deploy", value: String(p.autoDeploy) }, v => p.autoDeploy = v === "true");
     text("githubRepo", "GitHub owner/repository");
     text("baseBranch", "Base branch");
     const runtime = sources?.runtime.filter(t => !c.projects.some(other => other !== p && other.runtimeProjectId === t.id)) ?? [];
