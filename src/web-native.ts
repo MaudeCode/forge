@@ -1,13 +1,14 @@
+import { mobileFacts } from "./web-mobile.ts";
 import { settingsDraft, settings, type Catalog } from "./web-native-settings.ts";
 import { z } from "zod";
-import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isOpen, runsList, waitingReason, stateLabel, toneOf } from "../web/lib/format.js";
+import { boundedTicketKeyPattern, planLaunchBlock, evidenceLines, TICKET_STATUSES, DIFFICULTIES, PRIORITIES, PROVIDERS, ORDERS, matchesRunFilters, safeLink, prLabel, ticketLink, ticketKey, isActive, isOpen, openTickets, runsList, waitingReason, stateLabel, toneOf } from "../web/lib/format.js";
 import { match, MORE_PAGES, TABS, tabBadge } from "../web/lib/router.js";
 import { storage, storageScreen, type StorageRead } from "./web-native-storage.ts";
-import { filterFields, groups, nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
+import { filterFields, groups, textChunks, nativeJobs, previewEnabled, startOffer, stopOffer, subjectId, versioned } from "./web-native-offers.ts";
 import { historyRows, inspectRun } from "./web-native-runs.ts";
 import { relatedReport } from "./web-native-inbox.ts";
 import { dashboardScreen } from "./web-native-dashboard.ts";
-import { queueScreen, sessionLink } from "./web-native-queue.ts";
+import { queueScreen, sessionLink, sessionRemoval } from "./web-native-queue.ts";
 import { composeScreen, startContext } from "./web-native-start.ts";
 import type { WebStreamOptions } from "./web-stream.ts";
 
@@ -142,7 +143,7 @@ function runCommands(job: NativeJob, config: z.infer<typeof listConfig>, canStop
 function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, input: z.infer<typeof listInput>) {
   const params = new URLSearchParams(input.address);
   const facets = filterFields(params), { fields, field } = facets;
-  const [state] = field("state", "State", [["open", "Open"], ["waiting", "Needs you"], ["complete", "Finished"],
+  const [state] = field("state", "State", [["open", "Open"], ["running", "Running"], ["waiting", "Needs you"], ["complete", "Finished"],
     ["dismissed", "Settled"], ["all", "All"]], "open");
   const [order] = field("order", "Start order", [["newest", ORDERS.newest[0]], ["oldest", ORDERS.oldest[0]]], "newest");
   const tags = params.getAll("tags"), tagsNot = params.getAll("tagsNot");
@@ -160,7 +161,9 @@ function listProjection(jobs: NativeJob[], config: z.infer<typeof listConfig>, i
     providers: field("providers", "Provider", PROVIDERS.map(p => [p.driver, p.name])),
   };
   const query = z.string().max(maxLength).parse(params.get("q") ?? "");
-  const { list } = runsList(null, jobs, { state, order, query, filters });
+  // Match Now, including jobs that have been dispatched but have yet to start.
+  const active = state === "running";
+  const { list } = runsList(null, active ? jobs.filter(isActive) : jobs, { state: active ? "open" : state, order, query, filters });
   const limit = 25, offset = Math.min(Math.floor(input.offset / limit), Math.max(0, Math.ceil(list.length / limit) - 1)) * limit;
   const matches = groups(list.map(job => job.id));
   return {
@@ -217,6 +220,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     if (!requires.every(supports)) return legacy("capability");
     const config = listConfig.safeParse(state.config).data ?? {};
     const page = dashboardScreen(ctx, route, client.input, state.version, reads.archive, job => ({
+      [mobileFacts]: { state: job.state, title: job.title, startedAt: job.createdAt },
       id: job.id, text: job.label, detail: [job.title, waitingReason(job)].filter(Boolean).join(" · "),
       status: { text: stateLabel(job.state), tone: toneOf(job.state) || "neutral" },
       link: { route: detail.route, presentation: "native", input: { id: job.id } },
@@ -234,7 +238,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     if (!page) return legacy("unavailable");
     const document = versioned({ version: 1, presentation: "native", route: "/queue",
       requires: inbox ? [...requirements["/queue"], "inbox", "triage"] : requirements["/queue"],
-      layout: "list", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision", "triageReports", "triageMatches", "triageResults", "triageDecision"], ...page });
+      layout: "list", invalidateOn: ["jobs", "plans", "models", "upNext", "ticketKeyRevision", "epics", "epicsError", "pinnedEpics", "sessionTickets", "queueCounts", "triageStreams", "epicDetailsRevision", "triageReports", "triageMatches", "triageResults", "triageDecision"], ...page });
     return Buffer.byteLength(JSON.stringify(document)) <= 512 * 1024 ? document : legacy("unavailable");
   }
   const surface = client.route as Exclude<Surface, "/start/new" | "/queue" | "/" | "/activity" | "/sources">;
@@ -247,7 +251,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     const { status, config } = readState();
     const page = {
       version: 1, presentation: "native", route: surface, layout: "detail", requires: requirements[surface],
-      invalidateOn: ["jobs", "plans", "upNext", "recent", "pinnedEpics", "triageResults", "triageReports", "triageMatches", "ticketKeyRevision"],
+      invalidateOn: ["jobs", "plans", "upNext", "recent", "pinnedEpics", "epics", "sessionTickets", "triageResults", "triageReports", "triageMatches", "ticketKeyRevision"],
       panel: { text: id, menu: [pageLink], buttons: [{ intent: "refresh", ...actions.refresh }] },
     };
     if (record.code || !ticket?.id || ticket.key !== id) return versioned({
@@ -270,11 +274,12 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     });
     const held = [up, up?.manual].flatMap(list => [...list?.held ?? [], ...list?.onHold ?? []]).find(row => row.key === id);
     const block = plans[0]?.block ?? held;
+    const queued = !current && openTickets([], state.plans ?? [])(ticket);
     const menu: object[] = [];
     if (current?.threadId) menu.push({ intent: "session", subjectId: current.id, text: "Open current session", symbol: "bubble.left" });
     if (!ticket.inbox && !current && !["done", "cancelled"].includes(ticket.status)) {
       if (previewEnabled("/start") && supports("start.v1")) {
-        menu.push({ intent: "composeTicket", text: ticket.holdReason || !ticket.automationReady ? "Answer and start" : "Run now",
+        if (!queued) menu.push({ intent: "composeTicket", text: ticket.holdReason || !ticket.automationReady ? "Answer and start" : "Run now",
           symbol: "play.fill", subjectId: id });
         if (held || plans.length) menu.push({ intent: "investigateTicket", text: "Investigate", symbol: "magnifyingglass", subjectId: id });
       }
@@ -283,7 +288,8 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
         dialog: { title: "Dismiss " + id + " from active plans?", message: "Plans skip this ticket. The tracker stays unchanged.", confirm: "Dismiss" } });
     }
     const sources = state.sessionTickets?.rows?.find(row => row.taskId === ticket.id)?.sources;
-    if (sources?.length) menu.push(...sessionLink(sources), { intent: "dismissSession", text: "Remove from Session tickets", subjectId: ticket.id, symbol: "minus.circle" });
+    if (sources?.length) menu.push(...sessionLink(sources), { intent: "dismissSession", text: "Remove from Session tickets", subjectId: ticket.id, symbol: "minus.circle",
+      destructive: true, dialog: { title: "Remove " + id + " from Session tickets?", message: sessionRemoval, confirm: "Remove" } });
     menu.push(pageLink);
     const sections: object[] = [];
     function section(name: string, text: string, rows: object[], tab = "ticket") {
@@ -297,12 +303,13 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
       if (report) section("inbox", "Inbox", [ticket.inbox ? { ...report, link: undefined, menu: report.menu.filter(c => c.intent !== "open") } : report]);
     }
     const facts = [
+      queued ? "Already queued" : undefined,
       position >= 0 ? "Up next · " + (position + 1) + " of " + up.tickets.length :
         up?.manual?.tickets.some((row: { id: string }) => row.id === ticket.id) ? "Manual start only" : undefined,
       ticket.inbox ? "Report · managed in Inbox" : ticket.automationReady ? "Automation ready" : "Automation off",
       ticket.holdReason, ...(ticket.readiness ?? []), block?.reason,
       ...evidenceLines(block?.evidence).map(parts => parts.join(" · ")),
-      ...(sources ?? []).map(source => source.title),
+      ...(sources ?? []).map(source => "From session · " + source.title),
     ].filter(Boolean);
     section("facts", "Status", [
       ...[...new Set(facts)].map((text, i) => ({ id: "fact-" + i, text, kind: "metadata" })),
@@ -330,8 +337,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
             symbol: pinned ? "pin.slash" : "pin", subjectId: ticket.epicId }] : []] }]);
     }
     for (const [name, text, value] of [["description", "Description", ticket.description], ["acceptance", "Acceptance", ticket.acceptanceCriteria]]) {
-      // Split on scalar boundaries to preserve long tracker text inside v1's UTF-16 limit.
-      section(name, text, (value?.match(/[\s\S]{1,2048}/gu) ?? []).map((text, i) => ({ id: name + "-" + i, kind: "markdown", text })));
+      section(name, text, textChunks(value).map((text, i) => ({ id: name + "-" + i, kind: "markdown", text })));
     }
     section("runs", "Runs", runs.length ? runs.map(job => ({
       ...describe(job), metadata: job.createdAt, kind: "timeline", link: { ...link(detail.route), input: { id: job.id } },
@@ -339,7 +345,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
     })) : [{ id: "none", text: ticket.inbox ? "Reports are triaged in Inbox." : "No runs yet.", kind: "notice" }], "runs");
     const tracker = ticket.url && safeLink(ticket.url);
     const result = versioned({ ...page, state: "ready", panel: { ...page.panel, menu },
-      head: { id, text: ticket.title, detail: [catalog.projects?.find(p => p.trackerProjectId === ticket.projectId)?.name,
+      head: { id, text: ticket.title, [mobileFacts]: { key: id, priority: ticket.priority, difficulty: ticket.difficulty, ready: ticket.automationReady }, detail: [catalog.projects?.find(p => p.trackerProjectId === ticket.projectId)?.name,
         ticket.kind, ticket.priority && ticket.priority !== "none" && ticket.priority + " priority",
         ticket.difficulty && (DIFFICULTIES.find(([key]) => key === ticket.difficulty)?.[1] ?? ticket.difficulty) + " difficulty",
         ...new Set([...ticket.labels ?? [], ...ticket.scopes ?? []])].filter(Boolean).join(" · "),
@@ -391,7 +397,9 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
   };
   function describe(job: NativeJob) {
     return {
-      id: job.id, text: job.label, detail: job.title,
+      [mobileFacts]: { state: job.state, startedAt: job.createdAt },
+      id: job.id, text: job.label, detail: job.title, provider: job.providerDriver ?? undefined,
+      ...job.state === "waiting" && job.thread?.pending && { attention: waitingReason(job) },
       status: { text: stateLabel(job.state), tone: toneOf(job.state) || "neutral" },
     };
   }
@@ -455,7 +463,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
       panel: { ...common.panel, menu },
       ...(rows.length ? { state: "ready" } : { state: "empty", message: "No runs match." }),
       sections: [{ id: "runs", heading: { text: panel.text, menu: [collapse] }, rows: rows.map(job => ({
-        ...describe(job), link: { ...link(detail.route), input: { id: job.id } },
+        ...describe(job), metadata: job.completedAt ?? job.dismissedAt ?? job.createdAt, link: { ...link(detail.route), input: { id: job.id } },
         ...runCommands(job, catalog, supports("actions"), { panels: supports("ticket") }),
       })) }],
     });

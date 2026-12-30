@@ -15,6 +15,38 @@ final class ScreenTests: XCTestCase {
         """.utf8), route: "/new")
     }
 
+    func testMobileRecordsKeepTheRunTargetWithoutAServerLayout() throws {
+        let data = Data("""
+        {"contract":"forge.data.v1","route":"/runs","version":1,"requires":[],"revision":"example","state":"ready",
+         "actions":{},"collections":{"runs":{"items":[{"id":"run-1","text":"APP-1",
+         "link":{"route":"/runs/:id","presentation":"native","input":{"id":"run-1"}}}]}}}
+        """.utf8)
+        let response = try Screen.decode(data, route: "/runs")
+        XCTAssertEqual(response.sections.first?.visibleRows.first?.link?.path, "/runs/run-1")
+        XCTAssertThrowsError(try Screen.decode(data, route: "/queue"))
+
+        // Detail navigation and cached previews must still enforce the requested identity.
+        for route in ["/runs/:id", "/ticket"] {
+            let detail = Data("""
+            {"contract":"forge.data.v1","route":"\(route)","version":1,"requires":[],"revision":"detail",
+             "state":"ready","actions":{},"collections":{},"subject":{"id":"example","text":"Example"}}
+            """.utf8)
+            XCTAssertEqual(try Screen.decode(detail, route: route).layout, "detail")
+        }
+    }
+
+    func testNotificationsKeepDecisionsFirstWhenTheServerReordersEvents() async throws {
+        let data = Data("""
+        {"contract":"forge.data.v1","route":"/settings","version":1,"requires":[],"base":"\(String(repeating: "a", count: 64))",
+         "changes":0,"domains":[{"id":"notifications","records":[{"id":"cowtail","text":"Delivery","menu":[],"actions":[],
+          "parameters":[{"id":"cowtail.finished","text":"Finished","type":"boolean","value":"false"},
+                        {"id":"cowtail.needsYou","text":"Waiting","type":"boolean","value":"true"}]}]}]}
+        """.utf8)
+        let settings = try await Screen.Settings.decode(data)
+        let events = try XCTUnwrap(settings.tabs.first?.records.first)
+        XCTAssertEqual(events.mobileFields.map(\.id), ["cowtail.needsYou", "cowtail.finished"])
+    }
+
     func testSubmissionExcludesHiddenUnsupportedAndUnavailableValues() throws {
         let other = #"{"id":"other","control":"future","text":"New","value":"old","required":false}"#
         let locked = #"{"id":"locked","control":"toggle","text":"Lock","value":"true","available":false}"#
@@ -40,6 +72,19 @@ final class ScreenTests: XCTestCase {
         XCTAssertThrowsError(try page([mode], rows: (0...100).map { row.replacingOccurrences(of: "one", with: String($0)) }.joined(separator: ",")))
         XCTAssertThrowsError(try page([mode], rows: row.replacingOccurrences(of: "Item", with: String(repeating: "a", count: 4097))))
         XCTAssertThrowsError(try page([search]))
+    }
+
+    func testModelChoicesFollowProviderChipsIncludingEmptyAutoSelection() throws {
+        let model = #"{"id":"model","control":"picker","text":"Model","value":"auto","options":[{"text":"Auto","value":"auto"},{"text":"One","value":"one"},{"text":"Two","value":"two"},{"text":"Three","value":"three"}]}"#
+        let field = try XCTUnwrap(page([model]).form?.fields.first)
+        let drivers = ["one": "claude", "two": "codex", "three": "antigravity"]
+        func models(_ selection: String) -> [String] {
+            field.forProvider(selection, drivers: drivers).choices([:]).map(\.id)
+        }
+        XCTAssertEqual(models(""), ["auto", "one", "two", "three"])
+        XCTAssertEqual(models("auto"), models(""))
+        XCTAssertEqual(models("codex,claude"), ["auto", "one", "two"])
+        XCTAssertEqual(models("codex"), ["auto", "two"])
     }
 
     func testOnlyListedAvailableChoicesCanBeApplied() throws {
@@ -105,6 +150,48 @@ final class ScreenTests: XCTestCase {
 }
 
 extension ScreenTests {
+    func testEpicGroupsKeepUnassignedAndFinishedOutOfTheProjectList() throws {
+        let sections = ["Finished", "Zulu", "No project", "Atlas"].map {
+            #"{"id":"group-\#($0)","rows":[{"id":"epic:\#($0)","text":"Task"}]}"#
+        }
+        let page = try Screen.decode(Data("""
+        {"version":1,"presentation":"native","route":"/queue","requires":[],"revision":"groups",
+         "layout":"list","state":"ready","panel":{"text":"Queue"},"sections":[\(sections.joined(separator: ","))]}
+        """.utf8), route: "/queue")
+        guard case .epics(let groups) = page.destinationData(in: page.sections, inspecting: false, epic: false, editingPlan: false)
+        else { return XCTFail("Missing Epic groups") }
+        XCTAssertEqual(groups.map(\.id), ["group-Zulu", "group-Atlas", "group-No project", "group-Finished"])
+        var list = Screen.ListState()
+        list.reconcile(page, address: "view=epics")
+        XCTAssertEqual(list.folded, ["group-No project", "group-Finished"])
+        list.folded.remove("group-Finished")
+        list.reconcile(page, address: "view=epics")
+        XCTAssertEqual(list.folded, ["group-No project"], "A refresh must respect an explicit expansion")
+        list.reconcile(page, address: "view=epics&q=Task")
+        XCTAssertTrue(list.folded.isEmpty, "Searching should reveal matches in every group")
+    }
+
+    func testScrollingAppendsRowsAndKeepsTheRightWorktreeInspectionPage() throws {
+        func batch(_ cursor: Int, _ ids: [String]) throws -> Screen {
+            let rows = ids.map { #"{"id":"\#($0)","text":"Worktree"}"# }.joined(separator: ",")
+            let matches = ids.map { "\"\($0)\"" }.joined(separator: ",")
+            return try Screen.decode(Data("""
+            {"version":1,"presentation":"native","route":"/cleanup","requires":["lists"],"revision":"page",
+             "layout":"list","state":"ready","panel":{"text":"Worktrees"},
+             "selection":{"matches":[[\(matches)]],"menu":[]},
+             "pagination":{"limit":2,"offset":\(cursor),"total":4,"next":\(cursor == 0 ? "2" : "null")},
+             "sections":[{"id":"list0","rows":[\(rows)]},{"id":"history0","rows":[{"id":"previous","text":"History"}]}]}
+            """.utf8), route: "/cleanup")
+        }
+        let first = try batch(0, ["a","b"])
+        let result = try first.appending(batch(2, ["c","d"]))
+        XCTAssertEqual(result.sections.flatMap(\.rows).map(\.id), ["a","b","c","d","previous"])
+        XCTAssertEqual(result.selection?.ids, ["a","b","c","d"])
+        XCTAssertEqual(result.offset(for: result.sections[0].rows[2]), 2)
+        XCTAssertNil(result.pagination?.next)
+        XCTAssertThrowsError(try first.appending(first))
+    }
+
     func testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews() throws {
         func list(_ ids: [String], visible: String) throws -> Screen {
             let matches = String(decoding: try JSONEncoder().encode([ids]), as: UTF8.self)

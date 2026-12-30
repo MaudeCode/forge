@@ -12,6 +12,7 @@ import { dashboardChange } from "./web-native-dashboard.ts";
 import { queueChange } from "./web-native-queue.ts";
 import { startContext } from "./web-native-start.ts";
 import { settingsDraft } from "./web-native-settings.ts";
+import { mobileData } from "./web-mobile.ts";
 import { nativeScreen, screenRequest } from "./web-native.ts";
 import { withDashboardVersion } from "./web-native-offers.ts";
 import { createNativeActions } from "./web-native-actions.ts";
@@ -272,8 +273,8 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           else if (change.type === "queue-switch") toggle = { path: "/api/queue/enabled", enabled: change.enabled };
           else return await apply(change);
         }
-        if (path === "/api/native/screen" && req.method === "POST")
-          return json(res, 200, await nativeScreen(await body(req), readState, dataDir, {
+        if (path === "/api/native/screen" && req.method === "POST") {
+          const projection = await nativeScreen(await body(req), readState, dataDir, {
             catalog,
             storage: async input => {
               if (res.destroyed) throw new Error("Inspection cancelled");
@@ -286,7 +287,9 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
               return result.code ? undefined : result.data;
             },
             ticket: key => control({ type: "ticket", key }), history: options.history, archive, report: options.report,
-          }));
+          });
+          return json(res, 200, req.headers["x-forge-data"] === "1" ? mobileData(projection) : projection);
+        }
         if (path === "/api/state" && req.method === "GET") {
           const state = readState(), fields = query.has("fields") && sectionSet(query.get("fields")), held = query.has("with") && sectionSet(query.get("with"));
           if (fields === undefined || held === undefined) return json(res, 400, { message: `Sections are ${ON_DEMAND.join(", ")}` });

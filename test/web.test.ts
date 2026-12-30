@@ -71,7 +71,7 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { queue: {} as object, streams: [] as object[], catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { queue: {} as object, streams: [] as object[], catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, epic: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
@@ -91,7 +91,7 @@ async function webFixture(t: TestContext) {
         return new Promise((resolve) => {
           f.finish = resolve;
         });
-      if (args[0] === "epic") return args[1] === "epic-404" ? { code: 1, data: { notFound: true } } : args[1] === "epic-500" ? { code: 1, data: { message: "Private diagnostics" } } : { code: 0, data: { id: args[1], title: "Fixture Epic" } };
+      if (args[0] === "epic") return args[1] === "epic-404" ? { code: 1, data: { notFound: true } } : args[1] === "epic-500" ? { code: 1, data: { message: "Private diagnostics" } } : { code: 0, data: { id: args[1], title: "Fixture Epic", ...f.epic } };
       if (args[0] === "ticket") return args[1] === "APP-404" ? { code: 1, data: { notFound: true, message: "Ticket not found" } } : args[1] === "APP-500" ? { code: 1, data: { message: "Kanvil connection failed" } } : { code: 0, data: { id: "t8", key: args[1], title: "Fixture ticket", status: "todo", ...f.ticket } };
       return { code: 0, data: { ok: true } };
     },
@@ -162,8 +162,8 @@ async function nativeFixture(t: TestContext, preview: string | undefined) {
   setEnv(t, "FORGE_NATIVE_PREVIEW", preview);
   const f = await signedIn(t);
   f.jobs = structuredClone(native.jobs);
-  const screen = (changes: object = {}, cookie = f.cookie) => f.request("/api/native/screen", {
-    method: "POST", headers: { Cookie: cookie }, body: JSON.stringify({ ...native.request, ...changes }),
+  const screen = (changes: object = {}, cookie = f.cookie, data = false) => f.request("/api/native/screen", {
+    method: "POST", headers: { Cookie: cookie, ...(data ? { "X-Forge-Data": "1" } : {}) }, body: JSON.stringify({ ...native.request, ...changes }),
   });
   return { f, screen };
 }
@@ -255,6 +255,21 @@ test("native Sources keeps session origin and watch edits separate from live swi
   assert.deepEqual(saved.upstream, config.upstream);
   assert.deepEqual(saved.projects[0].upstreams, [{ name: "Example", repo: "up/example", firstBase: "v1", prereleases: true, checkMinutes: 90 }]);
   assert.equal((await read({ base, edits: [...edits, { values: {}, action: "watch.0:remove" }] })).changes, 0);
+});
+
+test("native repair discovers workflow files from the saved project only", async t => {
+  const { f, config, read } = await settingsFixture(t, "repair.v1", "workflow-files.v1");
+  const directory = join(f.dir, ".github", "workflows");
+  mkdirSync(directory, { recursive: true });
+  for (const file of ["release.yaml", "ci.yml", "lint.yml", "README.md"]) writeFileSync(join(directory, file), "");
+  mkdirSync(join(directory, "nested.yml"));
+  config.projects[0].repoPath = f.dir;
+  config.projects[0].repairWorkflows = ["ci.yml"];
+  const offered = (page: any) => page.tabs.find((x: any) => x.id === "repair").groups.find((x: any) => x.id === "repair.0");
+  const page = await read();
+  assert.deepEqual(offered(page).workflowFiles, ["lint.yml", "release.yaml"]);
+  const edited = await read({ base: page.base, edits: [{ values: { "projects.0.repoPath": "/not-saved" } }] });
+  assert.equal(offered(edited).workflowFiles, undefined);
 });
 
 test("native repair refreshes one project and workflow while keeping staged choices", async t => {
@@ -595,6 +610,22 @@ test("native v1 projects a signed-in Runs page without exposing dashboard state"
   assert.deepEqual(page.pagination, { offset: 0, limit: 1, total: 2, next: 1 });
   assert.equal(page.navigation.find((tab: { route: string }) => tab.route === "/runs").badge, 1);
   assert.doesNotMatch(JSON.stringify(page), /private|config|enabled/);
+});
+
+test("mobile data negotiates records and retains the exact approved operation targets", async t => {
+  const { f, screen } = await nativeFixture(t, "/runs,/runs/:id");
+  Object.assign(f.jobs[1], { reason: "private diagnostics", thread: { url: "https://private.example" } });
+  const request = (cookie: string) => screen({}, cookie, true);
+  assert.equal((await request("")).status, 401);
+  const old = await (await screen()).json();
+  const data = await (await request(f.cookie)).json();
+  assert.equal(data.contract, "forge.data.v1");
+  assert.equal(data.revision, old.revision);
+  assert.deepEqual(data.pagination, old.pagination);
+  assert.deepEqual(data.collections.runs.items[0].link, old.sections[0].rows[0].link);
+  assert.equal(data.collections.runs.items[0].id, "run-1");
+  assert.equal(data.collections.runs.items[0].facts?.state, "waiting");
+  assert.doesNotMatch(JSON.stringify(data), /private|"(layout|sections|panel|heading|control|navigation)":/);
 });
 
 test("native dashboard discovery requires a complete server and a compatible session probe", async t => {
@@ -1337,6 +1368,8 @@ test("native list menus keep the nested PR address and filter before selecting m
   assert.deepEqual(row.menu.filter((item: any) => item.swipe).map((item: any) => item.intent), ["external", "session", "stopJob"]);
   assert.equal(row.menu.find((item: any) => item.intent === "stopJob").confirmation, "required");
   assert.equal(JSON.stringify(first).includes("private-thread"), false);
+  const running = await read("state=running");
+  assert.deepEqual(running.selection.matches.flat(), ["run-2"], "Now excludes waiting tickets from its running count");
   const address = "state=all&order=oldest&projects=app&projects=other&providers=codex&tags=ui&tags=a%2Cb&tagMode=and";
   assert.deepEqual((await read(address)).selection.matches.flat(), ["run-1"]);
   assert.deepEqual((await read(address.replace("and", "or"))).selection.matches.flat(), ["run-1", "run-2"]);
@@ -1386,6 +1419,10 @@ test("native ticket panel keeps only this ticket's history and maps unreadable r
   assert.equal(page.head.links.length, 0);
   assert.equal(page.panel.menu.filter((m: any) => m.intent === "composeTicket").length, 1);
   assert.equal(f.calls.filter(c => c.args[0] === "dispatch").length, 0);
+  f.queue = { plans: [{ id: "plan", state: "active", queued: true, tickets: [], target: { id: "t8", key: "APP-8" } }] };
+  const queued = await read("APP-8");
+  assert.equal(queued.panel.menu.some((m: any) => m.intent === "composeTicket"), false);
+  assert.ok(queued.panel.menu.find((m: any) => m.intent === "dismissSession")?.dialog);
   for (const id of ["APP-404", "APP-500"]) {
     const unavailable = await read(id);
     assert.equal(unavailable.state, "error");
@@ -1455,8 +1492,8 @@ async function queueFixture(t: TestContext) {
   const { f, screen } = await nativeFixture(t, "shell/session,/queue");
   f.models = [{ id: "small", name: "Small" }];
   f.upNext = { tickets: [] };
-  const read = async (input: object = {}) => (await screen({ route: "/queue", input: { address: "", offset: "0", pending: "", receipts: "", expanded: "", ...input },
-    capabilities: ["rail", "controls", "screen.v1", "listActions", "start.v1", "queue.v1"] })).json();
+  const read = async (input: object = {}, data = false) => (await screen({ route: "/queue", input: { address: "", offset: "0", pending: "", receipts: "", expanded: "", ...input },
+    capabilities: ["rail", "controls", "screen.v1", "listActions", "start.v1", "queue.v1"] }, f.cookie, data)).json();
   const write = (input: object) => f.request("/api/native/queue", {
     method: "POST", headers: { Cookie: f.cookie }, body: JSON.stringify(input),
   });
@@ -1490,7 +1527,9 @@ test("native queue refuses a move against a replaced plan without sending a comm
   f.queue = { plans: [plan("1"), plan("2")] };
   const page = await read();
   assert.equal(page.presentation, "native");
-  const menu = page.sections.find((s: any) => s.id === "mine").rows[1].menu;
+  const queued = page.sections.find((s: any) => s.id === "mine").rows[1];
+  assert.equal(queued.status?.text, "Queued");
+  const menu = queued.menu;
   assert.deepEqual(menu.filter((c: any) => c.swipe).map((c: any) => c.text),
     ["Move to the top", "Change provider", "Cancel queued run"]);
   const move = menu.find((c: any) => c.text === "Move up");
@@ -1512,6 +1551,18 @@ test("native Epic opens just the named tree and explains a blocked outside membe
   assert.match(rows.find((r: any) => r.key).detail, /Outside this Epic.*Needs approval/);
   assert.match(rows.find((r: any) => r.text === "Second").detail, /APP-8 needs approval/);
   assert.equal(rows.find((r: any) => r.text === "Second").menu.some((c: any) => c.text === "Run Epic"), false);
+});
+
+test("native Epic notes and comments preserve long text across bounded rows", async t => {
+  const { f, read } = await queueFixture(t);
+  const text = "a".repeat(4095) + "🌙" + "final requirement";
+  f.epic = { description: text, comments: [{ id: "note", author: "Owner", body: text, createdAt: "2026-01-01" }] };
+  const page = await read({ address: "view=epics&epic=two" });
+  for (const id of ["notes", "discussion"]) {
+    const rows = page.sections.find((s: any) => s.id === id).rows;
+    assert.equal(rows.map((r: any) => r.detail).join("") === text, true, id);
+    assert.ok(rows.every((r: any) => r.detail.length <= 4096 && r.detail.isWellFormed()));
+  }
 });
 
 test("native Epic review binds Start after to a live predecessor and never falls back to immediate dispatch", async t => {
@@ -1545,6 +1596,7 @@ test("native session selection excludes unavailable and hidden work and rechecks
   const page = await read(input);
   const list = page.sections.find((s: any) => s.id === "sessions");
   assert.deepEqual(list?.rows.map((r: any) => r.key), ["APP-1", "APP-2"]);
+  assert.deepEqual(list.rows.map((r: any) => r.status?.text), ["Ready", "Blocked"]);
   assert.match(list.rows[1].detail, /Project not configured/);
   assert.equal(list.rows[1].menu.some((c: any) => c.text === "Run"), false);
   assert.doesNotMatch(JSON.stringify(page), /private|APP-3/);
@@ -1568,6 +1620,18 @@ test("native promoted reports honor journal exclusions and keep direct reports w
   const page = await read({ address: "origin=reports" });
   assert.deepEqual(page.selection.matches, [["APP-2"]]);
   assert.doesNotMatch(JSON.stringify(page), /PRIVATE-1|Open report|APP-1|Remove/);
+});
+
+test("mobile Queue retains the last offer when additional facts exceed the phone read budget", async t => {
+  const { f, read } = await queueFixture(t);
+  f.upNext = { tickets: Array.from({ length: 300 }, (_, i) => ({ key: "APP-" + (i+1), id: "task-" + i,
+    title: "Refactor the settings editor. ".repeat(21), projectId: "app", automationReady: true, after: [] })) };
+  const old = await read();
+  assert.equal(old.presentation, "native");
+  const response = await read({}, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 512 * 1024, "Mobile projection exceeds 512 KiB");
+  const pages = response.collections?.next.more ?? response.sections.find((s: { id: string }) => s.id === "next").rowPages;
+  assert.equal(pages.at(-1).at(-1).link.input.id, "APP-300");
 });
 
 test("native Queue keeps the last ticket actionable beyond the descriptor array limit", async t => {
@@ -1629,10 +1693,10 @@ test("native Now moves a live run and its badges together", async t => {
 test("native Log filters by kind and only offers known runs", async t => {
   const { f, read } = await dashboardFixture(t);
   f.queue = { journal: ["job.start", "cleanup.check", "job.stop"].map((kind, i) => ({
-    id: i + 1, kind, time: "2026-01-02T00:00:00Z", jobId: "run-" + i, text: kind,
+    id: i + 1, kind, time: "2026-01-02T00:00:00Z", jobId: "run-" + i, text: "Same message",
   })) };
   const page = await read("/activity", { kind: "runs" });
-  assert.deepEqual(page.sections?.[0].rows.map((row: any) => [row.text, row.link?.input.id]), [
+  assert.deepEqual(page.sections?.[0].rows.map((row: any) => [row.detail, row.link?.input.id]), [
     ["job.start", undefined], ["job.stop", "run-2"],
   ]);
 });

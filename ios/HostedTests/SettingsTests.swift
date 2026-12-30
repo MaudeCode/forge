@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 private final class SettingsPeer: LiveTransport {
     var tab = "new"
+    var sections: String?
     var groups = ""
     var failure = false
     var refusedSwitch = false
@@ -27,9 +28,10 @@ private final class SettingsPeer: LiveTransport {
         }
         if case .tokens = request { XCTFail("Cancelled action reached token service") }
         guard case .screen = request, !failure else { throw LiveError.unavailable }
+        let tabs = sections ?? #"{"id":"\#(tab)","text":"Operations","groups":[\#(groups)]}"#
         return Data("""
         {"version":1,"route":"/settings","presentation":"native","base":"\(String(repeating: "a", count: 64))",
-         "requires":["settings.v1"],"changes":0,"tabs":[{"id":"\(tab)","text":"Operations","groups":[\(groups)]}]}
+         "requires":["settings.v1"],"changes":0,"tabs":[\(tabs)]}
         """.utf8)
     }
     func events(_ sections: Set<LiveSection>, receive: @MainActor @Sendable (LiveFrame) throws -> Void) async throws {
@@ -39,6 +41,66 @@ private final class SettingsPeer: LiveTransport {
 
 @MainActor
 final class SettingsTests: XCTestCase {
+    func testProjectPickerKeepsFieldsOffTheListAndOpensOnlyTheChosenProject() async throws {
+        let peer = SettingsPeer()
+        peer.tab = "projects"
+        peer.groups = ["Mobile", "Desktop"].enumerated().map { i, name in
+            """
+            {"id":"projects.\(i)","text":"\(name)","order":"projects","menu":[],"actions":[],
+             "fields":[{"id":"projects.\(i).baseBranch","text":"Base branch","control":"text","value":"branch-\(i)"}]}
+            """
+        }.joined(separator: ",")
+        let draft = SettingsDraft(transport: peer)
+        try await withWindow(CGSize(width: 390, height: 740), style: .dark, category: .large) { window, scene in
+            window.rootViewController = UIHostingController(rootView: SettingsView(draft: draft) { _ in XCTFail() })
+            window.makeKeyAndVisible()
+            let desktop = try await element("Desktop", window, scene)
+            XCTAssertNil(visibleElement("Base branch", in: window), "Opening Projects must not edit the first project")
+            XCTAssertTrue(desktop.accessibilityActivate())
+            // UIKit keeps the presenting list mounted behind the sheet.
+            // Require the field inside the destination, never in the list.
+            let field: UITextField = try await rendered("Desktop branch in its own editor", scene: scene) {
+                window.rootViewController?.presentedViewController?.view.find(UITextField.self) {
+                    $0.text == "branch-1" && !$0.bounds.isEmpty
+                }
+            }
+            XCTAssertNil(window.rootViewController?.view.find(UITextField.self))
+            enterText("stable", in: field)
+            XCTAssertEqual(draft.values["projects.0.baseBranch"], "branch-0")
+            XCTAssertTrue(draft.values["projects.1.baseBranch"]?.contains("stable") == true)
+        }
+    }
+
+    func testControlsOpensTheRequestedEditorDirectly() async throws {
+        let peer = SettingsPeer()
+        peer.sections = """
+        {"id":"projects","text":"Projects","paths":["/settings","/settings/projects"],"groups":[]},
+        {"id":"repair","text":"Repair","paths":["/settings/repair"],"groups":[]},
+        {"id":"discovery","text":"Discovery","paths":["/sources?view=discovery"],"groups":[]}
+        """
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let live = try LiveStore(file: file, transport: peer)
+        live.dashboardConnection(true)
+        let page = try Screen.decode(Data("""
+        {"route":"/controls","version":1,"presentation":"native","requires":["controls"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Controls"},
+         "sections":[{"id":"destinations","rows":[{"id":"/settings","text":"Settings",
+           "link":{"route":"/settings","presentation":"native"}}]}]}
+        """.utf8), route: "/controls")
+        try await withWindow(CGSize(width: 390, height: 700), style: .dark, category: .large) { window, scene in
+            var opened: String?
+            let view = ScreenView(title: "Controls", load: { _ in page }, follow: { path, _ in opened = path },
+                                  close: {}, standalone: true, dashboardRoute: "/controls", live: live)
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let repair = try await element("Repair", window, scene)
+            XCTAssertNil(visibleElement("Discovery", in: window))
+            XCTAssertTrue(repair.accessibilityActivate())
+            XCTAssertEqual(opened, "/settings/repair")
+        }
+    }
+
     func testCompactEditingExposesSaveAndProtectsDeparture() async throws {
         let peer = SettingsPeer()
         peer.groups = """
@@ -67,6 +129,31 @@ final class SettingsTests: XCTestCase {
     func testSessionSummaryOpensQueueWithOriginFromAccessibleMenu() async throws {
         try await checkMenu(tab: "sessions", size: CGSize(width: 390, height: 844), title: "3 tickets not started",
             detail: "Reported by T3 sessions", action: "Open in Queue", target: "/queue?origin=sessions")
+    }
+
+    func testRepairOpensTheChosenProjectsWorkflowWithoutExposingGlobalFields() async throws {
+        let peer = SettingsPeer()
+        peer.tab = "repair"
+        peer.groups = """
+        {"id":"repair","text":"Repair runs","menu":[],"actions":[],
+         "fields":[{"id":"repair.promptFile","text":"Prompt file","control":"text","value":"repair.md"}]},
+        {"id":"repair.0","text":"Cloud","menu":[],"actions":[],"fields":[
+         {"id":"repair.0.workflows","text":"Watched workflows","control":"chips","value":"ci.yml",
+          "options":[{"text":"ci.yml","value":"ci.yml"}]}]},
+        {"id":"workflow.[\\"cloud\\",\\"ci.yml\\"]","text":"ci.yml","detail":"Cloud · main","menu":[],"actions":[],"fields":[]}
+        """
+        let draft = SettingsDraft(transport: peer)
+        try await withWindow(CGSize(width: 390, height: 770), style: .dark, category: .large) { window, scene in
+            let view = SettingsView(draft: draft, close: {}) { _ in XCTFail() }
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let project = try await element("Cloud", window, scene)
+            XCTAssertNil(visibleElement("Prompt file", in: window))
+            XCTAssertTrue(project.accessibilityActivate())
+            let workflow = try await element("ci.yml", window, scene)
+            XCTAssertTrue(workflow.accessibilityActivate())
+            _ = try await element("Watch workflow", window, scene)
+        }
     }
 
     func testExpandedRepairMenuCopiesTheWorkflowLink() async throws {
@@ -122,7 +209,7 @@ final class SettingsTests: XCTestCase {
         try await withWindow(CGSize(width: 840, height: 600), style: .dark, category: .large) { window, scene in
             window.rootViewController = UIHostingController(rootView: SettingsView(draft: draft) { _ in XCTFail() })
             window.makeKeyAndVisible()
-            _ = try await element("Couldn’t load settings. Retry or use the dashboard.", window, scene)
+            _ = try await element("Couldn’t load settings. Pull down to retry.", window, scene)
             peer.failure = false
             try await activateToolbar("Refresh settings", in: window, scene: scene)
             _ = try await element("No settings available", window, scene)

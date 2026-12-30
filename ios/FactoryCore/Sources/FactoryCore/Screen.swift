@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "sources.v1", "repair.v1", "queue.v1", "now", "journal", "controlsPage", "inbox", "triage"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "sources.v1", "workflow-files.v1", "repair.v1", "queue.v1", "now", "journal", "controlsPage", "inbox", "triage"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
@@ -95,9 +95,15 @@ public struct Screen: Decodable, Sendable {
 
     public struct Row: Decodable, Sendable, Identifiable {
         public struct Status: Decodable, Sendable { public let text, tone: String }
+        public struct Facts: Decodable, Sendable {
+            public let key, state, title, startedAt, category, repository, branch, priority, difficulty: String?
+            public let completed, total, queued, running, attention, readyCount, held, bytes: Int?
+            public let pinned, ready: Bool?
+        }
+        public let facts: Facts?
         public let id, text: String
         public let drag: [String: String]?
-        public let kind, detail, metadata, symbol, tone: String?
+        public let kind, detail, metadata, symbol, tone, provider, attention: String?
         public let value, total: Int?
         public let enabled: Bool?
         public let required: Bool?
@@ -122,6 +128,21 @@ public struct Screen: Decodable, Sendable {
         public let rows: [Row]
         public let visibleRows: [Row]
         public let hasLinks: Bool
+
+        /// Regroup validated rows for presentation without manufacturing
+        /// commands or changing the offers held by the original document.
+        public func displaying(_ items: [Row], id: String, title: String, symbol: String) -> Section {
+            Section(id: id, heading: Heading(text: title, symbol: symbol, buttons: heading?.buttons, menu: heading?.menu), rows: items)
+        }
+
+        fileprivate init(id: String, heading: Heading?, rows: [Row], when: Condition? = nil) {
+            self.id = id
+            self.heading = heading
+            self.rows = rows
+            self.when = when
+            visibleRows = rows.filter(\.supported)
+            hasLinks = visibleRows.contains { $0.links?.isEmpty == false }
+        }
 
         private enum CodingKeys: CodingKey { case id, heading, when, rows, rowPages }
 
@@ -158,6 +179,8 @@ public struct Screen: Decodable, Sendable {
         let pages: [[Item]]?
         public var targets: [Item] { items + (pages ?? []).flatMap { $0 } }
     }
+    // Set only by the device after reading a protected, display-only snapshot.
+    public internal(set) var savedAt: Date?
     public let cleanup: Cleanup?
     public struct Destination: Decodable, Sendable, Identifiable {
         public let id, text, address: String
@@ -176,13 +199,108 @@ public struct Screen: Decodable, Sendable {
     public let message: String?
     public let form: Form?
     public internal(set) var filters: FilterForm?
-    public let selection: Selection?
-    public let pagination: Pagination?
+    public private(set) var selection: Selection?
+    public private(set) var pagination: Pagination?
     public let head: Row?
-    public let sections: [Section]
+    public private(set) var sections: [Section]
+
+    // A single read contract for both generations of server. The UI never
+    // requests a second read to obtain the offers for displayed records.
+    private enum Keys: CodingKey {
+        case contract, version, requires, state, revision, route, badges, invalidateOn, message
+        case cleanup, decision, numbering, hold, filters, selection, pagination
+        case actions, name, collections, origins, input, subject
+        case presentation, layout, panel, sections, views, form, head
+    }
+    private struct Offers: Decodable {
+        let buttons, menu: [Command]?
+    }
+    private struct ResourceCollection: Decodable {
+        let items: [Row]
+        let more: [[Row]]?
+        let buttons, menu: [Command]?
+        let when: Condition?
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        requires = try c.decode([String].self, forKey: .requires)
+        route = try c.decode(String.self, forKey: .route)
+        revision = try c.decode(String.self, forKey: .revision)
+        state = try c.decode(String.self, forKey: .state)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        badges = try c.decodeIfPresent([String:Int].self, forKey: .badges)
+        invalidateOn = try c.decodeIfPresent([String].self, forKey: .invalidateOn)
+        cleanup = try c.decodeIfPresent(Cleanup.self, forKey: .cleanup)
+        decision = try c.decodeIfPresent(Decision.self, forKey: .decision)
+        numbering = try c.decodeIfPresent(String.self, forKey: .numbering)
+        hold = try c.decodeIfPresent(String.self, forKey: .hold)
+        filters = try c.decodeIfPresent(FilterForm.self, forKey: .filters)
+        selection = try c.decodeIfPresent(Selection.self, forKey: .selection)
+        pagination = try c.decodeIfPresent(Pagination.self, forKey: .pagination)
+        if c.contains(.contract) {
+            guard try c.decode(String.self, forKey: .contract) == "forge.data.v1",
+                  !c.contains(.sections), !c.contains(.panel), !c.contains(.presentation) else { throw LiveError.invalid }
+            presentation = "native"
+            // Route identity, never a server layout hint, determines which
+            // cached responses must match a single requested subject.
+            layout = route == "/runs/:id" || route == "/ticket" ? "detail" : "list"
+            let offers = try c.decode(Offers.self, forKey: .actions)
+            let name = try c.decodeIfPresent(String.self, forKey: .name)
+            panel = Heading(text: name ?? Self.mobileTitle(route), symbol: nil, buttons: offers.buttons, menu: offers.menu)
+            views = try c.decodeIfPresent([Destination].self, forKey: .origins)
+            head = try c.decodeIfPresent(Row.self, forKey: .subject)
+            form = try c.decodeIfPresent(Form.self, forKey: .input)
+            let collections = try c.decode([String: ResourceCollection].self, forKey: .collections)
+            sections = try collections.map { key, data in
+                guard !key.isEmpty, key.utf16.count <= 4096 else { throw LiveError.invalid }
+                let heading = Heading(text: key, symbol: nil, buttons: data.buttons, menu: data.menu)
+                return Section(id: key, heading: heading, rows: data.items + (data.more ?? []).flatMap { $0 }, when: data.when)
+            }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        } else {
+            presentation = try c.decode(String.self, forKey: .presentation)
+            layout = try c.decode(String.self, forKey: .layout)
+            guard ["list","detail"].contains(layout) else { throw LiveError.invalid }
+            panel = try c.decode(Heading.self, forKey: .panel)
+            sections = try c.decode([Section].self, forKey: .sections)
+            views = try c.decodeIfPresent([Destination].self, forKey: .views)
+            form = try c.decodeIfPresent(Form.self, forKey: .form)
+            head = try c.decodeIfPresent(Row.self, forKey: .head)
+        }
+    }
 
     // Structural validation and decoding can walk thousands of values.
     // Keep both passes off the main actor, even when a tab initiated the read.
+    // Only append the paged collection. Repeated history, alerts, and
+    // commands belong to the first page, not to each new batch.
+    public func appending(_ batch: Screen) throws -> Screen {
+        guard let current = pagination, let next = batch.pagination, let cursor = current.next,
+              next.offset == cursor, next.limit == current.limit, batch.route == route,
+              batch.state == "ready", batch.cleanup == nil, batch.decision == nil,
+              filters?.values == batch.filters?.values, filters?.text == batch.filters?.text,
+              route == "/runs" || route == "/cleanup" else { throw LiveError.invalid }
+        let role = route == "/runs" ? "runs" : "list"
+        guard let index = sections.lastIndex(where: { $0.role == role }) else { throw LiveError.invalid }
+        let first = sections[index]
+        var seen = Set(sections.flatMap(\.rows).map(\.id))
+        let added = batch.sections.filter { $0.role == role }.flatMap(\.rows).filter { seen.insert($0.id).inserted }
+        guard !added.isEmpty else { throw LiveError.invalid }
+        var result = self
+        result.sections[index] = Section(id: first.id, heading: first.heading, rows: first.rows + added, when: first.when)
+        result.pagination = Pagination(offset: current.offset, limit: current.limit, total: next.total, next: next.next)
+        if route == "/cleanup", let selection, let more = batch.selection {
+            result.selection = selection.appending(more)
+        }
+        return result
+    }
+
+    public func offset(for row: Row) -> Int {
+        guard let pagination, route == "/cleanup",
+              let index = sections.filter({ $0.role == "list" }).flatMap(\.rows).firstIndex(where: { $0.id == row.id })
+        else { return pagination?.offset ?? 0 }
+        return pagination.offset + index / pagination.limit * pagination.limit
+    }
+
     @concurrent static func read(_ data: Data, route: String) async throws -> Self {
         try Task.checkCancellation()
         return try decode(data, route: route)
@@ -200,7 +318,7 @@ public struct Screen: Decodable, Sendable {
                     case "sections", "form", "head": guard path.isEmpty else { throw LiveError.invalid }
                     case "rows": guard path == "sections" else { throw LiveError.invalid }
                     case "fields": guard path == "form" || path == "filters" else { throw LiveError.invalid }
-                    case "options": guard path == "fields" else { throw LiveError.invalid }
+                    case "options": guard path == "fields" || path == "parameters" else { throw LiveError.invalid }
                     default: break
                     }
                     try check(child, key, depth: depth + 1)
@@ -215,7 +333,7 @@ public struct Screen: Decodable, Sendable {
         try check(object)
         let page = try JSONDecoder().decode(Self.self, from: data)
         guard page.presentation == "native", page.route == route, page.version == 1, !page.revision.isEmpty,
-              page.requires.allSatisfy(capabilities.contains), ["list","detail"].contains(page.layout),
+              page.requires.allSatisfy(capabilities.contains),
               ["ready","empty","error"].contains(page.state), !page.panel.text.isEmpty,
               page.sections.count <= 32, unique(page.sections) else { throw LiveError.invalid }
         if let cleanup = page.cleanup {

@@ -719,6 +719,10 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
     }
     if (!project) return decision('no-eligible-work', { skipped: queue.skipped });
     prepared = await runtime.prepareRun();
+    // A final ticket read can reach a newer version before the event stream.
+    // A named owner request can repeat the entire check once under its lock.
+    // Hold answers already have a separate retry in cycle().
+    let recheck = manualPolicy && !!ticketKey && !plan?.unnamed && !activePlanId && !options.answer && !review;
     for (;;) {
       const quotaGeneration = reservations(), streamingShell = !!runtime.peekSnapshot?.();
       const streamingQuota = runtime.provider && runtime.peekProvider?.(preset.model.instanceId);
@@ -796,7 +800,13 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         if (difficulty !== selected.difficulty || !acceptsDifficulty(preset, { ...selected, difficulty })) return { reason: 'ticket-changed-before-dispatch', message: "The ticket's difficulty changed." };
         if (blockers === 'cycle' || blockers.length || children.length) return { reason: 'ticket-changed-before-dispatch', message: 'The ticket gained a blocker or an unfinished child.' };
         if (!artifacts || artifacts.openPR || branchConflict(key, checked.refs, artifacts.branches) || currentJobs.some(job => job.taskId === task.id && !['complete', 'dismissed'].includes(job.state)) || threadsReferencingTicket(fresh.runs, selectionProject.runtimeProjectId, key).some(thread => !artifacts.inactiveThreads.has(thread.id))) return { reason: 'ticket-order-or-eligibility-changed' };
-        if (tracker.realtime && (!tracker.projectSynchronized!(selectionProject.trackerProjectId) || !tracker.unchanged!(trackerRevision!, checked.projects, checked.tickets))) return { reason: 'ticket-changed-before-dispatch', message: 'Kanvil changed or disconnected during final validation.' };
+        if (tracker.realtime) {
+          const connected = tracker.projectSynchronized!(selectionProject.trackerProjectId);
+          if (!connected || !tracker.unchanged!(trackerRevision!, checked.projects, checked.tickets)) {
+            if (connected && recheck) return 'recheck';
+            return { reason: 'ticket-changed-before-dispatch', message: 'Kanvil changed or disconnected during final validation.' };
+          }
+        }
         if (active && work) {
           const conflict = plan?.guard?.defer({ ...selected, paths }, active.map(job => work.get(job.id)!));
           if (conflict) return conflict;
@@ -805,6 +815,10 @@ async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?
         const full = labelGated && fullLabel(c, labelJobs, fresh.runs, { ...selected, labels: checked.labels });
         if (full) return { reason: 'label-limit', slot: full, message: `Waiting for a free ${full} slot` };
       })();
+      if (refusal === 'recheck') {
+        recheck = false;
+        continue;
+      }
       if (refusal) {
         queue.ready = queue.ready.filter(candidate => candidate.id !== selected!.id);
         const next = !ticketKey && !discovery && pickTicket();

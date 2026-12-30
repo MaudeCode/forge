@@ -1,0 +1,7 @@
+// DevApps installs alongside the release and leaves its universal links alone.
+PRODUCT_BUNDLE_IDENTIFIER = house.thezoo.t3factory.preview
+FACTORY_DISPLAY_NAME = Forge Preview
+FACTORY_LINK_SCHEME = factory-preview
+CODE_SIGN_ENTITLEMENTS =
+ASSETCATALOG_COMPILER_APPICON_NAME = FactoryPreview
+EXCLUDED_SOURCE_FILE_NAMES = Factory.icon

@@ -1,7 +1,7 @@
 import Foundation
 
 enum LiveRequest: Equatable, Sendable {
-    case snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
+    case modelCatalog, snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
     case tokens(TokenAccess.Action, String?, String?, Data?)
     case saveSettings(Data), toggle(String, Bool), testNotification
     case signOut, thread(String), pin(String, Bool), dismissSession(String), dismissPlan(String, String), cleanup(UUID, Data)
@@ -16,6 +16,8 @@ enum LiveRequest: Equatable, Sendable {
             if streaming && sections.contains(.sessionTickets) { query.append(.init(name: "sessionMeta", value: "1")) }
             request = transport.request(streaming ? "api/events" : "api/state", cookies: [cookie], query: query)
             if streaming { request.timeoutInterval = 60 }
+        case .modelCatalog:
+            request = transport.request("api/models", cookies: [cookie])
         case .history(let cursor):
             let query = cursor.map { [URLQueryItem(name: "after", value: $0)] } ?? []
             request = transport.request("api/history", cookies: [cookie], query: query)
@@ -57,6 +59,7 @@ enum LiveRequest: Equatable, Sendable {
             request = transport.request("api/native/queue", cookies: [cookie], body: body)
         case .screen(let body):
             request = transport.request("api/native/screen", cookies: [cookie], body: body)
+            request.setValue("1", forHTTPHeaderField: "X-Forge-Data")
         case .signOut:
             request = transport.request("api/session", cookies: [cookie])
             request.httpMethod = "DELETE"
@@ -182,7 +185,16 @@ final class LiveHTTP: LiveTransport {
             task.delegate = ScreenReader(request, result: result)
             defer { task.cancel() }
             task.resume()
-            for try await data in stream { return data }
+            do {
+                for try await data in stream { return data }
+            } catch LiveError.missing {
+                // A gateway 404 is not proof of a legacy server. Confirm that
+                // native discovery actually disappeared before dropping tabs.
+                try Task.checkCancellation()
+                let discovery = try await transport.status([cookie])
+                if discovery.signedIn == false { throw LiveError.revoked }
+                throw discovery.tabs.isEmpty ? LiveError.missing : LiveError.unavailable
+            }
             throw CancellationError()
         }
         let (data, response) = try await session.data(for: request, delegate: transport)

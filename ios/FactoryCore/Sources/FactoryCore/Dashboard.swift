@@ -3,7 +3,10 @@ import Foundation
 public struct Dashboard: Sendable {
     let origin: URL
 
-    public init(origin: URL) {
+    private let linkScheme: String
+
+    public init(origin: URL, linkScheme: String = "factory") {
+        self.linkScheme = linkScheme
         self.origin = origin
     }
 
@@ -34,7 +37,7 @@ public struct Dashboard: Sendable {
         guard let link = page(url),
               var target = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return nil }
         var path = link.percentEncodedPath
-        if link.scheme?.lowercased() == "factory", link.port == nil {
+        if link.scheme?.lowercased() == linkScheme, link.port == nil {
             if let page = link.percentEncodedHost, !page.isEmpty { path = "/" + page + path }
         } else if link.scheme?.lowercased() != "https" || !isFactory(url) { return nil }
         if path.isEmpty { path = "/" }

@@ -2,7 +2,7 @@
   "surface": "/start",
   "owner": "hosted/start.v1",
   "build": "forge-dashboard-v1",
-  "revision": "66d44af498f99d639b7a706ce6b08bfe87ff39406322b263d36ebde20242b2c1",
+  "revision": "4932e3946ca9cdae38dda5e525859a5944098af014b25733773ffc6c65c14d86",
   "result": "passed",
   "passed": [
     "compose.prefilled",

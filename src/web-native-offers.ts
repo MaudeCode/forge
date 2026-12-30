@@ -107,6 +107,10 @@ export function startOffer(status: unknown, jobs: z.infer<typeof jobSchema>[], s
 }
 
 // The screen grammar bounds every array, including nested arrays, at 100.
+// Native strings have a 4096 UTF-16 unit limit. Keep supplementary
+// characters intact across ticket, Epic and comment continuations.
+export const textChunks = (body?: string | null) => body?.match(/[\s\S]{1,2048}/gu) ?? [];
+
 export function groups<T>(items: T[]) {
   const pages: T[][] = [];
   for (let i = 0; i < items.length; i += 100) pages.push(items.slice(i, i + 100));

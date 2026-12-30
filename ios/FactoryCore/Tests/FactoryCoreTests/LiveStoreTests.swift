@@ -136,6 +136,63 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertTrue(store.operations.isEmpty)
     }
 
+    func testMalformedPageIsRetryableWithoutRequestingDashboardRollback() async throws {
+        let peer = Peer()
+        peer.read = { _ in Data("broken".utf8) }
+        let store = try LiveStore(file: directory().appending(path: "state"), transport: peer)
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/runs","text":"Runs"}"#.utf8))
+        do {
+            _ = try await store.screen(entry, input: [:])
+            XCTFail("Unreadable page was accepted")
+        } catch { XCTAssertEqual(error as? LiveError, .invalid) }
+    }
+
+    func testDraftReturnsOnlyForMatchingLoginAndConfiguration() async throws {
+        let root = try directory(), peer = Peer()
+        func open(_ login: String) throws -> LiveStore {
+            let origin = URL(string: "https://forge.example")!
+            let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+                "Set-Cookie":"factory_session=\(login); Path=/; HttpOnly; Secure"
+            ], for: origin).first)
+            let file = LiveCache.file(root, dashboard: Dashboard(origin: origin), cookie: cookie)
+            return try LiveStore(file: file, transport: peer, tabCache: LiveTabCache(file: file, cookie: cookie))
+        }
+        var base = "a"
+        peer.read = { _ in Data("""
+        {"version":1,"presentation":"native","route":"/settings","requires":["settings.v1"],
+         "base":"\(String(repeating: base, count: 64))","changes":0,
+         "tabs":[{"id":"projects","text":"Projects","groups":[{"id":"projects.0","text":"One","fields":[
+           {"id":"projects.0.baseBranch","text":"Base","control":"text","value":"main"}],"menu":[],"actions":[]}]}]}
+        """.utf8) }
+        let first = try open("one")
+        await first.settings.open("/settings/projects")
+        first.settings.update(["projects.0.baseBranch":"ne"])
+        let reply = try XCTUnwrap(peer.read)
+        peer.read = { request in
+            // Finish typing after the background request has left the editor.
+            first.settings.update(["projects.0.baseBranch":"next"])
+            return try reply(request)
+        }
+        await first.settings.perform(.status)
+        peer.read = reply
+        XCTAssertEqual(first.settings.values["projects.0.baseBranch"], "next")
+        first.suspend()
+        let other = try open("two")
+        await other.settings.open("/settings/projects")
+        XCTAssertEqual(other.settings.changes, 0)
+        let restored = try open("one")
+        await restored.settings.open("/settings/projects")
+        XCTAssertEqual(restored.settings.values["projects.0.baseBranch"], "next")
+        base = "b"
+        let stale = try open("one")
+        await stale.settings.open("/settings/projects")
+        XCTAssertNotEqual(stale.settings.values["projects.0.baseBranch"], "next")
+        restored.logout()
+        let cleared = try open("one")
+        await cleared.settings.open("/settings/projects")
+        XCTAssertEqual(cleared.settings.changes, 0)
+    }
+
     func testGapAndMissedLastDeltaRequireFreshSnapshot() throws {
         for event in ["state", "heartbeat"] {
             var stream = LiveStream()
@@ -197,8 +254,180 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertNil(try open("first").lastKnownStatus)
     }
 
-    func testLastQueueSurvivesRelaunchWithoutTitlesOrCommands() async throws {
-        let file = try directory().appending(path: "session"), peer = Peer()
+    func testEpicOrderKeepsHiddenProjectsInPlaceAndFollowsProjectIDsAcrossLaunches() throws {
+        let peer = Peer(), file = try directory().appending(path: "session")
+        func open(_ last: String) throws -> LiveStore {
+            let store = try LiveStore(file: file, transport: peer)
+            let frame = try JSONDecoder().decode(LiveFrame.self, from: Data("""
+            {"status":{},"config":{"projects":[{"trackerProjectId":"A","name":"Zulu"},
+              {"trackerProjectId":"B","name":"Hidden"},{"trackerProjectId":"C","name":"\(last)"}]}}
+            """.utf8))
+            try store.apply(frame, source: .live)
+            return store
+        }
+        let store = try open("Atlas")
+        XCTAssertEqual(store.epicProjectOrder, ["Zulu", "Hidden", "Atlas"])
+        try store.arrangeEpicProjects(["Atlas", "Zulu"])
+        let restored = try open("Renamed")
+        XCTAssertEqual(restored.epicProjectOrder, ["Renamed", "Hidden", "Zulu"])
+        XCTAssertThrowsError(try restored.arrangeEpicProjects(["Finished", "Zulu"]))
+        try restored.arrangeEpicProjects(nil)
+        XCTAssertEqual(try open("Renamed").epicProjectOrder, ["Zulu", "Hidden", "Renamed"])
+        XCTAssertTrue(peer.requests.isEmpty, "Changing the view order must not change the scheduler")
+    }
+
+    func testEpicDisclosureFollowsProjectIdentityThroughPreviewFiltersAndRelaunch() async throws {
+        let peer = Peer(), file = try directory().appending(path: "session")
+        let url = try XCTUnwrap(URL(string: "https://forge.example"))
+        let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+            "Set-Cookie": "factory_session=installed; Path=/; HttpOnly; Secure"
+        ], for: url).first)
+        func open() throws -> LiveStore {
+            try LiveStore(file: file, transport: peer, tabCache: LiveTabCache(file: file, cookie: cookie))
+        }
+        func configure(_ store: LiveStore, _ name: String) throws {
+            try store.apply(JSONDecoder().decode(LiveFrame.self, from: Data("""
+            {"status":{},"config":{"projects":[{"trackerProjectId":"B","name":"Zulu"},
+             {"trackerProjectId":"A","name":"\(name)"}]}}
+            """.utf8)), source: .live)
+        }
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/queue","text":"Queue"}"#.utf8))
+        let input = ["address": "view=epics"]
+        func response(_ name: String) -> Data {
+            Data("""
+            {"version":1,"presentation":"native","route":"/queue","requires":[],"revision":"one",
+             "state":"ready","layout":"list","panel":{"text":"Queue"},"sections":[
+             {"id":"group-\(name)","rows":[{"id":"epic:a","text":"Task"}]},
+             {"id":"group-Zulu","rows":[{"id":"epic:z","text":"Second task"}]},
+             {"id":"group-Finished","rows":[{"id":"epic:b","text":"Completed"}]}]}
+            """.utf8)
+        }
+        let store = try open()
+        try configure(store, "Atlas")
+        try store.arrangeEpicProjects(["Atlas", "Zulu"])
+        peer.read = { _ in response("Atlas") }
+        let page = try await store.screen(entry, input: input)
+        try store.rememberFold("group-Atlas", folded: true, in: page)
+        try store.rememberFold("group-Finished", folded: false, in: page)
+        let custom = try open()
+        await custom.restoreTabPreviews()
+        XCTAssertEqual(custom.epicProjectOrder, ["Atlas", "Zulu"])
+        // Reset after the screen was cached. Neither order nor folds should
+        // depend on another screen fetch before the process exits.
+        try store.arrangeEpicProjects(nil)
+        let next = try open()
+        await next.restoreTabPreviews()
+        let preview = try XCTUnwrap(next.preview("/queue", input: input))
+        guard case .epics(let groups) = preview.destinationData(in: preview.sections, inspecting: false,
+            epic: false, editingPlan: false, projectOrder: next.epicProjectOrder) else { return XCTFail("Expected Epics") }
+        XCTAssertEqual(groups.compactMap(\.epicProject), ["Zulu", "Atlas"], "Match the live order before the catalog loads")
+        var list = Screen.ListState()
+        list.reconcile(preview, address: "view=epics", sectionFolds: next.sectionFolds(in: preview))
+        XCTAssertEqual(list.folded, ["group-Atlas"])
+        try configure(next, "Renamed")
+        let renamed = try Screen.decode(response("Renamed"), route: "/queue")
+        let folds = next.sectionFolds(in: renamed)
+        list.reconcile(renamed, address: "view=epics&q=Task", sectionFolds: folds)
+        XCTAssertTrue(list.folded.isEmpty)
+        list.reconcile(renamed, address: "view=epics", sectionFolds: folds)
+        XCTAssertEqual(list.folded, ["group-Renamed"])
+        try next.rememberFold("group-Renamed", folded: false, in: renamed)
+        let again = try open()
+        try configure(again, "Renamed")
+        XCTAssertEqual(again.sectionFolds(in: renamed)["group-Renamed"], false)
+        again.logout()
+        XCTAssertTrue(try open().sectionFolds(in: renamed).isEmpty)
+    }
+
+    func testFirstTabVisitUsesOnlyAnUnchangedPreparedReadOnce() async throws {
+        for route in ["/", "/queue", "/runs", "/sources", "/controls"] {
+            try await verifyPreparedVisit(route)
+        }
+    }
+
+    private func verifyPreparedVisit(_ route: String) async throws {
+        let tab = Screen.Entry(route: route, text: "Tab", symbol: nil)
+        let peer = Peer()
+        var revision = 0
+        peer.read = { request in
+            guard case .screen = request else { throw LiveError.invalid }
+            revision += 1
+            return Data("""
+            {"contract":"forge.data.v1","version":1,"route":"\(route)","requires":[],"state":"ready",
+             "revision":"\(revision)","invalidateOn":["jobs"],"actions":{},"collections":{}}
+            """.utf8)
+        }
+        let store = try LiveStore(file: directory().appending(path: "session"), transport: peer)
+        let input = ["/", "/controls"].contains(route) ? store.requestInput(overview: true)
+            : route == "/queue" ? store.requestInput(overview: false) : [:]
+        store.prepareTab(tab)
+        await store.preparingTabs[route]?.value
+        let connected = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"jobs":[{"id":"a"}]}}"#.utf8))
+        try store.apply(connected, source: .live)
+        await store.preparingTabs[route]?.value
+        XCTAssertEqual(store.preview(route, input: input)?.revision, "1", "\(route) must be ready before selection")
+        let initial = try await store.screen(tab, input: input)
+        XCTAssertEqual(initial.revision, "1", "The first visit must not wait on a second request")
+        let refresh = try await store.screen(tab, input: input)
+        XCTAssertEqual(refresh.revision, "2")
+
+        store.prepareTab(tab)
+        await store.preparingTabs[route]?.value
+        let frame = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"jobs":[]}}"#.utf8))
+        try store.apply(frame, source: .live)
+        let changed = try await store.screen(tab, input: input)
+        XCTAssertEqual(changed.revision, "4", "A live change invalidates prepared actions")
+
+        store.prepareTab(tab)
+        await store.preparingTabs[route]?.value
+        var changedInput = input
+        if route == "/" || route == "/controls" {
+            store.dismissIssue("issue")
+            changedInput = store.requestInput(overview: true)
+        } else {
+            changedInput["address"] = "q=other"
+        }
+        let updated = try await store.screen(tab, input: changedInput)
+        XCTAssertEqual(updated.revision, "6", "A local change invalidates prepared actions")
+    }
+
+    func testTabBadgesShareControlsReadUntilTheLiveStateChanges() async throws {
+        let entry = Screen.Entry(route: "/controls", text: "Controls", symbol: nil)
+        let peer = Peer(), store = try LiveStore(file: directory().appending(path: "session"), transport: peer)
+        store.dashboardConnection(true)
+        var reads = 0
+        peer.read = { request in
+            guard case .screen = request else { throw LiveError.invalid }
+            reads += 1
+            return Data("""
+            {"contract":"forge.data.v1","version":1,"route":"/controls","requires":[],"state":"ready",
+             "revision":"\(reads)","badges":{"/":\(reads)},"invalidateOn":["jobs"],"actions":{},"collections":{}}
+            """.utf8)
+        }
+        let input = store.requestInput(overview: true)
+        let first = try await store.screen(entry, input: input)
+        let badge = try await store.badgeScreen(entry, input: input)
+        XCTAssertEqual(badge.badges, first.badges)
+        let frame = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"jobs":[]}}"#.utf8))
+        try store.apply(frame, source: .live)
+        async let queue = store.badgeScreen(entry, input: input)
+        async let runs = store.badgeScreen(entry, input: input)
+        let updated = try await [queue, runs]
+        XCTAssertEqual(updated.map { $0.badges?["/"] }, [2, 2])
+        let explicit = try await store.screen(entry, input: input)
+        XCTAssertEqual(explicit.badges?["/"], 3, "Manual refresh must still contact Forge")
+    }
+
+    func testRelaunchRestoresProtectedQueueRowsWithoutRestoringCommands() async throws {
+        let root = try directory(), peer = Peer()
+        func open(_ session: String = "installed", host: String = "forge.example") throws -> LiveStore {
+            let origin = try XCTUnwrap(URL(string: "https://" + host))
+            let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+                "Set-Cookie": "factory_session=\(session); Path=/; HttpOnly; Secure"
+            ], for: origin).first)
+            let file = LiveCache.file(root, dashboard: Dashboard(origin: origin), cookie: cookie)
+            return try LiveStore(file: file, transport: peer, tabCache: LiveTabCache(file: file, cookie: cookie))
+        }
         let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/queue","text":"Queue"}"#.utf8))
         peer.read = { _ in Data("""
         {"version":1,"presentation":"native","route":"/queue","requires":["lists"],"revision":"one",
@@ -206,17 +435,51 @@ final class LiveStoreTests: XCTestCase {
           {"id":"APP-8","key":"APP-8","text":"APP-8 · private title","menu":[{"intent":"review","text":"Start"}]},
           {"id":"other","key":"invalid key","text":"private details"}]}]}
         """.utf8) }
-        let store = try LiveStore(file: file, transport: peer)
+        let store = try open()
         _ = try await store.screen(entry, input: [:])
         XCTAssertEqual(store.preview("/queue", input: [:])?.sections.first?.rows.first?.text, "APP-8 · private title")
         XCTAssertNil(store.preview("/queue", input: ["address": "view=epics"]))
-        let reopened = try LiveStore(file: file, transport: peer)
+        let next = try XCTUnwrap(store.queuePreview(""))
+        try store.rememberFold("next", folded: true, in: next)
+        peer.read = { _ in Data("""
+        {"version":1,"presentation":"native","route":"/queue","requires":["lists"],"revision":"two",
+         "state":"ready","layout":"list","panel":{"text":"Queue"},"sections":[{"id":"sessions","rows":[
+          {"id":"APP-9","text":"private session"}]}]}
+        """.utf8) }
+        _ = try await store.screen(entry, input: ["address": "origin=sessions"])
+        let reopened = try open()
         XCTAssertNil(reopened.preview("/queue", input: [:]))
-        XCTAssertTrue(reopened.lastKnownStatus?.contains("APP-8") == true, "Show the last known Queue without a connection")
-        let saved = try String(contentsOf: file, encoding: .utf8)
-        for value in ["private", "invalid key", "review", "Start"] { XCTAssertFalse(saved.contains(value)) }
+        await reopened.restoreTabPreviews()
+        let page = try XCTUnwrap(reopened.preview("/queue", input: [:]))
+        XCTAssertEqual(reopened.sectionFolds(in: page)["next"], true)
+        XCTAssertEqual(reopened.queuePreview("origin=sessions")?.sections.first?.id, "sessions")
+        XCTAssertNil(reopened.queuePreview("origin=sessions&q=private"))
+        let ticket = try XCTUnwrap(page.sections.first?.visibleRows.first)
+        XCTAssertEqual(ticket.text, "APP-8 · private title")
+        XCTAssertNotNil(page.savedAt)
+        XCTAssertNil(ticket.menu)
+        XCTAssertNil(ticket.link)
+        XCTAssertNil(reopened.preview("/queue", input: ["address": "view=epics"]))
+        XCTAssertNil(reopened.preview("/queue", input: ["review": "yes"]))
+        XCTAssertTrue(reopened.lastKnownStatus?.contains("APP-8") == true)
+        for case let url as URL in try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)).allObjects {
+            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                let data = try Data(contentsOf: url)
+                for value in ["private", "invalid key", "review", "Start", "installed"] {
+                    XCTAssertNil(data.range(of: Data(value.utf8)))
+                }
+            }
+        }
+        for other in [try open("other"), try open(host: "another.example")] {
+            await other.restoreTabPreviews()
+            XCTAssertNil(other.preview("/queue", input: [:]))
+        }
         reopened.logout()
-        XCTAssertNil(try LiveStore(file: file, transport: peer).lastKnownStatus)
+        let signedOut = try open()
+        await signedOut.restoreTabPreviews()
+        XCTAssertNil(signedOut.preview("/queue", input: [:]))
+        XCTAssertNil(signedOut.queuePreview("origin=sessions"))
+        XCTAssertNil(signedOut.lastKnownStatus)
     }
 
     func testFailedPollBacksOffAndRevocationEndsRecovery() async throws {
@@ -426,6 +689,19 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertEqual(submitted, Array(ids.prefix(2)))
         let restored = try LiveStore(file: file, transport: peer)
         XCTAssertEqual(restored.starts.filter(\.retryable).map(\.subjectID), ["APP-10"])
+    }
+
+    func testLostPromptPausesTheBatchUntilExplicitRetry() async throws {
+        let peer = Peer(), file = try directory().appending(path: "saved")
+        let store = try LiveStore(file: file, transport: peer)
+        defer { store.suspend() }
+        try store.apply(JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"ticketKeyRevision":"one"}}"#.utf8)), source: .live)
+        peer.read = { _ in throw LiveError.unavailable }
+        try store.enqueue(reviewed(["APP-8", "APP-9"]))
+        await store.reconciliation?.value
+        XCTAssertEqual(peer.requests.count, 1, "A lost prompt must not dispatch the next ticket")
+        let restored = try LiveStore(file: file, transport: peer)
+        XCTAssertEqual(restored.starts.filter { $0.needsAttention && $0.retryable }.map(\.subjectID), ["APP-8", "APP-9"])
     }
 
     func testMixedBatchWaitsForTheFirstResultAndRetainsBothReceipts() async throws {

@@ -16,7 +16,7 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
 
     static func style(for appearance: String?) -> UIUserInterfaceStyle {
         switch appearance {
-        case "system": .unspecified
+        case nil, "system": .unspecified
         case "light": .light
         default: .dark
         }
@@ -66,28 +66,56 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-// Tab changes are lateral. Keep push and interactive Back transitions on the
-// navigation stack, without cross-fading two lists and their toolbar items.
-private final class TabSwitch: NSObject, UIViewControllerAnimatedTransitioning {
-    func transitionDuration(using context: UIViewControllerContextTransitioning?) -> TimeInterval { 0 }
+// With the tabs along the bottom, the navigation bar is the page's only
+// header. Section controls stay in their own pane.
+@Observable final class ToolbarPosture {
+    var above = false
+    var ticketRevision = 0
+    var settingsPath: String?
+    var openingSession: String?
+}
 
-    func animateTransition(using context: UIViewControllerContextTransitioning) {
-        guard let next = context.viewController(forKey: .to), let view = context.view(forKey: .to) else {
-            context.completeTransition(false)
-            return
-        }
-        view.frame = context.finalFrame(for: next)
-        context.containerView.addSubview(view)
-        context.completeTransition(!context.transitionWasCancelled)
-    }
+extension EnvironmentValues {
+    @Entry var toolbarPosture: ToolbarPosture? = nil
 }
 
 // Commands belong to the page, including when another tab or a pushed detail
 // is in front of it. UIKit owns both bars and the interactive pop gesture.
 private final class DashboardHost: UIHostingController<AnyView> {
     var address = ""
-    weak var primary: PageToolbar.Bridge?
-    weak var companion: PageToolbar.Bridge?
+    var chrome = ToolbarPosture()
+    var localDetail = false
+    var inspectorPaths = [String]()
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // Each tab retains its host. Release focus before UIKit detaches it.
+        view.endEditing(true)
+    }
+
+    func showHeader(above: Bool) {
+        if chrome.above != above { chrome.above = above }
+        let heading = above ? primary?.heading : nil
+        if navigationItem.title != heading { navigationItem.title = heading }
+    }
+    // During an animated pop both generations of the inspector can still be
+    // children. Removing the outgoing bridge must reveal the previous owner.
+    private var primary: PageToolbar.Bridge? {
+        children.lazy.compactMap { $0 as? PageToolbar.Bridge }.last { $0.installed && !$0.companion }
+    }
+
+    // Publish after the SwiftUI update. Installing observable UIKit items
+    // synchronously here can feed layout changes back into the same update.
+    private var toolbarPending = false
+    func scheduleToolbar() {
+        guard !toolbarPending else { return }
+        toolbarPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            toolbarPending = false
+            (tabBarController as? FactoryController)?.updateNativeToolbar(self)
+        }
+    }
 
     func scrollToTop() {
         // A hosting controller can have a header before its List. Prefer
@@ -106,10 +134,7 @@ private final class DashboardHost: UIHostingController<AnyView> {
     }
 
     var commands: [UIBarButtonItem] {
-        let main = primary?.items ?? []
-        return main + (companion?.items ?? []).filter { extra in
-            !main.contains { $0.accessibilityLabel == extra.accessibilityLabel }
-        }
+        primary?.items ?? []
     }
 }
 
@@ -118,10 +143,18 @@ private final class DashboardHost: UIHostingController<AnyView> {
 struct PageToolbar: UIViewControllerRepresentable {
     let items: [UIBarButtonItem]
     var companion = false
+    var heading: String?
 
     final class Bridge: UIViewController {
         var items = [UIBarButtonItem]()
         var companion = false
+        var heading: String?
+        var installed = false
+        override func willMove(toParent parent: UIViewController?) {
+            if parent == nil { uninstall() }
+            super.willMove(toParent: parent)
+        }
+
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             install()
@@ -129,8 +162,13 @@ struct PageToolbar: UIViewControllerRepresentable {
 
         func install() {
             guard let page = parent as? DashboardHost else { return }
-            if companion { page.companion = self } else { page.primary = self }
-            (page.tabBarController as? FactoryController)?.updateNativeToolbar(page)
+            installed = true
+            page.scheduleToolbar()
+        }
+
+        func uninstall() {
+            installed = false
+            (parent as? DashboardHost)?.scheduleToolbar()
         }
     }
 
@@ -138,19 +176,155 @@ struct PageToolbar: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Bridge, context: Context) {
         controller.companion = companion
         controller.items = items
+        controller.heading = heading
         controller.install()
     }
     static func dismantleUIViewController(_ controller: Bridge, coordinator: ()) {
-        guard let page = controller.parent as? DashboardHost else { return }
-        if page.companion === controller { page.companion = nil }
-        if page.primary === controller { page.primary = nil }
-        (page.tabBarController as? FactoryController)?.updateNativeToolbar(page)
+        controller.uninstall()
+    }
+
+    // Pack after joining both panes. Keep menu buttons directly accessible
+    // and leave the original commands intact for hardware shortcuts.
+    static func visibleItems(_ items: [UIBarButtonItem], limit: Int) -> [UIBarButtonItem] {
+        guard items.count > limit else { return items }
+        let menus = items.filter { $0.menu != nil }
+        var actions = items.filter { $0.menu == nil }
+        if let filter = actions.firstIndex(where: { ($0 as? Item)?.shortcut?.input == "f" }) {
+            actions.insert(actions.remove(at: filter), at: 0)
+        }
+        let direct = max(0, limit - 1 - menus.count)
+        let overflow = actions.dropFirst(direct).compactMap { item -> UIAction? in
+            guard let action = item.primaryAction else { return nil }
+            if !item.isEnabled { action.attributes.insert(.disabled) }
+            return action
+        }
+        // Stop and remove commands sit in their own group at the end of the
+        // same menu, away from the commands beside them.
+        let risky = overflow.filter { $0.attributes.contains(.destructive) }
+        var children: [UIMenuElement] = overflow.filter { !$0.attributes.contains(.destructive) }
+        if !risky.isEmpty { children.append(UIMenu(options: .displayInline, children: risky)) }
+        let menu = Item(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: children))
+        menu.symbol = "ellipsis.circle"
+        menu.title = "More actions"
+        menu.accessibilityLabel = "More actions"
+        let visible = actions.prefix(direct)
+        return items.filter { $0.menu != nil || visible.contains($0) } + [menu]
     }
 
     // Keep key equivalents with their live actions when UIKit moves the buttons
     // between bars. Titles come from the server and are not shortcut identifiers.
     final class Item: UIBarButtonItem {
         var shortcut: (input: String, invoke: () -> Void)?
+        var symbol: String?
+        // The actions write through a binding that outlives a render. Keep
+        // the menu on live ticks, but refresh UIKit's visible checks on edits.
+        var keepsMenu = false
+
+        // UIKit can host the rail outside the navigation controller's window.
+        // Identify the actual presented menu, even when accessibility is off.
+        private weak var presentedMenu: UIContextMenuInteraction?
+        private var imageUpdate: Task<Void, Never>?
+
+        func updateSymbol(from item: Item, in window: UIWindow?) {
+            guard symbol != item.symbol else { return }
+            symbol = item.symbol
+            imageUpdate?.cancel()
+            let next = item.image
+            guard let id = menu?.identifier, let scene = window?.windowScene else {
+                image = next
+                return
+            }
+            // The action and the menu replacement share an update. Allow
+            // UIKit to finish it before checking for the presentation.
+            imageUpdate = Task { [weak self, weak scene] in
+                await Task.yield()
+                while !Task.isCancelled {
+                    guard let self, let scene else { return }
+                    if !isPresented(id, in: scene) {
+                        image = next
+                        return
+                    }
+                    do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                }
+            }
+        }
+
+        private func isPresented(_ id: UIMenu.Identifier, in scene: UIWindowScene) -> Bool {
+            func contains(_ menu: UIMenu) -> Bool {
+                menu.identifier == id || menu.children.contains { child in
+                    guard let group = child as? UIMenu else { return false }
+                    return contains(group)
+                }
+            }
+            func matches(_ interaction: UIContextMenuInteraction) -> Bool {
+                var found = false
+                interaction.updateVisibleMenu { menu in
+                    if contains(menu) { found = true }
+                    return menu
+                }
+                return found
+            }
+            if let presentedMenu, matches(presentedMenu) { return true }
+            presentedMenu = nil
+            func find(in view: UIView) -> UIContextMenuInteraction? {
+                for case let interaction as UIContextMenuInteraction in view.interactions where matches(interaction) {
+                    return interaction
+                }
+                for child in view.subviews {
+                    if let interaction = find(in: child) { return interaction }
+                }
+                return nil
+            }
+            for window in scene.windows where !window.isHidden {
+                if let interaction = find(in: window) {
+                    presentedMenu = interaction
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    // Reuse the installed buttons when a refresh changes only what they do,
+    // count or check. Replacing a button closes the menu it has open.
+    static func adopt(_ fresh: [UIBarButtonItem], onto shown: [UIBarButtonItem], in window: UIWindow?) -> Bool {
+        guard fresh.count == shown.count else { return false }
+        let pairs = Array(zip(shown, fresh))
+        let same = pairs.allSatisfy { pair in
+            guard let old = pair.0 as? Item, let new = pair.1 as? Item else { return pair.0 === pair.1 }
+            // Start options stays anchored to the same button as its provider changes.
+            return old.accessibilityLabel == new.accessibilityLabel && (old.keepsMenu || old.symbol == new.symbol) && old.title == new.title
+                && (old.menu == nil) == (new.menu == nil) && old.keepsMenu == new.keepsMenu
+        }
+        guard same else { return false }
+        for pair in pairs where pair.0 !== pair.1 {
+            guard let old = pair.0 as? Item, let new = pair.1 as? Item else { continue }
+            old.shortcut = new.shortcut
+            old.accessibilityValue = new.accessibilityValue
+            if old.isEnabled != new.isEnabled { old.isEnabled = new.isEnabled }
+            old.badge = new.badge
+            if let menu = new.menu {
+                old.updateSymbol(from: new, in: window)
+                if !old.keepsMenu || old.menu.map(shape) != shape(menu) { old.menu = menu }
+            } else {
+                let image = new.image, title = new.title
+                old.primaryAction = new.primaryAction
+                old.image = image
+                old.title = title
+            }
+        }
+        return true
+    }
+
+    private static func shape(_ menu: UIMenu) -> [String] {
+        var result = [menu.identifier.rawValue, menu.title]
+        for child in menu.children {
+            if let group = child as? UIMenu { result += ["("] + shape(group) + [")"] }
+            else if let action = child as? UIAction {
+                result += [action.identifier.rawValue, action.title, String(action.attributes.rawValue), String(action.state.rawValue)]
+            }
+        }
+        return result
     }
 
     static func button(_ label: String, _ symbol: String?, key: String? = nil, enabled: Bool = true,
@@ -158,6 +332,7 @@ struct PageToolbar: UIViewControllerRepresentable {
         let command = UIAction(title: label, image: UIImage(systemName: ScreenView.symbol(symbol)),
                                attributes: destructive ? .destructive : []) { _ in action() }
         let item = Item(primaryAction: command)
+        item.symbol = symbol
         item.accessibilityLabel = label
         item.isEnabled = enabled
         if let key { item.shortcut = (key, action) }
@@ -166,15 +341,25 @@ struct PageToolbar: UIViewControllerRepresentable {
 }
 
 struct ConnectionToast: View {
+    var retrying = false
     let retry: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "wifi.slash").foregroundStyle(.orange).accessibilityHidden(true)
-            Text("Can’t connect to Forge").font(.subheadline.weight(.medium))
+            if retrying {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            } else {
+                Image(systemName: "wifi.slash").foregroundStyle(.orange).accessibilityHidden(true)
+            }
+            Text(retrying ? "Reconnecting" : "Can’t connect to Forge").font(.subheadline.weight(.medium))
                 .accessibilityAddTraits(.updatesFrequently)
-            Button("Retry connection", systemImage: "arrow.clockwise", action: retry)
-                .labelStyle(.iconOnly).frame(width: 44, height: 44).help("Retry connection")
+            Button { retry() } label: {
+                Image(systemName: "arrow.clockwise")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Retry connection")
+            .help("Retry connection")
         }
         .padding(.leading, 16).padding(.trailing, 2)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
@@ -186,30 +371,55 @@ struct ConnectionToast: View {
 private struct DashboardContent<Content: View>: View {
     @ObservedObject var live: LiveStore
     let badgeEntry: Screen.Entry?
+    let badgeOptions: [String: String]
     let settings: Bool
+    let sessionExpired: () -> Void
     let countsChanged: ([String: Int]) -> Void
+    let openRun: (String) -> Void
     let content: Content
     @State private var badgeFields: [String]?
-    @State private var lastBadgeInputs: [LiveValue?] = []
+    @State private var lastBadgeInputs = LiveStamp()
 
     var body: some View {
         content
-            .disabled(settings && live.connection == .offline)
             .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .top) {
+                if let id = live.submittedStart, let request = live.operations[id] {
+                    HStack {
+                        if let path = request.jobID.flatMap(Screen.Link.runPath) {
+                            Button("Open run", systemImage: "play.circle") { live.submittedStart = nil; openRun(path) }
+                        } else {
+                            Text(request.reason ?? (request.dismissible ? "Request processed" : "Starting " + request.subjectID))
+                                .font(.subheadline.weight(.medium)).lineLimit(3)
+                        }
+                        Button("Dismiss", systemImage: "xmark") { live.submittedStart = nil }
+                            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                    }
+                    .padding(.leading, 14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(8).task(id: request.state) {
+                        guard request.dismissible else { return }
+                        do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                        if live.submittedStart == id { live.submittedStart = nil }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if live.connection == .offline {
                     ConnectionToast { live.foreground() }
                 }
+            }
+            .onChange(of: live.connection, initial: true) { _, connection in
+                if connection == .signedOut { sessionExpired() }
             }
             .onChange(of: live.tabCounts, initial: true) { _, counts in countsChanged(counts) }
         .task(id: badgeInputs) {
             guard let badgeEntry, !badgeInputs.isEmpty, badgeInputs != lastBadgeInputs else { return }
             let snapshot = live.state, input = live.requestInput(overview: true)
             do {
-                let page = try await live.screen(badgeEntry, input: input)
+                let page = try await live.badgeScreen(badgeEntry, input: input.merging(badgeOptions) { _, value in value })
                 guard let counts = page.badges else { return }
                 badgeFields = page.invalidateOn
-                lastBadgeInputs = snapshot.values(for: page.invalidateOn, input: input)
+                lastBadgeInputs = snapshot.stamp(for: page.invalidateOn, input: input)
                 live.updateCounts(counts)
             } catch LiveError.revoked {
                 if !Task.isCancelled { live.logout() }
@@ -219,10 +429,10 @@ private struct DashboardContent<Content: View>: View {
 
     // Now and Controls already return counts with their rows. Elsewhere the
     // rail reads the same projection when its live inputs change.
-    private var badgeInputs: [LiveValue?] {
-        guard badgeEntry != nil, live.canWrite else { return [] }
+    private var badgeInputs: LiveStamp {
+        guard badgeEntry != nil, live.canWrite else { return LiveStamp() }
         let input = live.requestInput(overview: true)
-        return live.state.values(for: badgeFields, input: input)
+        return live.state.stamp(for: badgeFields, input: input)
     }
 
 }
@@ -302,7 +512,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var nativeTabs = [Screen.Entry]()
     private weak var pressedTab: UIView?
     private var nativePath: String?
-    private var warming: Task<Void, Never>?
+    private var sourcePages = [String: DashboardHost]()
+    private var catalogWarmup: Task<Void, Never>?
     private var currentTab = "/"
     private var dashboardEntries = [Screen.Entry]()
     private var nativeBadges: [String: Int]?
@@ -314,7 +525,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var commandsAbove = false
     private weak var screenSheet: UIViewController?
     private let liveDirectory: URL
-    private var checking = true
+    private weak var launchIndicator: UIActivityIndicatorView?
+    private var checking = true {
+        didSet { if !checking { launchIndicator?.removeFromSuperview() } }
+    }
     private var nativeMode: String?
     private var loginScreen: UIHostingController<SignIn>?
     private var manualKey: String { "factoryManualSignIn." + host }
@@ -355,7 +569,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private var launchURL: URL?
 
-    private var dashboard: Dashboard { Dashboard(origin: origin) }
+    private lazy var dashboard: Dashboard = {
+        let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        let schemes = types?.first?["CFBundleURLSchemes"] as? [String]
+        return Dashboard(origin: origin, linkScheme: schemes?.first ?? "factory")
+    }()
 
     private func isFactory(_ url: URL?) -> Bool { dashboard.isFactory(url) }
 
@@ -365,6 +583,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             launchURL = destination
             if checking && unavailableView != nil { retryUnavailable() }
         } else {
+            if nativePath != nil, let sheet = presentedViewController {
+                sheet.dismiss(animated: false) { [weak self] in self?.openLink(url) }
+                return
+            }
             signInTask?.cancel()
             authentication?.cancel()
             filterSheet?.dismiss(animated: false)
@@ -384,10 +606,21 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         super.viewDidLoad()
         view.backgroundColor = FactoryScene.canvas
         delegate = self
-        tabBarMinimizeBehavior = .onScrollDown
+        mode = .tabBar
+        tabBarMinimizeBehavior = .never
         // Duo can host the tabs in its floating toolbar, outside UITabBar.
         view.addInteraction(UIContextMenuInteraction(delegate: self))
         setTabBarHidden(true, animated: false)
+        let indicator = UIActivityIndicatorView(style: .large)
+        indicator.accessibilityLabel = "Connecting to Forge"
+        indicator.center = view.center
+        indicator.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin, .flexibleRightMargin]
+        view.addSubview(indicator)
+        launchIndicator = indicator
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            if self?.checking == true && self?.unavailableView == nil { indicator.startAnimating() }
+        }
         checkSession()
         network?.pathUpdateHandler = { [weak self] path in self?.routeChanged(path) }
         network?.start(queue: .main)
@@ -433,7 +666,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 if let signedIn = status.signedIn,
                    status.mode == "pairing" || (status.mode == "oidc" && status.nativeHandoff == true) {
                     nativeMode = status.mode
-                    nativeTabs = status.tabs
+                    nativeTabs = Screen.Entry.mobileTabs(status.tabs)
                     if !nativeTabs.isEmpty {
                         accents = status.accents
                         applyAccent()
@@ -456,7 +689,16 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                         return
                     }
                 }
-                loadPage(dashboard.resolve(launchURL, restoring: lastPage))
+                // Only a confirmed session can display saved private rows.
+                if status.signedIn == true, !nativeTabs.isEmpty {
+                    await live?.restoreTabPreviews()
+                    try Task.checkCancellation()
+                }
+                let destination = dashboard.resolve(launchURL, restoring: lastPage)
+                if launchURL == nil, !nativeTabs.isEmpty, let path = dashboard.returnPath(destination),
+                   let paths = live?.restoredStack(endingAt: path, dashboard: dashboard) {
+                    restoreNavigation(paths)
+                } else { loadPage(destination) }
                 launchURL = nil
             } catch {
                 guard !Task.isCancelled else { return }
@@ -467,13 +709,14 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func clearLiveState() {
-        warming?.cancel()
-        warming = nil
+        catalogWarmup?.cancel()
+        catalogWarmup = nil
         nativeBadges = nil
         savedViews.removeAll()
         removeDetail()
         screenSheet?.dismiss(animated: false)
         startSheet?.dismiss(animated: false)
+        sourcePages.removeAll()
         live?.logout()
         live = nil
     }
@@ -544,13 +787,31 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private func rememberPage(_ url: URL?) {
         guard loginScreen == nil, let url, dashboard.keepsPage(url) else { return }
-        if nativePath != nil { live?.rememberList(url, dashboard: dashboard) }
-        defaults.set(url.absoluteString, forKey: FactoryScene.lastPageKey)
+        // Lists opened from Now are temporary drill-downs, not new defaults
+        // for another tab.
+        if nativePath != nil && (currentTab != "/" || !["/runs", "/queue"].contains(url.path)) {
+            live?.rememberList(url, dashboard: dashboard)
+        }
+        var destination = url
+        if nativePath != nil, !restoringNavigation, let nav = selectedViewController as? UINavigationController,
+           let top = nav.topViewController as? DashboardHost, !top.localDetail,
+           dashboard.returnPath(url) == top.address {
+            let paths = nav.viewControllers.compactMap { $0 as? DashboardHost }.filter { !$0.localDetail }
+                .flatMap { [$0.address] + $0.inspectorPaths }
+            if let last = paths.last.flatMap(dashboard.localPage), dashboard.keepsPage(last) {
+                destination = last
+                live?.rememberStack(paths, dashboard: dashboard)
+            }
+        }
+        if !restoringNavigation { defaults.set(destination.absoluteString, forKey: FactoryScene.lastPageKey) }
     }
 
     func resume() {
         if unavailableView != nil { retryUnavailable() }
-        else if nativePath != nil { live?.foreground() }
+        else if nativePath != nil, let live, live.connection != .live {
+            live.foreground()
+            prepareTabs(live)
+        }
         else if rail?.signedIn == true {
             live?.dashboardConnection(rail?.connected == true)
             live?.reconcile()
@@ -558,7 +819,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     func suspend() {
-        warming?.cancel()
+        catalogWarmup?.cancel()
         live?.suspend()
     }
 
@@ -656,6 +917,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         layoutCommands(force: false)
     }
 
+    private var verticalTabs: Bool {
+        nativePath != nil && !nativeTabs.isEmpty && traitCollection.verticalBarEdge != .unspecified
+    }
+
     private func layoutCommands(force: Bool) {
         // The Duo moves its tabs from the side to the bottom during rotation.
         // In that posture UIKit puts the navigation toolbar behind the tabs.
@@ -671,7 +936,19 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     fileprivate func updateNativeToolbar(_ page: DashboardHost) {
         guard let nav = page.navigationController, nav.topViewController === page else { return }
-        place(page.commands, on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
+        let items = page.commands
+        let hasBack = (items.first as? PageToolbar.Item)?.symbol == "chevron.backward"
+        let lead = hasBack ? 1 : 0
+        // Leave room for the title on horizontal bars. In the rail the
+        // Queue menu and ticket actions can stay directly accessible.
+        let limit: Int
+        if verticalTabs && URLComponents(string: page.address)?.path == "/queue" && nav.viewControllers.count == 1 {
+            limit = 4
+        } else if verticalTabs && items.contains(where: { $0.menu != nil }) { limit = 5 }
+        else if verticalTabs && nav.viewControllers.count > 1 { limit = 4 }
+        else { limit = 3 }
+        let commands = Array(items.prefix(lead)) + PageToolbar.visibleItems(Array(items.dropFirst(lead)), limit: limit)
+        place(commands, on: page, in: nav, back: nav.viewControllers.count > 1, adaptive: true)
     }
 
     private func updateToolbar(_ rail: RailState, in nav: UINavigationController) {
@@ -716,19 +993,40 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         // On Duo keep the page actions reachable. UIKit folds the tabs into
         // one expandable button when space in the vertical bar runs short.
         content.navigationItem.verticalBarCompressionBehavior = .prefersBarItems
-        for item in items { item.visibilityPriority = .high }
-        let above = adaptive && commandsAbove && !items.isEmpty
-        // A bar item can belong to only one bar. Detach from the old one
-        // before installing on the new one, including the return to the side.
-        if above {
-            content.setToolbarItems(nil, animated: false)
-            content.navigationItem.rightBarButtonItems = Array(items.reversed())
-        } else {
-            if adaptive { content.navigationItem.rightBarButtonItems = nil }
-            content.setToolbarItems(items, animated: false)
+        let page = content as? DashboardHost
+        // A native page's navigation bar also carries its title, so it shows
+        // there even with no commands.
+        let above = adaptive && (commandsAbove || (page != nil && verticalTabs)) && (!items.isEmpty || page != nil)
+        page?.showHeader(above: commandsAbove)
+        // A root page's own Back leads the bar, where a pushed page has UIKit's.
+        let first = items.first as? PageToolbar.Item
+        let lead = page != nil && above && nav.viewControllers.count == 1 && first?.symbol == "chevron.backward" ? first : nil
+        let left = page == nil ? nil : content.navigationItem.leftBarButtonItem
+        let right = content.navigationItem.rightBarButtonItems ?? []
+        let bottom = content.toolbarItems ?? []
+        let settled = above ? bottom.isEmpty && (left != nil) == (lead != nil) : (!adaptive || right.isEmpty) && left == nil
+        let installed = above ? [left].compactMap({ $0 }) + right.reversed() : bottom
+        if !settled || !PageToolbar.adopt(items, onto: installed, in: nav.viewIfLoaded?.window) {
+            for item in items { item.visibilityPriority = .high }
+            // A bar item can belong to only one bar. Detach from the old one
+            // before installing on the new one, including the return to the side.
+            if above {
+                content.setToolbarItems(nil, animated: false)
+                if page != nil { content.navigationItem.leftBarButtonItem = lead }
+                content.navigationItem.setRightBarButtonItems(Array(items.dropFirst(lead == nil ? 0 : 1).reversed()),
+                    animated: !verticalTabs && content.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil && !UIAccessibility.isReduceMotionEnabled)
+            } else {
+                if left != nil { content.navigationItem.leftBarButtonItem = nil }
+                if adaptive { content.navigationItem.rightBarButtonItems = nil }
+                content.setToolbarItems(items, animated: false)
+            }
         }
-        nav.setToolbarHidden(above || items.isEmpty, animated: false)
-        nav.setNavigationBarHidden(adaptive && !back && !above, animated: false)
+        // Even setting the same visibility can synchronously lay out the Duo
+        // tab bar and re-enter this bridge while a section menu is dismissing.
+        let hideToolbar = above || items.isEmpty
+        let hideNavigation = adaptive && !back && !above
+        if nav.isToolbarHidden != hideToolbar { nav.setToolbarHidden(hideToolbar, animated: false) }
+        if nav.isNavigationBarHidden != hideNavigation { nav.setNavigationBarHidden(hideNavigation, animated: false) }
     }
 
     private func removeDetail() {
@@ -785,9 +1083,19 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         command("coverDetail", path: detail.hidden ? "" : detail.id)
     }
 
-    private func settingsView(_ live: LiveStore, address: String?) -> SettingsView {
+    private func settingsView(_ live: LiveStore, address: String?, pushed: Bool = false, editorID: String? = nil) -> SettingsView {
         return SettingsView(draft: live.settings, tokens: live.tokens, live: live,
-                    address: address, close: nativePath == nil ? nil : { [weak self] in self?.back() }, browser: { [weak self] path in
+                    address: address, pushed: pushed, editorID: editorID,
+                    pushEditor: nativePath == nil ? nil : { [weak self] path, id in
+                        guard let self, self.live === live, self.nativePath != nil else { return }
+                        self.showNative(path, drillDown: true, settingsEditor: id)
+                    }, close: nativePath == nil ? nil : { [weak self] in self?.back() },
+                    onTabChange: nativePath == nil ? nil : { [weak self] path in
+                        guard let self, self.live === live, self.nativePath != nil else { return }
+                        self.nativePath = path
+                        ((self.selectedViewController as? UINavigationController)?.topViewController as? DashboardHost)?.address = path
+                        self.rememberPage(self.dashboard.localPage(path))
+                    }, browser: { [weak self] path in
                         guard let self, self.live === live, let url = self.dashboard.localPage(path) else { return }
                         UIApplication.shared.open(url)
                     }, copyLink: { [weak self] path in
@@ -802,7 +1110,31 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     // Keep the legacy rail as an independent rollback destination. No browser
     // history, script messages or page loads participate in a native visit.
-    private func showNative(_ path: String, initial: [String: String] = [:], replacing: Bool = false) {
+    private var restoringNavigation = false
+    private var restoringPanes = [String]()
+
+    private func restoreNavigation(_ paths: [String]) {
+        guard let root = paths.first else { return }
+        restoringNavigation = true
+        defer {
+            restoringNavigation = false
+            restoringPanes = []
+            if let top = (selectedViewController as? UINavigationController)?.topViewController as? DashboardHost {
+                restore(top)
+            }
+        }
+        let descendants = Array(paths.dropFirst())
+        if view.bounds.width >= 580 { restoringPanes = descendants }
+        showNative(root)
+        guard nativePath != nil else { return }
+        for path in restoringPanes.isEmpty && view.bounds.width >= 580 ? [] : descendants {
+            guard nativePath != nil else { break }
+            showNative(path, drillDown: true)
+        }
+    }
+
+    private func showNative(_ path: String, initial: [String: String] = [:], replacing: Bool = false,
+                            fromListPane: Bool = false, drillDown: Bool = false, settingsEditor: String? = nil, prepared: Screen? = nil) {
         guard !nativeTabs.isEmpty, let live else { return }
         let path = dashboard.canonicalPath(path)
         let parts = URLComponents(string: path)
@@ -831,7 +1163,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         else if base == "/cleanup" { entry = storageEntry }
         else if base == "/run-summary" { entry = screenEntry }
         else { entry = dashboardEntries.first { $0.route == base } }
-        guard let entry, entry.valid else { rollback(path); return }
+        guard let entry, entry.valid else {
+            if prepared == nil { rollback(path) }
+            return
+        }
         let first = nativePath == nil
         if first {
             setViewControllers(nativeTabs.map {
@@ -844,20 +1179,83 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         // Drill-downs belong to the tab they came from. A cold link starts
         // on the destination's owning tab, with Back to its list.
         let owner = nativeTabs.firstIndex { $0.route == tab } ?? nativeTabs.firstIndex { $0.route == "/controls" } ?? 0
-        let index = first || (subject == nil && base == tab && nativeTabs[owner].route == base) ? owner : selectedIndex
-        if selectedIndex != index { selectedIndex = index }
-        guard let nav = selectedViewController as? UINavigationController else { return }
+        let isDetail = subject != nil || (base == "/queue" && value("epic") != nil)
+        let opensTab = !drillDown && !isDetail && nativeTabs[owner].route == base
+        let index = first || opensTab ? owner : selectedIndex
+        guard let nav = viewControllers?[index] as? UINavigationController else { return }
+        if let prepared {
+            // Pre-mount only an untouched root. Never change the active tab,
+            // history, or a stack the user visited while its read was pending.
+            guard opensTab, !first, entry.route == prepared.route, selectedIndex != index,
+                  !(nav.topViewController is DashboardHost) else { return }
+        } else if selectedIndex != index { selectedIndex = index }
         let previous = nav.topViewController as? DashboardHost
-        let push = previous != nil && previous?.address != path && !replacing
-        nativePath = path
-        currentTab = nativeTabs[index].route
+        let sibling = fromListPane && subject != nil && previous != nil
+        // A link back to an open destination should unwind to the existing
+        // page, keeping its draft, filters and scroll position intact.
+        if !first && !replacing && !sibling && initial.isEmpty && settingsEditor == nil,
+           let existing = nav.viewControllers.last(where: { controller in
+               guard let host = controller as? DashboardHost, !host.localDetail else { return false }
+               if host.address == path { return true }
+               guard let ticket, base == "/queue", let old = URLComponents(string: host.address),
+                     old.path == base else { return false }
+               return old.queryItems?.first(where: { $0.name == "ticket" })?.value?.uppercased() == ticket
+           }) as? DashboardHost {
+            if existing === previous { restore(existing) }
+            else { nav.popToViewController(existing, animated: !UIAccessibility.isReduceMotionEnabled) }
+            return
+        }
+        if base == "/settings", settingsEditor == nil, initial.isEmpty,
+           let settings = nav.viewControllers.compactMap({ $0 as? DashboardHost }).last(where: {
+               !$0.localDetail && $0.address.hasPrefix("/settings")
+           }) {
+            settings.chrome.settingsPath = path
+            settings.address = path
+            nav.popToViewController(settings, animated: !UIAccessibility.isReduceMotionEnabled)
+            restore(settings)
+            return
+        }
+        let sourceRoot = opensTab && base == "/sources" && initial.isEmpty
+        if sourceRoot, let retained = sourcePages[entry.route],
+           retained.address == path || entry.route == "/settings" {
+            retained.address = path
+            if entry.route == "/settings" { retained.chrome.settingsPath = path }
+            if previous !== retained { installRoot(retained, in: nav, transition: true) }
+            restore(retained)
+            return
+        }
+        let rootVisit = opensTab && initial.isEmpty
+        let localDetail = settingsEditor != nil || initial["edit"] != nil || initial["expanded"] != nil
+        let push = !rootVisit && !sibling && previous != nil && (previous?.address != path || localDetail) && !replacing
+        if prepared == nil {
+            nativePath = path
+            currentTab = nativeTabs[index].route
+        }
         func mounted<Content: View>(_ view: Content) -> DashboardHost {
             let badges = ["/", "/controls"].contains(entry.route) ? nil : dashboardEntries.first { $0.route == "/controls" }
-            let content = DashboardContent(live: live, badgeEntry: badges, settings: entry.route == "/settings", countsChanged: { [weak self] counts in
+            let options = badges.map { normalizedScreenInput($0, run: nil, input: [:]) } ?? [:]
+            let content = DashboardContent(live: live, badgeEntry: badges, badgeOptions: options, settings: entry.route == "/settings", sessionExpired: { [weak self, weak live] in
+                Task { @MainActor in
+                    guard let self, let live, self.live === live else { return }
+                    await self.endSession()
+                }
+            }, countsChanged: { [weak self] counts in
                 guard let self, self.live === live, self.nativePath != nil else { return }
                 self.updateBadges(self.nativeTabs.map { counts[$0.route] ?? 0 })
-            }, content: view)
-            let host = DashboardHost(rootView: AnyView(content))
+            }, openRun: { [weak self] path in self?.follow(path, copy: false) }, content: view)
+            // Only the detail changes identity. Keep the same host and the
+            // companion's scroll position, filters, and local selection.
+            if sibling, let previous {
+                previous.address = path
+                previous.rootView = AnyView(content.environment(\.toolbarPosture, previous.chrome))
+                return previous
+            }
+            let chrome = ToolbarPosture()
+            chrome.above = commandsAbove
+            let host = DashboardHost(rootView: AnyView(content.environment(\.toolbarPosture, chrome)))
+            host.view.backgroundColor = FactoryScene.canvas
+            host.chrome = chrome
+            host.localDetail = localDetail
             host.address = path
             host.navigationItem.verticalBarCompressionBehavior = .prefersBarItems
             host.navigationItem.backButtonDisplayMode = .minimal
@@ -865,24 +1263,46 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         }
         let root: DashboardHost
         if entry.route == "/settings" {
-            root = mounted(settingsView(live, address: path).onReceive(live.settings.requiresDashboard) { [weak self] in
-                guard let self, self.live === live, self.nativePath == path else { return }
-                self.rollback(path)
-            })
+            let isPushed = push || (!rootVisit && nav.viewControllers.count > 1)
+            root = mounted(LiveSettingsView(live: live, view: settingsView(live, address: path, pushed: isPushed, editorID: settingsEditor))
+                .onReceive(live.settings.requiresDashboard) { [weak self] in
+                    guard let self, self.live === live, let current = self.nativePath,
+                          current.hasPrefix("/settings") || current.hasPrefix("/sources?view=") else { return }
+                    self.rollback(current)
+                })
         } else {
             let list = ["/queue", "/runs", "/cleanup", "/sources"].contains(entry.route)
-            var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil)
+            let tabTitle = ["/sources", "/queue"].contains(entry.route) ? nativeTabs[owner].text : nil
+            var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil, titleOverride: tabTitle, tabRoot: rootVisit)
+            if let prepared { screen.seedPreview(prepared) }
             screen.initialStart = initial
+            if settingsEntry?.valid == true {
+                screen.showRepairs = { [weak self, weak live] identity in
+                    guard let self, let live, self.live === live, self.nativePath != nil else { return }
+                    let catalog = RepairCatalog(draft: live.settings, state: live.state)
+                    let record = identity.flatMap { key in
+                        catalog?.projects.lazy.flatMap(\.watches).first { $0.workflow?.id == key }?.id
+                    }
+                    self.showNative("/settings/repair", drillDown: true, settingsEditor: record)
+                }
+            }
+            if entry.route == "/queue" || entry.route == "/cleanup" {
+                screen.openDetail = { [weak self] route, fields in
+                    guard let self, self.live === live, self.nativePath != nil else { return }
+                    self.showNative(route, initial: fields, drillDown: true)
+                }
+            }
             screen.opening = subject.flatMap { live.summary(for: $0) }
             screen.standalone = true
-            screen.back = !push && nav.viewControllers.count == 1 && (subject != nil || base != currentTab)
+            screen.back = !push && nav.viewControllers.count == 1 &&
+                (isDetail || base != currentTab)
             screen.systemBars = true
             if base == "/start" || base == "/start/new" {
                 screen.start = live
                 screen.link = base == "/start" ? (query.filter { $0.name == "ticket" }.count == 1 ? ticket ?? "" : "") : nil
                 screen.investigate = initial["investigate"] != nil
             }
-            if base == "/runs" {
+            if !localDetail && (base == "/runs" || base == "/queue" && !isDetail), starts.contains(where: { $0.route == "/start/new" && $0.valid }) {
                 screen.compose = { [weak self] in self?.showNative("/start/new") }
             }
             if base == "/runs", let summary = screenEntry, summary.valid {
@@ -892,12 +1312,67 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 configureDashboard(&screen, entry: entry, live: live)
             }
             var host = StartScreen(live: live, screen: screen, queue: entry.route == "/queue")
+            if subject == nil, !localDetail, ["/queue", "/runs", "/cleanup", "/", "/sources"].contains(entry.route) {
+                host.inspector = { [weak self, weak live] path, fields in
+                    guard let self, let live, self.live === live, self.dashboard.localPage(path) != nil,
+                          let parts = URLComponents(string: path) else { return nil }
+                    let query = parts.queryItems ?? []
+                    let item: Screen.Entry?
+                    var id: String?
+                    if let key = query.first(where: { $0.name == "ticket" })?.value, Screen.Link.ticketPath(key) != nil {
+                        item = self.ticketEntry
+                        id = key.uppercased()
+                    } else if parts.path.hasPrefix("/runs/") {
+                        item = self.detailEntry
+                        id = String(parts.path.dropFirst(6))
+                    } else if parts.path == "/queue", query.contains(where: { $0.name == "epic" }), fields.isEmpty {
+                        item = self.queueEntry
+                    } else if parts.path == "/cleanup", fields["expanded"] != nil {
+                        item = self.storageEntry
+                    } else { return nil }
+                    guard let item, item.valid else { return nil }
+                    var detail = self.screenView(item, live: live, run: id, address: path)
+                    detail.queue = item.route == "/queue"
+                    detail.initialStart = fields
+                    detail.opening = id.flatMap { live.summary(for: $0) }
+                    detail.standalone = true
+                    detail.systemBars = true
+                    detail.back = true
+                    detail.save = { _, _ in }
+                    detail.openDetail = { [weak self] path, input in
+                        self?.showNative(path, initial: input, drillDown: true)
+                    }
+                    return detail
+                }
+            }
+            var panes = [String]()
+            if host.inspector != nil {
+                if !restoringPanes.isEmpty, prepared == nil, host.restoreInspectors(restoringPanes) {
+                    panes = restoringPanes
+                    restoringPanes = []
+                }
+                host.onInspect = { [weak self] paths in
+                    guard let self, self.live === live,
+                          let top = (self.selectedViewController as? UINavigationController)?.topViewController as? DashboardHost,
+                          URLComponents(string: top.address)?.path == base else { return }
+                    top.inspectorPaths = paths
+                    self.rememberPage(self.dashboard.localPage(top.address))
+                }
+            }
             if subject != nil, let parent = entry.route == "/ticket" ? queueEntry : listEntry {
                 var parentAddress = URLComponents()
                 parentAddress.path = parent.route
-                let filters = query.filter { $0.name != "ticket" }
-                if !filters.isEmpty { parentAddress.queryItems = filters }
-                var companion = screenView(parent, live: live, address: parentAddress.string)
+                let filters = (parts?.percentEncodedQueryItems ?? []).filter { $0.name.removingPercentEncoding != "ticket" }
+                if !filters.isEmpty { parentAddress.percentEncodedQueryItems = filters }
+                else if parent.route == "/runs" {
+                    // Run URLs have no list query. Preserve the triggering list,
+                    // including its filter order and repeated values.
+                    let origin = previous.flatMap { URLComponents(string: $0.address)?.path == "/runs" ? $0.address : nil }
+                        ?? live.tabAddress("/runs", dashboard: dashboard)
+                    parentAddress.percentEncodedQuery = URLComponents(string: origin)?.percentEncodedQuery
+                }
+                var companion = screenView(parent, live: live, address: parentAddress.string,
+                                           titleOverride: Screen.mobileTitle(parent.route), fromListPane: true)
                 companion.standalone = true
                 companion.systemBars = true
                 companion.companion = true
@@ -905,14 +1380,45 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 host.companion = companion
             }
             root = mounted(host)
+            root.inspectorPaths = panes
         }
-        if push {
-            nav.pushViewController(root, animated: !UIAccessibility.isReduceMotionEnabled)
-        } else {
+        if rootVisit {
+            if sourceRoot { sourcePages[entry.route] = root }
+            installRoot(root, in: nav, transition: sourceRoot && previous != nil && prepared == nil)
+        } else if push {
+            nav.pushViewController(root, animated: !restoringNavigation && !UIAccessibility.isReduceMotionEnabled)
+        } else if !sibling {
             nav.setViewControllers(Array(nav.viewControllers.dropLast()) + [root], animated: false)
+        }
+        if prepared != nil {
+            // UIKit normally defers layout of inactive navigation stacks until
+            // selection. Resolve the first visible rows while the run loop is
+            // idle, outside tracking mode, without appearing or changing tabs.
+            RunLoop.main.perform(inModes: [.default]) { [weak self, weak nav, weak root] in
+                MainActor.assumeIsolated {
+                    guard let self, let nav, let root, self.live === live,
+                          self.selectedViewController !== nav, nav.topViewController === root,
+                          self.viewIfLoaded?.window != nil else { return }
+                    nav.view.frame = self.view.bounds
+                    nav.view.setNeedsLayout()
+                    nav.view.layoutIfNeeded()
+                    _ = root.sizeThatFits(in: self.view.bounds.size)
+                    root.view.layoutIfNeeded()
+                }
+            }
+            return
         }
         if let url = dashboard.localPage(path) { rememberPage(url) }
         live.select(.init(sections: [.upNext, .epics, .sessionTickets]))
+        if first { prepareTabs(live) }
+    }
+
+    private func installRoot(_ root: DashboardHost, in nav: UINavigationController, transition: Bool) {
+        let install = { nav.setViewControllers([root], animated: false) }
+        if transition && !UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(with: nav.view, duration: 0.18, options: [.transitionCrossDissolve, .allowUserInteraction],
+                              animations: install)
+        } else { install() }
     }
 
     private func back() {
@@ -947,7 +1453,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private func rollback(_ path: String) {
         let url = dashboard.localPage(path) ?? dashboard.resolve(nil, restoring: lastPage)
-        warming?.cancel()
+        catalogWarmup?.cancel()
+        sourcePages.removeAll()
         nativeTabs = []
         nativePath = nil
         live?.suspend()
@@ -955,11 +1462,12 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         loadPage(url)
     }
 
-    private func follow(_ path: String, copy: Bool) {
+    private func follow(_ path: String, copy: Bool, fromListPane: Bool = false) {
         if nativePath != nil, !copy {
             if dashboard.localPage(path) != nil || Screen.Entry.extensionRoute(path) {
-                let replace = nativePath == "/sources" && path.hasPrefix("/sources?view=")
-                showNative(path, replacing: replace)
+                let replace = nativePath?.hasPrefix("/sources") == true && (path == "/sources" || path.hasPrefix("/sources?view="))
+                let drillDown = nativePath == "/" && ["/runs", "/queue"].contains(URLComponents(string: path)?.path ?? "")
+                showNative(path, replacing: replace, fromListPane: fromListPane, drillDown: drillDown)
             }
             return
         }
@@ -973,36 +1481,53 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         } else { command("openPage", path: path) }
     }
 
-    // Once the first useful page is ready, prepare the two heavy lists serially.
-    // These are read-only previews. A visit always validates with a fresh read.
-    private func prepareLists(after route: String, live: LiveStore) {
-        guard warming == nil, self.live === live, nativePath != nil,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        let entries = [queueEntry, listEntry].compactMap { $0 }.filter { $0.route != route && ["/queue", "/runs"].contains($0.route) }
-        warming = Task(priority: .utility) { [weak self] in
-            for entry in entries {
-                guard let self, self.live === live, !Task.isCancelled, self.nativePath != nil,
-                      live.connection != .offline else { return }
-                let path = live.tabAddress(entry.route, dashboard: dashboard)
-                if self.nativePath == path { continue }
-                let address = URLComponents(string: path)?.percentEncodedQuery ?? ""
-                var input = ["address": address, "offset": "0"]
-                if entry.route == "/queue" {
-                    input.merge(ScreenView.queueOptions(live.startDraft)) { _, new in new }
-                    input.merge(live.requestInput(overview: false)) { _, new in new }
-                    input["expanded"] = ""
-                }
-                do { _ = try await live.screen(entry, input: input) }
-                catch LiveError.revoked {
-                    guard !Task.isCancelled, self.live === live else { return }
-                    await self.endSession()
-                    return
-                } catch { return }
+    private func prepareTabs(_ live: LiveStore) {
+        guard let nativePath, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        for (index, tab) in nativeTabs.enumerated() where index != selectedIndex {
+            guard let nav = viewControllers?[index] as? UINavigationController,
+                  !(nav.topViewController is DashboardHost) else { continue }
+            let route = tab.route
+            let path = live.tabAddress(route, dashboard: dashboard)
+            let parts = URLComponents(string: path)
+            // Discovery, releases and imports share the settings catalog.
+            if route == "/sources", let view = parts?.queryItems?.first(where: { $0.name == "view" })?.value,
+               !view.isEmpty, view != "triage" { continue }
+            var input = normalizedScreenInput(tab, run: nil, input: [:])
+            if ["/runs", "/queue", "/sources"].contains(route) {
+                input["address"] = parts?.percentEncodedQuery ?? ""
+                input["offset"] = "0"
+            }
+            if route == "/queue" {
+                input.merge(ScreenView.queueOptions(live.startDraft)) { _, value in value }
+                input["expanded"] = ""
+            }
+            live.prepareTab(tab, input: input) { [weak self, weak live] page in
+                guard let self, let live, self.live === live, self.nativePath != nil,
+                      live.tabAddress(route, dashboard: self.dashboard) == path else { return }
+                self.showNative(path, prepared: page)
+            }
+        }
+        if settingsEntry?.valid == true, live.settings.page == nil, !nativePath.hasPrefix("/settings"),
+           !nativePath.hasPrefix("/sources?view="), currentTab != "/controls" {
+            catalogWarmup?.cancel()
+            catalogWarmup = Task(priority: .utility) { [weak live] in
+                guard let live, !Task.isCancelled, live.settings.page == nil else { return }
+                await live.settings.perform(.status)
             }
         }
     }
 
-    private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil) -> ScreenView {
+    private func normalizedScreenInput(_ entry: Screen.Entry, run: String?, input: [String: String]) -> [String: String] {
+        var values = run.map { ["id": $0] } ?? input
+        if entry.route == "/controls", dashboardEntries.contains(where: { $0.route == entry.route }) {
+            values["appearance"] = rail?.appearance ?? defaults.string(forKey: FactoryScene.appearanceKey)
+            values["palette"] = rail?.palette ?? defaults.string(forKey: "factoryPalette")
+        }
+        return values
+    }
+
+    private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil,
+                            titleOverride: String? = nil, fromListPane: Bool = false, tabRoot: Bool = false) -> ScreenView {
         if nativePath == nil { live.dashboardConnection(rail?.connected == true) }
         let close: () -> Void = { [weak self] in
             guard let self, self.live === live else { return }
@@ -1015,28 +1540,23 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 self.removeDetail()
             } else { self.screenSheet?.dismiss(animated: true) }
         }
-        return ScreenView(title: entry.text, load: { [weak self] input in
+        return ScreenView(title: titleOverride ?? entry.text, load: { [weak self] input in
             do {
-                var values = run.map { ["id": $0] } ?? input
-                if entry.route == "/controls", self?.dashboardEntries.contains(where: { $0.route == entry.route }) == true {
-                    values["appearance"] = self?.rail?.appearance ?? self?.defaults.string(forKey: FactoryScene.appearanceKey)
-                    values["palette"] = self?.rail?.palette ?? self?.defaults.string(forKey: "factoryPalette")
-                }
+                var values = self?.normalizedScreenInput(entry, run: run, input: input) ?? (run.map { ["id": $0] } ?? input)
                 if entry.route == "/cleanup" {
                     let states = self?.nativePath == nil ? self?.rail?.cleanupStates :
                         Array(repeating: "queued", count: live.queuedCleanup) + live.cleanups.map { $0.state.rawValue }
                     values["operations"] = states?.suffix(100).joined(separator: ",")
                 }
                 let page = try await live.screen(entry, input: values)
-                if let run, page.layout != "detail" || (page.state != "error" && page.head?.id != run) { throw LiveError.missing }
-                self?.prepareLists(after: entry.route, live: live)
+                if let run, page.layout != "detail" || (page.state != "error" && page.head?.id != run) { throw LiveError.invalid }
                 return page
             } catch LiveError.revoked {
                 if let self, self.live === live, !Task.isCancelled { await self.endSession() }
                 throw LiveError.revoked
             } catch {
                 guard !Task.isCancelled else { throw CancellationError() }
-                guard let failure = error as? LiveError, failure == .missing || failure == .invalid else { throw error }
+                guard error as? LiveError == .missing else { throw error }
                 if let self, self.live === live, let path = self.nativePath {
                     self.rollback(path)
                     throw CancellationError()
@@ -1056,13 +1576,15 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             }
         }, follow: { [weak self] path, copy in
             guard let self, self.live === live else { return }
-            self.follow(path, copy: copy)
-        }, close: close, preview: { input in
-            live.preview(entry.route, input: run.map { ["id": $0] } ?? input)
-        }, inline: run != nil, address: address, live: live, saved: savedViews[entry.route] ?? Screen.ListState(), save: { [weak self] state, apply in
+            self.follow(path, copy: copy, fromListPane: fromListPane)
+        }, close: close, preview: { [weak self] input in
+            live.preview(entry.route, input: self?.normalizedScreenInput(entry, run: run, input: input) ?? (run.map { ["id": $0] } ?? input))
+        }, inline: run != nil, address: address, live: live, saved: savedViews[entry.route] ?? Screen.ListState(), save: { [weak self, temporary = !tabRoot && nativePath != nil && currentTab == "/"] state, apply in
             guard let self, self.live === live, let query = state.address else { return }
-            self.savedViews[entry.route] = state
-            if self.nativePath != nil || entry.route != "/queue" { self.savedViews[entry.route]?.finish() }
+            if !temporary {
+                self.savedViews[entry.route] = state
+                if self.nativePath != nil || entry.route != "/queue" { self.savedViews[entry.route]?.finish() }
+            }
             if self.nativePath != nil {
                 if apply, self.nativePath?.split(separator: "?").first.map(String.init) == entry.route, self.nativePath?.contains("ticket=") != true {
                     let path = entry.route + (query.isEmpty ? "" : "?" + query)
@@ -1105,12 +1627,17 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 guard subject == run, let start = self.starts.first(where: { $0.route == "/start" }),
                       self.presentedViewController == nil else { return }
                 if self.nativePath != nil {
-                    self.showNative("/start?ticket=" + run, initial: action.intent == "investigateTicket" ? ["investigate": run] : [:])
+                    var input = ScreenView.queueOptions(live.startDraft)
+                    input["afterPlanId"] = nil
+                    input["review"] = "yes"
+                    if action.intent == "investigateTicket" { input["investigate"] = run }
+                    self.showNative("/start?ticket=" + run, initial: input)
                 } else { self.openStart(start, live: live, prefill: run, panelAction: action.intent) }
             } else if let path = self.nativePath {
                 self.perform(live) {
                     try await live.ticketAction(action)
-                    if self.nativePath == path { self.showNative(path, replacing: true) }
+                    if self.nativePath == path, let nav = self.selectedViewController as? UINavigationController,
+                       let page = nav.topViewController as? DashboardHost { page.chrome.ticketRevision += 1 }
                 }
             } else {
                 let payload = ["key": run, "intent": action.intent, "subject": subject, "plans": action.values?["plans"] ?? ""]
@@ -1130,7 +1657,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             catch {
                 guard self.live === live else { return }
                 if error as? LiveError == .revoked { await self.endSession(); return }
-                let alert = UIAlertController(title: "Action unavailable", message: "Refresh and check the current state.", preferredStyle: .alert)
+                let message = if case LiveError.rejected(let reason) = error { reason } else { "Refresh and check the current state." }
+                let alert = UIAlertController(title: "Action unavailable", message: message, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "OK", style: .default))
                 self.present(alert, animated: true)
             }
@@ -1139,28 +1667,57 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private func openThread(_ id: String, job: Bool, live: LiveStore) {
         guard nativePath != nil else { command(job ? "openSession" : "openThread", path: id); return }
+        let host = (selectedViewController as? UINavigationController)?.topViewController as? DashboardHost
+        guard host?.chrome.openingSession == nil else { return }
+        host?.chrome.openingSession = id
         perform(live) {
+            defer { host?.chrome.openingSession = nil }
             let url = try await live.sessionLink(id, job: job)
-            if self.live === live { _ = await UIApplication.shared.open(url) }
+            if self.live === live, !(await UIApplication.shared.open(url)) {
+                throw LiveError.rejected("Couldn’t open this session. Check that T3 Code is installed.")
+            }
         }
     }
 
     private func applyAccent() {
-        func color(_ hex: String?) -> UIColor? {
-            guard let hex, hex.first == "#", hex.count == 7, let rgb = UInt32(hex.dropFirst(), radix: 16) else { return nil }
-            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
-                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        view.tintColor = accent(defaults.string(forKey: "factoryPalette") ?? "factory")
+    }
+
+    private func accent(_ name: String) -> UIColor? {
+        func color(_ raw: String?) -> UIColor? {
+            guard let raw else { return nil }
+            if raw.first == "#", raw.count == 7, let rgb = UInt32(raw.dropFirst(), radix: 16) {
+                return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                               blue: CGFloat(rgb & 255) / 255, alpha: 1)
+            }
+            // The dashboard also sends numeric oklch(L C h). Convert the
+            // polar coordinates to Oklab, then to linear sRGB.
+            guard raw.hasPrefix("oklch("), raw.hasSuffix(")") else { return nil }
+            let parts = raw.dropFirst(6).dropLast().split(separator: " ")
+            guard parts.count == 3, let lightness = Double(parts[0]), (0...1).contains(lightness),
+                  let chroma = Double(parts[1]), (0...1).contains(chroma),
+                  let hue = Double(parts[2]), hue.isFinite else { return nil }
+            let radians = hue.truncatingRemainder(dividingBy: 360) * .pi / 180
+            let a = chroma * cos(radians), b = chroma * sin(radians)
+            func cube(_ x: Double) -> Double { x * x * x }
+            let l = cube(lightness + 0.3963377774 * a + 0.2158037573 * b)
+            let m = cube(lightness - 0.1055613458 * a - 0.0638541728 * b)
+            let s = cube(lightness - 0.0894841775 * a - 1.2914855480 * b)
+            let red = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+            let green = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+            let blue = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+            return UIColor(Color(.sRGBLinear, red: red, green: green, blue: blue))
         }
-        let palette = accents[defaults.string(forKey: "factoryPalette") ?? "factory"]
-        guard let light = color(palette?["light"]), let dark = color(palette?["dark"]) else {
-            view.tintColor = nil
-            return
-        }
-        view.tintColor = UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+        let palette = accents[name]
+        guard let light = color(palette?["light"]), let dark = color(palette?["dark"]) else { return nil }
+        return UIColor { $0.userInterfaceStyle == .dark ? dark : light }
     }
 
     private func configureDashboard(_ screen: inout ScreenView, entry: Screen.Entry, live: LiveStore) {
         screen.dashboardRoute = entry.route
+        if entry.route == "/controls" {
+            for name in accents.keys { screen.paletteColors[name] = accent(name) }
+        }
         screen.reviewStart = { [weak self] values in
             guard let self, self.live === live else { return }
             if self.nativePath != nil {
@@ -1267,7 +1824,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 return try await self.readFilters(path, draft: ["values": values, "text": text, "apply": apply])
             })
             sheet.modalPresentationStyle = .pageSheet
-            sheet.sheetPresentationController?.detents = [.medium(), .large()]
+            let fullHeight = FilterSheet.needsFullHeight(form, accessibilitySize: traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+            sheet.sheetPresentationController?.detents = fullHeight ? [.large()] : [.medium(), .large()]
             sheet.sheetPresentationController?.prefersGrabberVisible = true
             filterPath = path
             filterSheet = sheet
@@ -1283,6 +1841,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private func selectTab(_ index: Int) {
         guard let live, nativePath != nil, nativeTabs.indices.contains(index) else { return }
         let route = nativeTabs[index].route
+        view.window?.endEditing(true)
         let reselect = route == currentTab
         if selectedIndex != index { selectedIndex = index }
         guard let nav = selectedViewController as? UINavigationController else { return }
@@ -1329,18 +1888,32 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             let escape = input == UIKeyCommand.inputEscape
             let command = UIKeyCommand(input: input, modifierFlags: escape ? [] : .command, action: #selector(pageShortcut))
             command.wantsPriorityOverSystemBehavior = escape
+            command.discoverabilityTitle = shortcutTitle(input)
             return command
         }
-        return shortcuts + nativeTabs.indices.flatMap { index in
-            [UIKeyModifierFlags.command, [.command, .shift]].map {
-                UIKeyCommand(input: String(index + 1), modifierFlags: $0, action: #selector(tabShortcut))
+        return shortcuts + nativeTabs.enumerated().flatMap { index, tab -> [UIKeyCommand] in
+            [UIKeyModifierFlags.command, [.command, .shift]].map { flags -> UIKeyCommand in
+                let command = UIKeyCommand(input: String(index + 1), modifierFlags: flags, action: #selector(tabShortcut))
+                command.discoverabilityTitle = flags.contains(.shift) ? "Open " + tab.text + " in browser" : tab.text
+                return command
             }
         }
+    }
+
+    // Name each key in the list iPadOS shows while Command is held.
+    private func shortcutTitle(_ input: String) -> String {
+        let page = (selectedViewController as? UINavigationController)?.topViewController as? DashboardHost
+        let item = page?.commands.compactMap { $0 as? PageToolbar.Item }.first { $0.shortcut?.input == input }
+        return item?.accessibilityLabel ?? "Back"
     }
 
     @objc private func pageShortcut(_ shortcut: UIKeyCommand) {
         // The tab, selection, or draft can change after UIKit discovers a key.
         guard let input = shortcut.input else { return }
+        if input == UIKeyCommand.inputEscape, let responder = view.window?.firstTextResponder {
+            responder.resignFirstResponder()
+            return
+        }
         pageShortcuts[input]?()
     }
 
@@ -1370,7 +1943,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         guard let index, nativeTabs.indices.contains(index) else { return nil }
         let tab = nativeTabs[index]
         guard let url = dashboard.localPage(tab.route) else { return nil }
-        let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry, settingsEntry].compactMap { $0 }
+        let settings = live?.settings.page?.tabs.filter { $0.controlPath != nil } ?? []
+        let more = [dashboardEntries.first { $0.route == "/activity" }, storageEntry].compactMap { $0 }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions = [
                 UIAction(title: "Open " + tab.text, image: UIImage(systemName: "arrow.right")) { [weak self] _ in self?.selectTab(index) },
@@ -1378,11 +1952,18 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 UIAction(title: "Copy link", image: UIImage(systemName: "link")) { _ in UIPasteboard.general.url = url }
             ]
             if tab.route == "/controls" {
+                let shortcuts = settings.compactMap { section -> UIAction? in
+                    guard let path = section.controlPath else { return nil }
+                    return UIAction(title: section.text, image: UIImage(systemName: section.controlSymbol)) { [weak self] _ in
+                        self?.showNative(path)
+                    }
+                }
                 actions += more.map { entry in
-                    UIAction(title: entry.text, image: UIImage(systemName: ScreenView.symbol(entry.symbol))) { [weak self] _ in
+                    UIAction(title: entry.text, image: UIImage(systemName: ControlLinks.toolSymbol(entry.symbol, path: entry.route))) { [weak self] _ in
                         self?.showNative(entry.route)
                     }
                 }
+                actions += shortcuts
             }
             return UIMenu(children: actions)
         }
@@ -1403,11 +1984,6 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
                                 dismissalPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
         tabPreview()
-    }
-
-    func tabBarController(_ tabBarController: UITabBarController, animationControllerForTransitionFrom fromVC: UIViewController,
-                          to toVC: UIViewController) -> UIViewControllerAnimatedTransitioning? {
-        nativePath == nil ? nil : TabSwitch()
     }
 
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
@@ -1488,7 +2064,9 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private func updateBadges(_ counts: [Int]) {
         for (count, controller) in zip(counts, viewControllers ?? []) {
             let badge = count > 0 ? String(count) : nil
-            if controller.tabBarItem.badgeValue != badge { controller.tabBarItem.badgeValue = badge }
+            if controller.tabBarItem.badgeValue != badge {
+                controller.tabBarItem.badgeValue = badge
+            }
         }
     }
 
@@ -1658,7 +2236,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     func retryUnavailable() {
         guard let url = retryURL, let unavailableView else { return }
         web?.stopLoading()
-        (unavailableView as? UIContentUnavailableView)?.configuration = unavailableScreen(retrying: true)
+        if let content = unavailableView as? UIContentUnavailableView {
+            content.configuration = unavailableScreen(retrying: true)
+        } else if checking, let status = live?.lastKnownStatus {
+            unavailable(url, retrying: true, cachedStatus: status)
+        }
         if checking { checkSession() } else { loadPage(url) }
     }
 
@@ -1674,13 +2256,14 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         return config
     }
 
-    private func unavailable(_ url: URL?, message: String? = nil) {
+    private func unavailable(_ url: URL?, message: String? = nil, retrying: Bool = false, cachedStatus: String? = nil) {
+        launchIndicator?.removeFromSuperview()
         filterSheet?.dismiss(animated: true)
         screenSheet?.dismiss(animated: true)
         // Retry only a page GET. Action requests and sign-in callbacks belong to their original attempts.
         retryURL = dashboard.resolve(url)
         let screen: UIView
-        if checking, let live, let status = live.lastKnownStatus {
+        if checking, let status = cachedStatus ?? live?.lastKnownStatus {
             // Only the installed cookie's protected summary is available before
             // authentication. Do not construct a live tab or restore commands.
             screen = UIHostingConfiguration {
@@ -1690,18 +2273,19 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                         Text(verbatim: status).font(.body.monospacedDigit()).lineSpacing(8)
                             .frame(maxWidth: .infinity, alignment: .leading).padding()
                     }
-                    ConnectionToast { [weak self] in self?.retryUnavailable() }
+                    ConnectionToast(retrying: retrying) { [weak self] in self?.retryUnavailable() }
                 }
                 .background(Color(uiColor: FactoryScene.canvas))
             }.margins(.all, 0).makeContentView()
+            screen.backgroundColor = FactoryScene.canvas
         } else {
-            let config = unavailableScreen(message: message)
+            let config = unavailableScreen(retrying: retrying, message: message)
             if let current = unavailableView as? UIContentUnavailableView { current.configuration = config; return }
             screen = UIContentUnavailableView(configuration: config)
+            screen.backgroundColor = FactoryScene.canvas
         }
         unavailableView?.removeFromSuperview()
         screen.accessibilityViewIsModal = true
-        screen.backgroundColor = .systemBackground
         screen.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(screen)
         NSLayoutConstraint.activate([screen.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -1747,4 +2331,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+}
+
+private extension UIView {
+    var firstTextResponder: UIView? {
+        if isFirstResponder && self is UITextInput { return self }
+        return subviews.lazy.compactMap(\.firstTextResponder).first
+    }
 }

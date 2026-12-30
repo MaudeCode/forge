@@ -10,11 +10,34 @@ extension Screen {
         }
 
         public struct Field: Decodable, Sendable, Identifiable {
-            public let id, control, text: String
+            public let id, text: String
+            private let type, legacy: String?
+            private enum CodingKeys: String, CodingKey {
+                case id, text, type, value, required, available, unlimited, refresh, immediate, options, when
+                case min, max, step, minLength, maxLength
+                case legacy = "control"
+            }
+            public var control: String {
+                switch type ?? legacy {
+                case "boolean", "toggle", "switch": return "toggle"
+                case "choice", "picker", "segment":
+                    if type == nil { return legacy ?? "" }
+                    if ["state","kind","appearance","tab"].contains(id) ||
+                        [".mode", ".difficulty", ".automatic"].contains(where: { id.hasSuffix($0) }) { return "segment" }
+                    return "picker"
+                case "integer": return unlimited == true ? "stepper" : "range"
+                case "capacity": return "slots"
+                case "set": return "chips"
+                case "query": return "search"
+                case "string": return "text"
+                case "instant": return "datetime"
+                default: return legacy ?? "unsupported"
+                }
+            }
             public let value: String?
             public let required, available, unlimited, refresh: Bool?
             public let immediate: String?
-            public let options: [Option]?
+            public private(set) var options: [Option]?
             public let when: Condition?
             public let min, max, step, minLength, maxLength: Int?
             public var initial: String { value ?? "" }
@@ -46,6 +69,16 @@ extension Screen {
                 supported && (when?.matches(draft) ?? true)
             }
 
+            // Narrow the offered options for display only. The original
+            // descriptor still validates the request and its conditions.
+            public func forProvider(_ provider: String, drivers: [String: String]) -> Self {
+                guard id == "model", !provider.isEmpty, provider != "auto" else { return self }
+                let selected = Set(provider.split(separator: ",").map(String.init))
+                var field = self
+                field.options = options?.filter { $0.id == "auto" || drivers[$0.id].map(selected.contains) == true }
+                return field
+            }
+
             public func choices(_ draft: [String: String]) -> [Option] {
                 (options ?? []).filter { $0.available != false && ($0.when?.matches(draft) ?? true) }
             }
@@ -74,6 +107,20 @@ extension Screen {
             }
         }
 
+        private enum Keys: CodingKey { case id, trigger, parameters, actions, fields, buttons }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            id = try c.decode(String.self, forKey: .id)
+            if c.contains(.parameters) {
+                trigger = "submit"
+                fields = try c.decode([Field].self, forKey: .parameters)
+                buttons = try c.decode([Command].self, forKey: .actions)
+            } else {
+                trigger = try c.decode(String.self, forKey: .trigger)
+                fields = try c.decode([Field].self, forKey: .fields)
+                buttons = try c.decode([Command].self, forKey: .buttons)
+            }
+        }
         public let id, trigger: String
         public let fields: [Field]
         public let buttons: [Command]

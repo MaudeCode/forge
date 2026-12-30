@@ -265,6 +265,13 @@ class SignInFixture(SimpleHTTPRequestHandler):
                         run(i, title) for i, title in enumerate(["Check the build", "Keep the release notes in sync",
                             "Restore search filters", "Review image loading", "Improve offline support"], 2)])]
                 else:
+                    page["panel"]["menu"] = [{"intent": "startOptions", "text": "Start options", "symbol": "slider.horizontal.3"},
+                                              {"intent": "selectionMode", "text": "Select tickets", "symbol": "checkmark.circle"}]
+                    page["form"] = {"id": "options", "trigger": "submit", "buttons": [], "fields": [
+                        {"id": "model", "control": "picker", "text": "Model preset", "value": "auto",
+                         "options": [{"text": "Automatic", "value": "auto"}, {"text": "Example", "value": "example"}]},
+                        {"id": "limits", "control": "chips", "text": "Override limits", "value": "idle",
+                         "options": [{"text": "Idle time", "value": "idle"}, {"text": "Reserve", "value": "reserve"}]}]}
                     page["views"] = [{"id": key, "text": label, "count": count, "address": address}
                                      for key, label, count, address in [
                                          ("next", "Up next", 228, ""), ("epics", "Epics", 89, "view=epics"),
@@ -273,7 +280,7 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     page["sections"] = [group("plans", "Your queue", [{"id": "plan", "text": "Review permissions",
                         "detail": "codex · 6 of 18 done"}]), group("next", "Up next", [
                         {"id": str(i), "text": "APP-" + str(i) + " · " + title,
-                         "detail": "Ready · Predicted Opus · high · low", "link": {"route": "/ticket",
+                         "detail": "Ready · Predicted Opus · high priority · low difficulty", "link": {"route": "/ticket",
                          "presentation": "native", "input": {"id": "APP-" + str(i)}}}
                         for i, title in enumerate(["Preserve the saved workspace", "Reconcile stale requests",
                             "Check the release branch", "Refresh the provider catalog", "Support keyboard navigation"], 8)])]
@@ -304,9 +311,11 @@ class SignInFixture(SimpleHTTPRequestHandler):
                     item["link"]["input"] = {"id": "APP-8"}
                 page = {"presentation": "native", "version": 1, "route": body["route"], "requires": ["screen.v1"],
                         "layout": "list", "state": "ready", "revision": "one", "panel": {"text": "Runs" if runs else "Recent"},
-                        "sections": [{"id": "work", "rows": [item]}]}
+                        "sections": [{"id": "runs" if runs else "work", "rows": [item]}]}
                 if runs:
-                    page["panel"]["menu"] = [{"intent": "filter", "text": "Filter runs", "symbol": "line.3.horizontal.decrease"}]
+                    page["panel"]["buttons"] = [{"intent": "refresh", "text": "Refresh", "symbol": "arrow.clockwise"}]
+                    page["panel"]["menu"] = [{"intent": "filter", "text": "Filter runs", "symbol": "line.3.horizontal.decrease"},
+                                             {"intent": "copyLink", "text": "Copy page link", "symbol": "link"}]
                     page["filters"] = {"text": "", "searchLabel": "Find a run", "fields": []}
                 SignInFixture.native_read = True
                 self.session_verified.set()
@@ -342,8 +351,8 @@ class SignInFixture(SimpleHTTPRequestHandler):
                                        {"id": "tickets", "text": "Ticket number or key", "control": "text", "value": values.get("tickets", "8")},
                                        {"id": "limits", "text": "Override limits", "control": "chips", "value": values.get("limits", "labels"),
                                         "options": [{"value": "labels", "text": "Label limits"}]}]}, "sections": []}
-                if values.get("review") == "yes" and values.get("tickets") == "8" and values.get("limits") == "labels":
-                    page["decision"] = {"title": "Start APP-8?", "message": "Override label limits", "confirm": "Override and start",
+                if values.get("review") == "yes" and values.get("tickets") == "8" and values.get("limits") == "":
+                    page["decision"] = {"title": "Start APP-8?", "message": "Respect all limits", "confirm": "Start",
                                         "items": [{"subjectId": "APP-8", "revision": "e" * 64, "parameters": {"ticket": "APP-8"}}]}
                 return self.reply(200, json.dumps(page).encode(), **{"Content-Type": "application/json"})
             if body.get("route") != "/runs/:id" or 1 not in body["versions"]:

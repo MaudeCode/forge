@@ -25,6 +25,7 @@ public final class LiveStore: ObservableObject {
     @Published public private(set) var readFailed = false
     @Published private var history = RunHistory()
     @Published private var cache: LiveCache
+    @Published public var submittedStart: UUID?
     public var runs: [LiveRun] { history.rows }
     public private(set) var jobsByID = [String: LiveValue]()
     public var lastKnownRuns: [String: String] { cache.runs }
@@ -44,9 +45,22 @@ public final class LiveStore: ObservableObject {
     // while a new read is pending, never a response to a command or review.
     private var previews = [(route: String, input: [String: String], page: Screen)]()
 
+    private let tabCache: LiveTabCache?
+    private var restored = [String: LiveTabCache.Preview]()
+
+    public func restoreTabPreviews() async {
+        guard let tabCache, connection != .signedOut else { return }
+        let pages = await tabCache.load()
+        guard connection != .signedOut, !Task.isCancelled else { return }
+        restored = pages
+    }
+
     public func preview(_ route: String, input: [String: String]) -> Screen? {
         guard connection != .signedOut else { return nil }
-        return previews.last { $0.route == route && $0.input == input }?.page
+        if let hit = previews.last(where: { $0.route == route && $0.input == input }) { return hit.page }
+        guard let address = LiveTabCache.address(route, input),
+              let saved = restored[LiveTabCache.slot(route, address)], address == saved.address else { return nil }
+        return saved.page
     }
 
     public func summary(for subject: String) -> Screen.Row? {
@@ -59,14 +73,21 @@ public final class LiveStore: ObservableObject {
     }
 
     private func remember(_ page: Screen, input: [String: String]) {
-        guard ["/", "/queue", "/runs", "/ticket", "/runs/:id", "/sources"].contains(page.route),
+        guard ["/", "/queue", "/runs", "/ticket", "/runs/:id", "/sources", "/controls", "/activity"].contains(page.route),
               page.decision == nil, page.cleanup == nil, input["review"] == nil,
-              page.form == nil || ["options", "ticket", "triage"].contains(page.form?.id ?? ""),
+              page.form == nil || ["options", "ticket", "triage", "appearance", "journal"].contains(page.form?.id ?? ""),
               page.layout != "detail" || page.head?.id == input["id"] else { return }
         previews.removeAll { $0.route == page.route && $0.input == input }
         guard page.state != "error" else { return }
         if previews.count >= 10 { previews.removeFirst() }
         previews.append((page.route, input, page))
+        if let address = LiveTabCache.address(page.route, input) {
+            restored[LiveTabCache.slot(page.route, address)] = nil
+            // Save the configured order. The latest local override (including
+            // a reset) is applied when the preview is displayed.
+            tabCache?.save(page, address: address, epicKeys: epicKeys(in: page),
+                           projectOrder: page.route == "/queue" ? state.projectOrder.compactMap { state.projectNames[$0] } : [])
+        }
         guard page.route == "/queue", (input["address"] ?? "").isEmpty, (input["offset"] ?? "0") == "0",
               let next = page.sections.first(where: { $0.id == "next" }) else { return }
         let keys = next.rows.prefix(6).compactMap(\.key).filter { Screen.Link.ticketPath($0) != nil }
@@ -83,6 +104,7 @@ public final class LiveStore: ObservableObject {
     private var generation = 0
     private var selectionVersion = 0
     private let wait: @MainActor (Duration) async throws -> Void
+    private var draftWrite: Task<Void, Never>?
     private(set) var subscription: Task<Void, Never>?
     private(set) var reads: Task<Void, Never>?
     private(set) var reconciliation: Task<Void, Never>?
@@ -95,18 +117,28 @@ public final class LiveStore: ObservableObject {
     public convenience init(dashboard: Dashboard, cookie: HTTPCookie, directory: URL) throws {
         guard dashboard.isSession(cookie), !cookie.value.isEmpty, (cookie.expiresDate ?? .distantFuture) > Date()
             else { throw LiveError.revoked }
-        try self.init(file: LiveCache.file(directory, dashboard: dashboard, cookie: cookie),
-                      transport: LiveHTTP(transport: SessionTransport(dashboard: dashboard), cookie: cookie))
+        let file = LiveCache.file(directory, dashboard: dashboard, cookie: cookie)
+        try self.init(file: file, transport: LiveHTTP(transport: SessionTransport(dashboard: dashboard), cookie: cookie),
+                      tabCache: LiveTabCache(file: file, cookie: cookie))
     }
 
-    init(file: URL, transport: any LiveTransport,
+    init(file: URL, transport: any LiveTransport, tabCache: LiveTabCache? = nil,
          wait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) throws {
         self.wait = wait
+        self.tabCache = tabCache
         self.file = file
         tokens = TokenAccess(transport: transport)
         settings = SettingsDraft(transport: transport)
+        settings.localCache = tabCache
         self.transport = transport
         cache = try LiveCache.read(file)
+        // Provider and model are preferences. Bypassing limits is a choice
+        // for the current session only, including upgrades from older builds.
+        cache.startDraft?["limits"] = nil
+        if cache.sectionFolds == nil { cache.sectionFolds = cache.epicFolds }
+        cache.epicFolds = nil
+        settings.sessionExpired = { [weak self] in self?.logout() }
+        tokens.sessionExpired = { [weak self] in self?.logout() }
     }
 
     deinit {
@@ -147,9 +179,112 @@ public final class LiveStore: ObservableObject {
         cache = next
     }
 
+    public func rememberStack(_ paths: [String], dashboard: Dashboard) {
+        guard connection != .signedOut, !paths.isEmpty, paths.count <= 16,
+              paths.allSatisfy({ path in
+                  guard path.utf16.count <= 4096, let url = dashboard.localPage(path) else { return false }
+                  return dashboard.keepsPage(url)
+              }) else { return }
+        tabCache?.writeLocal(paths, name: "navigation")
+    }
+
+    public func restoredStack(endingAt path: String, dashboard: Dashboard) -> [String]? {
+        guard connection != .signedOut, let paths = tabCache?.readLocal([String].self, name: "navigation"),
+              (2...16).contains(paths.count), paths.last == path,
+              paths.allSatisfy({ dashboard.localPage($0).map(dashboard.keepsPage) == true }) else { return nil }
+        return paths
+    }
+
     public func tabAddress(_ route: String, dashboard: Dashboard) -> String {
         guard let address = cache.tabAddresses?[route], dashboard.localPage(address)?.path == route else { return route }
         return address
+    }
+
+    // This is a display preference, independent of Forge's scheduling order.
+    // Keep IDs on disk so renaming a project does not reset the arrangement.
+    private var epicIDs: [String] {
+        let preferred = (cache.epicProjectOrder ?? []).filter { state.projectNames[$0] != nil }
+        let known = Set(preferred)
+        return preferred + state.projectOrder.filter { !known.contains($0) }
+    }
+
+    public var epicProjectOrder: [String] {
+        // A drag may be newer than the last saved screen. Apply its IDs
+        // before the first live frame, leaving other groups in snapshot order.
+        if state.config == nil, let saved = restored["/queue-epics"], let order = cache.epicProjectOrder {
+            return order.compactMap { id in
+                saved.page.sections.first { saved.epicKeys[$0.id] == "project:" + id }?.epicProject
+            }
+        }
+        return epicIDs.compactMap { state.projectNames[$0] }
+    }
+    public var hasEpicOrder: Bool { cache.epicProjectOrder != nil }
+
+    // The server labels groups by name. Store choices by tracker ID so
+    // renaming a project or reusing its old name cannot transfer a fold.
+    private func epicKeys(in page: Screen) -> [String: String] {
+        guard page.route == "/queue" else { return [:] }
+        if page.savedAt != nil { return restored.values.first { $0.page.savedAt == page.savedAt && $0.page.route == page.route }?.epicKeys ?? [:] }
+        var keys = [String: String]()
+        for section in page.sections where section.role == "group" {
+            if section.isEpicTail || !page.groupsByProject {
+                keys[section.id] = section.id
+            } else if let name = section.epicProject,
+                      let id = state.projectNames.first(where: { $0.value == name })?.key {
+                keys[section.id] = "project:" + id
+            }
+        }
+        return keys
+    }
+
+    public func sectionFolds(in page: Screen) -> [String: Bool] {
+        guard let folds = cache.sectionFolds else { return [:] }
+        let projects = epicKeys(in: page)
+        var result = projects.compactMapValues { folds[$0] }
+        for section in page.sections where section.role != "group" {
+            result[section.id] = folds[page.route + ":" + section.id]
+        }
+        return result
+    }
+
+    public func folded(_ key: String) -> Bool? { cache.sectionFolds?[key] }
+
+    public func rememberFold(_ key: String, folded: Bool) throws {
+        guard connection != .signedOut else { throw LiveError.revoked }
+        guard cache.sectionFolds?[key] != folded else { return }
+        var next = cache
+        next.sectionFolds = (next.sectionFolds ?? [:]).merging([key: folded]) { _, value in value }
+        try next.save(file)
+        cache = next
+    }
+
+    public func rememberFold(_ section: String, folded: Bool, in page: Screen) throws {
+        if section.hasPrefix("group-") {
+            guard let key = epicKeys(in: page)[section] else { return }
+            try rememberFold(key, folded: folded)
+        } else {
+            try rememberFold(page.route + ":" + section, folded: folded)
+        }
+    }
+
+    public func arrangeEpicProjects(_ visible: [String]?) throws {
+        guard connection != .signedOut else { throw LiveError.revoked }
+        var next = cache
+        if let visible {
+            let names = Set(visible)
+            let ids = epicIDs
+            let selected = ids.filter { names.contains(state.projectNames[$0] ?? "") }
+            guard selected.count == visible.count, names.count == visible.count,
+                  Set(selected.compactMap { state.projectNames[$0] }) == names else { throw LiveError.invalid }
+            let byName = Dictionary(uniqueKeysWithValues: selected.compactMap { id in
+                state.projectNames[id].map { ($0, id) }
+            })
+            var replacements = visible.compactMap { byName[$0] }.makeIterator()
+            let slots = Set(selected)
+            next.epicProjectOrder = ids.map { slots.contains($0) ? replacements.next() ?? $0 : $0 }
+        } else { next.epicProjectOrder = nil }
+        try next.save(file)
+        cache = next
     }
 
     public func rememberWaiting(_ count: Int) {
@@ -158,6 +293,7 @@ public final class LiveStore: ObservableObject {
         try? cache.save(file)
     }
 
+    @Published private var drivers = [String: String]()
     private var journalKind: String?
     public private(set) var dismissedIssues = Set<String>()
 
@@ -177,9 +313,143 @@ public final class LiveStore: ObservableObject {
 
     public func dismissIssue(_ id: String) { dismissedIssues.insert(id) }
 
+    // Prepare at most one read per root, independently. A slow Queue must
+    // neither delay Sources nor give a different filter its actions.
+    private typealias TabRequest = (entry: Screen.Entry, input: [String: String], ready: @MainActor (Screen) -> Void)
+    private var afterConnect = [String: TabRequest]()
+    private(set) var preparingTabs = [String: Task<Void, Never>]()
+    private var preparedTabs = [String: (page: Screen, stamp: LiveStamp, started: ContinuousClock.Instant)]()
+
+    public func prepareTab(_ entry: Screen.Entry, input: [String: String] = [:],
+                           ready: @escaping @MainActor (Screen) -> Void = { _ in }) {
+        let route = entry.route
+        guard ["/", "/runs", "/queue", "/sources", "/controls"].contains(route), entry.valid,
+              connection != .signedOut, preparingTabs[route] == nil,
+              input.keys.allSatisfy(["address", "offset", "expanded", "limits", "provider", "model",
+                                     "afterPlanId", "appearance", "palette"].contains) else { return }
+        // Install the first frame before taking the baseline for invalidation.
+        guard canWrite else {
+            afterConnect[route] = (entry, input, ready)
+            return
+        }
+        var values = input
+        if route == "/" || route == "/controls" || route == "/queue" {
+            values.merge(requestInput(overview: route != "/queue")) { _, current in current }
+        }
+        preparingTabs[route] = Task(priority: .utility) { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let snapshot = state
+            let started = ContinuousClock.now
+            defer { if !Task.isCancelled { preparingTabs[route] = nil } }
+            do {
+                let page = try await fetchScreen(entry, input: values)
+                guard !Task.isCancelled, page.state != "error", page.decision == nil,
+                      page.cleanup == nil, page.form == nil || ["options", "triage", "appearance"].contains(page.form?.id ?? "")
+                else { return }
+                let stamp = snapshot.stamp(for: page.observedFields, input: values)
+                preparedTabs[route] = (page, stamp, started)
+                ready(page)
+            } catch LiveError.revoked {
+                if !Task.isCancelled { logout() }
+            } catch { /* A foreground visit retries just this tab. */ }
+        }
+    }
+
+    private func preparedPage(_ route: String, input: [String: String]) -> Screen? {
+        guard canWrite, let prepared = preparedTabs[route],
+              prepared.started.duration(to: .now) < .seconds(30),
+              prepared.stamp == state.stamp(for: prepared.page.observedFields, input: input) else { return nil }
+        return prepared.page
+    }
+
+    // The rail can share the pending Controls read without consuming the
+    // first interactive visit or cancelling its preparation.
+    public func badgeScreen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
+        try Task.checkCancellation()
+        guard entry.route == "/controls" else { throw LiveError.invalid }
+        return try await fetchScreen(entry, input: input, badgesOnly: true)
+    }
+
     public func screen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
+        try Task.checkCancellation()
+        let route = entry.route
+        afterConnect[route] = nil
+        preparingTabs.removeValue(forKey: route)?.cancel()
+        let prepared = preparedPage(route, input: input)
+        preparedTabs[route] = nil
+        if let prepared, entry.valid { return prepared }
+        return try await fetchScreen(entry, input: input)
+    }
+
+    private var controlsRead: (id: UUID, stamp: LiveStamp, started: ContinuousClock.Instant,
+                               task: Task<Screen, Error>, finished: Bool)?
+
+    private func fetchScreen(_ entry: Screen.Entry, input: [String: String], badgesOnly: Bool = false) async throws -> Screen {
+        guard entry.valid, connection != .signedOut else { throw LiveError.invalid }
+        guard entry.route == "/controls" else { return try await requestScreen(entry, input: input) }
+        // Several mounted tabs may observe the same badge change. Join the
+        // in-flight read, but only badges may reuse its completed response.
+        let stamp = state.stamp(for: nil, input: input)
+        if let current = controlsRead, current.stamp == stamp, !current.finished || badgesOnly,
+           current.started.duration(to: .now) < .seconds(30) {
+            let page = try await current.task.value
+            try Task.checkCancellation()
+            return page
+        }
+        let id = UUID()
+        let task = Task { try await requestScreen(entry, input: input) }
+        controlsRead = (id, stamp, .now, task, false)
+        do {
+            let page = try await task.value
+            if controlsRead?.id == id { controlsRead?.finished = true }
+            try Task.checkCancellation()
+            return page
+        } catch {
+            if controlsRead?.id == id { controlsRead = nil }
+            throw error
+        }
+    }
+
+    private var warmingSections = [String: Task<Void, Never>]()
+
+    // These are display previews, never authority to submit a command.
+    public func queuePreview(_ address: String) -> Screen? {
+        guard connection != .signedOut else { return nil }
+        if let hit = previews.last(where: {
+            $0.route == "/queue" && LiveTabCache.address($0.route, $0.input) == address
+        }) { return hit.page }
+        return preview("/queue", input: ["address": address])
+    }
+
+    private func prepareSections(_ page: Screen, entry: Screen.Entry, input: [String: String]) {
+        guard entry.route == "/queue", let views = page.views, page.state != "error",
+              let address = LiveTabCache.address(entry.route, input), canWrite,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        for view in views where LiveTabCache.queueSections[view.id] == view.address && view.address != address {
+            let target = view.address
+            guard warmingSections[target] == nil, !previews.contains(where: {
+                $0.route == entry.route && LiveTabCache.address($0.route, $0.input) == target
+            }) else { continue }
+            var values = input.filter { ["provider", "model", "limits", "afterPlanId"].contains($0.key) }
+            values.merge(requestInput(overview: false)) { _, value in value }
+            values["address"] = target
+            values["expanded"] = ""
+            warmingSections[target] = Task(priority: .utility) { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                defer { if !Task.isCancelled { warmingSections[target] = nil } }
+                do { _ = try await requestScreen(entry, input: values, warming: true) }
+                catch LiveError.revoked { if !Task.isCancelled { logout() } }
+                catch { /* Retry on the foreground visit. */ }
+            }
+        }
+    }
+
+    private func requestScreen(_ entry: Screen.Entry, input: [String: String], warming: Bool = false) async throws -> Screen {
         guard entry.valid, connection != .signedOut else { throw LiveError.invalid }
         var input = input
+        if entry.route == "/queue", !warming {
+            warmingSections.removeValue(forKey: input["address"] ?? "")?.cancel()
+        }
         if entry.route == "/activity", input["kind"] == nil { input["kind"] = journalKind }
         let body = try JSONSerialization.data(withJSONObject: [
             "route": entry.route, "versions": [1], "capabilities": Screen.capabilities, "input": input,
@@ -187,10 +457,18 @@ public final class LiveStore: ObservableObject {
         let data = try await transport.send(.screen(body))
         try Task.checkCancellation()
         guard connection != .signedOut else { throw LiveError.revoked }
-        // A legacy or incompatible projection returns to the mounted dashboard.
-        guard var page = try? await Screen.read(data, route: entry.route) else {
+        var page: Screen
+        do { page = try await Screen.read(data, route: entry.route) }
+        catch {
             try Task.checkCancellation()
+            // A broken document is a failure of this read. Only an explicit
+            // withdrawal of native support can replace the entire shell.
+            guard let reply = try? JSONDecoder().decode([String: String].self, from: data),
+                  reply["presentation"] == "legacy", reply["reason"] == "disabled" else { throw LiveError.invalid }
+            if warming { throw LiveError.missing }
             previews.removeAll { $0.route == entry.route }
+            restored = restored.filter { $0.value.page.route != entry.route }
+            tabCache?.discard(entry.route)
             throw LiveError.missing
         }
         try Task.checkCancellation()
@@ -198,6 +476,7 @@ public final class LiveStore: ObservableObject {
         if let recent = cache.recentProjects { page.filters?.prioritizeProjects(recent) }
         if entry.route == "/activity" { journalKind = page.form?.initial["kind"] }
         remember(page, input: input)
+        if !warming { prepareSections(page, entry: entry, input: input) }
         return page
     }
 
@@ -312,6 +591,20 @@ public final class LiveStore: ObservableObject {
     }
 
     public func suspend() {
+        settings.persist()
+        controlsRead?.task.cancel()
+        controlsRead = nil
+        for task in preparingTabs.values { task.cancel() }
+        preparingTabs.removeAll()
+        for task in warmingSections.values { task.cancel() }
+        warmingSections.removeAll()
+        afterConnect.removeAll()
+        preparedTabs.removeAll()
+        if let draftWrite {
+            draftWrite.cancel()
+            self.draftWrite = nil
+            try? cache.save(file)
+        }
         stopCleanup()
         leaveAfterDelivery = false
         authorized.removeAll()
@@ -332,8 +625,12 @@ public final class LiveStore: ObservableObject {
         connection = .signedOut
         tabCounts = [:]
         previews.removeAll()
+        restored.removeAll()
+        tabCache?.discard()
         cache = LiveCache()
+        submittedStart = nil
         state = LiveState()
+        drivers = [:]
         report = nil
         history = RunHistory()
         jobsByID.removeAll()
@@ -411,6 +708,11 @@ public final class LiveStore: ObservableObject {
         // Publish the successful reconnect even if SwiftUI coalesces the intermediate states.
         if !canWrite { recovery += 1 }
         if connection != source { connection = source }
+        if canWrite && !afterConnect.isEmpty {
+            let waiting = afterConnect
+            afterConnect.removeAll()
+            for request in waiting.values { prepareTab(request.entry, input: request.input, ready: request.ready) }
+        }
         if selection.history { history.mergeLive(frame.status["jobs"]) }
         if frame.delta != true || frame.status["jobs"] != nil { jobsByID.removeAll(keepingCapacity: true) }
         if case .array(let jobs) = frame.status["jobs"] {
@@ -540,7 +842,7 @@ public final class LiveStore: ObservableObject {
         try operation.accept(data)
         // A blocker choice suspends only the remainder of its origin batch.
         // The saved IDs remain available to explicit Retry, including after relaunch.
-        if operation.settled, operation.reason == "blocked-ticket-plan-required", let batch = operation.batch {
+        if operation.settled, operation.reason == "blocked-ticket-plan-required", operation.origin != nil, let batch = operation.batch {
             authorized.subtract(starts.filter { $0.batch == batch && $0.state == .queued }.map(\.id))
         }
         cache.operations[id] = operation
@@ -615,14 +917,60 @@ extension LiveStore {
         operation.retryable && !authorized.contains(operation.id) && preparing != operation.id
     }
 
-    public var startDraft: [String: String] { cache.startDraft ?? [:] }
+    // A preset belongs to a runtime instance. Most instances are named
+    // after their driver. Resolve custom ones from the same catalog as web.
+    private var modelInstances: [String: String] {
+        guard case .array(let models) = state.status["models"] ?? state.config?["models"] else { return [:] }
+        var result = [String: String]()
+        for model in models {
+            if let id = model["id"]?.text, let instance = model["model"]?["instanceId"]?.text {
+                result[id] = instance
+            }
+        }
+        return result
+    }
+
+    public func presetDrivers(_ providers: Set<String>) -> [String: String] {
+        modelInstances.compactMapValues { drivers[$0] ?? (providers.contains($0) ? $0 : nil) }
+    }
+
+    public func resolveProviders(_ providers: Set<String>) async {
+        guard !providers.isEmpty, canWrite,
+              modelInstances.values.contains(where: { !providers.contains($0) && drivers[$0] == nil }) else { return }
+        do {
+            let data = try await transport.send(.modelCatalog)
+            guard !Task.isCancelled, connection != .signedOut,
+                  case .array(let rows) = try JSONDecoder().decode(LiveValue.self, from: data)["providers"] else { return }
+            var resolved = [String: String]()
+            for row in rows {
+                if let id = row["instanceId"]?.text, let driver = row["driver"]?.text { resolved[id] = driver }
+            }
+            if resolved != drivers { drivers = resolved }
+        } catch LiveError.revoked {
+            if !Task.isCancelled { logout() }
+        } catch { /* Leave unknown presets out of provider-specific choices. */ }
+    }
+
+    public var startDraft: [String: String] {
+        var values = cache.startDraft ?? [:]
+        if values["limits"] == nil { values["limits"] = "" }
+        return values
+    }
 
     public func rememberStart(_ values: [String: String]) {
         guard connection != .signedOut else { return }
         let draft = values.filter { ["project", "tickets", "model", "provider", "limits", "hold", "answer", "numbering"].contains($0.key) }
         guard draft != cache.startDraft else { return }
         cache.startDraft = draft
-        try? cache.save(file)
+        // Coalesce keystrokes. Receipts and suspension still synchronously
+        // persist the latest snapshot before yielding delivery authority.
+        draftWrite?.cancel()
+        draftWrite = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard let self, connection != .signedOut else { return }
+            draftWrite = nil
+            try? cache.save(file)
+        }
     }
 
     public func dismissStart(_ id: UUID) throws {
@@ -651,7 +999,7 @@ extension LiveStore {
             order += 1
             next.operations[id] = LiveOperation(id: id, subjectID: item.subjectId, ticketKeyRevision: state.ticketKeyRevision,
                                                 state: .queued, item: item, route: page.route, order: order,
-                                                batch: item.parameters["origin"] == nil ? nil : batch, origin: item.parameters["origin"])
+                                                batch: batch, origin: item.parameters["origin"])
             ids.insert(id)
         }
         if page.route == "/start/new" {
@@ -662,6 +1010,7 @@ extension LiveStore {
         try next.save(file)
         cache = next
         authorized.formUnion(ids)
+        submittedStart = starts.last(where: { ids.contains($0.id) })?.id
         reconcile()
     }
 
@@ -674,6 +1023,7 @@ extension LiveStore {
             }
             throw LiveError.readOnly
         }
+        operation.pauseStart(false)
         operation.absent = nil
         operation.state = .queued
         var next = cache
@@ -708,7 +1058,27 @@ extension LiveStore {
                 cache.operations[id]?.reject(reason)
                 try? cache.save(file)
             }
+            if operations[id]?.state == .queued {
+                // A prompt never starts work. Keep every unsent item recoverable
+                // under its original ID and stop only this batch.
+                for item in starts where item.state == .queued && (item.id == id || (operation.batch != nil && item.batch == operation.batch)) {
+                    authorized.remove(item.id)
+                    cache.operations[item.id]?.pauseStart(true)
+                }
+                try? cache.save(file)
+            }
             // A failed prompt is still unsent. A lost confirmation can only be checked by ID.
         }
+    }
+}
+
+extension Screen {
+    // Older servers omit several independent Queue dependencies. Use the
+    // same revision test both for prepared responses and retained views.
+    public var observedFields: [String]? {
+        guard let fields = invalidateOn else { return nil }
+        let extra = route == "/queue" ? ["epics", "epicsError", "pinnedEpics", "sessionTickets", "queueCounts", "triageStreams", "epicDetailsRevision"]
+            : route == "/ticket" ? ["epics", "sessionTickets"] : []
+        return fields + extra.filter { !fields.contains($0) }
     }
 }

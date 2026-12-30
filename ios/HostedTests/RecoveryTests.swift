@@ -48,12 +48,72 @@ final class RecoveryTests: XCTestCase {
             controller.openLink(URL(string: "factory://queue")!)
             let summary = try await self.element("Queue on", window, scene)
             let tab = try await self.element("Up next · 228", window, scene)
-            XCTAssertLessThanOrEqual(tab.accessibilityFrame.maxY, summary.accessibilityFrame.minY)
+            XCTAssertLessThanOrEqual(summary.accessibilityFrame.maxY, tab.accessibilityFrame.minY,
+                                     "Queue status must stay above the bottom section switcher")
             let queue = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
             let list = try XCTUnwrap(queue.topViewController)
             controller.tabBarController(controller, didSelect: queue)
             XCTAssertTrue(queue.topViewController === list, "Retapping Queue must scroll the existing list without reloading it")
             XCTAssertNil(window.find(WKWebView.self))
+        }
+    }
+
+    func testWideQueueKeepsItsListWhenSelectingATicket() async throws {
+        try await mount("queue", size: CGSize(width: 951, height: 669), style: .dark,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            let ticket = try await self.element("APP-8 · Preserve the saved workspace", window, scene)
+            let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
+            let list = try XCTUnwrap(nav.topViewController)
+            XCTAssertTrue(ticket.accessibilityActivate())
+            _ = try await self.element("Check build 8", window, scene)
+            _ = try await self.element("Resize panes", window, scene)
+            XCTAssertTrue(nav.topViewController === list, "Opening the inspector must not push another copy of Queue")
+            try self.press(UIKeyCommand.inputEscape, in: controller)
+            let _: Bool = try await self.rendered("dismiss the inspector", scene: scene) {
+                self.visibleElement("Resize panes", in: window) == nil && nav.topViewController === list ? true : nil
+            }
+        }
+    }
+
+    func testDuoToolbarOpensStartChoicesAndKeepsRunActionsFlat() async throws {
+        try await mount("runs", size: CGSize(width: 390, height: 665), style: .dark,
+                        category: .large, store: .nonPersistent(), installed: true, native: true) { window, scene, controller, _ in
+            @MainActor func items() throws -> [UIBarButtonItem] {
+                let nav = try XCTUnwrap(controller.selectedViewController as? UINavigationController)
+                let root = try XCTUnwrap(nav.topViewController)
+                return (root.toolbarItems ?? []) + (root.navigationItem.rightBarButtonItems ?? [])
+            }
+            _ = try await self.element("Recent work", window, scene)
+            let runs = try items()
+            XCTAssertLessThanOrEqual(runs.count, 3, "Prevent UIKit from overflowing a More menu into a second menu")
+            XCTAssertTrue(runs.contains { $0.accessibilityLabel == "Filter runs" })
+            let more = try XCTUnwrap(runs.first { $0.menu != nil }?.menu)
+            XCTAssertTrue(more.children.allSatisfy { $0 is UIAction })
+            // Discovery offers a ticket start but no free-standing composer.
+            XCTAssertFalse(runs.contains { $0.accessibilityLabel == "Start a run" })
+            XCTAssertTrue(runs.contains { $0.accessibilityLabel == "Refresh" })
+            XCTAssertTrue(Set(more.children.map(\.title)).isSuperset(of: ["Copy page link", "Run summary"]))
+
+            controller.openLink(URL(string: "factory://queue")!)
+            _ = try await self.element("Queue on", window, scene)
+            let queue: [UIBarButtonItem] = try await self.rendered("live Queue menu", scene: scene) {
+                guard let bar = try? items(), bar.contains(where: { $0.accessibilityLabel == "Start options" && $0.isEnabled }) else { return nil }
+                return bar
+            }
+            XCTAssertFalse(queue.contains { $0.accessibilityLabel == "Select tickets" }, "Do not waste a slot on unavailable selection")
+            let options = try XCTUnwrap(queue.first { $0.accessibilityLabel == "Start options" }?.menu,
+                                        "Start options must open directly from the system bar")
+            let fields = options.children.compactMap { $0 as? UIMenu }
+            XCTAssertEqual(fields.map(\.title), ["Model preset", "Override limits"])
+            let limits = try XCTUnwrap(fields.last).children.compactMap { $0 as? UIAction }
+            XCTAssertEqual(limits.filter { $0.state == .on }.map(\.title), ["Idle time"])
+            UIControl().sendAction(try XCTUnwrap(limits.last))
+            let _: Bool = try await self.rendered("updated start preferences", scene: scene) {
+                guard let menu = try? items().first(where: { $0.accessibilityLabel == "Start options" })?.menu,
+                      let group = menu.children.last as? UIMenu else { return nil }
+                return group.children.compactMap { $0 as? UIAction }.filter { $0.state == .on }.count == 2 ? true : nil
+            }
+            XCTAssertNil(self.visibleElement("Override limits", in: window))
         }
     }
 
@@ -105,7 +165,7 @@ final class RecoveryTests: XCTestCase {
             XCTAssertNil(self.shortcut("f", in: controller))
             XCTAssertNil(self.shortcut("s", in: controller))
             self.enterText("review.md", in: field)
-            _ = try await self.element("Settings · 1", window, scene)
+            _ = try await self.element("Projects · Unsaved", window, scene)
             try self.press("s", in: controller)
             _ = try await self.element("Settings saved.", window, scene)
             XCTAssertNil(self.shortcut("s", in: controller))
@@ -252,9 +312,13 @@ final class RecoveryTests: XCTestCase {
             XCTAssertTrue(live.starts.isEmpty)
             XCTAssertTrue(review.accessibilityActivate())
             _ = try await self.element("Start APP-8?", window, scene)
-            try await self.cancelAlert(in: window, scene: scene)
+            try await self.activateToolbar("Cancel", in: window, scene: scene)
+            let _: Bool = try await self.rendered("closed Start review", scene: scene) {
+                sheet.presentedViewController == nil ? true : nil
+            }
             window.frame.size = CGSize(width: 669, height: 951)
-            _ = try await self.element("Label limits", window, scene)
+            let limits = try await self.element("Override limits", window, scene)
+            XCTAssertEqual(limits.accessibilityValue, "None", "Opening a ticket link must not turn on overrides")
             XCTAssertEqual(window.find(UITextField.self) { $0.text == "8" }?.text, field.text)
             XCTAssertTrue(live.starts.isEmpty)
             sheet.dismiss(animated: false)

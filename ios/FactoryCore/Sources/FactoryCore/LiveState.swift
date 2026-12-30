@@ -43,26 +43,104 @@ struct LiveFrame: Decodable, Sendable {
     let version, now, runtimeName, runtimeShortName: String?
 }
 
+// A cheap stand-in for the sections a screen depends on. Two stamps are equal
+// exactly when none of those sections, the configuration, the version or the
+// request input changed between them.
+public struct LiveStamp: Equatable, Sendable {
+    var marks = [Int]()
+    var version: String?
+    var input: [String: String]?
+    public init() {}
+    public var isEmpty: Bool { marks.isEmpty && input == nil }
+}
+
 public struct LiveState: Sendable {
     public private(set) var status = [String: LiveValue]()
     public private(set) var config: LiveValue?
+    public private(set) var workflows = [Workflow.ID: Workflow]()
+    public private(set) var projectRuns = [String: [LiveRun]]()
+    public private(set) var repairRuns = [String: Workflow.ID]()
+    public private(set) var projectNames = [String: String]()
+    private(set) var projectOrder = [String]()
     public private(set) var version, now, runtimeName, runtimeShortName: String?
     public var ticketKeyRevision: String? { status["ticketKeyRevision"]?.text }
 
+    // One number per section, raised when that section's value changes. The
+    // counter survives a snapshot, so a number never names two values.
+    private var marks = [String: Int]()
+    private var configMark = 0, statusMark = 0, clock = 0
+
+    public func stamp(for fields: [String]?, input: [String: String]? = nil) -> LiveStamp {
+        var stamp = LiveStamp()
+        stamp.marks = (fields?.map { marks[$0] ?? 0 } ?? [statusMark]) + [configMark]
+        stamp.version = version
+        stamp.input = input
+        return stamp
+    }
+
     mutating func apply(_ frame: LiveFrame) throws {
-        if frame.delta != true { self = LiveState() }
+        let before = status, earlier = config
+        var next = self
+        if frame.delta != true {
+            next.status = [:]
+            next.config = nil
+            next.version = nil
+            next.now = nil
+            next.runtimeName = nil
+            next.runtimeShortName = nil
+        }
         if var metadata = frame.sessionMeta {
-            guard case .array(let rows) = status["sessionTickets"]?["rows"],
+            guard case .array(let rows) = next.status["sessionTickets"]?["rows"],
                   metadata["total"] == .number(Double(rows.count)) else { throw LiveError.gap }
             metadata["rows"] = .array(rows)
-            status["sessionTickets"] = .object(metadata)
+            next.status["sessionTickets"] = .object(metadata)
         }
-        status.merge(frame.status) { _, incoming in incoming }
-        config = frame.config ?? config
-        version = frame.version ?? version
-        now = frame.now ?? now
-        runtimeName = frame.runtimeName ?? runtimeName
-        runtimeShortName = frame.runtimeShortName ?? runtimeShortName
+        next.status.merge(frame.status) { _, incoming in incoming }
+        next.config = frame.config ?? next.config
+        next.version = frame.version ?? next.version
+        next.now = frame.now ?? next.now
+        next.runtimeName = frame.runtimeName ?? next.runtimeName
+        next.runtimeShortName = frame.runtimeShortName ?? next.runtimeShortName
+        // Compare once here, and only what this frame could have changed: every
+        // section of a snapshot, the named sections of a delta.
+        var touched = Set(frame.status.keys)
+        if frame.sessionMeta != nil { touched.insert("sessionTickets") }
+        if frame.delta != true { touched.formUnion(before.keys) }
+        var changed = false
+        for key in touched where before[key] != next.status[key] {
+            if key == "repairs" {
+                let rows = next.status[key]?.elements.compactMap(Workflow.init) ?? []
+                next.workflows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            }
+            if key == "jobs" {
+                next.projectRuns = [:]
+                next.repairRuns = [:]
+                for value in next.status[key]?.elements ?? [] {
+                    guard let id = value["projectId"]?.text, let run = LiveRun(value) else { continue }
+                    if !run.terminal { next.projectRuns[id, default: []].append(run) }
+                    if let file = value["repair"]?["workflow"]?.text {
+                        next.repairRuns[run.id] = .init(project: id, file: file)
+                    }
+                }
+            }
+            next.clock += 1
+            next.marks[key] = next.clock
+            changed = true
+        }
+        if changed { next.statusMark = next.clock }
+        if (frame.config != nil || frame.delta != true), earlier != next.config {
+            next.clock += 1
+            next.configMark = next.clock
+            next.projectNames = [:]
+            next.projectOrder = []
+            for project in next.config?["projects"]?.elements ?? [] {
+                if let id = project["trackerProjectId"]?.text, let name = project["name"]?.text ?? project["key"]?.text {
+                    if next.projectNames[id] == nil { next.projectOrder.append(id) }
+                    next.projectNames[id] = name
+                }
+            }
+        }
+        self = next
     }
 }
 
@@ -155,5 +233,70 @@ struct RunHistory {
             byID[job.id] = job
         }
         rows = byID.values.sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
+    }
+}
+
+// Project IDs are stable across a rename or reorder. A workflow file is only
+// unique within its project. Never attach CI results by display name.
+public struct Workflow: Identifiable, Sendable {
+    public struct ID: Hashable, Sendable {
+        public let project, file: String
+        public init(project: String, file: String) { self.project = project; self.file = file }
+    }
+    public let id: ID
+    public let projectName, repository, branch: String
+    public let conclusion, following, error, hold, lastJob: String?
+    public let runNumber, followingNumber: Int?
+    public let checked, cooldown, lastEnd: Date?
+    public let failedJobs, unresolved: [String]
+    public let repairing, due: Bool
+
+    init?(_ row: LiveValue) {
+        guard let project = row["projectId"]?.text, let file = row["workflow"]?.text,
+              !project.isEmpty, !file.isEmpty else { return nil }
+        id = ID(project: project, file: file)
+        projectName = row["project"]?.text ?? project
+        repository = row["repo"]?.text ?? ""
+        branch = row["branch"]?.text ?? ""
+        let run = row["finished"], next = row["following"], last = row["lastRepair"]
+        runNumber = run?["id"]?.integer
+        followingNumber = next?["id"]?.integer
+        conclusion = run?["conclusion"]?.text
+        following = next?["status"]?.text
+        failedJobs = run?["failedJobs"]?.elements.compactMap(\.text) ?? []
+        unresolved = last?["unrepaired"]?.elements.compactMap(\.text) ?? []
+        error = row["checkError"]?.text
+        hold = row["hold"]?.text
+        repairing = row["repairing"] == .bool(true)
+        due = row["pending"] == .bool(true)
+        checked = row["checkedAt"]?.text.flatMap(Date.forgeTimestamp)
+        cooldown = row["cooldownEndsAt"]?.text.flatMap(Date.forgeTimestamp)
+        lastJob = last?["jobId"]?.text
+        lastEnd = last?["endedAt"]?.text.flatMap(Date.forgeTimestamp)
+    }
+
+    public var state: String {
+        if repairing { return "Repairing" }
+        if error != nil { return "Check failed" }
+        if due { return "Repair due" }
+        if following != nil { return "Checking" }
+        switch conclusion {
+        case "success": return "Passing"
+        case "failure", "timed_out", "startup_failure", "action_required": return "Failed"
+        default: return conclusion?.replacingOccurrences(of: "_", with: " ").capitalized ?? "Not checked"
+        }
+    }
+
+    public var needsAttention: Bool { error != nil || state == "Failed" || due }
+}
+
+private extension LiveValue {
+    var elements: [LiveValue] {
+        if case .array(let values) = self { return values }
+        return []
+    }
+    var integer: Int? {
+        if case .number(let value) = self { return Int(exactly: value) }
+        return nil
     }
 }
