@@ -11,10 +11,16 @@ const workflow = (name: string): { jobs: Record<string, Job>, concurrency: { gro
 const { select } = createRequire(import.meta.url)('@maudecode/ci/lib/suites.js');
 const config = JSON.parse(readFileSync(new URL('../.github/ci-suites.json', import.meta.url), 'utf8'));
 
-test('shared dashboard inputs reach native verification', () => {
-  for (const path of ['test/browser/dashboard.mjs', 'test/browser/search.js', 'web/ui/controls.js',
-    'src/web.ts', 'test/fixtures/native-screen-v1.json', 'ios/HostedTests/Recovery.swift', 'ios/FactoryCore/Package.swift', '.github/ui-tests.json']) {
+test('a pull request waits for a Mac only when it changes what the iOS build uses', () => {
+  for (const path of ['ios/HostedTests/Recovery.swift', 'ios/FactoryCore/Package.swift', 'ios/Factory/FactoryRail.js',
+    'design/Factory.icon/icon.json', '.github/ui-tests.json', 'unrouted']) {
     assert(select(config, [path]).selected.includes('ios'), path);
+  }
+  for (const path of ['web/ui/controls.js', 'test/browser/ticket.js', 'package-lock.json']) {
+    assert.deepEqual(select(config, [path]).selected, ['core', 'browser'], path);
+  }
+  for (const path of ['src/web.ts', 'src/store-types.ts', 'scripts/check-dashboard.mjs', 'test/parity/start.json', 'test/fixtures/native-screen-v1.json']) {
+    assert.deepEqual(select(config, [path]).selected, ['core'], path);
   }
 });
 

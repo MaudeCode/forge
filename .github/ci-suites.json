@@ -5,9 +5,9 @@
     "ios": { "prePush": ["python3 ios/test_plan.py --base origin/main"] }
   },
   "rules": [
-    { "paths": [".github/workflows/ci.yml", "package.json", "package-lock.json", ".node-version"], "suites": "*" },
-    { "paths": ["web/**", "ios/Factory/FactoryRail.js", "test/browser/**"], "suites": "*" },
-    { "paths": [".github/ci-suites.json", ".github/ui-tests.json", "src/web*.ts", "src/store-types.ts", "scripts/check-dashboard.mjs", "test/parity/**", "test/fixtures/native-*.json", "test/ios-ci.test.ts"], "suites": ["core", "ios"] },
+    { "paths": [".github/workflows/ci.yml", "ios/Factory/FactoryRail.js"], "suites": "*" },
+    { "paths": ["web/**", "test/browser/**", "package.json", "package-lock.json", ".node-version"], "suites": ["core", "browser"] },
+    { "paths": [".github/ci-suites.json", ".github/ui-tests.json"], "suites": ["core", "ios"] },
     { "paths": [".github/workflows/core-verify.yml", ".github/workflows/release.yml", ".github/workflows/testflight.yml"], "suites": ["core"] },
     { "paths": [".github/workflows/browser-verify.yml"], "suites": ["browser"] },
     { "paths": [".github/workflows/ios-verify.yml"], "suites": ["ios"] },
