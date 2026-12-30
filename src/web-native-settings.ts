@@ -1,3 +1,5 @@
+import { lstat, readdir } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { COWTAIL_DELIVERY, DELIVERY_HINT, NOTIFICATIONS, DIFFICULTIES, PROVIDERS, WINDOW_NAMES, githubRepoPattern, releaseLink, safeLink, stateLabel, milestoneFeeds, isOpen, modelStatus, projectLink, repoLink } from "../web/lib/format.js";
 import type { Token } from "./tokens.ts";
@@ -25,7 +27,7 @@ type Command = {
   destructive?: boolean; dialog?: { title: string; message: string; confirm: string };
 };
 type Group = {
-  id: string; text: string; detail?: string; fields: Field[]; menu: Command[];
+  id: string; text: string; detail?: string; workflowFiles?: string[]; fields: Field[]; menu: Command[];
   actions: Command[]; dates?: Option[]; order?: string; parent?: string; head?: Command[]; editor?: string;
 };
 type Tab = { id: string; text: string; groups: Group[]; paths?: string[] };
@@ -659,6 +661,19 @@ function differences(a: unknown, b: unknown): number {
     count + differences(Reflect.get(a, key), Reflect.get(b, key)), 0);
 }
 
+// Suggestions only. Do not traverse a draft path, follow a directory link,
+// read workflow contents or make an unavailable checkout block manual entry.
+async function workflowFiles(root: string, watched: string[]) {
+  if (!isAbsolute(root)) return;
+  const github = join(root, ".github"), directory = join(github, "workflows");
+  try {
+    for (const path of [root, github, directory]) if (!(await lstat(path)).isDirectory()) return;
+    const files = await readdir(directory, { withFileTypes: true });
+    return files.filter(file => file.isFile() && /^[^/\\\0\r\n]{1,240}\.ya?ml$/i.test(file.name) &&
+      !watched.includes(file.name)).map(file => file.name).sort().slice(0, 100);
+  } catch { return; }
+}
+
 export async function settingsDraft(client: { versions: number[]; capabilities: string[]; route: string; input?: unknown },
                               read: WebStreamOptions["readState"], catalog: Catalog) {
   if (client.route !== settings.route || !previewEnabled(settings.route) || !client.versions.includes(1) ||
@@ -716,6 +731,18 @@ export async function settingsDraft(client: { versions: number[]; capabilities: 
       apply();
     }
     registry = describe(config, ctx);
+  }
+  if (client.capabilities.includes("workflow-files.v1")) {
+    const groups = registry.tabs.find(tab => tab.id === "repair")?.groups ?? [];
+    const saved = new Map(base.projects.map(project => [project.trackerProjectId, project]));
+    await Promise.all(config.projects.map(async (project, index) => {
+      const original = ctx.original.get(project);
+      const source = original && saved.get(original);
+      const group = groups.find(row => row.id === "repair." + index);
+      if (group && source && source.repoPath === project.repoPath && source.githubRepo === project.githubRepo) {
+        group.workflowFiles = await workflowFiles(source.repoPath, project.repairWorkflows);
+      }
+    }));
   }
   // Link actions reuse the exact destination of the corresponding row. Keep
   // immediate buttons and their long-press aliases on the same draft.

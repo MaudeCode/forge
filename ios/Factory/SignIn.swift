@@ -67,10 +67,10 @@ struct SignIn: View {
                 }
                 let title = pairing ? "Connect" : "Sign in with SSO"
                 Button(title, systemImage: pairing ? "arrow.right" : "person.badge.key.fill", action: connect)
-                    .labelStyle(.iconOnly)
-                    .controlSize(.extraLarge)
+                    .labelStyle(.titleAndIcon)
+                    .controlSize(.large)
                     .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.circle)
+                    .buttonBorderShape(.capsule)
                     .help(title)
                     .disabled(busy || (pairing && code.isEmpty))
             }

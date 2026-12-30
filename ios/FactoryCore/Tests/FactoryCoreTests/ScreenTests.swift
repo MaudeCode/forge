@@ -158,6 +158,27 @@ extension ScreenTests {
         XCTAssertTrue(list.folded.isEmpty, "Searching should reveal matches in every group")
     }
 
+    func testScrollingAppendsRowsAndKeepsTheRightWorktreeInspectionPage() throws {
+        func batch(_ cursor: Int, _ ids: [String]) throws -> Screen {
+            let rows = ids.map { #"{"id":"\#($0)","text":"Worktree"}"# }.joined(separator: ",")
+            let matches = ids.map { "\"\($0)\"" }.joined(separator: ",")
+            return try Screen.decode(Data("""
+            {"version":1,"presentation":"native","route":"/cleanup","requires":["lists"],"revision":"page",
+             "layout":"list","state":"ready","panel":{"text":"Worktrees"},
+             "selection":{"matches":[[\(matches)]],"menu":[]},
+             "pagination":{"limit":2,"offset":\(cursor),"total":4,"next":\(cursor == 0 ? "2" : "null")},
+             "sections":[{"id":"list0","rows":[\(rows)]},{"id":"history0","rows":[{"id":"previous","text":"History"}]}]}
+            """.utf8), route: "/cleanup")
+        }
+        let first = try batch(0, ["a","b"])
+        let result = try first.appending(batch(2, ["c","d"]))
+        XCTAssertEqual(result.sections.flatMap(\.rows).map(\.id), ["a","b","c","d","previous"])
+        XCTAssertEqual(result.selection?.ids, ["a","b","c","d"])
+        XCTAssertEqual(result.offset(for: result.sections[0].rows[2]), 2)
+        XCTAssertNil(result.pagination?.next)
+        XCTAssertThrowsError(try first.appending(first))
+    }
+
     func testSelectionTracksMatchesAcrossPagesButNeverAcrossChangedViews() throws {
         func list(_ ids: [String], visible: String) throws -> Screen {
             let matches = String(decoding: try JSONEncoder().encode([ids]), as: UTF8.self)

@@ -101,6 +101,16 @@ extension Screen {
         public let ids: [String]
         public let members: Set<String>
 
+        func appending(_ other: Self) -> Self {
+            Self(menu: menu, ids: ids + other.ids.filter { !members.contains($0) })
+        }
+
+        private init(menu: [Command], ids: [String]) {
+            self.menu = menu
+            self.ids = ids
+            members = Set(ids)
+        }
+
         private enum CodingKeys: CodingKey { case matches, menu }
 
         public init(from decoder: Decoder) throws {

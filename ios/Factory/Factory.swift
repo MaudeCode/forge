@@ -72,6 +72,7 @@ final class FactoryScene: UIResponder, UIWindowSceneDelegate {
     var above = false
     var ticketRevision = 0
     var settingsPath: String?
+    var openingSession: String?
 }
 
 extension EnvironmentValues {
@@ -84,6 +85,7 @@ private final class DashboardHost: UIHostingController<AnyView> {
     var address = ""
     var chrome = ToolbarPosture()
     var localDetail = false
+    var inspectorPaths = [String]()
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
@@ -373,15 +375,35 @@ private struct DashboardContent<Content: View>: View {
     let settings: Bool
     let sessionExpired: () -> Void
     let countsChanged: ([String: Int]) -> Void
+    let openRun: (String) -> Void
     let content: Content
     @State private var badgeFields: [String]?
     @State private var lastBadgeInputs = LiveStamp()
 
     var body: some View {
         content
-            .disabled(settings && live.connection == .offline)
             .background(Color(uiColor: FactoryScene.canvas).ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .overlay(alignment: .top) {
+                if let id = live.submittedStart, let request = live.operations[id] {
+                    HStack {
+                        if let path = request.jobID.flatMap(Screen.Link.runPath) {
+                            Button("Open run", systemImage: "play.circle") { live.submittedStart = nil; openRun(path) }
+                        } else {
+                            Text(request.reason ?? (request.dismissible ? "Request processed" : "Starting " + request.subjectID))
+                                .font(.subheadline.weight(.medium)).lineLimit(3)
+                        }
+                        Button("Dismiss", systemImage: "xmark") { live.submittedStart = nil }
+                            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                    }
+                    .padding(.leading, 14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(8).task(id: request.state) {
+                        guard request.dismissible else { return }
+                        do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                        if live.submittedStart == id { live.submittedStart = nil }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if live.connection == .offline {
                     ConnectionToast { live.foreground() }
                 }
@@ -672,7 +694,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                     await live?.restoreTabPreviews()
                     try Task.checkCancellation()
                 }
-                loadPage(dashboard.resolve(launchURL, restoring: lastPage))
+                let destination = dashboard.resolve(launchURL, restoring: lastPage)
+                if launchURL == nil, !nativeTabs.isEmpty, let path = dashboard.returnPath(destination),
+                   let paths = live?.restoredStack(endingAt: path, dashboard: dashboard) {
+                    restoreNavigation(paths)
+                } else { loadPage(destination) }
                 launchURL = nil
             } catch {
                 guard !Task.isCancelled else { return }
@@ -766,7 +792,18 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         if nativePath != nil && (currentTab != "/" || !["/runs", "/queue"].contains(url.path)) {
             live?.rememberList(url, dashboard: dashboard)
         }
-        defaults.set(url.absoluteString, forKey: FactoryScene.lastPageKey)
+        var destination = url
+        if nativePath != nil, !restoringNavigation, let nav = selectedViewController as? UINavigationController,
+           let top = nav.topViewController as? DashboardHost, !top.localDetail,
+           dashboard.returnPath(url) == top.address {
+            let paths = nav.viewControllers.compactMap { $0 as? DashboardHost }.filter { !$0.localDetail }
+                .flatMap { [$0.address] + $0.inspectorPaths }
+            if let last = paths.last.flatMap(dashboard.localPage), dashboard.keepsPage(last) {
+                destination = last
+                live?.rememberStack(paths, dashboard: dashboard)
+            }
+        }
+        if !restoringNavigation { defaults.set(destination.absoluteString, forKey: FactoryScene.lastPageKey) }
     }
 
     func resume() {
@@ -1073,6 +1110,29 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     // Keep the legacy rail as an independent rollback destination. No browser
     // history, script messages or page loads participate in a native visit.
+    private var restoringNavigation = false
+    private var restoringPanes = [String]()
+
+    private func restoreNavigation(_ paths: [String]) {
+        guard let root = paths.first else { return }
+        restoringNavigation = true
+        defer {
+            restoringNavigation = false
+            restoringPanes = []
+            if let top = (selectedViewController as? UINavigationController)?.topViewController as? DashboardHost {
+                restore(top)
+            }
+        }
+        let descendants = Array(paths.dropFirst())
+        if view.bounds.width >= 580 { restoringPanes = descendants }
+        showNative(root)
+        guard nativePath != nil else { return }
+        for path in restoringPanes.isEmpty && view.bounds.width >= 580 ? [] : descendants {
+            guard nativePath != nil else { break }
+            showNative(path, drillDown: true)
+        }
+    }
+
     private func showNative(_ path: String, initial: [String: String] = [:], replacing: Bool = false,
                             fromListPane: Bool = false, drillDown: Bool = false, settingsEditor: String? = nil, prepared: Screen? = nil) {
         guard !nativeTabs.isEmpty, let live else { return }
@@ -1182,7 +1242,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             }, countsChanged: { [weak self] counts in
                 guard let self, self.live === live, self.nativePath != nil else { return }
                 self.updateBadges(self.nativeTabs.map { counts[$0.route] ?? 0 })
-            }, content: view)
+            }, openRun: { [weak self] path in self?.follow(path, copy: false) }, content: view)
             // Only the detail changes identity. Keep the same host and the
             // companion's scroll position, filters, and local selection.
             if sibling, let previous {
@@ -1285,6 +1345,20 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                     return detail
                 }
             }
+            var panes = [String]()
+            if host.inspector != nil {
+                if !restoringPanes.isEmpty, prepared == nil, host.restoreInspectors(restoringPanes) {
+                    panes = restoringPanes
+                    restoringPanes = []
+                }
+                host.onInspect = { [weak self] paths in
+                    guard let self, self.live === live,
+                          let top = (self.selectedViewController as? UINavigationController)?.topViewController as? DashboardHost,
+                          URLComponents(string: top.address)?.path == base else { return }
+                    top.inspectorPaths = paths
+                    self.rememberPage(self.dashboard.localPage(top.address))
+                }
+            }
             if subject != nil, let parent = entry.route == "/ticket" ? queueEntry : listEntry {
                 var parentAddress = URLComponents()
                 parentAddress.path = parent.route
@@ -1306,12 +1380,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 host.companion = companion
             }
             root = mounted(host)
+            root.inspectorPaths = panes
         }
         if rootVisit {
             if sourceRoot { sourcePages[entry.route] = root }
             installRoot(root, in: nav, transition: sourceRoot && previous != nil && prepared == nil)
         } else if push {
-            nav.pushViewController(root, animated: !UIAccessibility.isReduceMotionEnabled)
+            nav.pushViewController(root, animated: !restoringNavigation && !UIAccessibility.isReduceMotionEnabled)
         } else if !sibling {
             nav.setViewControllers(Array(nav.viewControllers.dropLast()) + [root], animated: false)
         }
@@ -1474,14 +1549,14 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                     values["operations"] = states?.suffix(100).joined(separator: ",")
                 }
                 let page = try await live.screen(entry, input: values)
-                if let run, page.layout != "detail" || (page.state != "error" && page.head?.id != run) { throw LiveError.missing }
+                if let run, page.layout != "detail" || (page.state != "error" && page.head?.id != run) { throw LiveError.invalid }
                 return page
             } catch LiveError.revoked {
                 if let self, self.live === live, !Task.isCancelled { await self.endSession() }
                 throw LiveError.revoked
             } catch {
                 guard !Task.isCancelled else { throw CancellationError() }
-                guard let failure = error as? LiveError, failure == .missing || failure == .invalid else { throw error }
+                guard error as? LiveError == .missing else { throw error }
                 if let self, self.live === live, let path = self.nativePath {
                     self.rollback(path)
                     throw CancellationError()
@@ -1552,7 +1627,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 guard subject == run, let start = self.starts.first(where: { $0.route == "/start" }),
                       self.presentedViewController == nil else { return }
                 if self.nativePath != nil {
-                    self.showNative("/start?ticket=" + run, initial: action.intent == "investigateTicket" ? ["investigate": run] : [:])
+                    var input = ScreenView.queueOptions(live.startDraft)
+                    input["afterPlanId"] = nil
+                    input["review"] = "yes"
+                    if action.intent == "investigateTicket" { input["investigate"] = run }
+                    self.showNative("/start?ticket=" + run, initial: input)
                 } else { self.openStart(start, live: live, prefill: run, panelAction: action.intent) }
             } else if let path = self.nativePath {
                 self.perform(live) {
@@ -1588,7 +1667,11 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private func openThread(_ id: String, job: Bool, live: LiveStore) {
         guard nativePath != nil else { command(job ? "openSession" : "openThread", path: id); return }
+        let host = (selectedViewController as? UINavigationController)?.topViewController as? DashboardHost
+        guard host?.chrome.openingSession == nil else { return }
+        host?.chrome.openingSession = id
         perform(live) {
+            defer { host?.chrome.openingSession = nil }
             let url = try await live.sessionLink(id, job: job)
             if self.live === live, !(await UIApplication.shared.open(url)) {
                 throw LiveError.rejected("Couldn’t open this session. Check that T3 Code is installed.")

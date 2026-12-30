@@ -328,21 +328,21 @@ struct SettingsView: View {
         let target = detail
         return VStack(spacing: 0) {
             HStack {
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy) { _ = inspected.popLast() }
-                } label: {
-                    Image(systemName: inspected.count > 1 ? "chevron.backward" : "xmark").frame(width: 44, height: 44)
+                if close == nil {
+                    Button("Close editor", systemImage: "xmark") { _ = inspected.popLast() }
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
-                .accessibilityLabel(inspected.count > 1 ? "Back" : "Close editor")
                 Text(target.active?.text ?? tab.text).font(.headline)
+                    .padding(.leading, 16).frame(minHeight: 44)
                 Spacer()
             }
             List { target.content(tab) }.forgeList().id(id)
         }
-        .disabled(draft.busy || submitting)
+        .disabled(draft.busy || submitting || live?.connection == .offline)
     }
 
     private func refreshSettings() async {
+        guard live?.connection != .offline else { return }
         if sectionID == "tokens", let tokens { await tokens.perform(.list) }
         else { await draft.perform(draft.changes > 0 ? .status : .refresh) }
     }
@@ -462,7 +462,8 @@ struct SettingsView: View {
             })
         }
         if !inspected.isEmpty {
-            items.insert(PageToolbar.button("Close editor", "xmark", key: UIKeyCommand.inputEscape) {
+            items.insert(PageToolbar.button(inspected.count > 1 ? "Back to project" : "Close editor",
+                                            inspected.count > 1 ? "chevron.backward" : "xmark", key: UIKeyCommand.inputEscape) {
                 withAnimation(reduceMotion ? nil : .snappy) { _ = inspected.popLast() }
             }, at: 0)
         }
@@ -477,7 +478,7 @@ struct SettingsView: View {
         if sources, let path = draft.page?.tabs.first(where: { $0.id == sectionID })?.paths?.first {
             items.append(PageToolbar.button("Copy page link", "link") { copyLink(path) })
         }
-        for item in items { item.isEnabled = isEnabled && !draft.busy && !submitting }
+        for item in items { item.isEnabled = isEnabled && !draft.busy && !submitting && live?.connection != .offline }
         if !sources && !pushed {
             items.append(PageToolbar.button("Close settings", "xmark", key: UIKeyCommand.inputEscape, action: requestClose))
         }
@@ -494,6 +495,7 @@ struct SettingsView: View {
     }
 
     private func run(_ operation: SettingsDraft.Operation) {
+        guard live?.connection != .offline else { result = "Reconnect to Forge before changing settings."; return }
         Task {
             await draft.perform(operation)
             if case .save = operation, draft.message == "Settings saved.",
@@ -529,7 +531,11 @@ struct SettingsView: View {
         let records = tab.records
         switch tab.domain {
         case .projects, .models:
-            ForEach(records.filter { $0.order == nil }) { group($0) }
+            ForEach(records.filter { $0.order == nil }) { record in
+                if record.fields.isEmpty, record.actions.contains(where: { $0.target == "addProject" || $0.target == "addModel" }) {
+                    actionRows(record.actions)
+                } else { group(record) }
+            }
             let items = records.filter { $0.order != nil }
             Section {
                 ForEach(items) { itemLink($0) }
@@ -570,7 +576,12 @@ struct SettingsView: View {
                 }
             } else { ForEach(records) { group($0) } }
         case .watches:
-            ForEach(records.filter { !$0.id.hasPrefix("watch.") && !$0.id.hasPrefix("upstream.history") }) { group($0) }
+            ForEach(records.filter { !$0.id.hasPrefix("watch.") && !$0.id.hasPrefix("upstream.history") }) { record in
+                if record.actions.contains(where: { $0.target == "addWatch" }) {
+                    fields(record)
+                    actionRows(record.actions.filter { !sources || $0.intent != "section" })
+                } else { group(record) }
+            }
             Section { ForEach(records.filter { $0.id.hasPrefix("watch.") }) { itemLink($0) } }
             Section("Recent reviews") {
                 ForEach(records.filter { $0.id.hasPrefix("upstream.history") }) { record in
@@ -602,6 +613,19 @@ struct SettingsView: View {
         }
     }
 
+    private func actionRows(_ actions: [Screen.Command]) -> some View {
+        ForEach(actions) { action in
+            Button {
+                if action.dialog != nil { confirm = action } else { invoke(action) }
+            } label: {
+                Label(action.text, systemImage: ScreenView.symbol(action.symbol))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .disabled(action.available == false || draft.busy)
+            .listRowBackground(Color(uiColor: FactoryScene.canvas))
+        }
+    }
+
     @ViewBuilder private func limitLink(_ record: Group) -> some View {
         if direct && !record.fields.isEmpty { itemLink(record) } else { group(record) }
     }
@@ -624,13 +648,8 @@ struct SettingsView: View {
         return SwiftUI.Group {
             Section {
                 ForEach(fields.filter { !$0.id.hasPrefix("cowtail.intake") }) { control($0) }
-            } header: {
-                HStack {
-                    Text("Run notifications")
-                    Spacer()
-                    commands(record.actions, inline: true)
-                }
-            }
+                actionRows(record.actions)
+            } header: { Text("Run notifications") }
             if !intake.isEmpty {
                 Section("Intake notifications") { ForEach(intake) { control($0) } }
             }
@@ -770,6 +789,9 @@ struct SettingsView: View {
         return itemLink(project.record, detail: subtitle, icon: "folder", status: project.status)
     }
 
+    @State private var choosingWorkflow: String?
+    @State private var workflowQuery = ""
+
     private func repairProject(_ project: RepairCatalog.Project) -> some View {
         SwiftUI.Group {
             if !project.location.isEmpty {
@@ -785,11 +807,41 @@ struct SettingsView: View {
                 }
             }
             Section {
+                if let field = project.record.fields.first(where: { $0.id.hasSuffix(".add") }) {
+                    let files = project.record.workflowFiles ?? []
+                    if !files.isEmpty {
+                        Button("Choose workflow", systemImage: "doc.text.magnifyingglass") {
+                            workflowQuery = ""
+                            choosingWorkflow = project.id
+                        }
+                        .sheet(isPresented: Binding(get: { choosingWorkflow == project.id },
+                                                    set: { if !$0 { choosingWorkflow = nil } })) {
+                            NavigationStack {
+                                let matches = files.filter { workflowQuery.isEmpty || $0.localizedCaseInsensitiveContains(workflowQuery) }
+                                List(matches, id: \.self) { file in
+                                    Button {
+                                        draft.update(draft.values.merging([field.id: file]) { _, new in new })
+                                        choosingWorkflow = nil
+                                        run(.refresh)
+                                    } label: { Label(file, systemImage: "doc.badge.gearshape") }
+                                    .disabled(draft.busy)
+                                }
+                                .searchable(text: $workflowQuery, prompt: "Find a workflow")
+                                .overlay { if matches.isEmpty { ContentUnavailableView.search(text: workflowQuery) } }
+                                .navigationTitle("Choose workflow")
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    Button("Cancel", systemImage: "xmark") { choosingWorkflow = nil }
+                                }
+                            }
+                        }
+                    }
+                }
                 ForEach(project.record.fields) { field in
                     if field.control != "chips" || project.watches.count != field.options?.count { control(field) }
                 }
             } footer: {
-                Text("Enter the workflow filename from .github/workflows, then save to start watching it.")
+                Text("Save to watch the selected file. You can also enter a filename from .github/workflows.")
             }.listRowBackground(Color(uiColor: FactoryScene.canvas))
         }
     }
@@ -958,7 +1010,7 @@ struct SettingsView: View {
         let extras = menu.filter { entry in !group.actions.contains { $0.id == entry.id } }
         let kind = String(group.id.prefix { $0 != "." })
         Section {
-            if let detail = group.detail {
+            if let detail = group.order == "models" ? itemSummary(group) : group.detail {
                 SwiftUI.Group {
                     if group.id.hasPrefix("projects."), let stamp = detail.components(separatedBy: " · ").last,
                        let date = Date.forgeTimestamp(stamp) {
@@ -1069,6 +1121,7 @@ struct SettingsView: View {
 
     @ViewBuilder private func control(_ field: Screen.Form.Field) -> some View {
         let values = Binding(get: { draft.values }, set: { next in
+            guard live?.connection != .offline else { return }
             if let key = field.immediate { run(.toggle(key, next[field.id] == "true")) }
             else {
                 draft.update(next)
@@ -1141,6 +1194,10 @@ struct SettingsView: View {
 
     private func invoke(_ command: Screen.Command) {
         guard let key = command.target, command.available != false else { return }
+        if live?.connection == .offline && !["openNew", "external", "choose", "section", "copyLink"].contains(command.intent) {
+            result = "Reconnect to Forge before changing settings."
+            return
+        }
         switch command.intent {
         case "choose": editItem(key)
         case "testNotification": run(.testNotification)
@@ -1216,7 +1273,6 @@ private struct TokenPanel<Details: View>: View {
                 tokenEditor(catalog)
             }
         }
-        .onChange(of: phase) { _, next in if next != .active { access.clearDisclosure() } }
         .onDisappear { if access.disclosure == nil { access.clearDisclosure() } }
     }
 
@@ -1276,16 +1332,7 @@ private struct TokenPanel<Details: View>: View {
                 Image(systemName: "key").foregroundStyle(.tint).accessibilityHidden(true)
                 Text("MCP clients").font(.headline).foregroundStyle(Color.primary)
                 Spacer()
-                Button {
-                    Task { await access.perform(.list) }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Refresh tokens")
-                .help("Refresh tokens")
-                .disabled(editor)
+
             }
             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 2, trailing: 6))
         }
@@ -1369,6 +1416,7 @@ private struct TokenDisclosure: View {
     @ObservedObject var access: TokenAccess
     @Environment(\.scenePhase) private var phase
     @State private var copied = false
+    @State private var confirmClose = false
 
     var body: some View {
         NavigationStack {
@@ -1383,6 +1431,8 @@ private struct TokenDisclosure: View {
                             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                         copied = true
                     }.help("Copy token")
+                    ShareLink(item: secret) { Label("Share token", systemImage: "square.and.arrow.up") }
+                        .privacySensitive()
                 }
             }
             .scrollContentBackground(.hidden)
@@ -1390,11 +1440,17 @@ private struct TokenDisclosure: View {
             .navigationTitle("New token")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Button("Done", systemImage: "checkmark") { access.clearDisclosure() }.help("Done")
+                Button("Done", systemImage: "checkmark") {
+                    if copied { access.clearDisclosure() } else { confirmClose = true }
+                }.help("Done")
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            access.clearDisclosure()
+        .privacySensitive()
+        .opacity(phase == .active ? 1 : 0)
+        .confirmationDialog("Close without copying? You won’t see this token again.", isPresented: $confirmClose,
+                            titleVisibility: .visible) {
+            Button("Close token", role: .destructive) { access.clearDisclosure() }
+            Button("Keep open", role: .cancel) {}
         }
         .onDisappear { access.clearDisclosure() }
     }

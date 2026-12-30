@@ -39,23 +39,47 @@ struct FilterSheet: View {
                 }
                 Section {
                     ForEach(form.fields) { field in
-                        NavigationLink(value: field.key) {
-                            LabeledContent {
-                                HStack(spacing: 6) {
-                                    if field.selected.count == 1, let value = field.selected.first,
-                                       let image = Self.optionImage(field.key, value: value) {
-                                        Self.mark(image, size: 16)
+                        if !field.multiple, (2...3).contains(field.options.count),
+                           field.selected.count == 1, field.options.allSatisfy({ $0.title.count <= 12 }) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(field.label).font(.subheadline)
+                                Picker(field.label, selection: Binding(get: { field.selected.first ?? "" }, set: { id in
+                                    submit(form.values.merging([field.key: [id]]) { _, new in new })
+                                })) {
+                                    ForEach(field.options) { option in Text(option.title).tag(option.id) }
+                                }.pickerStyle(.segmented)
+                            }
+                        } else {
+                        if !field.multiple && (2...3).contains(field.options.count) && field.selected.count == 1 &&
+                            field.options.allSatisfy({ $0.title.count <= 14 }) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(field.label).font(.subheadline)
+                                Picker(field.label, selection: Binding(get: { field.selected.first ?? "" }, set: { choice in
+                                    submit(form.values.merging([field.key: [choice]]) { _, new in new })
+                                })) {
+                                    ForEach(field.options) { option in Text(option.title).tag(option.id) }
+                                }.pickerStyle(.segmented).disabled(busy)
+                            }
+                        } else {
+                            NavigationLink(value: field.key) {
+                                LabeledContent {
+                                    HStack(spacing: 6) {
+                                        if field.selected.count == 1, let value = field.selected.first,
+                                           let image = Self.optionImage(field.key, value: value) {
+                                            Self.mark(image, size: 16)
+                                        }
+                                        Text(summary(field)).foregroundStyle(field.active.isEmpty ? Self.detailColor : Color.primary)
+                                            .fontWeight(field.active.isEmpty ? .regular : .semibold)
+                                            .lineLimit(2).multilineTextAlignment(.trailing)
                                     }
-                                    Text(summary(field)).foregroundStyle(field.active.isEmpty ? Self.detailColor : Color.primary)
-                                        .fontWeight(field.active.isEmpty ? .regular : .semibold)
-                                        .lineLimit(2).multilineTextAlignment(.trailing)
-                                }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    if let image = Self.filterSymbol(field.key) { Self.mark(image) }
-                                    Text(verbatim: field.label)
-                                }
-                            }.font(.subheadline).frame(minHeight: 34)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        if let image = Self.filterSymbol(field.key) { Self.mark(image) }
+                                        Text(verbatim: field.label)
+                                    }
+                                }.font(.subheadline).frame(minHeight: 34)
+                            }
+                            }
                         }
                     }
                 }
@@ -375,7 +399,9 @@ extension FilterSheet {
             Toggle(field.text, isOn: Binding(get: { value.wrappedValue == "true" },
                                              set: { value.wrappedValue = String($0) }))
         case "segment", "picker":
-            let segmented = field.control == "segment" && choices.count <= 3 && !largeText
+            let segmented = !largeText && (2...3).contains(choices.count) &&
+                (field.control == "segment" || field.id.hasPrefix("cowtail.") || field.id.hasPrefix("schedule.")) &&
+                choices.allSatisfy { $0.text.count <= 14 }
             let picker = Picker(field.text, selection: value) {
                 if !choices.contains(where: { $0.id == value.wrappedValue }) {
                     Text(value.wrappedValue.isEmpty ? "Select" : value.wrappedValue).tag(value.wrappedValue)
@@ -474,22 +500,7 @@ extension FilterSheet {
                                 }
                                 Text(verbatim: field.text)
                                 Spacer()
-                                if field.control == "slots" {
-                                    Menu {
-                                        ForEach(choices) { option in
-                                            Button { value.wrappedValue = option.id } label: {
-                                                if option.id == value.wrappedValue { Label(option.text, systemImage: "checkmark") }
-                                                else { Text(verbatim: option.text) }
-                                            }
-                                        }
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Text(String(number.wrappedValue)).fontWeight(.semibold).monospacedDigit()
-                                            Image(systemName: "chevron.down").font(.caption2)
-                                        }.frame(minWidth: 44, minHeight: 44)
-                                    }
-                                    .accessibilityLabel(field.text + " presets").help(field.text + " presets")
-                                } else { Text(String(number.wrappedValue)).fontWeight(.semibold).monospacedDigit() }
+                                Text(String(number.wrappedValue)).fontWeight(.semibold).monospacedDigit()
                             }
                             Stepper(field.text, value: number, in: low...high, step: field.step ?? 1)
                                 .labelsHidden().accessibilityLabel(field.text)

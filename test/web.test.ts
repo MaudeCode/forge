@@ -257,6 +257,21 @@ test("native Sources keeps session origin and watch edits separate from live swi
   assert.equal((await read({ base, edits: [...edits, { values: {}, action: "watch.0:remove" }] })).changes, 0);
 });
 
+test("native repair discovers workflow files from the saved project only", async t => {
+  const { f, config, read } = await settingsFixture(t, "repair.v1", "workflow-files.v1");
+  const directory = join(f.dir, ".github", "workflows");
+  mkdirSync(directory, { recursive: true });
+  for (const file of ["release.yaml", "ci.yml", "lint.yml", "README.md"]) writeFileSync(join(directory, file), "");
+  mkdirSync(join(directory, "nested.yml"));
+  config.projects[0].repoPath = f.dir;
+  config.projects[0].repairWorkflows = ["ci.yml"];
+  const offered = (page: any) => page.tabs.find((x: any) => x.id === "repair").groups.find((x: any) => x.id === "repair.0");
+  const page = await read();
+  assert.deepEqual(offered(page).workflowFiles, ["lint.yml", "release.yaml"]);
+  const edited = await read({ base: page.base, edits: [{ values: { "projects.0.repoPath": "/not-saved" } }] });
+  assert.equal(offered(edited).workflowFiles, undefined);
+});
+
 test("native repair refreshes one project and workflow while keeping staged choices", async t => {
   const { f, config, read, save } = await settingsFixture(t, "repair.v1");
   const first = config.projects[0];

@@ -20,9 +20,10 @@ extension Screen {
             public let id, text: String
             public let detail, order, parent, editor: String?
             public let dates: [Form.Option]?
+            public let workflowFiles: [String]?
             private let parameters, legacy: [Form.Field]?
             private enum CodingKeys: String, CodingKey {
-                case id, text, detail, order, parent, editor, dates, parameters, menu, actions, head
+                case id, text, detail, order, parent, editor, dates, workflowFiles, parameters, menu, actions, head
                 case legacy = "fields"
             }
             public var fields: [Form.Field] { parameters ?? legacy ?? [] }
@@ -70,7 +71,7 @@ extension Screen {
 // the journal. A failed refresh, stale save or dismissed sheet keeps local input.
 @MainActor
 public final class SettingsDraft: ObservableObject {
-    private struct Edit: Encodable {
+    private struct Edit: Codable, Sendable {
         let values: [String: String]
         let action: String?
     }
@@ -81,6 +82,22 @@ public final class SettingsDraft: ObservableObject {
             let base: String?
             let edits: [Edit]
         }
+    }
+
+    private struct LocalDraft: Codable, Sendable {
+        let base: String
+        let edits: [Edit]
+        let pending: [String: String]
+    }
+
+    var localCache: LiveTabCache?
+    private var draftWrite: Task<Void, Never>?
+
+    func persist() {
+        draftWrite?.cancel()
+        guard let page, let localCache, !signedOut else { return }
+        let draft = changes == 0 ? nil : LocalDraft(base: page.base, edits: edits, pending: pending)
+        localCache.writeLocal(draft, name: "settings-draft")
     }
 
     private let transport: any LiveTransport
@@ -131,6 +148,11 @@ public final class SettingsDraft: ObservableObject {
     public func update(_ next: [String: String]) {
         guard !busy, !signedOut else { return }
         values = next
+        draftWrite?.cancel()
+        draftWrite = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            self?.persist()
+        }
     }
 
     public func invalid(_ field: Screen.Form.Field) -> Bool {
@@ -227,7 +249,8 @@ public final class SettingsDraft: ObservableObject {
                 journal = []
             }
             let load = saving ? Request(input: .init(base: nil, edits: [])) : request
-            let next: Screen.Settings
+            var next: Screen.Settings
+            var local = preserveInput ? pending : [:]
             do {
                 let data = try await transport.send(.screen(JSONEncoder().encode(load)))
                 guard !signedOut, statusRead == token else { return }
@@ -237,21 +260,37 @@ public final class SettingsDraft: ObservableObject {
                    response["presentation"] == "legacy", response["reason"] == "unavailable" {
                     throw LiveError.unavailable
                 }
+                if let reply = try? JSONDecoder().decode([String: String].self, from: data),
+                   reply["presentation"] == "legacy", reply["reason"] == "disabled" {
+                    incompatible.send()
+                    throw LiveError.missing
+                }
                 next = try await Screen.Settings.decode(data)
                 guard !signedOut, statusRead == token else { return }
-            } catch LiveError.invalid, LiveError.missing {
-                guard !signedOut, statusRead == token, !Task.isCancelled else { return }
-                incompatible.send()
-                throw LiveError.missing
             }
-            let local = preserveInput ? pending : [:]
-            guard (journal.isEmpty && local.isEmpty) || (page?.base == next.base &&
+            let base = page?.base ?? next.base
+            if page == nil, let saved = localCache?.readLocal(LocalDraft.self, name: "settings-draft") {
+                if saved.base == next.base {
+                    if !saved.edits.isEmpty {
+                        let restore = Request(input: .init(base: saved.base, edits: saved.edits))
+                        let response = try await transport.send(.screen(JSONEncoder().encode(restore)))
+                        next = try await Screen.Settings.decode(response)
+                        guard !signedOut, statusRead == token else { return }
+                    }
+                    journal = saved.edits
+                    local = saved.pending
+                } else {
+                    message = "Settings changed elsewhere. The previous draft no longer matches."
+                }
+            }
+            guard (journal.isEmpty && local.isEmpty) || (base == next.base &&
                 (action != nil || Set(changed.keys).union(local.keys).allSatisfy({ key in next.fields.contains { $0.id == key && $0.supported } })))
                 else { throw LiveError.invalid }
             edits = next.changes == 0 ? [] : journal
             page = next
             values = Dictionary(uniqueKeysWithValues: next.fields.filter(\.supported).map { ($0.id, local[$0.id] ?? $0.initial) })
             if !next.tabs.contains(where: { $0.id == tab }) { tab = next.tabs.first?.id ?? "" }
+            persist()
             if saving { message = "Settings saved." }
         } catch {
             guard !signedOut, statusRead == token else { return }
@@ -265,6 +304,8 @@ public final class SettingsDraft: ObservableObject {
     }
 
     private func clear() {
+        draftWrite?.cancel()
+        localCache?.writeLocal(nil as LocalDraft?, name: "settings-draft")
         page = nil
         values = [:]
         edits = []

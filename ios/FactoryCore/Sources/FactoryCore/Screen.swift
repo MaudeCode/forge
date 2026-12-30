@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-depth v1 grammar. Descriptors name controls and local intents, never code or endpoints.
 public struct Screen: Decodable, Sendable {
     static let byteLimit = 512 * 1024
-    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "sources.v1", "repair.v1", "queue.v1", "now", "journal", "controlsPage", "inbox", "triage"]
+    public static let capabilities = ["controls", "screen.v1", "navigation", "rail", "lists", "runDetail", "runs", "segment", "search", "listActions", "filterPages", "actions", "start.v1", "ticket", "inspection", "storage", "settings.v1", "sources.v1", "workflow-files.v1", "repair.v1", "queue.v1", "now", "journal", "controlsPage", "inbox", "triage"]
     public struct Entry: Decodable, Sendable {
         public let route, text: String
         public let symbol: String?
@@ -135,7 +135,7 @@ public struct Screen: Decodable, Sendable {
             Section(id: id, heading: Heading(text: title, symbol: symbol, buttons: heading?.buttons, menu: heading?.menu), rows: items)
         }
 
-        fileprivate init(id: String, heading: Heading, rows: [Row], when: Condition? = nil) {
+        fileprivate init(id: String, heading: Heading?, rows: [Row], when: Condition? = nil) {
             self.id = id
             self.heading = heading
             self.rows = rows
@@ -199,10 +199,10 @@ public struct Screen: Decodable, Sendable {
     public let message: String?
     public let form: Form?
     public internal(set) var filters: FilterForm?
-    public let selection: Selection?
-    public let pagination: Pagination?
+    public private(set) var selection: Selection?
+    public private(set) var pagination: Pagination?
     public let head: Row?
-    public let sections: [Section]
+    public private(set) var sections: [Section]
 
     // A single read contract for both generations of server. The UI never
     // requests a second read to obtain the offers for displayed records.
@@ -271,6 +271,36 @@ public struct Screen: Decodable, Sendable {
 
     // Structural validation and decoding can walk thousands of values.
     // Keep both passes off the main actor, even when a tab initiated the read.
+    // Only append the paged collection. Repeated history, alerts, and
+    // commands belong to the first page, not to each new batch.
+    public func appending(_ batch: Screen) throws -> Screen {
+        guard let current = pagination, let next = batch.pagination, let cursor = current.next,
+              next.offset == cursor, next.limit == current.limit, batch.route == route,
+              batch.state == "ready", batch.cleanup == nil, batch.decision == nil,
+              filters?.values == batch.filters?.values, filters?.text == batch.filters?.text,
+              route == "/runs" || route == "/cleanup" else { throw LiveError.invalid }
+        let role = route == "/runs" ? "runs" : "list"
+        guard let index = sections.lastIndex(where: { $0.role == role }) else { throw LiveError.invalid }
+        let first = sections[index]
+        var seen = Set(sections.flatMap(\.rows).map(\.id))
+        let added = batch.sections.filter { $0.role == role }.flatMap(\.rows).filter { seen.insert($0.id).inserted }
+        guard !added.isEmpty else { throw LiveError.invalid }
+        var result = self
+        result.sections[index] = Section(id: first.id, heading: first.heading, rows: first.rows + added, when: first.when)
+        result.pagination = Pagination(offset: current.offset, limit: current.limit, total: next.total, next: next.next)
+        if route == "/cleanup", let selection, let more = batch.selection {
+            result.selection = selection.appending(more)
+        }
+        return result
+    }
+
+    public func offset(for row: Row) -> Int {
+        guard let pagination, route == "/cleanup",
+              let index = sections.filter({ $0.role == "list" }).flatMap(\.rows).firstIndex(where: { $0.id == row.id })
+        else { return pagination?.offset ?? 0 }
+        return pagination.offset + index / pagination.limit * pagination.limit
+    }
+
     @concurrent static func read(_ data: Data, route: String) async throws -> Self {
         try Task.checkCancellation()
         return try decode(data, route: route)

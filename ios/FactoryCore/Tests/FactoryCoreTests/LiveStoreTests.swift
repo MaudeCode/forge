@@ -136,6 +136,54 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertTrue(store.operations.isEmpty)
     }
 
+    func testMalformedPageIsRetryableWithoutRequestingDashboardRollback() async throws {
+        let peer = Peer()
+        peer.read = { _ in Data("broken".utf8) }
+        let store = try LiveStore(file: directory().appending(path: "state"), transport: peer)
+        let entry = try JSONDecoder().decode(Screen.Entry.self, from: Data(#"{"route":"/runs","text":"Runs"}"#.utf8))
+        do {
+            _ = try await store.screen(entry, input: [:])
+            XCTFail("Unreadable page was accepted")
+        } catch { XCTAssertEqual(error as? LiveError, .invalid) }
+    }
+
+    func testDraftReturnsOnlyForMatchingLoginAndConfiguration() async throws {
+        let root = try directory(), peer = Peer()
+        func open(_ login: String) throws -> LiveStore {
+            let origin = URL(string: "https://forge.example")!
+            let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+                "Set-Cookie":"factory_session=\(login); Path=/; HttpOnly; Secure"
+            ], for: origin).first)
+            let file = LiveCache.file(root, dashboard: Dashboard(origin: origin), cookie: cookie)
+            return try LiveStore(file: file, transport: peer, tabCache: LiveTabCache(file: file, cookie: cookie))
+        }
+        var base = "a"
+        peer.read = { _ in Data("""
+        {"version":1,"presentation":"native","route":"/settings","requires":["settings.v1"],
+         "base":"\(String(repeating: base, count: 64))","changes":0,
+         "tabs":[{"id":"projects","text":"Projects","groups":[{"id":"projects.0","text":"One","fields":[
+           {"id":"projects.0.baseBranch","text":"Base","control":"text","value":"main"}],"menu":[],"actions":[]}]}]}
+        """.utf8) }
+        let first = try open("one")
+        await first.settings.open("/settings/projects")
+        first.settings.update(["projects.0.baseBranch":"next"])
+        first.suspend()
+        let other = try open("two")
+        await other.settings.open("/settings/projects")
+        XCTAssertEqual(other.settings.changes, 0)
+        let restored = try open("one")
+        await restored.settings.open("/settings/projects")
+        XCTAssertEqual(restored.settings.values["projects.0.baseBranch"], "next")
+        base = "b"
+        let stale = try open("one")
+        await stale.settings.open("/settings/projects")
+        XCTAssertNotEqual(stale.settings.values["projects.0.baseBranch"], "next")
+        restored.logout()
+        let cleared = try open("one")
+        await cleared.settings.open("/settings/projects")
+        XCTAssertEqual(cleared.settings.changes, 0)
+    }
+
     func testGapAndMissedLastDeltaRequireFreshSnapshot() throws {
         for event in ["state", "heartbeat"] {
             var stream = LiveStream()

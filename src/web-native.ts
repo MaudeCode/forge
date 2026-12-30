@@ -309,7 +309,7 @@ export async function nativeScreen(body: unknown, readState: WebStreamOptions["r
       ticket.inbox ? "Report · managed in Inbox" : ticket.automationReady ? "Automation ready" : "Automation off",
       ticket.holdReason, ...(ticket.readiness ?? []), block?.reason,
       ...evidenceLines(block?.evidence).map(parts => parts.join(" · ")),
-      ...(sources ?? []).map(source => source.title),
+      ...(sources ?? []).map(source => "From session · " + source.title),
     ].filter(Boolean);
     section("facts", "Status", [
       ...[...new Set(facts)].map((text, i) => ({ id: "fact-" + i, text, kind: "metadata" })),

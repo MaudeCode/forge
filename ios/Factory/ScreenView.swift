@@ -48,7 +48,7 @@ struct ForgeTime: View {
 
 // Keep the hold on the list when headers are recycled. Measure the finger
 // and every header in the same scroll view, including on an unfolded Duo.
-private struct ProjectPress: UIViewRepresentable {
+private struct ReorderPress: UIViewRepresentable {
     typealias Update = (String, UIGestureRecognizer.State, CGFloat) -> Void
 
     @MainActor final class Headers: NSObject, UIGestureRecognizerDelegate {
@@ -256,18 +256,16 @@ struct ScreenView: View {
     @State private var switcher: [Screen.Destination]?
     @State private var queueDraft = [String: String]()
     @State private var moving: String?
-    @State private var dropTarget: String?
     @State private var recovered = Set<UUID>()
     @State private var progress: String?
-    @State private var handles = [String: CGFloat]()
     @State private var wideRows = false
     @State private var expandedProviders = Set<String>()
     @State private var scrolling = false
     @State private var refreshAfterScroll = false
     @State private var focusedSection: String?
     var epicProjectOrder = [String]()
-    @State private var projectHeaders = ProjectPress.Headers()
-    @State private var projectY: CGFloat = 0
+    @State private var reorderHandles = ReorderPress.Headers()
+    @State private var dragY: CGFloat = 0
     @State private var previewOrder: [String]?
     @State private var draggedProject: String?
     @State private var list = Screen.ListState()
@@ -342,7 +340,7 @@ struct ScreenView: View {
                     ContentUnavailableView {
                         Label("Couldn’t load this page", systemImage: "wifi.exclamationmark")
                     } description: {
-                        Text("Check your connection and try again.")
+                        Text("Try again or open this page in your browser.")
                     } actions: {
                         Button("Retry", systemImage: "arrow.clockwise") { reload() }
                             .labelStyle(.iconOnly)
@@ -350,6 +348,10 @@ struct ScreenView: View {
                             .buttonBorderShape(.circle)
                             .controlSize(.large)
                             .help("Retry")
+                        if let path = pagePath ?? dashboardRoute {
+                            Button("Open in browser", systemImage: "safari") { browser(path) }
+                                .labelStyle(.iconOnly).help("Open in browser")
+                        }
                     }
                 } else if let opening {
                     VStack(alignment: .leading, spacing: 14) {
@@ -579,7 +581,17 @@ struct ScreenView: View {
             if requested { feedback = "Preparing review" }
             let sentDraft = draft
             let baseline = live?.state ?? snapshot
-            let result = try await load(input)
+            var result = try await load(input)
+            // Revalidate the visible depth without briefly replacing the list
+            // with just its first batch during a background refresh.
+            if !inspectingFolder, let old = page?.pagination, old.offset == 0,
+               (list.address ?? "") == (input["address"] ?? "") {
+                let depth = old.next ?? old.total
+                while let cursor = result.pagination?.next, cursor < depth {
+                    try Task.checkCancellation()
+                    result = try await appendBatch(to: result, input: input)
+                }
+            }
             try Task.checkCancellation()
             guard current == request, store != nil || input == applied else { return }
             // Editing continues through a refresh. Never install a review,
@@ -657,6 +669,7 @@ struct ScreenView: View {
             renderedStamp = result.observedFields.flatMap { baseline?.stamp(for: $0) }
             refreshed = .now
             readAt = .now
+            moreFailed = false
             page = result
             if let views = result.mobileOrigins, queue { switcher = views }
             if let counts = result.badges { badges(counts) }
@@ -697,6 +710,7 @@ struct ScreenView: View {
         review = nil
         do {
             try store.enqueue(page)
+            if standalone && start != nil { close(); return }
             if queue { applied = ["address": applied["address"] ?? ""]; list.finish() }
             else if link == nil { draft["tickets"] = "" }
             draft["answer"] = nil
@@ -863,7 +877,9 @@ struct ScreenView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14).background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+        .padding(.vertical, warning ? 8 : 0)
+        .padding(.horizontal, warning ? 10 : 0)
+        .background(warning ? tint.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 
@@ -908,26 +924,32 @@ struct ScreenView: View {
             .scrollPosition(id: $list.anchor, anchor: .top)
             .refreshable { await pullToRefresh() }
             .overlay {
-                if let name = draggedProject, let section = page.sections.first(where: { $0.epicProject == name }) {
+                if let name = draggedProject ?? moving {
                     GeometryReader { proxy in
                         HStack {
-                            sectionTitle(section.mobileHeading, id: section.id, host: nil)
+                            if moving != nil {
+                                Text(planRows.first { $0.drag?["plan"] == name }?.text ?? "")
+                                    .font(.headline).lineLimit(2)
+                                Spacer()
+                            } else if let section = page.sections.first(where: { $0.epicProject == name }) {
+                                sectionTitle(section.mobileHeading, id: section.id, host: nil)
+                            }
                             Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 14).frame(minHeight: 48)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                         .shadow(color: .black.opacity(0.18), radius: 7, y: 3)
                         .padding(.horizontal, 8)
-                        .position(x: proxy.size.width / 2, y: min(proxy.size.height - 26, max(26, projectY)))
+                        .position(x: proxy.size.width / 2, y: min(proxy.size.height - 26, max(26, dragY)))
                     }
                     .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
-            .sensoryFeedback(.impact(weight: .medium), trigger: draggedProject) { _, next in next != nil }
-            .task(id: draggedProject) {
-                guard draggedProject != nil, let scroll = projectHeaders.scroll else { return }
+            .sensoryFeedback(.impact(weight: .medium), trigger: draggedProject ?? moving) { _, next in next != nil }
+            .task(id: draggedProject ?? moving) {
+                guard draggedProject != nil || moving != nil, let scroll = reorderHandles.scroll else { return }
                 while !Task.isCancelled {
-                    let y = projectY
+                    let y = dragY
                     let delta = min(0, y - 32) + max(0, y - scroll.bounds.height + 56)
                     let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
                     if delta != 0 {
@@ -943,13 +965,13 @@ struct ScreenView: View {
     private func dragProject(_ name: String, state: UIGestureRecognizer.State, y: CGFloat) {
         switch state {
         case .began:
-            projectY = y
+            dragY = y
             previewOrder = visibleProjects
             withAnimation(.snappy) { draggedProject = name }
         case .changed:
-            guard draggedProject == name, y != projectY else { return }
-            let down = y > projectY
-            projectY = y
+            guard draggedProject == name, y != dragY else { return }
+            let down = y > dragY
+            dragY = y
             previewMove(down: down)
         default:
             // Persist exactly the gap the user saw. A final hit test here can
@@ -965,9 +987,9 @@ struct ScreenView: View {
     }
 
     private func previewMove(down: Bool) {
-        guard let name = draggedProject, let previewOrder,
-              let target = projectHeaders.crossed(by: name, in: previewOrder, y: projectY, down: down) else { return }
-        moveProject(name, to: target)
+        guard let name = draggedProject ?? moving, let previewOrder,
+              let target = reorderHandles.crossed(by: name, in: previewOrder, y: dragY, down: down) else { return }
+        moveRow(name, to: target)
     }
 
     private func rows(_ page: Screen) -> some View {
@@ -1275,7 +1297,8 @@ struct ScreenView: View {
 
     @ViewBuilder private func attentionRow(_ item: Screen.Row) -> some View {
         row(item)
-        if let session = item.menu?.first(where: { $0.intent == "session" }) {
+        if matchesActiveDetail(item) { EmptyView() }
+        else if let session = item.menu?.first(where: { $0.intent == "session" }) {
             decisionAction(session, item: item)
         } else if item.id.hasPrefix("report-"), let comparison = item.menu?.first(where: { $0.intent == "ticketPanel" }) {
             decisionAction(comparison, item: item)
@@ -1285,14 +1308,15 @@ struct ScreenView: View {
 
     private func decisionAction(_ command: Screen.Command, item: Screen.Row) -> some View {
         let path = item.link?.path ?? pagePath
-        let text = command.intent == "session" ? "Review in T3 Code" : "Compare with " + (command.subjectId ?? "ticket")
+        let opening = command.intent == "session" && toolbarPosture?.openingSession == (command.subjectId ?? item.id)
+        let text = opening ? "Opening T3 Code…" : command.intent == "session" ? "Review in T3 Code" : "Compare with " + (command.subjectId ?? "ticket")
         return Button { invoke(command, path: path, item: item, section: nil) } label: {
             Label(text, systemImage: command.intent == "session" ? "bubble.left.and.text.bubble.right" : "doc.on.doc")
                 .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 34)
         }
         .buttonStyle(.bordered)
         .foregroundStyle(.primary)
-        .disabled(!enabled(command, path: path, item: item, section: nil))
+        .disabled(opening || !enabled(command, path: path, item: item, section: nil))
         .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 6, trailing: 16))
         .listRowBackground(Color(uiColor: FactoryScene.canvas))
     }
@@ -1316,32 +1340,36 @@ struct ScreenView: View {
         return epicProjectOrder.filter(visible.contains)
     }
 
-    private func moveProject(_ source: String, to target: String) {
-        guard source != target, canArrangeProjects else { return }
+    private func moveRow(_ source: String, to target: String) {
+        guard source != target, moving != nil || canArrangeProjects else { return }
         var names = previewOrder ?? visibleProjects
         guard let from = names.firstIndex(of: source), let to = names.firstIndex(of: target) else { return }
         names.remove(at: from)
         names.insert(source, at: to)
         withAnimation(.snappy(duration: 0.22)) {
-            if draggedProject != nil { previewOrder = names }
+            if draggedProject != nil || moving != nil { previewOrder = names }
             else { arrange(names) }
         }
     }
 
     private func projectHeader(_ button: some View, name: String, names: [String], tap: @escaping () -> Void) -> some View {
-        return button
+        return HStack(spacing: 6) {
+            button
+            Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
             .allowsHitTesting(false)
             .frame(minHeight: 44)
             .opacity(draggedProject == name ? 0 : 1)
             .overlay {
-                ProjectPress(headers: projectHeaders, name: name, tap: tap, update: dragProject)
+                ReorderPress(headers: reorderHandles, name: name, tap: tap, update: dragProject)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
             }
             .accessibilityHint("Drag to reorder projects")
             .accessibilityActions {
                 if let index = names.firstIndex(of: name) {
-                    if index > 0 { Button("Move up") { moveProject(name, to: names[index - 1]) } }
-                    if index + 1 < names.count { Button("Move down") { moveProject(name, to: names[index + 1]) } }
+                    if index > 0 { Button("Move up") { moveRow(name, to: names[index - 1]) } }
+                    if index + 1 < names.count { Button("Move down") { moveRow(name, to: names[index + 1]) } }
                 }
             }
     }
@@ -1418,6 +1446,8 @@ struct ScreenView: View {
                                     links(item)
                                 } else { row(item) }
                             }
+                        } else if section.id == "mine", queue {
+                            ForEach(planRows) { item in row(item); links(item) }
                         } else if section.hasLinks {
                             ForEach(section.visibleRows) { item in row(item); links(item) }
                         } else {
@@ -1460,34 +1490,40 @@ struct ScreenView: View {
         }
     }
 
-    private func paging(_ page: Screen) -> some View {
-        Group {
-            if !inspectingFolder, let window = page.pagination, window.total > window.limit {
-                HStack {
-                    Button { move(to: max(0, window.offset - window.limit)) } label: {
-                        Image(systemName: "chevron.left")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+    @State private var moreFailed = false
+    @State private var moreAttempt = 0
+
+    @ViewBuilder private func paging(_ screen: Screen) -> some View {
+        if !inspectingFolder, let cursor = screen.pagination?.next, !readOnly {
+            if moreFailed {
+                Button("Retry loading more", systemImage: "arrow.clockwise") {
+                    moreFailed = false
+                    moreAttempt += 1
+                }.listRowBackground(Color(uiColor: FactoryScene.canvas))
+            } else {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityLabel("Loading more")
+                    .listRowBackground(Color(uiColor: FactoryScene.canvas))
+                    .task(id: [cursor, moreAttempt, request]) {
+                        let generation = request
+                        do {
+                            let next = try await appendBatch(to: screen, input: applied)
+                            try Task.checkCancellation()
+                            guard generation == request, page?.revision == screen.revision,
+                                  page?.pagination?.next == cursor else { return }
+                            page = next
+                        } catch {
+                            if !Task.isCancelled && generation == request { moreFailed = true }
+                        }
                     }
-                    .accessibilityLabel("Previous page")
-                    .disabled(window.offset == 0).help("Previous page")
-                    Spacer()
-                    Text("\(window.offset + 1)–\(window.offset + min(window.limit, window.total - window.offset)) of \(window.total)")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button { if let next = window.next { move(to: next) } } label: {
-                        Image(systemName: "chevron.right")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Next page")
-                    .disabled(window.next == nil).help("Next page")
-                }
-                .buttonStyle(.borderless)
-                .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
         }
+    }
+
+    private func appendBatch(to screen: Screen, input: [String: String]) async throws -> Screen {
+        guard let cursor = screen.pagination?.next else { return screen }
+        let values = ["address": input["address"] ?? "", "offset": String(cursor)]
+        return try screen.appending(await load(values))
     }
 
     @ViewBuilder private func pageNotice(_ page: Screen, message: String, empty: Bool) -> some View {
@@ -1746,7 +1782,40 @@ struct ScreenView: View {
         return (row.menu ?? []).filter { $0.values?["action"] == "move" && $0.available != false }
     }
 
-    private func handle(_ plan: String, _ title: String, _ drag: [String: String]) -> some View {
+    private var plans: [Screen.Row] {
+        (page ?? cached)?.sections.first { $0.id == "mine" }?.visibleRows ?? []
+    }
+
+    private var planRows: [Screen.Row] {
+        guard moving != nil, let previewOrder else { return plans }
+        let rows = Dictionary(uniqueKeysWithValues: plans.compactMap { row in row.drag?["plan"].map { ($0, row) } })
+        return rows.count == plans.count ? previewOrder.compactMap { rows[$0] } : plans
+    }
+
+    private func dragPlan(_ plan: String, state: UIGestureRecognizer.State, y: CGFloat) {
+        let original = plans.compactMap { $0.drag?["plan"] }
+        switch state {
+        case .began:
+            guard !readOnly, !reviewing, !list.selecting, original.count == plans.count,
+                  Set(original).count == original.count else { return }
+            moving = plan
+            previewOrder = original
+            dragY = y
+        case .changed:
+            guard moving == plan, y != dragY else { return }
+            let down = y > dragY
+            dragY = y
+            previewMove(down: down)
+        default:
+            defer { moving = nil; previewOrder = nil }
+            guard state == .ended, moving == plan, let index = previewOrder?.firstIndex(of: plan),
+                  original.indices.contains(index), original[index] != plan,
+                  let drag = plans.first(where: { $0.drag?["plan"] == plan })?.drag else { return }
+            changeQueue(drag.merging(["action": "move", "target": original[index]]) { _, value in value })
+        }
+    }
+
+    private func handle(_ plan: String, _ title: String) -> some View {
         Image(systemName: "line.3.horizontal")
             .foregroundStyle(moving == plan ? Color.accentColor : Color.secondary)
             .frame(width: 44, height: 44)
@@ -1758,27 +1827,10 @@ struct ScreenView: View {
                     Button(action.text) { if let values = action.values { changeQueue(values) } }
                 }
             }
-            .onGeometryChange(for: CGFloat?.self) { moving == nil ? nil : $0.frame(in: .global).midY }
-                action: { handles[plan] = $0 }
-            .onDisappear { handles[plan] = nil }
-            .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
-                .onChanged { value in
-                    moving = plan
-                    dropTarget = handles.min { abs($0.value - value.location.y) < abs($1.value - value.location.y) }?.key
-                }
-                .onEnded { _ in
-                    defer { moving = nil; dropTarget = nil }
-                    guard let target = dropTarget, target != plan else { return }
-                    changeQueue(drag.merging(["action": "move", "target": target]) { _, n in n })
-                })
-    }
-
-    private func move(to offset: Int) {
-        applied["expanded"] = nil
-        feedback = nil
-        applied["offset"] = String(offset)
-        list.anchor = nil
-        reload()
+            .overlay {
+                ReorderPress(headers: reorderHandles, name: plan, tap: {}, update: dragPlan)
+                    .accessibilityHidden(true)
+            }
     }
 
     private func edit(_ form: FilterForm, values: [String: [String]], search: String, apply: Bool) async throws -> FilterForm {
@@ -1990,7 +2042,7 @@ struct ScreenView: View {
         if visible?.route == "/runs/:id", let label = visible?.head?.text, !label.isEmpty { return label }
         let name = pageTitle
         guard let current = currentSection else { return name }
-        return name + " · " + current.text + (current.count.map { " " + String($0) } ?? "")
+        return queue ? current.text : name + " · " + current.text
     }
 
     private var pageTitle: String {
@@ -2213,7 +2265,21 @@ struct ScreenView: View {
         }
         if inspectingFolder {
             if let folder = page.sections.first(where: { $0.id.hasPrefix("folder") })?.visibleRows.first {
-                add(folder.menu?.filter { $0.intent == "check" || $0.intent == "copyKey" }, item: folder)
+                add(folder.menu?.filter { ["check", "copyKey"].contains($0.intent) }, item: folder)
+                let removals = (folder.menu ?? []).filter { ["delete", "force", "retry"].contains($0.intent) }
+                if !removals.isEmpty {
+                    let actions = removals.map { command in
+                        let button = presentation(command, path: pagePath, item: folder, section: nil)
+                        let attributes: UIMenuElement.Attributes = button.active ? [.destructive] : [.destructive, .disabled]
+                        return UIAction(title: button.label, image: UIImage(systemName: button.symbol), attributes: attributes) { _ in
+                            invoke(command, path: pagePath, item: folder, section: nil)
+                        }
+                    }
+                    let menu = PageToolbar.Item(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: actions))
+                    menu.symbol = "ellipsis.circle"
+                    menu.accessibilityLabel = "Worktree actions"
+                    items.append(menu)
+                }
             }
             return items
         }
@@ -2436,7 +2502,10 @@ struct ScreenView: View {
         checkingRow = intent == "check" ? item?.id : nil
         var input = applied
         input["inspectionId"] = id.uuidString.lowercased()
-        if intent == "check" { input["check"] = item?.id }
+        if intent == "check" {
+            input["check"] = item?.id
+            if let item, let page { input["offset"] = String(page.offset(for: item)) }
+        }
         else {
             input["review"] = intent == "delete" ? "remove" : intent
             input["selected"] = item?.id ?? list.selected.sorted().joined(separator: ",")
@@ -2524,7 +2593,7 @@ struct ScreenView: View {
             case "expand" where !queue:
                 if inspectingFolder { close(); return }
                 if standalone, let openDetail, let id = item?.id, let pagePath {
-                    openDetail(pagePath, ["expanded": id, "offset": String(list.offset)])
+                    openDetail(pagePath, ["expanded": id, "offset": String(item.map { page.offset(for: $0) } ?? list.offset)])
                     return
                 }
                 applied["expanded"] = applied["expanded"] == item?.id ? nil : item?.id
@@ -2927,6 +2996,8 @@ struct ScreenView: View {
             if item.id == "last", let stamp = item.text.components(separatedBy: " · ").last, let date = Date.forgeTimestamp(stamp) {
                 ForgeTime(date: date, prefix: "Last successful scan ")
             } else { Self.notice(item.text, symbol: item.symbol).foregroundStyle(Self.tint(item.tone)) }
+        case "metadata" where item.text == "Automation ready" && page?.sections.first(where: { $0.id == "facts" })?.rows.contains(where: { $0.text == "Manual start only" }) == true:
+            Self.notice("The ticket is ready, but the queue won’t start it automatically.", symbol: "hand.tap")
         case "metadata" where item.text == "Automation ready" || item.text == "Automation off":
             Self.stateMark(item.text)
         case "metadata" where item.text.hasPrefix("Up next · "):
@@ -3405,7 +3476,8 @@ struct ScreenView: View {
 
     private func fact(_ item: Screen.Row) -> some View {
         let date = item.metadata.flatMap(Date.forgeTimestamp)
-        let value = item.detail ?? item.metadata
+        let raw = item.detail ?? item.metadata
+        let value = item.id.hasPrefix("time-") && raw?.hasSuffix("%") == true ? raw.map { $0 + " of run" } : raw
         let image = item.text == "Provider" ? FilterSheet.providerImage(value) : nil
         let label = HStack(spacing: 6) {
             if let image { FilterSheet.mark(image) }
@@ -3582,7 +3654,7 @@ struct ScreenView: View {
                 ticketHeading(item.text, state: item.status?.text, tone: item.status?.tone, stamp: stamp)
             }
             if let reason = item.attention, !reason.isEmpty {
-                Text(verbatim: reason).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+                Text(verbatim: reason.prefix(1).uppercased() + reason.dropFirst()).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
             }
             if let detail {
                 Text(verbatim: detail).font(.subheadline.weight(.medium))
@@ -3634,7 +3706,7 @@ struct ScreenView: View {
         let visibleMenu = inspectingFolder ? item.menu?.filter { !["expand", "select"].contains($0.intent) }
             : selfLink ? item.menu?.filter { $0.intent != "open" } : item.menu
         HStack(spacing: 6) {
-            if let drag = item.drag, let plan = drag["plan"] { handle(plan, item.text, drag).disabled(readOnly) }
+            if let drag = item.drag, let plan = drag["plan"] { handle(plan, item.text).disabled(readOnly) }
             if (item.link != nil && !selfLink && path != nil) || selecting || toggle != nil {
                 let main = Button {
                     if selecting { list.toggle(item.id, in: page?.selection?.ids ?? []) }
@@ -3695,9 +3767,7 @@ struct ScreenView: View {
                     Rectangle().fill(color).frame(width: 3).accessibilityHidden(true)
                 }
             })
-        .overlay(alignment: (moving.flatMap { handles[$0] } ?? 0) < (dropTarget.flatMap { handles[$0] } ?? 0) ? .bottom : .top) {
-            if let plan = item.drag?["plan"], dropTarget == plan, moving != plan { Rectangle().fill(.tint).frame(height: 3) }
-        }
+        .opacity(moving != nil && moving == item.drag?["plan"] ? 0 : 1)
         .listRowSeparator(selecting || (item.links ?? []).isEmpty ? .automatic : .hidden, edges: .bottom)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if !readOnly && !list.selecting {
@@ -3763,18 +3833,27 @@ struct StartScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var inspector: ((String, [String: String]) -> ScreenView?)?
     @State private var details = [ScreenView]()
+    var onInspect: (([String]) -> Void)?
+
+    mutating func restoreInspectors(_ paths: [String]) -> Bool {
+        guard let inspector else { return false }
+        let restored = paths.compactMap { inspector($0, [:]) }
+        guard restored.count == paths.count else { return false }
+        _details = State(initialValue: restored)
+        return true
+    }
 
     private func divider(available: CGFloat, lower: CGFloat, position: CGFloat) -> some View {
-        Button { fraction = 0.45 } label: {
-            ZStack {
-                Rectangle().fill(.clear).frame(width: 44, height: 56)
-                Capsule().fill(.thinMaterial).frame(width: 12, height: 44)
-                    .overlay { Capsule().fill(.secondary.opacity(0.75)).frame(width: 4, height: 24) }
-            }
-            .contentShape(Rectangle())
+        ZStack {
+            Rectangle().fill(.clear).frame(width: 44, height: 56)
+            Capsule().fill(.thinMaterial).frame(width: 12, height: 44)
+                .overlay { Capsule().fill(.secondary.opacity(0.75)).frame(width: 4, height: 24) }
         }
+            .contentShape(Rectangle())
+            .accessibilityElement()
             .accessibilityLabel("Resize panes")
-            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { fraction = 0.45 }
             .frame(width: 16).frame(maxHeight: .infinity)
             .background { Divider() }
             .help("Reset pane widths")
@@ -3782,17 +3861,18 @@ struct StartScreen: View {
             .accessibilityAdjustableAction { direction in
                 fraction = min(1 - lower, max(lower, fraction + (direction == .increment ? 0.05 : -0.05)))
             }
-            .simultaneousGesture(DragGesture(coordinateSpace: .global)
+            .gesture(DragGesture(coordinateSpace: .global)
                 .updating($drag) { value, state, _ in state = value.translation.width }
                 .onEnded { value in
                     fraction = min(1 - lower, max(lower, fraction + value.translation.width / available))
-                })
+                }.exclusively(before: TapGesture().onEnded { fraction = 0.45 }))
     }
 
     private func select(_ next: ScreenView?, after index: Int) {
         guard details.count >= index else { return }
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.23)) {
             details.replaceSubrange(index..., with: next.map { [$0] } ?? [])
+            onInspect?(details.filter { $0.initialStart.isEmpty }.compactMap(\.address))
         }
     }
 
@@ -3991,8 +4071,8 @@ struct ForgeSections<Item: Identifiable>: View where Item.ID == String {
 
     private func shortName(_ item: Item) -> String {
         switch item.id {
-        case "sessions": title(item).lowercased().contains("t3") ? "Imports" : "Sessions"
-        case "triage": "Review"
+        case "sessions": items.contains { $0.id == "discovery" } ? "Imports" : "Sessions"
+        case "triage": "Inbox"
         case "inbox": "Inbox"
         case "upstream": "Upstream"
         case "sources": "Sources"

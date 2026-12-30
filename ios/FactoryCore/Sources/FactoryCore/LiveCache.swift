@@ -232,6 +232,32 @@ struct LiveTabCache: Sendable {
         return try JSONSerialization.data(withJSONObject: document)
     }
 
+    // These small, login-scoped records must survive a cold launch but must
+    // never become defaults for a different installation or account.
+    func writeLocal<T: Encodable & Sendable>(_ value: T?, name: String) {
+        Self.io.async {
+            let path = file("/" + name)
+            guard let value else { try? FileManager.default.removeItem(at: path); return }
+            do {
+                let data = try JSONEncoder().encode(value)
+                guard data.count <= Self.limit,
+                      let sealed = try AES.GCM.seal(data, using: key, authenticating: Data(name.utf8)).combined else {
+                    throw LiveError.invalid
+                }
+                try LiveCache.write(sealed, to: path)
+            } catch { try? FileManager.default.removeItem(at: path) }
+        }
+    }
+
+    func readLocal<T: Decodable>(_ type: T.Type, name: String) -> T? {
+        Self.io.sync {
+            guard let sealed = try? Data(contentsOf: file("/" + name)), sealed.count <= Self.limit + 64,
+                  let box = try? AES.GCM.SealedBox(combined: sealed),
+                  let data = try? AES.GCM.open(box, using: key, authenticating: Data(name.utf8)) else { return nil }
+            return try? JSONDecoder().decode(type, from: data)
+        }
+    }
+
     func save(_ page: Screen, address: String, epicKeys: [String: String], projectOrder: [String]) {
         Self.io.async {
             let path = file(Self.slot(page.route, address))

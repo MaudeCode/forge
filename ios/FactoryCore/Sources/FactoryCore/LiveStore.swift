@@ -25,6 +25,7 @@ public final class LiveStore: ObservableObject {
     @Published public private(set) var readFailed = false
     @Published private var history = RunHistory()
     @Published private var cache: LiveCache
+    @Published public var submittedStart: UUID?
     public var runs: [LiveRun] { history.rows }
     public private(set) var jobsByID = [String: LiveValue]()
     public var lastKnownRuns: [String: String] { cache.runs }
@@ -128,8 +129,12 @@ public final class LiveStore: ObservableObject {
         self.file = file
         tokens = TokenAccess(transport: transport)
         settings = SettingsDraft(transport: transport)
+        settings.localCache = tabCache
         self.transport = transport
         cache = try LiveCache.read(file)
+        // Provider and model are preferences. Bypassing limits is a choice
+        // for the current session only, including upgrades from older builds.
+        cache.startDraft?["limits"] = nil
         if cache.sectionFolds == nil { cache.sectionFolds = cache.epicFolds }
         cache.epicFolds = nil
         settings.sessionExpired = { [weak self] in self?.logout() }
@@ -172,6 +177,22 @@ public final class LiveStore: ObservableObject {
         next.tabAddresses = (next.tabAddresses ?? [:]).merging([url.path: path]) { _, current in current }
         guard (try? next.save(file)) != nil else { return }
         cache = next
+    }
+
+    public func rememberStack(_ paths: [String], dashboard: Dashboard) {
+        guard connection != .signedOut, !paths.isEmpty, paths.count <= 16,
+              paths.allSatisfy({ path in
+                  guard path.utf16.count <= 4096, let url = dashboard.localPage(path) else { return false }
+                  return dashboard.keepsPage(url)
+              }) else { return }
+        tabCache?.writeLocal(paths, name: "navigation")
+    }
+
+    public func restoredStack(endingAt path: String, dashboard: Dashboard) -> [String]? {
+        guard connection != .signedOut, let paths = tabCache?.readLocal([String].self, name: "navigation"),
+              (2...16).contains(paths.count), paths.last == path,
+              paths.allSatisfy({ dashboard.localPage($0).map(dashboard.keepsPage) == true }) else { return nil }
+        return paths
     }
 
     public func tabAddress(_ route: String, dashboard: Dashboard) -> String {
@@ -436,9 +457,14 @@ public final class LiveStore: ObservableObject {
         let data = try await transport.send(.screen(body))
         try Task.checkCancellation()
         guard connection != .signedOut else { throw LiveError.revoked }
-        // A legacy or incompatible projection returns to the mounted dashboard.
-        guard var page = try? await Screen.read(data, route: entry.route) else {
+        var page: Screen
+        do { page = try await Screen.read(data, route: entry.route) }
+        catch {
             try Task.checkCancellation()
+            // A broken document is a failure of this read. Only an explicit
+            // withdrawal of native support can replace the entire shell.
+            guard let reply = try? JSONDecoder().decode([String: String].self, from: data),
+                  reply["presentation"] == "legacy", reply["reason"] == "disabled" else { throw LiveError.invalid }
             if warming { throw LiveError.missing }
             previews.removeAll { $0.route == entry.route }
             restored = restored.filter { $0.value.page.route != entry.route }
@@ -565,6 +591,7 @@ public final class LiveStore: ObservableObject {
     }
 
     public func suspend() {
+        settings.persist()
         controlsRead?.task.cancel()
         controlsRead = nil
         for task in preparingTabs.values { task.cancel() }
@@ -601,6 +628,7 @@ public final class LiveStore: ObservableObject {
         restored.removeAll()
         tabCache?.discard()
         cache = LiveCache()
+        submittedStart = nil
         state = LiveState()
         drivers = [:]
         report = nil
@@ -923,7 +951,11 @@ extension LiveStore {
         } catch { /* Leave unknown presets out of provider-specific choices. */ }
     }
 
-    public var startDraft: [String: String] { cache.startDraft ?? [:] }
+    public var startDraft: [String: String] {
+        var values = cache.startDraft ?? [:]
+        if values["limits"] == nil { values["limits"] = "" }
+        return values
+    }
 
     public func rememberStart(_ values: [String: String]) {
         guard connection != .signedOut else { return }
@@ -978,6 +1010,7 @@ extension LiveStore {
         try next.save(file)
         cache = next
         authorized.formUnion(ids)
+        submittedStart = starts.last(where: { ids.contains($0.id) })?.id
         reconcile()
     }
 
