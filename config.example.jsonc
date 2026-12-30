@@ -127,6 +127,8 @@
       // "discoveryPromptFile": "/absolute/path/to/project-discovery.md",
       // Automatic runs follow the delivery skill's phone and device validation, as manual runs do.
       // "phoneValidation": true,
+      // Runs take the live actions this repository's instructions approve on baseBranch without asking.
+      // "repositoryApprovals": true,
       // Regular expressions for this project's own test and build commands in a run's time report.
       // "timing": { "test": ["^make check$"], "build": ["^bazel build "] },
       // Optional: untrusted reports in another tracker project, triaged against this project and its repository.

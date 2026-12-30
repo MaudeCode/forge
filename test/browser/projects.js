@@ -82,6 +82,10 @@ async function run() {
   assert(store.config.value.projects[0].labelLimits.web === 1 && root.querySelector('[aria-label="web runs at once"]'), 'a limited label appears with its slots');
   await view('Setup');
   assert(root.querySelector('[aria-label="T3 project: Example app"]') && !root.querySelector('.ladder'), 'Setup shows the links and hides the ladder');
+  const approvals = root.querySelector('[aria-label="Use approvals in the repository"]');
+  assert(!approvals.checked, 'repository approvals start off');
+  approvals.click(); await settle(); await store.actions.save();
+  assert(writes.at(-1).config.projects.map(p => !!p.repositoryApprovals).join() === 'true,false', 'repository approvals are saved for this project only');
   await view('Releases');
   assert(root.textContent.includes('example/framework'), 'Releases lists watched repositories');
   store.selectedProject.value = 1; await settle();
