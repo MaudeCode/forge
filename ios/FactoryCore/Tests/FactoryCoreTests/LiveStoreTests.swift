@@ -197,42 +197,83 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertNil(try open("first").lastKnownStatus)
     }
 
-    func testFirstNowVisitUsesOnlyAnUnchangedPreparedReadOnce() async throws {
-        let home = Screen.Entry(route: "/", text: "Now", symbol: "house")
+    func testFirstTabVisitUsesOnlyAnUnchangedPreparedReadOnce() async throws {
+        for route in ["/", "/queue", "/runs", "/sources", "/controls"] {
+            try await verifyPreparedVisit(route)
+        }
+    }
+
+    private func verifyPreparedVisit(_ route: String) async throws {
+        let tab = Screen.Entry(route: route, text: "Tab", symbol: nil)
         let peer = Peer()
         var revision = 0
         peer.read = { request in
             guard case .screen = request else { throw LiveError.invalid }
             revision += 1
             return Data("""
-            {"contract":"forge.data.v1","version":1,"route":"/","requires":[],"state":"ready",
+            {"contract":"forge.data.v1","version":1,"route":"\(route)","requires":[],"state":"ready",
              "revision":"\(revision)","invalidateOn":["jobs"],"actions":{},"collections":{}}
             """.utf8)
         }
         let store = try LiveStore(file: directory().appending(path: "session"), transport: peer)
-        let input = store.requestInput(overview: true)
-        store.prepareNow(home)
-        await store.preparingNow?.value
+        let input = ["/", "/controls"].contains(route) ? store.requestInput(overview: true)
+            : route == "/queue" ? store.requestInput(overview: false) : [:]
+        store.prepareTab(tab)
+        await store.preparingTabs[route]?.value
         let connected = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"jobs":[{"id":"a"}]}}"#.utf8))
         try store.apply(connected, source: .live)
-        await store.preparingNow?.value
-        let initial = try await store.screen(home, input: input)
+        await store.preparingTabs[route]?.value
+        XCTAssertEqual(store.preview(route, input: input)?.revision, "1", "\(route) must be ready before selection")
+        let initial = try await store.screen(tab, input: input)
         XCTAssertEqual(initial.revision, "1", "The first visit must not wait on a second request")
-        let refresh = try await store.screen(home, input: input)
+        let refresh = try await store.screen(tab, input: input)
         XCTAssertEqual(refresh.revision, "2")
 
-        store.prepareNow(home)
-        await store.preparingNow?.value
+        store.prepareTab(tab)
+        await store.preparingTabs[route]?.value
         let frame = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"jobs":[]}}"#.utf8))
         try store.apply(frame, source: .live)
-        let changed = try await store.screen(home, input: input)
+        let changed = try await store.screen(tab, input: input)
         XCTAssertEqual(changed.revision, "4", "A live change invalidates prepared actions")
 
-        store.prepareNow(home)
-        await store.preparingNow?.value
-        store.dismissIssue("issue")
-        let updated = try await store.screen(home, input: store.requestInput(overview: true))
+        store.prepareTab(tab)
+        await store.preparingTabs[route]?.value
+        var changedInput = input
+        if route == "/" || route == "/controls" {
+            store.dismissIssue("issue")
+            changedInput = store.requestInput(overview: true)
+        } else {
+            changedInput["address"] = "q=other"
+        }
+        let updated = try await store.screen(tab, input: changedInput)
         XCTAssertEqual(updated.revision, "6", "A local change invalidates prepared actions")
+    }
+
+    func testTabBadgesShareControlsReadUntilTheLiveStateChanges() async throws {
+        let entry = Screen.Entry(route: "/controls", text: "Controls", symbol: nil)
+        let peer = Peer(), store = try LiveStore(file: directory().appending(path: "session"), transport: peer)
+        store.dashboardConnection(true)
+        var reads = 0
+        peer.read = { request in
+            guard case .screen = request else { throw LiveError.invalid }
+            reads += 1
+            return Data("""
+            {"contract":"forge.data.v1","version":1,"route":"/controls","requires":[],"state":"ready",
+             "revision":"\(reads)","badges":{"/":\(reads)},"invalidateOn":["jobs"],"actions":{},"collections":{}}
+            """.utf8)
+        }
+        let input = store.requestInput(overview: true)
+        let first = try await store.screen(entry, input: input)
+        let badge = try await store.badgeScreen(entry, input: input)
+        XCTAssertEqual(badge.badges, first.badges)
+        let frame = try JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"jobs":[]}}"#.utf8))
+        try store.apply(frame, source: .live)
+        async let queue = store.badgeScreen(entry, input: input)
+        async let runs = store.badgeScreen(entry, input: input)
+        let updated = try await [queue, runs]
+        XCTAssertEqual(updated.map { $0.badges?["/"] }, [2, 2])
+        let explicit = try await store.screen(entry, input: input)
+        XCTAssertEqual(explicit.badges?["/"], 3, "Manual refresh must still contact Forge")
     }
 
     func testLastQueueSurvivesRelaunchWithoutTitlesOrCommands() async throws {

@@ -82,11 +82,8 @@ struct ScreenView: View {
     var catalog = LiveStamp()
     var snapshot: LiveState?
     private var observedValues: LiveStamp {
-        guard let snapshot, let fields = page?.invalidateOn else { return catalog }
-        // Older Queue descriptors omit independent changes to these lists.
-        let extra = queue ? ["epics", "epicsError", "pinnedEpics", "sessionTickets", "queueCounts", "triageStreams", "epicDetailsRevision"]
-            : page?.route == "/ticket" ? ["epics", "sessionTickets"] : []
-        return snapshot.stamp(for: fields + extra.filter { !fields.contains($0) })
+        guard let snapshot, let fields = page?.observedFields else { return catalog }
+        return snapshot.stamp(for: fields)
     }
     var live: LiveStore?
     var revision = 0
@@ -109,7 +106,12 @@ struct ScreenView: View {
     @State private var page: Screen?
     @State private var failed = false
     @State private var cached: Screen?
+    mutating func seedPreview(_ prepared: Screen) {
+        _cached = State(initialValue: prepared)
+    }
+
     @State private var completedRead: Int?
+    @State private var renderedStamp: LiveStamp?
     @State private var refreshed: ContinuousClock.Instant?
     @State private var readAt: Date?
     @State private var reading: Int?
@@ -390,7 +392,12 @@ struct ScreenView: View {
         // UIKit retains each tab's host. Reappearing is not a refresh.
         // Live invalidations, explicit refresh and filter changes advance request.
         if standalone, completedRead == request, let refreshed, !failed,
-           refreshed.duration(to: .now) < .seconds(30) { return }
+           refreshed.duration(to: .now) < .seconds(30) {
+            // A retained tab can miss live updates while it is offscreen.
+            // Keep the rows visible while the normal refresh catches up.
+            if let renderedStamp, renderedStamp != observedValues { refreshLivePage() }
+            return
+        }
         // Live changes that arrive during this read wait for it, then
         // share one follow-up read.
         let current = request
@@ -443,6 +450,7 @@ struct ScreenView: View {
             }
             if requested { feedback = "Preparing review" }
             let sentDraft = draft
+            let baseline = live?.state ?? snapshot
             let result = try await load(input)
             try Task.checkCancellation()
             guard store != nil || input == applied else { return }
@@ -506,6 +514,7 @@ struct ScreenView: View {
             cached = nil
             failed = false
             completedRead = request
+            renderedStamp = result.observedFields.flatMap { baseline?.stamp(for: $0) }
             refreshed = .now
             readAt = .now
             page = result

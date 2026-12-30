@@ -360,6 +360,7 @@ struct ConnectionToast: View {
 private struct DashboardContent<Content: View>: View {
     @ObservedObject var live: LiveStore
     let badgeEntry: Screen.Entry?
+    let badgeOptions: [String: String]
     let settings: Bool
     let sessionExpired: () -> Void
     let countsChanged: ([String: Int]) -> Void
@@ -384,7 +385,7 @@ private struct DashboardContent<Content: View>: View {
             guard let badgeEntry, !badgeInputs.isEmpty, badgeInputs != lastBadgeInputs else { return }
             let snapshot = live.state, input = live.requestInput(overview: true)
             do {
-                let page = try await live.screen(badgeEntry, input: input)
+                let page = try await live.badgeScreen(badgeEntry, input: input.merging(badgeOptions) { _, value in value })
                 guard let counts = page.badges else { return }
                 badgeFields = page.invalidateOn
                 lastBadgeInputs = snapshot.stamp(for: page.invalidateOn, input: input)
@@ -480,7 +481,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var nativeTabs = [Screen.Entry]()
     private weak var pressedTab: UIView?
     private var nativePath: String?
-    private var warming: Task<Void, Never>?
+    private var catalogWarmup: Task<Void, Never>?
     private var currentTab = "/"
     private var dashboardEntries = [Screen.Entry]()
     private var nativeBadges: [String: Int]?
@@ -667,8 +668,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func clearLiveState() {
-        warming?.cancel()
-        warming = nil
+        catalogWarmup?.cancel()
+        catalogWarmup = nil
         nativeBadges = nil
         savedViews.removeAll()
         removeDetail()
@@ -754,7 +755,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     func resume() {
         if unavailableView != nil { retryUnavailable() }
-        else if nativePath != nil { if live?.connection != .live { live?.foreground() } }
+        else if nativePath != nil, let live, live.connection != .live {
+            live.foreground()
+            prepareTabs(live)
+        }
         else if rail?.signedIn == true {
             live?.dashboardConnection(rail?.connected == true)
             live?.reconcile()
@@ -762,7 +766,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     func suspend() {
-        warming?.cancel()
+        catalogWarmup?.cancel()
         live?.suspend()
     }
 
@@ -1052,7 +1056,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     // Keep the legacy rail as an independent rollback destination. No browser
     // history, script messages or page loads participate in a native visit.
     private func showNative(_ path: String, initial: [String: String] = [:], replacing: Bool = false,
-                            fromListPane: Bool = false, drillDown: Bool = false, settingsEditor: String? = nil) {
+                            fromListPane: Bool = false, drillDown: Bool = false, settingsEditor: String? = nil, prepared: Screen? = nil) {
         guard !nativeTabs.isEmpty, let live else { return }
         let path = dashboard.canonicalPath(path)
         let parts = URLComponents(string: path)
@@ -1081,7 +1085,10 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         else if base == "/cleanup" { entry = storageEntry }
         else if base == "/run-summary" { entry = screenEntry }
         else { entry = dashboardEntries.first { $0.route == base } }
-        guard let entry, entry.valid else { rollback(path); return }
+        guard let entry, entry.valid else {
+            if prepared == nil { rollback(path) }
+            return
+        }
         let first = nativePath == nil
         if first {
             setViewControllers(nativeTabs.map {
@@ -1097,8 +1104,13 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         let isDetail = subject != nil || (base == "/queue" && value("epic") != nil)
         let opensTab = !drillDown && !isDetail && nativeTabs[owner].route == base
         let index = first || opensTab ? owner : selectedIndex
-        if selectedIndex != index { selectedIndex = index }
-        guard let nav = selectedViewController as? UINavigationController else { return }
+        guard let nav = viewControllers?[index] as? UINavigationController else { return }
+        if let prepared {
+            // Pre-mount only an untouched root. Never change the active tab,
+            // history, or a stack the user visited while its read was pending.
+            guard opensTab, !first, entry.route == prepared.route, selectedIndex != index,
+                  !(nav.topViewController is DashboardHost) else { return }
+        } else if selectedIndex != index { selectedIndex = index }
         let previous = nav.topViewController as? DashboardHost
         let sibling = fromListPane && subject != nil && previous != nil
         // A link back to an open destination should unwind to the existing
@@ -1118,11 +1130,14 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         let rootVisit = opensTab && initial.isEmpty
         let localDetail = settingsEditor != nil || initial["edit"] != nil || initial["expanded"] != nil
         let push = !rootVisit && !sibling && previous != nil && (previous?.address != path || localDetail) && !replacing
-        nativePath = path
-        currentTab = nativeTabs[index].route
+        if prepared == nil {
+            nativePath = path
+            currentTab = nativeTabs[index].route
+        }
         func mounted<Content: View>(_ view: Content) -> DashboardHost {
             let badges = ["/", "/controls"].contains(entry.route) ? nil : dashboardEntries.first { $0.route == "/controls" }
-            let content = DashboardContent(live: live, badgeEntry: badges, settings: entry.route == "/settings", sessionExpired: { [weak self, weak live] in
+            let options = badges.map { normalizedScreenInput($0, run: nil, input: [:]) } ?? [:]
+            let content = DashboardContent(live: live, badgeEntry: badges, badgeOptions: options, settings: entry.route == "/settings", sessionExpired: { [weak self, weak live] in
                 Task { @MainActor in
                     guard let self, let live, self.live === live else { return }
                     await self.endSession()
@@ -1161,7 +1176,8 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         } else {
             let list = ["/queue", "/runs", "/cleanup", "/sources"].contains(entry.route)
             let tabTitle = ["/sources", "/queue"].contains(entry.route) ? nativeTabs[owner].text : nil
-            var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil, titleOverride: tabTitle)
+            var screen = screenView(entry, live: live, run: subject, address: list || subject != nil ? path : nil, titleOverride: tabTitle, tabRoot: rootVisit)
+            if let prepared { screen.seedPreview(prepared) }
             screen.initialStart = initial
             if settingsEntry?.valid == true {
                 screen.showRepairs = { [weak self, weak live] identity in
@@ -1227,12 +1243,27 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         } else if !sibling {
             nav.setViewControllers(Array(nav.viewControllers.dropLast()) + [root], animated: false)
         }
+        if prepared != nil {
+            // UIKit normally defers layout of inactive navigation stacks until
+            // selection. Resolve the first visible rows while the run loop is
+            // idle, outside tracking mode, without appearing or changing tabs.
+            RunLoop.main.perform(inModes: [.default]) { [weak self, weak nav, weak root] in
+                MainActor.assumeIsolated {
+                    guard let self, let nav, let root, self.live === live,
+                          self.selectedViewController !== nav, nav.topViewController === root,
+                          self.viewIfLoaded?.window != nil else { return }
+                    nav.view.frame = self.view.bounds
+                    nav.view.setNeedsLayout()
+                    nav.view.layoutIfNeeded()
+                    _ = root.sizeThatFits(in: self.view.bounds.size)
+                    root.view.layoutIfNeeded()
+                }
+            }
+            return
+        }
         if let url = dashboard.localPage(path) { rememberPage(url) }
         live.select(.init(sections: [.upNext, .epics, .sessionTickets]))
-        if first, base != "/", !ProcessInfo.processInfo.isLowPowerModeEnabled,
-           let home = dashboardEntries.first(where: { $0.route == "/" }) {
-            live.prepareNow(home)
-        }
+        if first { prepareTabs(live) }
     }
 
     private func back() {
@@ -1267,7 +1298,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
 
     private func rollback(_ path: String) {
         let url = dashboard.localPage(path) ?? dashboard.resolve(nil, restoring: lastPage)
-        warming?.cancel()
+        catalogWarmup?.cancel()
         nativeTabs = []
         nativePath = nil
         live?.suspend()
@@ -1294,31 +1325,38 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         } else { command("openPage", path: path) }
     }
 
-    // Once the first useful page is ready, prepare the two heavy lists serially.
-    // These are read-only previews. A visit always validates with a fresh read.
-    private func prepareLists(after route: String, live: LiveStore) {
-        guard warming == nil, self.live === live, nativePath != nil,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        let entries = [queueEntry, listEntry].compactMap { $0 }.filter { $0.route != route && ["/queue", "/runs"].contains($0.route) }
-        warming = Task(priority: .utility) { [weak self] in
-            for entry in entries {
-                guard let self, self.live === live, !Task.isCancelled, self.nativePath != nil,
-                      live.connection != .offline else { return }
-                let path = live.tabAddress(entry.route, dashboard: dashboard)
-                if self.nativePath == path { continue }
-                let address = URLComponents(string: path)?.percentEncodedQuery ?? ""
-                var input = ["address": address, "offset": "0"]
-                if entry.route == "/queue" {
-                    input.merge(ScreenView.queueOptions(live.startDraft)) { _, new in new }
-                    input.merge(live.requestInput(overview: false)) { _, new in new }
-                    input["expanded"] = ""
-                }
-                do { _ = try await live.screen(entry, input: input) }
-                catch LiveError.revoked {
-                    guard !Task.isCancelled, self.live === live else { return }
-                    await self.endSession()
-                    return
-                } catch { return }
+    private func prepareTabs(_ live: LiveStore) {
+        guard let nativePath, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        for (index, tab) in nativeTabs.enumerated() where index != selectedIndex {
+            guard let nav = viewControllers?[index] as? UINavigationController,
+                  !(nav.topViewController is DashboardHost) else { continue }
+            let route = tab.route
+            let path = live.tabAddress(route, dashboard: dashboard)
+            let parts = URLComponents(string: path)
+            // Discovery, releases and imports share the settings catalog.
+            if route == "/sources", let view = parts?.queryItems?.first(where: { $0.name == "view" })?.value,
+               !view.isEmpty, view != "triage" { continue }
+            var input = normalizedScreenInput(tab, run: nil, input: [:])
+            if ["/runs", "/queue", "/sources"].contains(route) {
+                input["address"] = parts?.percentEncodedQuery ?? ""
+                input["offset"] = "0"
+            }
+            if route == "/queue" {
+                input.merge(ScreenView.queueOptions(live.startDraft)) { _, value in value }
+                input["expanded"] = ""
+            }
+            live.prepareTab(tab, input: input) { [weak self, weak live] page in
+                guard let self, let live, self.live === live, self.nativePath != nil,
+                      live.tabAddress(route, dashboard: self.dashboard) == path else { return }
+                self.showNative(path, prepared: page)
+            }
+        }
+        if settingsEntry?.valid == true, live.settings.page == nil, !nativePath.hasPrefix("/settings"),
+           !nativePath.hasPrefix("/sources?view="), currentTab != "/controls" {
+            catalogWarmup?.cancel()
+            catalogWarmup = Task(priority: .utility) { [weak live] in
+                guard let live, !Task.isCancelled, live.settings.page == nil else { return }
+                await live.settings.perform(.status)
             }
         }
     }
@@ -1333,7 +1371,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func screenView(_ entry: Screen.Entry, live: LiveStore, run: String? = nil, address: String? = nil,
-                            titleOverride: String? = nil, fromListPane: Bool = false) -> ScreenView {
+                            titleOverride: String? = nil, fromListPane: Bool = false, tabRoot: Bool = false) -> ScreenView {
         if nativePath == nil { live.dashboardConnection(rail?.connected == true) }
         let close: () -> Void = { [weak self] in
             guard let self, self.live === live else { return }
@@ -1356,7 +1394,6 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 }
                 let page = try await live.screen(entry, input: values)
                 if let run, page.layout != "detail" || (page.state != "error" && page.head?.id != run) { throw LiveError.missing }
-                self?.prepareLists(after: entry.route, live: live)
                 return page
             } catch LiveError.revoked {
                 if let self, self.live === live, !Task.isCancelled { await self.endSession() }
@@ -1386,7 +1423,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
             self.follow(path, copy: copy, fromListPane: fromListPane)
         }, close: close, preview: { [weak self] input in
             live.preview(entry.route, input: self?.normalizedScreenInput(entry, run: run, input: input) ?? (run.map { ["id": $0] } ?? input))
-        }, inline: run != nil, address: address, live: live, saved: savedViews[entry.route] ?? Screen.ListState(), save: { [weak self, temporary = nativePath != nil && currentTab == "/"] state, apply in
+        }, inline: run != nil, address: address, live: live, saved: savedViews[entry.route] ?? Screen.ListState(), save: { [weak self, temporary = !tabRoot && nativePath != nil && currentTab == "/"] state, apply in
             guard let self, self.live === live, let query = state.address else { return }
             if !temporary {
                 self.savedViews[entry.route] = state

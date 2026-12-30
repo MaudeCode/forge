@@ -181,52 +181,104 @@ public final class LiveStore: ObservableObject {
 
     public func dismissIssue(_ id: String) { dismissedIssues.insert(id) }
 
-    // A launch restored away from Now can do the first read before the tap.
-    // Consume it once, only for the identical live session, inputs and revisions.
-    // A changed or expired result remains a display-only preview.
-    private var nowAfterConnect: Screen.Entry?
-    private(set) var preparingNow: Task<Void, Never>?
-    private var preparedNow: (page: Screen, stamp: LiveStamp, started: ContinuousClock.Instant)?
+    // Prepare at most one read per root, independently. A slow Queue must
+    // neither delay Sources nor give a different filter its actions.
+    private typealias TabRequest = (entry: Screen.Entry, input: [String: String], ready: @MainActor (Screen) -> Void)
+    private var afterConnect = [String: TabRequest]()
+    private(set) var preparingTabs = [String: Task<Void, Never>]()
+    private var preparedTabs = [String: (page: Screen, stamp: LiveStamp, started: ContinuousClock.Instant)]()
 
-    public func prepareNow(_ entry: Screen.Entry) {
-        guard entry.route == "/", entry.valid, connection != .offline, connection != .signedOut,
-              preparingNow == nil else { return }
-        // A launch starts without a baseline. Reading before the first live
-        // frame would invalidate the result as soon as that frame arrives.
+    public func prepareTab(_ entry: Screen.Entry, input: [String: String] = [:],
+                           ready: @escaping @MainActor (Screen) -> Void = { _ in }) {
+        let route = entry.route
+        guard ["/", "/runs", "/queue", "/sources", "/controls"].contains(route), entry.valid,
+              connection != .signedOut, preparingTabs[route] == nil,
+              input.keys.allSatisfy(["address", "offset", "expanded", "limits", "provider", "model",
+                                     "afterPlanId", "appearance", "palette"].contains) else { return }
+        // Install the first frame before taking the baseline for invalidation.
         guard canWrite else {
-            nowAfterConnect = entry
+            afterConnect[route] = (entry, input, ready)
             return
         }
-        let input = requestInput(overview: true)
-        preparingNow = Task { [weak self] in
+        var values = input
+        if route == "/" || route == "/controls" || route == "/queue" {
+            values.merge(requestInput(overview: route != "/queue")) { _, current in current }
+        }
+        preparingTabs[route] = Task(priority: .utility) { [weak self] in
             guard let self, !Task.isCancelled else { return }
             let snapshot = state
             let started = ContinuousClock.now
+            defer { if !Task.isCancelled { preparingTabs[route] = nil } }
             do {
-                let page = try await fetchScreen(entry, input: input)
-                guard !Task.isCancelled, page.state == "ready", page.decision == nil, page.form == nil,
-                      page.cleanup == nil else { return }
-                preparedNow = (page, snapshot.stamp(for: page.invalidateOn, input: input), started)
+                let page = try await fetchScreen(entry, input: values)
+                guard !Task.isCancelled, page.state != "error", page.decision == nil,
+                      page.cleanup == nil, page.form == nil || ["options", "triage", "appearance"].contains(page.form?.id ?? "")
+                else { return }
+                let stamp = snapshot.stamp(for: page.observedFields, input: values)
+                preparedTabs[route] = (page, stamp, started)
+                ready(page)
             } catch LiveError.revoked {
                 if !Task.isCancelled { logout() }
-            } catch { /* The first foreground visit still retries normally. */ }
+            } catch { /* A foreground visit retries just this tab. */ }
         }
+    }
+
+    private func preparedPage(_ route: String, input: [String: String]) -> Screen? {
+        guard canWrite, let prepared = preparedTabs[route],
+              prepared.started.duration(to: .now) < .seconds(30),
+              prepared.stamp == state.stamp(for: prepared.page.observedFields, input: input) else { return nil }
+        return prepared.page
+    }
+
+    // The rail can share the pending Controls read without consuming the
+    // first interactive visit or cancelling its preparation.
+    public func badgeScreen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
+        try Task.checkCancellation()
+        guard entry.route == "/controls" else { throw LiveError.invalid }
+        return try await fetchScreen(entry, input: input, badgesOnly: true)
     }
 
     public func screen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
-        if entry.route == "/" {
-            let prepared = preparedNow
-            clearPreparedNow()
-            if let prepared, entry.valid, canWrite, prepared.started.duration(to: .now) < .seconds(30),
-               prepared.stamp == state.stamp(for: prepared.page.invalidateOn, input: input) {
-                try Task.checkCancellation()
-                return prepared.page
-            }
-        }
+        try Task.checkCancellation()
+        let route = entry.route
+        afterConnect[route] = nil
+        preparingTabs.removeValue(forKey: route)?.cancel()
+        let prepared = preparedPage(route, input: input)
+        preparedTabs[route] = nil
+        if let prepared, entry.valid { return prepared }
         return try await fetchScreen(entry, input: input)
     }
 
-    private func fetchScreen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
+    private var controlsRead: (id: UUID, stamp: LiveStamp, started: ContinuousClock.Instant,
+                               task: Task<Screen, Error>, finished: Bool)?
+
+    private func fetchScreen(_ entry: Screen.Entry, input: [String: String], badgesOnly: Bool = false) async throws -> Screen {
+        guard entry.valid, connection != .signedOut else { throw LiveError.invalid }
+        guard entry.route == "/controls" else { return try await requestScreen(entry, input: input) }
+        // Several mounted tabs may observe the same badge change. Join the
+        // in-flight read, but only badges may reuse its completed response.
+        let stamp = state.stamp(for: nil, input: input)
+        if let current = controlsRead, current.stamp == stamp, !current.finished || badgesOnly,
+           current.started.duration(to: .now) < .seconds(30) {
+            let page = try await current.task.value
+            try Task.checkCancellation()
+            return page
+        }
+        let id = UUID()
+        let task = Task { try await requestScreen(entry, input: input) }
+        controlsRead = (id, stamp, .now, task, false)
+        do {
+            let page = try await task.value
+            if controlsRead?.id == id { controlsRead?.finished = true }
+            try Task.checkCancellation()
+            return page
+        } catch {
+            if controlsRead?.id == id { controlsRead = nil }
+            throw error
+        }
+    }
+
+    private func requestScreen(_ entry: Screen.Entry, input: [String: String]) async throws -> Screen {
         guard entry.valid, connection != .signedOut else { throw LiveError.invalid }
         var input = input
         if entry.route == "/activity", input["kind"] == nil { input["kind"] = journalKind }
@@ -360,15 +412,13 @@ public final class LiveStore: ObservableObject {
         readFailed = false
     }
 
-    private func clearPreparedNow() {
-        nowAfterConnect = nil
-        preparingNow?.cancel()
-        preparingNow = nil
-        preparedNow = nil
-    }
-
     public func suspend() {
-        clearPreparedNow()
+        controlsRead?.task.cancel()
+        controlsRead = nil
+        for task in preparingTabs.values { task.cancel() }
+        preparingTabs.removeAll()
+        afterConnect.removeAll()
+        preparedTabs.removeAll()
         if let draftWrite {
             draftWrite.cancel()
             self.draftWrite = nil
@@ -474,9 +524,10 @@ public final class LiveStore: ObservableObject {
         // Publish the successful reconnect even if SwiftUI coalesces the intermediate states.
         if !canWrite { recovery += 1 }
         if connection != source { connection = source }
-        if let entry = nowAfterConnect, canWrite {
-            nowAfterConnect = nil
-            prepareNow(entry)
+        if canWrite && !afterConnect.isEmpty {
+            let waiting = afterConnect
+            afterConnect.removeAll()
+            for request in waiting.values { prepareTab(request.entry, input: request.input, ready: request.ready) }
         }
         if selection.history { history.mergeLive(frame.status["jobs"]) }
         if frame.delta != true || frame.status["jobs"] != nil { jobsByID.removeAll(keepingCapacity: true) }
@@ -829,5 +880,16 @@ extension LiveStore {
             }
             // A failed prompt is still unsent. A lost confirmation can only be checked by ID.
         }
+    }
+}
+
+extension Screen {
+    // Older servers omit several independent Queue dependencies. Use the
+    // same revision test both for prepared responses and retained views.
+    public var observedFields: [String]? {
+        guard let fields = invalidateOn else { return nil }
+        let extra = route == "/queue" ? ["epics", "epicsError", "pinnedEpics", "sessionTickets", "queueCounts", "triageStreams", "epicDetailsRevision"]
+            : route == "/ticket" ? ["epics", "sessionTickets"] : []
+        return fields + extra.filter { !fields.contains($0) }
     }
 }
