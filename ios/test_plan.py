@@ -1,6 +1,7 @@
 """Inventory XCTest cases before spending a Mac runner. Unknown changes run every tier."""
 import argparse
 from collections import Counter
+from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 manifest = ".github/ui-tests.json"
+routing = json.loads((root / ".github/ci-suites.json").read_text())["rules"]
 folders = {
     "FactoryCoreTests": "ios/FactoryCore/Tests",
     "HostedTests": "ios/HostedTests",
@@ -58,9 +60,17 @@ def budget(policy, cases, previous):
                 raise ValueError(f"{surface}: at most two smoke journeys")
 
 
+def reaches_ios(path):
+    # The CI router's rules, first match first. fnmatch lets * cross a slash, which can only select more.
+    for rule in routing:
+        if any(fnmatchcase(path, glob) or fnmatchcase("/" + path, glob) for glob in rule["paths"]):
+            return rule["suites"] == "*" or "ios" in rule["suites"]
+    return True
+
+
 def affected(paths):
     selected = set()
-    for path in paths:
+    for path in filter(reaches_ios, paths):
         for target, folder in folders.items():
             if path.startswith(folder + "/"):
                 selected.add(target)
@@ -68,8 +78,7 @@ def affected(paths):
         else:
             if path == manifest:
                 selected.add("FactoryUITests")
-            elif path.startswith(("ios/Factory/", "design/", "web/")) or path in {
-                    "ios/Fixture.swift", "test/browser/ticket.html", "test/browser/ticket.js", "test/browser/search.js"}:
+            elif path.startswith(("ios/Factory/", "design/")) or path == "ios/Fixture.swift":
                 selected.update(["HostedTests", "FactoryUITests"])
             else:
                 return set(folders)

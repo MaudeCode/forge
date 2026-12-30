@@ -86,7 +86,8 @@ jobs:
   ios:
     name: ios
     needs: changes
-    if: needs.changes.outputs.ios == 'true'
+    # The app's system journeys load the dashboard. A pull request leaves that to the browser suite; main runs both.
+    if: needs.changes.outputs.ios == 'true' || (github.event_name == 'push' && needs.changes.outputs.browser == 'true')
     uses: ./.github/workflows/ios-verify.yml
     with:
       base: ${{ needs.changes.outputs.base }}

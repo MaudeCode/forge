@@ -52,9 +52,9 @@ class Selection(unittest.TestCase):
         self.assertEqual(affected(["ios/HostedTests/View.swift", "ios/FactoryCore/Tests/Link.swift"]),
                          {"HostedTests", "FactoryCoreTests"})
         self.assertEqual(affected(["ios/Fixture.swift"]), {"HostedTests", "FactoryUITests"})
-        for path in ["web/ui/controls.js", "test/browser/search.js", "test/browser/ticket.html"]:
-            self.assertEqual(affected([path]), {"HostedTests", "FactoryUITests"})
-            self.assertEqual(affected([path, "ios/FactoryCore/Sources/Screen.swift"]), set(folders))
+        # A path the CI router keeps away from the Mac adds nothing to a mixed change.
+        for path in ["web/ui/controls.js", "test/browser/ticket.js", "src/web.ts", "test/parity/start.json", "docs/testing.md", "AGENTS.md"]:
+            self.assertEqual(affected([path, "ios/HostedTests/View.swift"]), {"HostedTests"}, path)
         for paths in [[], ["ios/test_plan.py"], ["ios/FactoryCore/Sources/Page.swift"], ["unknown"]]:
             self.assertEqual(affected(paths), set(folders))
 
