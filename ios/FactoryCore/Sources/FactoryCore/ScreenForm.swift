@@ -72,9 +72,10 @@ extension Screen {
             // Narrow the offered options for display only. The original
             // descriptor still validates the request and its conditions.
             public func forProvider(_ provider: String, drivers: [String: String]) -> Self {
-                guard id == "model", provider != "auto" else { return self }
+                guard id == "model", !provider.isEmpty, provider != "auto" else { return self }
+                let selected = Set(provider.split(separator: ",").map(String.init))
                 var field = self
-                field.options = options?.filter { $0.id == "auto" || drivers[$0.id] == provider }
+                field.options = options?.filter { $0.id == "auto" || drivers[$0.id].map(selected.contains) == true }
                 return field
             }
 

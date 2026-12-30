@@ -2095,21 +2095,26 @@ struct ScreenView: View {
         let ids = providerIDs
         guard !ids.isEmpty, let store else { return input }
         let drivers = store.presetDrivers(ids)
+        // Older pickers have an explicit Auto option. For chips it is the empty set.
+        let automatic = ids.contains("auto") ? "auto" : ""
+        func selection(_ draft: [String: String]) -> String {
+            if let driver = drivers[draft["model"] ?? ""], ids.contains(driver) { return driver }
+            let provider = draft["provider"] ?? ""
+            return provider.isEmpty || provider == "auto" ? automatic : provider
+        }
         return Binding(get: {
             var values = input.wrappedValue
-            if let model = values["model"], let driver = drivers[model], ids.contains(driver) {
-                values["provider"] = driver
-            }
+            values["provider"] = selection(values)
             return values
         }, set: { next in
             var values = next
             let draft = input.wrappedValue
-            let current = drivers[draft["model"] ?? ""].flatMap { ids.contains($0) ? $0 : nil } ?? draft["provider"]
+            let current = selection(draft)
             if !usesStartMenu, next["provider"] != current || next["model"] != draft["model"] {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
             if next["provider"] != current { values["model"] = "auto" }
-            if values["model"] != "auto" { values["provider"] = "auto" }
+            if values["model"] != "auto" { values["provider"] = automatic }
             input.wrappedValue = values
         })
     }
@@ -2144,13 +2149,15 @@ struct ScreenView: View {
         let form = (page ?? cached)?.form
         let values = page == nil ? (form?.initial ?? [:]) : draft
         let model = values["model"] ?? "auto"
-        let driver = model == "auto" ? values["provider"] ?? "auto" : presetDrivers[model] ?? ""
+        let selection = values["provider"] ?? ""
+        let driver = model == "auto" ? (selection.isEmpty ? "auto" : selection) : presetDrivers[model] ?? ""
         let selected = Set((values["limits"] ?? "").split(separator: ",").map(String.init))
         let limits = form?.fields.first { $0.id == "limits" && $0.available != false }
         let count = limits?.choices(values).filter { selected.contains($0.id) }.count ?? 0
-        let provider = FilterSheet.provider(driver)?.name ?? (driver == "auto" ? "Auto" : nil)
+        let provider = driver == "auto" ? "Auto" : driver.split(separator: ",")
+            .compactMap { FilterSheet.provider(String($0))?.name }.joined(separator: ", ")
         let name = model == "auto" ? nil : form?.fields.first { $0.id == "model" }?.options?.first { $0.id == model }?.text
-        let summary = [provider, name, count == 1 ? "1 override" : "\(count) overrides"].compactMap { $0 }.joined(separator: ", ")
+        let summary = [provider.isEmpty ? nil : provider, name, count == 1 ? "1 override" : "\(count) overrides"].compactMap { $0 }.joined(separator: ", ")
         return (FilterSheet.providerImage(driver) ?? UIImage(systemName: "cpu"), driver, count, summary)
     }
 
@@ -2200,7 +2207,7 @@ struct ScreenView: View {
                 }
             }
             let current = choices.first { selected.contains($0.id) }
-            if field.id == "provider", choices.count <= 4, !typeSize.isAccessibilitySize,
+            if field.id == "provider", !multi, choices.count <= 4, !typeSize.isAccessibilitySize,
                actions.allSatisfy({ $0.image != nil }) {
                 let title = field.text + (current.map { " · " + $0.text } ?? "")
                 let group = UIMenu(title: title, identifier: UIMenu.Identifier(field.id), options: [.displayInline, .singleSelection], children: actions)

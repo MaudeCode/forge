@@ -74,6 +74,19 @@ final class ScreenTests: XCTestCase {
         XCTAssertThrowsError(try page([search]))
     }
 
+    func testModelChoicesFollowProviderChipsIncludingEmptyAutoSelection() throws {
+        let model = #"{"id":"model","control":"picker","text":"Model","value":"auto","options":[{"text":"Auto","value":"auto"},{"text":"One","value":"one"},{"text":"Two","value":"two"},{"text":"Three","value":"three"}]}"#
+        let field = try XCTUnwrap(page([model]).form?.fields.first)
+        let drivers = ["one": "claude", "two": "codex", "three": "antigravity"]
+        func models(_ selection: String) -> [String] {
+            field.forProvider(selection, drivers: drivers).choices([:]).map(\.id)
+        }
+        XCTAssertEqual(models(""), ["auto", "one", "two", "three"])
+        XCTAssertEqual(models("auto"), models(""))
+        XCTAssertEqual(models("codex,claude"), ["auto", "one", "two"])
+        XCTAssertEqual(models("codex"), ["auto", "two"])
+    }
+
     func testOnlyListedAvailableChoicesCanBeApplied() throws {
         let choices = #"{"id":"tag","control":"picker","text":"Tag","required":true,"value":"a","options":[{"text":"A","value":"a"},{"text":"B","value":"b","when":{"field":"mode","equals":"all"}},{"text":"C","value":"c","available":false}]}"#
         let form = try XCTUnwrap(page([mode, choices]).form)
