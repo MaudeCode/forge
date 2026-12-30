@@ -596,10 +596,13 @@ const selectionChanged = (reason: string) => ['ticket-changed-before-dispatch', 
 
 // The T3 thread group a run joins: its project's, or for a running Epic's ticket, that Epic's in the project.
 // Ids derive from the project and Epic, so every later run lands in the same group.
-function threadGroup(project: Pick<Project, 'name' | 'trackerProjectId'>, epic?: Pick<Epic, 'id'>) {
-  const id = (key: string) => 'factory-' + createHash('sha256').update(key).digest('hex').slice(0, 32);
-  return epic ? { id: id(`epic:${epic.id}:${project.trackerProjectId}`), name: `Epic: ${project.name} ${epic.id.slice(0, 8)}`.slice(0, 80).trim() }
-    : { id: id(`project:${project.trackerProjectId}`), name: project.name.slice(0, 80).trim() };
+function threadGroup(project: Pick<Project, 'name' | 'trackerProjectId'>, epic?: Pick<Epic, 'id' | 'title'>) {
+  const group = (key: string, text: string) => {
+    // T3 refuses a launch whose group name has control characters or more than 80 characters.
+    const name = text.replace(/[\p{Cc}\s]+/gu, ' ').trim();
+    return { id: 'factory-' + createHash('sha256').update(key).digest('hex').slice(0, 32), name: name.length > 80 ? `${name.slice(0, 79).trimEnd()}…`.toWellFormed() : name };
+  };
+  return epic ? group(`epic:${epic.id}:${project.trackerProjectId}`, `Epic: ${epic.title}`) : group(`project:${project.trackerProjectId}`, project.name);
 }
 
 async function dispatchOne(c: Config, store: Store, options: CycleOptions, plan?: { driver: string; instanceDrivers: Map<string, string>; skipProjects: Set<string>; inspect?: boolean; review?: PendingReview; shell?: RuntimeSnapshot; guard?: ReturnType<typeof overlapGuard>; queue?: Queue; runtime?: Runtime; tracker?: Tracker; currentConfig?: () => Config; unnamed?: boolean }, clients: Clients = {}, activePlanId?: string, previewPlan?: { epic: boolean; jobs: Parameters<typeof fullLabel>[1] }): Promise<Decision> {
