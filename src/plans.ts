@@ -194,11 +194,16 @@ export async function refreshEpics(c: Config, store: Store, tracker: Tracker) {
       const limit = readLimiter(), catalog = await epicCatalog(tracker);
       const rows = await readAll(catalog.filter(epic => !epic.archived).map(epic => limit(async () => {
         const { tickets, restrictedCount, memberIds } = await epicTree(c, tracker, epic.id, true);
-        return { memberIds: [...memberIds].sort(), row: { id: epic.id, title: epic.title, restrictedCount, tickets } };
+        return { memberIds: [...memberIds].sort(), row: { id: epic.id, title: epic.title, labels: epic.labels, restrictedCount, tickets } };
       })));
       return { catalog, rows };
     });
     const plans = activeEpicPlans(store);
+    // A plan's own readings hold until a ticket changes, and an Epic's labels change without one, so they come from the catalog here.
+    for (const plan of plans) {
+      const labels = catalog.find(epic => epic.id === plan.epic!.id)?.labels;
+      if (labels && !isDeepStrictEqual(labels, plan.epic!.labels ?? [])) { plan.epic!.labels = labels; store.savePlan(plan); }
+    }
     const members = new Set([...rows.flatMap(row => row.memberIds), ...plans.flatMap(plan => plan.tickets.map(t => t.id))]);
     const jobs = members.size ? store.activeJobs().filter(j => j.taskId && members.has(j.taskId)).map(j => [j.id, j.taskId, j.state]) : [];
     // Catalog metadata (including any version fields) and finished members need not appear in the queue.
@@ -217,7 +222,7 @@ export async function refreshEpics(c: Config, store: Store, tracker: Tracker) {
 }
 // The stored reading, judged against the current configuration and plans so a start and its status cannot disagree.
 export function epicRows(c: Config, store: Store) {
-  const rows = JSON.parse(store.get('epics') || '[]') as { id: string; title: string; restrictedCount: number; tickets: PlanTicket[] }[], active = activeEpicPlans(store);
+  const rows = JSON.parse(store.get('epics') || '[]') as { id: string; title: string; labels?: string[]; restrictedCount: number; tickets: PlanTicket[] }[], active = activeEpicPlans(store);
   return rows.map(row => {
     const tickets = row.tickets.map(ticket => ({ ...ticket, runnable: c.projects.some(project => project.trackerProjectId === ticket.projectId) }));
     const plan = active.find(plan => plan.epic!.id === row.id);
@@ -346,7 +351,7 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
     if (options.afterPlanId && (!prior || !prior.epic || prior.state !== 'active'))
       return decision('epic-predecessor-unavailable', { epic: epic.id, message: 'Select an active Epic plan to wait for.' });
     const after = prior && prior.epic ? { planId: prior.id, title: prior.epic.title } : undefined;
-    const { plan, dispatches, started, preview } = await beginPlan(c, store, runtime, tracker, instances, threads, options, skip, { epic: { id: epic.id, title: epic.title, restrictedCount, after }, tickets }, currentConfig, decide);
+    const { plan, dispatches, started, preview } = await beginPlan(c, store, runtime, tracker, instances, threads, options, skip, { epic: { id: epic.id, title: epic.title, labels: epic.labels, restrictedCount, after }, tickets }, currentConfig, decide);
     if (after) return decision(preview ? 'would-dispatch' : 'plan-started', {
       epic: epic.id, dispatches, ...(preview ? { kind: 'epic', tickets, ...preview } : { planId: plan.id, plan }),
       message: `Epic ${epic.title} ${preview ? 'would wait for' : 'queued after'} ${after.title}.`,
@@ -375,7 +380,7 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
         delete plan.epic.after;
         store.savePlan(plan);
       }
-      // The owner can change the plan's overrides, provider or dismissed tickets while this pass waits on reads and launches. Each
+      // The owner can change the plan's overrides, provider or dismissed tickets, and refreshEpics its Epic's labels, while this pass waits on reads and launches. Each
       // launch and each save takes them from the stored plan first, so the pass never uses or writes back stale ones.
       const stored = () => {
         const now = store.plan(plan.id);
@@ -385,6 +390,7 @@ export function createPlanRunner({ cycle, dispatchOne, dispatchModels, busyProvi
           plan.model = now.model;
           if (now.provider) plan.provider = now.provider;
           else delete plan.provider;
+          if (plan.epic) plan.epic.labels = now.epic?.labels;
         }
         return now;
       };

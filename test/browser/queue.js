@@ -725,13 +725,13 @@ const epicPlans = () => [
 ];
 const epicsStatus = (extra = {}) => ({ ...filterState.status, jobs: [], epics: epicRows(), plans: epicPlans(), ...extra });
 // `extra` replaces parts of the status, so a screenshot can show any state.
-async function showEpics(extra) {
+async function showEpics(extra, filters = "") {
   const oldFetch = window.fetch;
   window.fetch = (url, init) => url === "/api/history" ? Promise.resolve(Response.json([])) : oldFetch(url, init);
   operations.value = [];
   history.value = [];
   applyState({ ...filterState, status: epicsStatus(extra) }, true);
-  navigate("/queue?view=epics", true);
+  navigate(`/queue?view=epics${filters}`, true);
   render(null, root);
   render(html`<${Views} /><${TicketPanel} /><${Confirmation} />`, root);
   await settle();
@@ -759,7 +759,7 @@ async function epicSearch(value) {
 async function epicPanelTest() {
   setSessionProvider("auto"); setSessionOverrides(["labels"]);
   const oldFetch = window.fetch, oldUrl = location.href, posts = [], dispatches = [];
-  let epicDescription = "Shared Epic outcome.", epicFailure = false, epicAssignee = "Epic owner", heldEpic, releaseEpic, epicReads = 0;
+  let epicDescription = "Shared Epic outcome.", epicFailure = false, epicAssignee = "Epic owner", epicLabels = ["app", "web", "relay", "ci"], heldEpic, releaseEpic, epicReads = 0;
   window.fetch = async (url, init) => {
     if (url === "/api/history") return Response.json([]);
     if (url === "/api/dispatch") { const input = JSON.parse(init.body); dispatches.push(input); return Response.json({ id: init.headers["Idempotency-Key"], input, state: "done", result: { data: { reason: "dispatched" } } }); }
@@ -770,7 +770,7 @@ async function epicPanelTest() {
       if (heldEpic) await heldEpic;
       if (epicFailure) return Response.json({ message: "Could not read the Epic" }, { status: 502 });
       const id = url.split("/").at(-1), titles = { moving: "Moving", launch: "Launch", shipped: "Shipped" };
-      return Response.json({ id, title: titles[id], status: "in_review", priority: "high", assignee: epicAssignee, description: epicDescription, acceptanceCriteria: "- Complete the whole outcome", comments: [{ id: "comment-1", author: "Epic owner", body: "<script>window.__epicXss=true</script>\n\nDiscuss the Epic.", createdAt: new Date().toISOString() }], url: `https://tracker.example/workspaces/w/epics/${id}` });
+      return Response.json({ id, title: titles[id], status: "in_review", priority: "high", labels: epicLabels, assignee: epicAssignee, description: epicDescription, acceptanceCriteria: "- Complete the whole outcome", comments: [{ id: "comment-1", author: "Epic owner", body: "<script>window.__epicXss=true</script>\n\nDiscuss the Epic.", createdAt: new Date().toISOString() }], url: `https://tracker.example/workspaces/w/epics/${id}` });
     }
 
     return Response.json({ ...filterState, status: status.value });
@@ -786,9 +786,12 @@ async function epicPanelTest() {
     assert(new URLSearchParams(location.search).get("epic") === "moving", "the panel is in the address");
     assert(panel().textContent.includes("Shared Epic outcome.") && panel().textContent.includes("Complete the whole outcome"), "the Epic panel reads its description and acceptance criteria");
     assert(panel().textContent.includes("In review") && panel().textContent.includes("Epic owner") && panel().textContent.includes("Discuss the Epic."), "canonical metadata and workspace discussion are visible");
+    const panelLabels = () => [...panel().querySelectorAll(".ticket-title + .ticket-meta .label, .ticket-title + .ticket-meta .more-labels")].map((tag) => tag.lastChild.textContent).join();
+    assert(panelLabels() === "app,web,relay,+1", `the panel shows the Epic's labels and folds the rest: ${panelLabels()}`);
     assert(!window.__epicXss && !panel().querySelector("script") && panel().textContent.includes("<script>"), "Epic Markdown stays inert text");
     epicDescription = "An updated Epic outcome.";
     epicAssignee = "LongWorkspaceMemberName".repeat(12);
+    epicLabels = [];
     const beforeRefresh = epicReads, queueAt = status.value.upNext?.at;
     const publish = epicDetailsRevision => applyState({ delta: true, status: { epicDetailsRevision } });
     heldEpic = new Promise(resolve => { releaseEpic = resolve; });
@@ -800,6 +803,7 @@ async function epicPanelTest() {
     heldEpic = null; releaseEpic(); await settle();
     assert(epicReads === beforeRefresh + 2, "one follow-up settles the accumulated refreshes");
     assert(panel().textContent.includes(epicDescription), "an inventory refresh updates metadata on an active Epic");
+    assert(panelLabels() === "", "labels removed in the tracker leave the panel");
     const assignee = panel().querySelector('[data-tip^="Assignee:"]');
     assert(assignee.getBoundingClientRect().right <= panel().getBoundingClientRect().right && assignee.scrollWidth <= assignee.clientWidth, "long workspace member names wrap inside the panel");
     epicFailure = true;
@@ -924,6 +928,7 @@ async function showProjectEpics() {
     epic("Elsewhere", [member(10, "other"), member(11, "other"), member(12, "q", { outside: true })]),
   ] });
 }
+const epicProject = (title) => [...epicSection(title).querySelectorAll(".next-wrap .meta-project")].find((e) => e.checkVisibility())?.textContent;
 const groupTitle = (g) => g.querySelector("summary").firstChild.textContent;
 const epicGroupList = () => [...root.querySelectorAll(".epic-group")].map((g) => `${groupTitle(g)}:${[...g.querySelectorAll(".epic")].map(epicTitleOf).join("+")}`).join();
 // By project, the Epics default, lists each Epic once, under the configured project with most of its own tickets, in config order.
@@ -932,6 +937,7 @@ async function epicProjects() {
   try {
     await showProjectEpics();
     assert(epicGroupList() === "Alpha:1. Start+2. Ready alpha+10. Tied+1. Blocked alpha,Beta:Mostly beta,No project:Unreadable+Elsewhere", `Epics group by their main project by default: ${epicGroupList()}`);
+    assert(!root.querySelector(".epic .next-wrap .meta-project"), "a group named after the project does not repeat it on each row");
     const projects = config.value.projects;
     config.value = { ...config.value, projects: projects.toReversed() }; await settle();
     assert(epicGroupList().split(",").map((g) => g.split(":")[0]).join() === "Beta,Alpha,No project", `groups follow config order, which Settings sets: ${epicGroupList()}`);
@@ -940,9 +946,45 @@ async function epicProjects() {
     byText('[role="radio"]', "Queue order", dialog()).click(); await settle();
     await closeFilters();
     assert(epicGroupList() === "Ready:Mostly beta+1. Start+10. Tied+2. Ready alpha+Unreadable+Elsewhere,Can't start:1. Blocked alpha", `Queue order groups Epics by state: ${epicGroupList()}`);
+    assert(["Mostly beta", "10. Tied", "Elsewhere"].map(epicProject).join() === "Beta,Alpha,", `outside its project's group a row names its project: ${["Mostly beta", "10. Tied", "Elsewhere"].map(epicProject)}`);
     stateTab("Up next").click(); await settle();
     await openFilters();
     assert(!byText('[role="radio"]', "By project", dialog()), "Up next does not offer By project");
+    await closeFilters();
+    return { passed: true, viewport: [innerWidth, innerHeight] };
+  } finally { window.history.replaceState(null, "", oldUrl); }
+}
+// A waiting, a running and a finished Epic with labels of their own, one of them long, and one without.
+async function showEpicLabels(filters) {
+  const [launch, paused] = epicRows();
+  const run = (id, title, state, labels, n) => ({ id: `${id}-plan`, state, createdAt: "2026-01-02T00:00:00Z", model: "auto", overrideLimits: [], ...(state === "done" && { finishedAt: new Date().toISOString() }), epic: { id, title, labels }, tickets: [epicTicket(n, { done: state === "done" })] });
+  await showEpics({ epics: [{ ...launch, labels: ["app", "web"] }, paused],
+    plans: [run("moving", "Moving", "active", ["relay", "component-with-a-long-name", "ci", "docs"], 7), run("over", "Shipped", "done", ["app"], 11)] }, filters);
+}
+const epicLabelsOf = (title) => [...epicSection(title).querySelectorAll(".next-wrap .label, .next-wrap .more-labels")].map((tag) => tag.lastChild.textContent).join();
+// An Epic's own labels are on its row in every state, are choices of the tag filter, and count for each of its tickets.
+async function epicLabels() {
+  const oldUrl = location.href;
+  try {
+    await showEpicLabels();
+    root.querySelector("details.epic-finished summary").click(); await settle();
+    const all = ["Launch", "Moving", "Shipped", "Paused"].map(epicLabelsOf).join(" / ");
+    assert(all === "app,web / relay,component-with-a-long-name,ci,+1 / app / ", `each row shows its Epic's labels: ${all}`);
+    assert(epicProject("Shipped") === "Alpha" && !epicProject("Launch"), "a finished Epic names its project; one under its project does not");
+    assert(document.documentElement.scrollWidth <= innerWidth, "labels keep the rows inside the page");
+    await openFilters();
+    const choices = await choicesOf("Tags");
+    assert(["app", "bug", "docs", "relay", "web"].every((tag) => choices.includes(tag)), `the tag filter lists the Epics' labels beside their tickets': ${choices}`);
+    await pickFilter("Tags", "app"); await closeFilters();
+    assert(epicTitles() === "Launch,Shipped", `a tag leaves the Epics that carry it: ${epicTitles()}`);
+    assert(epicCount("Launch").endsWith("4 matching"), `every ticket of a matching Epic counts: ${epicCount("Launch")}`);
+    await showEpicLabels("&tags=app&tags=bug&tagMode=and");
+    assert(epicTitles() === "Launch" && epicCount("Launch").endsWith("1 matching"), `All takes one tag from the Epic and one from its ticket: ${epicTitles()} ${epicCount("Launch")}`);
+    await showEpicLabels("&tagsNot=app");
+    assert(epicTitles() === "Moving,Paused", `Without tags hides an Epic that carries one: ${epicTitles()}`);
+    stateTab("Up next").click(); await settle();
+    await openFilters();
+    assert(!(await choicesOf("Tags")).includes("relay"), "Up next, whose tickets match on their own labels, does not offer an Epic's");
     await closeFilters();
     return { passed: true, viewport: [innerWidth, innerHeight] };
   } finally { window.history.replaceState(null, "", oldUrl); }
@@ -1471,7 +1513,7 @@ async function paging() {
   more.click(); await settle();
   assert(count() === 63 && !more.isConnected, "the last page completes the second group");
 }
-window.queueTests = { editEpicFromMenu, paging, showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, countTabs, showEpicMembers, epicProjects, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
+window.queueTests = { editEpicFromMenu, paging, showManual, manualOnly, showHolds, holds, answerHolds, showLists, foldLists, queueViews, epicMembers, countTabs, showEpicMembers, epicProjects, showEpicLabels, epicLabels, epicGroups, keepViews, keptViews, clockTick, investigate, showOrder, reorder, showQueued, hold, epics, epicPanel: epicPanelTest, showEpics, phoneHeader, readiness, run, layout, show, showProjects, runProjects, projectOrder, openFilters, pickFilter, closeFilters, progress, runsControls, showRuns, runsHistory, runsHeader, queueTransitions };
 await show();
 
 

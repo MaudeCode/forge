@@ -76,6 +76,12 @@ interface RunRow {
 }
 export function orderBy<T extends { priority?: string; createdAt?: string }>(order: string): (a: T, b: T) => number;
 export function matchesRunFilters(row: RunRow, filters?: RunFilters, query?: string): boolean;
+interface EpicRow<T> { title: string; labels?: string[]; tickets: T[] }
+export function epicFilterRows<T extends RunRow>(epic: EpicRow<T>): Partial<T>[];
+export function matchEpic<T extends RunRow>(epic: EpicRow<T>, filters: RunFilters, query: string): { show(ticket: T): boolean; narrowed: boolean; listed: boolean };
+export function mainProject<P extends { trackerProjectId: string }>(
+  epic: { tickets: { projectId?: string; outside?: boolean }[] }, projects: readonly P[]
+): P | undefined;
 export function reportRows(tickets: RunRow[], results: { data: object }[],
   open: (ticket: { id: string; key: string }) => boolean): unknown[];
 export function queueCounts(status: {

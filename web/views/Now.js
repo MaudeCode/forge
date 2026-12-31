@@ -3,7 +3,7 @@ import { Skyline } from "../ui/skyline.js";
 import { html } from "../lib/h.js";
 import { config, statusSection, dashboard, connection, busy, runtimeName } from "../lib/store.js";
 import { follow, ticketClick, useViewState, ticketPanel } from "../lib/router.js";
-import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, ticketKey } from "../lib/format.js";
+import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, ticketKey, mainProject } from "../lib/format.js";
 import { ActionRow, Icon, Link, RelativeTime } from "../ui/index.js";
 import { Machine } from "../components/Machine.js";
 import { CancelPlan, DismissPlanTicket, EditPlan, planProgress } from "../components/QueueShell.js";
@@ -65,7 +65,7 @@ function Plan({ plan }) {
   const title = epic ? plan.epic.title : plan.target?.title || (plan.queued ? "Queued run" : "Chain");
   const cancel = epic ? `Cancel Epic ${plan.epic.title}?` : plan.queued ? `Cancel the queued run for ${key}?` : `Cancel the chain to ${key}?`;
   const stop = html`<${CancelPlan} plan=${plan} title=${cancel} label=${epic ? "Cancel Epic" : plan.queued ? "Cancel queued run" : "Cancel chain"} icon="x" class="next-run" />`;
-  return html`<${Row} icon="checklist" iconLabel=${epic ? "Epic" : plan.queued ? "Queued run" : "Chain"} id=${key} title=${title} note=${plan.queued ? holdNote(planHold(plan.target)) ?? "starts when a slot is free" : `${epic ? "Epic" : "Chain"} · ${planProgress(plan)}`}
+  return html`<${Row} icon="checklist" iconLabel=${epic ? "Epic" : plan.queued ? "Queued run" : "Chain"} id=${key} title=${title} note=${plan.queued ? holdNote(planHold(plan.target)) ?? "starts when a slot is free" : [epic ? "Epic" : "Chain", epic && mainProject(plan, config.value.projects)?.name, planProgress(plan)].filter(Boolean).join(" · ")}
     href=${epic ? `/queue?view=epics&open=${encodeURIComponent(plan.epic.id)}` : "/queue"}
     openLabel=${epic ? "Open Epic" : "Open queue"} end=${stop} menu=${html`${epic && html`<${EpicPin} epic=${plan} />`}<${EditPlan} plan=${plan} />${stop}`} />`;
 }

@@ -34,7 +34,7 @@ test('Epic reads page across projects, keep the restricted count, and read as em
   let missing = false, noDiscussion = false, wrongCommentOwner = false, wrongEpicOwner = false;
   const f = fixture(t, url => {
     if (missing) return json({ error: { code: 'not_found' } }, 404);
-    if (url.pathname === '/api/v1/workspaces/workspace/epics') return json({ items: [{ ...epic('live'), description: 'Outcome', acceptanceCriteria: 'Verified', status: 'in_progress', priority: 'high', assigneeId: 'person' }, epic('old', true)], total: 2 });
+    if (url.pathname === '/api/v1/workspaces/workspace/epics') return json({ items: [{ ...epic('live'), description: 'Outcome', acceptanceCriteria: 'Verified', status: 'in_progress', priority: 'high', assigneeId: 'person', labels: ['app'] }, epic('old', true)], total: 2 });
     if (url.pathname === '/api/v1/workspaces/workspace/epics/live') return json({ ...epic('live'), workspaceId: wrongEpicOwner ? 'foreign' : 'workspace', description: 'Outcome', acceptanceCriteria: 'Verified', status: 'in_progress', priority: 'high', assigneeId: 'person' });
     if (url.pathname === '/api/v1/workspaces/workspace/epics/old') return json(epic('old', true));
     if (url.pathname === '/api/v1/workspaces/workspace/epics/foreign') return json({ error: { code: 'not_found' } }, 404);
@@ -52,8 +52,9 @@ test('Epic reads page across projects, keep the restricted count, and read as em
     throw new Error(url.pathname);
   });
   assert.deepEqual((await f.client.epics()).map(e => [e.id, e.archived]), [['live', false], ['old', true]]);
-  const legacy = (await f.client.epics())[1];
-  assert.deepEqual([legacy.status, legacy.priority, legacy.assigneeId, legacy.acceptanceCriteria], ['todo', 'none', null, ''], 'older Epic payloads retain the new contract defaults');
+  const [labelled, legacy] = await f.client.epics();
+  assert.deepEqual(labelled.labels, ['app']);
+  assert.deepEqual([legacy.status, legacy.priority, legacy.assigneeId, legacy.acceptanceCriteria, legacy.labels], ['todo', 'none', null, '', []], 'older Epic payloads retain the new contract defaults');
   const read = await f.client.epicTickets('live');
   assert.deepEqual(read.tickets.map(task => [task.id, task.projectId, task.epicId]), [['member-0', 'project', 'live'], ['member-1', 'other', 'live']]);
   assert.equal(read.restrictedCount, 3);

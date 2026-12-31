@@ -44,7 +44,7 @@ export function dispatchFixture(t: TestContext, options: { liveT3?: boolean } = 
     quota: async (_refresh: boolean) => {}, read: async (_name: string, _id: string, _final: boolean) => {},
     epics: async () => {},
   };
-  const epics: { id: string; title: string; archived: boolean; members: string[]; restrictedCount: number }[] = [];
+  const epics: { id: string; title: string; archived: boolean; members: string[]; restrictedCount: number; labels?: string[] }[] = [];
   let shellReads = 0, labelReads = 0;
   let final = false;
   t.mock.method(t3, 'shell', async () => { const isFinal = ++shellReads > 1; if (isFinal) final = true; calls.push(`shell:${isFinal}`); await hooks.shell(isFinal); return { threads: [...threads], projects: c.projects.map(p => ({ id: p.runtimeProjectId, title: p.name, workspaceRoot: p.repoPath })) }; });
@@ -64,7 +64,7 @@ export function dispatchFixture(t: TestContext, options: { liveT3?: boolean } = 
     throw new Error(name);
   });
   if ('epics' in kanvil) {
-    t.mock.method(kanvil as any, 'epics', async () => { await hooks.epics(); return epics.map(({ id, title, archived }) => ({ id, workspaceId: 'workspace', title, archived })); });
+    t.mock.method(kanvil as any, 'epics', async () => { await hooks.epics(); return epics.map(({ id, title, archived, labels = [] }) => ({ id, workspaceId: 'workspace', title, archived, labels })); });
     t.mock.method(kanvil as any, 'epicTickets', async (id: string) => {
       await hooks.epics();
       const epic = epics.find(epic => epic.id === id)!;

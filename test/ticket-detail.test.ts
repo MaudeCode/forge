@@ -66,12 +66,12 @@ test('an agent read never returns a reporter-written inbox report', async () => 
 test('an Epic detail projects only safe workspace fields, resolves names, and stays separate from ticket reads', async () => {
   let read = '';
   const client = { epic: async (id: string) => { read = id; return {
-    epic: { id, workspaceId: 'w', title: 'Outcome', status: 'in_review', priority: 'high', assigneeId: 'owner', archived: false, description: 'Goal', acceptanceCriteria: 'Complete', secret: 'never expose' },
+    epic: { id, workspaceId: 'w', title: 'Outcome', status: 'in_review', priority: 'high', assigneeId: 'owner', archived: false, labels: ['app'], description: 'Goal', acceptanceCriteria: 'Complete', secret: 'never expose' },
     comments: [{ id: 'c', actorId: 'left', body: 'Discussion', createdAt: '2026-01-01T00:00:00Z', secret: 'private' }],
     members: [{ userId: 'owner', name: 'Owner', email: 'private@example.test' }],
   }; } } as never;
   assert.deepEqual(await epicDetail(config, client, 'e1'), {
-    id: 'e1', workspaceId: 'w', title: 'Outcome', status: 'in_review', priority: 'high', assignee: 'Owner', archived: false,
+    id: 'e1', workspaceId: 'w', title: 'Outcome', status: 'in_review', priority: 'high', labels: ['app'], assignee: 'Owner', archived: false,
     description: 'Goal', acceptanceCriteria: 'Complete', comments: [{ id: 'c', author: 'Former workspace member', body: 'Discussion', createdAt: '2026-01-01T00:00:00Z' }],
     url: 'https://tracker.example/workspaces/w/epics/e1',
   });

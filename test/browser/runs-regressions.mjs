@@ -9,7 +9,7 @@ const suites = [
   ["cleanup", "cleanupTests", ["run", "address", "failedReady", "deleteUnused", "deckIsolation", "previousFailure", "maintainedInventory", "liveRefresh"]],
   ["now", "nowTests", ["run", "load", "epicLink", "blockedTicket", "refusedStart"]],
   ["projects", "projectsTests", ["run"]],
-  ["queue", "queueTests", ["paging", "runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicGroups", "epicMembers", "epicPanel", "editEpicFromMenu", "queueViews", "countTabs", "manualOnly", "holds", "answerHolds", "foldLists", "hold", "reorder", "progress", "projectOrder", "clockTick"]],
+  ["queue", "queueTests", ["paging", "runsHeader", "queueTransitions", "runsControls", "runsHistory", "runProjects", "run", "readiness", "epics", "epicProjects", "epicLabels", "epicGroups", "epicMembers", "epicPanel", "editEpicFromMenu", "queueViews", "countTabs", "manualOnly", "holds", "answerHolds", "foldLists", "hold", "reorder", "progress", "projectOrder", "clockTick"]],
   ["runs", "runsTests", ["run", "address", "reportReads"]],
   ["select", "selectTests", ["menu", "run", "runProjects"]],
   ["session-tickets", "sessionTests", ["paging", "run", "bulk", "overrides", "providerChoice", "unavailableProjects", "readiness", "compactRows", "overflowEdges"]],

@@ -1,7 +1,7 @@
 // Everything that can start: what the owner queued, the scheduler's Up next list, Epics, and the tickets that came
 // from T3 sessions and inbox reports. The automatic queue and the owner's own stay visibly apart.
 import { html, useLayoutEffect } from "../lib/h.js";
-import { queueTickets, queueHeld } from "../lib/format.js";
+import { queueTickets, queueHeld, epicFilterRows } from "../lib/format.js";
 import { search, navigate, viewAddress, visitView } from "../lib/router.js";
 import { statusSection, actions, busy, pendingRun, needSection } from "../lib/store.js";
 import { ActionRow, Button, Mark, RowBody, Meta, SortableList, Segmented } from "../ui/index.js";
@@ -93,7 +93,7 @@ function QueueList({ view, tabs }) {
   const [filters, setFilters, query, setQuery] = useListFilters();
   const orders = view === "next" ? QUEUE_ORDERS : EPIC_ORDERS;
   const [order, setOrder] = useListOrder(orders, view === "next" ? "queue" : "project");
-  const rows = [...queueTickets(up), ...queueHeld(up), ...[...epics.open, ...epics.finished].flatMap((epic) => epic.tickets)];
+  const rows = [...queueTickets(up), ...queueHeld(up), ...[...epics.open, ...epics.finished].flatMap((epic) => view === "epics" ? epicFilterRows(epic) : epic.tickets)];
   // Both views have a count, so the title block keeps its shape and the toolbar stays put.
   const count = view === "next" ? queueTickets(up).filter((t) => matchesRunFilters(t, filters, query)).length : matchEpics(epics.open, filters, query).length;
   return html`<${QueuePage} class="runs queue" tabs=${tabs} count=${count} filter=${html`<${RunFilters} rows=${rows} filters=${filters} query=${query} onFilters=${setFilters} onQuery=${setQuery} epics=${view === "next"} order=${{ label: view === "next" ? "Ticket order" : "Epic order", value: order, onChange: setOrder, options: orders }} />`}>
