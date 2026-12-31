@@ -1,6 +1,6 @@
 import { mobileFacts } from "./web-mobile.ts";
 import { z } from "zod";
-import { providerName, ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
+import { providerName, ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, matchEpic, epicFilterRows, mainProject, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
 import { planTickets, type Plan, type PlanTicket } from "./store.ts";
 import { dispatchProviderSchema } from "./config.ts";
 import { command, copyKey, fold, ticketLink, pagedSection, section, filterFields, groups, textChunks, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
@@ -155,7 +155,8 @@ export function personalQueue(ctx: Context, pending: Set<string>, overview = fal
       drag: !overview && ctx.plans.length > 1 ? { plan: plan.id, revision: stamp(order(ctx)) } : undefined,
       text: plan.epic?.title ?? (plan.queued ? key + " · " + target?.title : "Chain to " + key),
       detail: [planChoice(ctx, plan), plan.queued ? target?.note : members.filter(t => t.done).length + " of " + members.length + " done",
-        plan.epic?.after && "After " + plan.epic.after.title, key && pending.has(key) && "Request pending"].filter(Boolean).join(" · ") };
+        plan.epic?.after && "After " + plan.epic.after.title,
+        ...plan.epic ? [mainProject(plan, ctx.config.projects)?.name, ...!overview && plan.epic.labels || []] : [], key && pending.has(key) && "Request pending"].filter(Boolean).join(" · ") };
     return [row, ...overview || plan.queued || plan.epic ? [] : members.map(m => memberRow(ctx, plan, m, pending))];
   });
 }
@@ -184,7 +185,7 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
   if (inboxView && !inbox) return;
   const source = epicView ? undefined : origin.safeParse(params.get("origin")).data;
   const origins = source ? originRows(ctx, source) : [];
-  const candidates = source ? origins : epicView ? epicItems(ctx).flatMap(row => row.tickets) : all;
+  const candidates = source ? origins : epicView ? epicItems(ctx).flatMap(epicFilterRows) : all;
   const names = new Map(ctx.config.projects.map(p => [p.trackerProjectId, p.name ?? p.key]));
   const projects = [...new Set(candidates.map(t => t.projectId).filter((p): p is string => !!p))];
   const tags = [...new Set(candidates.flatMap(t => t.labels ?? []))].sort().map(tag => [tag, tag]);
@@ -288,15 +289,15 @@ const detailSchema = z.object({
 
 // An active plan replaces its catalog row. Only the latest run of an absent Epic is history.
 function epicItems(ctx: Context) {
-  const rows = new Map<string, { id: string; title: string; tickets: PlanTicket[]; restrictedCount?: number;
+  const rows = new Map<string, { id: string; title: string; labels?: string[]; tickets: PlanTicket[]; restrictedCount?: number;
     plan?: Plan; finished?: boolean; denial?: string }>();
   for (const entry of ctx.status.epics ?? []) rows.set(entry.id, { ...entry, denial: entry.startBlock?.message });
   for (const plan of ctx.status.plans ?? []) {
     if (!plan.epic) continue;
-    const { id, title, restrictedCount } = plan.epic;
+    const { id, title, labels, restrictedCount } = plan.epic;
     const finished = plan.state !== "active", previous = rows.get(id);
     if (finished && previous && (!previous.finished || previous.plan!.createdAt >= plan.createdAt)) continue;
-    rows.set(id, { id, title, tickets: plan.tickets, restrictedCount, plan, finished, denial: plan.epic.error });
+    rows.set(id, { id, title, labels, tickets: plan.tickets, restrictedCount, plan, finished, denial: plan.epic.error });
   }
   return [...rows.values()];
 }
@@ -305,29 +306,28 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
   filters: NonNullable<Parameters<typeof matchesRunFilters>[1]>, query: string, sort: string, selected: string | undefined,
   readEpic: (id: string) => Promise<unknown>) {
   const expanded = new Set(params.has("open") ? params.getAll("open").slice(0, 1) : input.expanded?.split(","));
-  const projects = ctx.config.projects.map(p => p.trackerProjectId);
   const catalog = epicItems(ctx);
   const items = catalog.flatMap(e => {
     if (selected && selected !== e.id) return [];
     const { id, title, tickets, plan, finished } = e;
-    const filter = title.toLowerCase().includes(query.trim().toLowerCase()) ? "" : query;
-    const shown = selected ? tickets : tickets.filter(t => matchesRunFilters(t, filters, filter));
-    if (!selected && !shown.length && (filter || filters.projects?.length || filters.tags?.length ||
-      filters.tagsNot?.length || filters.priorities?.length || filters.difficulties?.length)) return [];
+    const { show, listed } = matchEpic(e, filters, query);
+    if (!selected && !listed) return [];
+    const shown = selected ? tickets : tickets.filter(show);
     const pinned = ctx.status.pinnedEpics?.includes(id) ?? false;
     const after = plan?.epic?.after;
     const state = finished ? plan?.state === "done" ? "Finished" : "Cancelled" : after ? after.cancelled ? "Blocked" : "Queued"
       : plan ? "Running" : e.denial ? "Can’t start" : "Ready";
     const label = pinned ? "Pinned" : state;
     const rank = ["Pinned", "Running", "Queued", "Ready", "Can’t start", "Blocked"].indexOf(label);
-    const counts = projects.map(project => tickets.filter(t => !t.outside && t.projectId === project).length);
-    const project = counts.some(Boolean) ? counts.indexOf(Math.max(...counts)) : projects.length;
-    const group = finished ? "Finished" : sort === "project" ? ctx.config.projects[project]?.name ?? "No project" : label;
+    const main = mainProject(e, ctx.config.projects), project = main ? ctx.config.projects.indexOf(main) : ctx.config.projects.length;
+    const byProject = !finished && sort === "project";
+    const group = finished ? "Finished" : byProject ? main?.name ?? "No project" : label;
     const progress = tickets.filter(t => t.done || plan?.dismissed?.includes(t.id)).length;
     const detail = [pinned && "Pinned", state, progress + " of " + tickets.length + " complete",
       shown.length < tickets.length && shown.length + " matching", plan && planChoice(ctx, plan),
       after && (after.cancelled ? after.title + " was cancelled. Cancel this Epic and queue it again." : "After " + after.title),
-      e.restrictedCount && e.restrictedCount + " restricted", e.denial, pending.has("epic-" + id) && "Request pending"]
+      e.restrictedCount && e.restrictedCount + " restricted", e.denial, pending.has("epic-" + id) && "Request pending",
+      !selected && !byProject && main?.name, ...e.labels ?? []]
       .filter(Boolean).join(" · ");
     const visible = expanded.has(id);
     const menu = [

@@ -669,12 +669,12 @@ h2 .help {
   align-items: center;
   gap: 4px;
 }
+.epic-projects > span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
 .epic-projects .project-icon { width: 14px; height: 14px; }
 /* The negative margin keeps the larger icon from making its row taller. */
 .epic-projects > :first-child:is(.project-icon), .epic-projects > :first-child .project-icon { width: 20px; height: 20px; margin-block: -2px; }
 .epic-projects-named { flex-wrap: wrap; gap: 4px 12px; }
 .epic-projects-named::before { margin-right: -12px; }
-.epic-projects-named > span { display: inline-flex; align-items: center; gap: 6px; }
 /* As tall as the two lines beside it. */
 .project-list .project-icon { width: 32px; height: 32px; }
 a > .project-icon { margin-right: 4px; }

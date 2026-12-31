@@ -51,7 +51,7 @@ export async function epicDetail(c: Pick<Config, 'tracker'>, tracker: Pick<Track
     const { epic, comments, members } = await tracker.epic(id);
     const name = (userId: string) => members.find(member => member.userId === userId)?.name ?? 'Former workspace member';
     return {
-      id: epic.id, workspaceId: epic.workspaceId, title: epic.title, status: epic.status, priority: epic.priority,
+      id: epic.id, workspaceId: epic.workspaceId, title: epic.title, status: epic.status, priority: epic.priority, labels: epic.labels,
       assignee: epic.assigneeId ? name(epic.assigneeId) : null, archived: epic.archived,
       description: epic.description, acceptanceCriteria: epic.acceptanceCriteria,
       comments: comments.map(comment => ({ id: comment.id, body: comment.body, author: name(comment.actorId), createdAt: comment.createdAt })),

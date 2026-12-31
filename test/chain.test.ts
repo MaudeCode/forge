@@ -415,7 +415,7 @@ test('an Epic starts every free member at once and the rest as their blockers fi
   assert.deepEqual([(f.kanvil.epics as any).mock.calls[0].arguments, (f.kanvil.epicTickets as any).mock.calls[0].arguments], [[true], ['epic', true]], 'a start never acts on a cached Epic reading');
   assert.deepEqual(titles(f), ['FIX-1', 'FIX-2'], 'both free members start in the same pass');
   assert.equal(plan(f).target, undefined);
-  assert.deepEqual(plan(f).epic, { id: 'epic', title: 'Launch', restrictedCount: 0 });
+  assert.deepEqual(plan(f).epic, { id: 'epic', title: 'Launch', labels: [], restrictedCount: 0 });
   await advance(f);
   assert.equal(f.launches.length, 2, 'a blocked member waits');
   finishTicket(f, 'a'); await advance(f);
@@ -604,6 +604,41 @@ test('Epic details change only with metadata, membership or running work', async
   const running = await refresh();
   assert.ok(running > first + 2);
   assert.equal(await refresh(), running);
+});
+
+test('a label changed on an Epic reaches its row, its running plan and a plan queued behind it at the next refresh', async t => {
+  const f = epicFixture(t, 'a', 'b');
+  f.epics[0].members = ['a'];
+  f.epics.push({ ...f.epics[0], id: 'next', title: 'Next', members: ['b'] });
+  const first = await startEpic(f), second = await startEpic(f, { epic: 'next', afterPlanId: first.planId });
+  const labels = () => [...readStatus(f.c, f.store).epics.map(row => row.labels), ...[first, second].map(({ planId }) => f.store.plan(planId)!.epic!.labels)];
+  // Both plans were saved before Epics had labels.
+  for (const { planId } of [first, second]) { const saved = f.store.plan(planId)!; delete saved.epic!.labels; f.store.savePlan(saved); }
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.deepEqual(labels(), [[], [], undefined, undefined]);
+  f.epics[0].labels = ['app']; f.epics[1].labels = ['web'];
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.deepEqual(labels(), [['app'], ['web'], ['app'], ['web']]);
+  // The refresh lands while a pass over the same plan waits on its reads; the pass's own save keeps it.
+  f.epics[0].labels = ['relay'];
+  f.hooks.epics = async () => { f.hooks.epics = async () => {}; await refreshInventory(f.c, f.store, f.t3, f.kanvil); };
+  await advance(f);
+  assert.deepEqual(labels(), [['relay'], ['web'], ['relay'], ['web']]);
+});
+
+test("an Epic's labels change no launch: limits, ranks and models read the labels of its tickets", async t => {
+  const runs = [];
+  for (const labels of [[], ['app', 'high']]) {
+    const f = epicFixture(t, 'a', 'b', 'c');
+    f.epics[0].labels = labels;
+    f.tasks[2].labels!.push({ name: 'web' });
+    setConfig(f, () => { Object.assign(f.c.projects[0], { labelLimits: { app: 0, web: 0 }, priorityLabels: [['app'], ['med']] }); });
+    await startEpic(f, { overrideLimits: ['idle', 'reserve'] });
+    runs.push({ launched: titles(f), models: f.launches.map(l => (l as any).modelSelection.model), jobs: f.store.jobs().map(job => job.labels), tickets: plan(f).tickets.map(({ key, labels, labelRank, note }) => ({ key, labels, labelRank, note })) });
+  }
+  assert.deepEqual(runs[1], runs[0]);
+  assert.deepEqual(runs[0].launched, ['FIX-1', 'FIX-2'], 'the ticket with the limited label waits and the other two start');
+  assert.match(runs[0].tickets[2].note ?? '', /web/);
 });
 
 test('an archived Epic can refresh its open detail without entering the queue', async t => {

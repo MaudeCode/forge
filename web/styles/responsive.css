@@ -590,7 +590,8 @@
   .queue .section > header { padding-top: var(--space-3); }
   .queue .epic + .epic { border-top: 1px solid var(--line); }
 
-  /* A row's facets wrap, and leave the project, session and readiness to the ticket's own page. */
+  /* A row's facets wrap, and leave the session and readiness to the ticket's own page. A ticket's project keeps its icon;
+     an Epic's row also keeps the name, which it has only where no project heading is above it. */
   .queue .next-ticket { padding-block: var(--space-2); }
   .queue .next-ticket .meta { flex-wrap: wrap; align-items: baseline; mask-image: none; }
   .queue .next-ticket .meta .facet { align-items: baseline; }

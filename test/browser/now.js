@@ -27,7 +27,7 @@ const base = (jobs) => ({
     plans: [
       { id: "q1", state: "active", queued: true, target: { id: "x1", key: "APP-700", title: "Queued by the owner", blockedBy: [] }, tickets: [] },
       { id: "c1", state: "active", target: { id: "x2", key: "APP-701", title: "Chain target", done: false, blockedBy: [] }, tickets: [{ id: "x3", key: "APP-702", done: true, blockedBy: [] }, { id: "x4", key: "APP-703", done: false, blockedBy: [] }] },
-      { id: "e1", state: "active", epic: { id: "ep", title: "Billing v2" }, tickets: [{ id: "x5", key: "APP-704", done: true, blockedBy: [] }, { id: "x6", key: "APP-705", done: false, blockedBy: [] }] },
+      { id: "e1", state: "active", epic: { id: "ep", title: "Billing v2" }, tickets: [{ id: "x5", key: "APP-704", projectId: "p", done: true, blockedBy: [] }, { id: "x6", key: "APP-705", done: false, blockedBy: [] }] },
       { id: "old", state: "cancelled", target: { id: "x7", key: "APP-706", blockedBy: [] }, tickets: [] },
     ],
   },
@@ -77,6 +77,7 @@ async function run() {
     assert(keys(s["Needs you"]).join() === "APP-3,APP-4,PIN-2,PIN-6", `Needs you lists waiting runs and owner reports: ${keys(s["Needs you"])}`);
     assert(keys(s.Working).toSorted().join() === "APP-1,APP-5" && keys(s.CI).join() === "APP-2", "active runs split on whether a pull request exists");
     assert(rows(s["Your queue"]).map((r) => `${r.querySelector(".key")?.textContent ?? "Epic"} ${r.querySelector(".now-title").textContent}`).join() === "APP-700 Queued by the owner,APP-701 Chain target,Epic Billing v2", "Your queue names the owner's queued run, chain and running Epic by key and title");
+    assert(rows(s["Your queue"]).at(-1).querySelector(".now-note").textContent.startsWith("Epic · Example · "), `the Epic's row names its project: ${rows(s["Your queue"]).at(-1).textContent}`);
   }
   const counts = [...main.querySelectorAll(".now-counts a")].map((el) => `${el.textContent} ${el.getAttribute("href")}`);
   assert(counts.join() === "3running /runs,4need you #attention,3in your queue /queue", `header counts match the sections and link to their lists: ${counts}`);

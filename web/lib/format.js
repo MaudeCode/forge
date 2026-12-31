@@ -36,6 +36,26 @@ export function openTickets(jobs, plans = []) {
   return (t) => ids.has(t.id) || keys.has(ticketKey(t.key));
 }
 
+// An Epic's tickets as its list filters them: each also carries its Epic's labels. An Epic whose tickets are all hidden
+// from Forge still has a row to match. Only filters read these; limits and routing read a ticket's own labels.
+const withEpicLabels = (epic, t) => epic.labels?.length ? { ...t, labels: [...(t.labels ?? []), ...epic.labels] } : t;
+export const epicFilterRows = (epic) => (epic.tickets.length ? epic.tickets : [{}]).map(t => withEpicLabels(epic, t));
+// How an Epic answers a search and filters. Its title matches the whole Epic; otherwise they narrow its tickets, and
+// `show` tells which are left. Nothing narrows without a search or filter, so every Epic is `listed` then.
+export function matchEpic(epic, filters, query) {
+  const titled = !!query.trim() && epic.title.toLowerCase().includes(query.trim().toLowerCase());
+  const show = t => matchesRunFilters(withEpicLabels(epic, t), filters, titled ? "" : query);
+  const narrowed = hasRunFilters(filters) || (!!query.trim() && !titled);
+  return { show, narrowed, listed: !narrowed || epicFilterRows(epic).some(show) };
+}
+// The configured projects of an Epic's own tickets, the one with most of them first; a tie goes to config order.
+export function epicProjects(epic, projects) {
+  const own = p => epic.tickets.filter(t => !t.outside && t.projectId === p.trackerProjectId).length;
+  return projects.filter(own).toSorted((a, b) => own(b) - own(a));
+}
+// Undefined when none of its tickets is in a configured project.
+export const mainProject = (epic, projects) => epicProjects(epic, projects)[0];
+
 // Running plans replace their catalog entries and can outlive them.
 export function openEpicRows(plans, epics) {
   const running = plans.filter(p => p.epic && p.state === "active");

@@ -24,7 +24,7 @@ const epicSchema = z.object({
   id: z.string(), workspaceId: z.string(), title: z.string(), archived: z.boolean(),
   description: z.string().default(''), acceptanceCriteria: z.string().default(''),
   status: nativeTicket.shape.status.default('todo'), priority: ticketSchema.shape.priority.default('none'),
-  assigneeId: z.string().nullable().default(null),
+  assigneeId: z.string().nullable().default(null), labels: z.array(z.string()).default([]),
 }).passthrough();
 const epicCommentSchema = z.object({ id: z.string(), workspaceId: z.string(), epicId: z.string(), actorId: z.string(), body: z.string(), createdAt: z.string() });
 type KanvilEpic = z.infer<typeof epicSchema>;

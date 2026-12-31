@@ -1,9 +1,8 @@
 import { computed, signal, html, useState } from "../lib/h.js";
-import { openEpicRows, hasRunFilters, orderBy, overrideText, isOpen, safeLink, ticketStatusLabel } from "../lib/format.js";
+import { openEpicRows, matchEpic, epicProjects, hasRunFilters, orderBy, overrideText, isOpen, safeLink, ticketStatusLabel } from "../lib/format.js";
 import { epicClick, epicPanel } from "../lib/router.js";
 import { statusSection, needSection, pendingEpic, jobs, busy, actions, config } from "../lib/store.js";
 import { Button, Select, Icon, Mark, Tag, Meta, ProjectIcon, Facts, Empty, Text, RelativeTime, Section } from "../ui/index.js";
-import { matchesRunFilters } from "./ListFilters.js";
 import { planProgress, CancelPlan, EditPlan, PanelBar, foldTo, Fold } from "./QueueShell.js";
 import { TicketRow, PlanRows, Operations } from "./Rows.js";
 import { startOptions, requestStart, planModel, planChoice, StartOptions, OverrideChips, ProviderModelFields } from "./StartControls.js";
@@ -14,7 +13,7 @@ const percentDone = (epic) => (epic?.tickets.length ? Math.round((100 * epic.tic
 // Every Epic the tab can list. A running Epic reads from its plan, which keeps finished members and notes;
 // the rest come from status.epics with the scheduler's answer on whether they can start.
 export const epicLists = (rows = needSection("epics").value ?? []) => {
-  const plans = (statusSection("plans").value ?? []).filter((p) => p.epic).map((p) => ({ ...p, title: p.epic.title, restrictedCount: p.epic.restrictedCount }));
+  const plans = (statusSection("plans").value ?? []).filter((p) => p.epic).map((p) => ({ ...p, title: p.epic.title, labels: p.epic.labels, restrictedCount: p.epic.restrictedCount }));
   const open = openEpicRows(plans, rows);
   // One row per Epic: its open row, else its newest finished run. A run cancelled and then run again is not listed.
   const listed = new Set(open.map(epicId)), latest = new Map();
@@ -28,18 +27,12 @@ const toggleEpic = (id) => {
   if (!next.delete(id)) next.add(id);
   openEpics.value = next;
 };
-// An Epic title matches the whole Epic; otherwise search and filters narrow its rows. A narrowed Epic stays as the
-// owner left it, open or closed, and its row counts the tickets that matched. Hidden tickets are no rows, so an Epic
-// made only of them stays until something narrows the list.
-export function matchEpics(list, filters, query) {
-  const text = query.trim().toLowerCase();
-  return list.flatMap((epic) => {
-    const titled = text && epic.title.toLowerCase().includes(text);
-    const show = (t) => matchesRunFilters(t, filters, titled ? "" : query);
-    const narrowed = hasRunFilters(filters) || (!!text && !titled);
-    return epic.tickets.some(show) || !narrowed ? [{ epic, show, narrowed }] : [];
-  });
-}
+// The Epics a search and filters leave. A narrowed Epic stays as the owner left it, open or closed, and its row counts
+// the tickets that matched.
+export const matchEpics = (list, filters, query) => list.flatMap((epic) => {
+  const { show, narrowed, listed } = matchEpic(epic, filters, query);
+  return listed ? [{ epic, show, narrowed }] : [];
+});
 // What an Epic sorts by: its most urgent and its newest ticket still open, or of all its tickets once none is.
 const epicOrder = (order) => orderBy(order, ({ epic }) => {
   const open = epic.tickets.filter((t) => !t.done), list = open.length ? open : epic.tickets;
@@ -47,19 +40,11 @@ const epicOrder = (order) => orderBy(order, ({ epic }) => {
 });
 // Where a project sits in config order; "" (no configured project) comes last.
 const rank = (projects, id) => (id ? projects.indexOf(id) : projects.length);
-// The configured projects of an Epic's own tickets, the one with most of them first; a tie goes to config order.
-function epicProjects(epic, projects) {
-  const count = new Map();
-  for (const t of epic.tickets) if (!t.outside && projects.includes(t.projectId)) count.set(t.projectId, (count.get(t.projectId) ?? 0) + 1);
-  return [...count].sort(([a, x], [b, y]) => y - x || rank(projects, a) - rank(projects, b)).map(([id]) => id);
-}
-// "" when none of its tickets is in a configured project.
-const mainProject = (epic, projects) => epicProjects(epic, projects)[0] ?? "";
-const projectNames = (epic) => epicProjects(epic, config.value.projects.map((p) => p.trackerProjectId)).map((id) => config.value.projects.find((p) => p.trackerProjectId === id).name);
-// Every project an Epic touches; the first, its main one, is drawn larger. `names` spells them out.
+const projectId = (epic) => epicProjects(epic, config.value.projects)[0]?.trackerProjectId ?? "";
+// Every project an Epic touches; the first, its main one, is drawn larger. `names` spells out "all" of them or the "main" one.
 export const EpicProjects = ({ epic, names }) => {
-  const list = projectNames(epic);
-  return list.length > 0 && html`<span class=${`epic-projects${names ? " epic-projects-named" : ""}`}>${list.map((name) => names
+  const list = epicProjects(epic, config.value.projects);
+  return list.length > 0 && html`<span class=${`epic-projects${names === "all" ? " epic-projects-named" : ""}`}>${list.map(({ name }, i) => names === "all" || (names && i === 0)
     ? html`<span key=${name}><${ProjectIcon} name=${name} />${name}</span>` : html`<${ProjectIcon} key=${name} name=${name} label />`)}</span>`;
 };
 // The page's start options (provider, model and overrides) decide how an Epic starts.
@@ -106,7 +91,8 @@ const epicNote = (epic) => {
 };
 // `extra` adds actions beside a running Epic's Cancel, such as its place in the Queued list. `menu` keeps them all behind
 // the row's More button; without it, what only a context menu offers stays off the row, and the Epic's panel has it.
-export function EpicRow({ epic, show, narrowed, extra, menu = false }) {
+// The row names its project unless it is `grouped` under it.
+export function EpicRow({ epic, show, narrowed, extra, menu = false, grouped = false }) {
   const id = epicId(epic);
   const running = epic.state === "active", started = !!epic.state;
   const note = epicNote(epic);
@@ -118,11 +104,11 @@ export function EpicRow({ epic, show, narrowed, extra, menu = false }) {
     ${pins.value.has(id) && html`<span class="epic-pin"><${Icon} name="pin" label="Pinned" /></span>`}
     ${block && html`<span class="epic-issue" title=${block}><${Icon} name="alert" label=${block} /></span>`}`;
   return html`<div class="epic">
-    <${TicketRow} ticket=${{ id, name: `Epic ${epic.title}`, title }} plain meta=${{ project: undefined }}
+    <${TicketRow} ticket=${{ id, name: `Epic ${epic.title}`, title, labels: epic.labels }} plain meta=${{ project: undefined }}
       toggle=${{ expanded: opens ? open : undefined, disabled: !opens, onClick: () => toggleEpic(id), label: `${open ? "Hide" : "Show"} the tickets of ${epic.title}` }}
       link=${{ href: `?epic=${encodeURIComponent(id)}`, onClick: epicClick(id), "aria-current": epicPanel.value === id ? "true" : undefined }}
       mark=${html`<${Mark} tone=${tone} progress=${percentDone(epic)} label=${`${label}${progress ? `, ${progress}` : ""}`} />`}
-      badge=${html`<${EpicProjects} epic=${epic} /><${Tag} tone=${tone}>${label}<//>`}
+      badge=${html`<${EpicProjects} epic=${epic} names=${grouped ? undefined : "main"} /><${Tag} tone=${tone}>${label}<//>`}
       actions=${!started && html`<${EpicStart} epic=${epic} />`}
       openLabel="Open Epic" context=${html`<${EpicPin} epic=${epic} />${running && !menu && html`<${EditPlan} plan=${epic} />`}`}
       menu=${menu}
@@ -152,11 +138,11 @@ export function EpicDetail({ epic, detail }) {
       ${running && html`<${CancelPlan} plan=${epic} title=${`Cancel Epic ${epic.title}?`} label="Cancel Epic" danger />`}
     <//>
     <h3 class="ticket-title">${detail?.title ?? epic?.title ?? "Epic"}</h3>
-    ${detail && html`<${Meta} all class="ticket-meta" priority=${detail.priority}><${Tag} title="Epic status">${ticketStatusLabel(detail.status)}<//><${Tag} wrap title=${`Assignee: ${detail.assignee ?? "Unassigned"}`}>${detail.assignee ?? "Unassigned"}<//>${detail.archived && html`<${Tag}>Archived<//>`}<//>`}
+    ${detail && html`<${Meta} all class="ticket-meta" priority=${detail.priority} labels=${detail.labels}><${Tag} title="Epic status">${ticketStatusLabel(detail.status)}<//><${Tag} wrap title=${`Assignee: ${detail.assignee ?? "Unassigned"}`}>${detail.assignee ?? "Unassigned"}<//>${detail.archived && html`<${Tag}>Archived<//>`}<//>`}
     ${epic && html`<${Facts} items=${[
       ["Forge", html`<p class="ticket-meta epic-state"><${Tag} tone=${tone}>${label}<//>${progress && html`<span class="muted">${progress}</span>`}</p>
         ${note && html`<p class="ticket-line tone-attention">${note}</p>`}`],
-      ["Projects", projectNames(epic).length ? html`<${EpicProjects} epic=${epic} names />` : null],
+      ["Projects", projectId(epic) ? html`<${EpicProjects} epic=${epic} names="all" />` : null],
       ["Start after", !epic.state && options.length > 1 ? html`<${Select} label="Start after" value=${afterPlanId} options=${options} onChange=${setAfterPlanId} />` : null],
       ["Runs on", running ? html`<${ProviderModelFields} ...${runsOn} disabled=${busy.value}
         onProvider=${(provider) => actions.planProvider(epic.id, { provider })} onModel=${(model) => actions.planProvider(epic.id, { ...runsOn, model })} />` : null],
@@ -183,26 +169,26 @@ const byProjectState = (a, b) => stateOrder.indexOf(groupOf(a)) - stateOrder.ind
 export const showGroupOf = (id, epic = epicById(id), pinned = pins.value.has(id)) => {
   if (!epic) return;
   foldTo(pinned ? "Pinned" : stateOf(epic), true);
-  foldTo(mainProject(epic, config.value.projects.map((p) => p.trackerProjectId)), true);
+  foldTo(projectId(epic), true);
 };
 
 export function Epics({ filters, query, order }) {
   const { open, finished } = epicLists();
   const shown = matchEpics(open, filters, query).toSorted(epicOrder(order));
-  const section = (match) => html`<${EpicRow} key=${epicId(match.epic)} ...${match} />`;
+  const section = (match, grouped) => html`<${EpicRow} key=${epicId(match.epic)} grouped=${grouped} ...${match} />`;
   // Finished Epics stay out of the way until a search or filter could be looking for one.
   const done = matchEpics(finished, filters, query).toSorted(epicOrder(order));
   // By project: one group per project, in config order (Settings → Projects sets it), each Epic once under the project
   // with most of its tickets.
   const projects = config.value.projects.map((p) => p.trackerProjectId);
   const groups = order === "project"
-    ? Object.entries(Object.groupBy(shown.toSorted(byProjectState), ({ epic }) => mainProject(epic, projects)))
+    ? Object.entries(Object.groupBy(shown.toSorted(byProjectState), ({ epic }) => projectId(epic)))
       .sort(([a], [b]) => rank(projects, a) - rank(projects, b))
       .map(([id, list]) => [id, config.value.projects.find((p) => p.trackerProjectId === id)?.name ?? "No project", list])
       .map(([id, name, list]) => [id, html`<${ProjectIcon} name=${name} />${name}`, list])
     : Object.entries(Object.groupBy(shown, groupOf)).sort(([a], [b]) => stateOrder.indexOf(a) - stateOrder.indexOf(b)).map(([name, list]) => [name, name, list]);
-  const group = ([key, name, list]) => html`<${Fold} key=${key} id=${key} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`;
+  const group = ([key, name, list]) => html`<${Fold} key=${key} id=${key} class="epic-group" title=${name} count=${list.length}>${list.map((match) => section(match, order === "project"))}<//>`;
   return html`<${Operations} />
     ${shown.length ? groups.map(group) : html`<${Empty}>${open.length ? "No Epics match." : "No open Epics."}<//>`}
-    ${done.length > 0 && html`<${Section} collapsible class="epic-finished" title="Finished" count=${done.length} open=${!!query.trim() || hasRunFilters(filters)}>${done.map(section)}<//>`}`;
+    ${done.length > 0 && html`<${Section} collapsible class="epic-finished" title="Finished" count=${done.length} open=${!!query.trim() || hasRunFilters(filters)}>${done.map((match) => section(match))}<//>`}`;
 }

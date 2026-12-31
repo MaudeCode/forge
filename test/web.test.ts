@@ -1568,6 +1568,27 @@ test("native Epic opens just the named tree and explains a blocked outside membe
   assert.equal(rows.find((r: any) => r.text === "Second").menu.some((c: any) => c.text === "Run Epic"), false);
 });
 
+test("native Epic rows, detail and tag filter use the Epic's labels, and a row outside its project's group names it", async t => {
+  const { f, read } = await queueFixture(t);
+  f.settings = { projects: [{ key: "APP", name: "Example", trackerProjectId: "app" }] };
+  const member = (n: number, labels: string[]) => ({ id: "m" + n, key: "APP-" + n, title: "Build", projectId: "app", labels, blockedBy: [] });
+  const run = (id: string, title: string, state: string, labels?: string[]) => ({ id, state, model: "auto", overrideLimits: [], createdAt: "2026-01-01", epic: { id, title, labels }, tickets: [member(3, [])] });
+  f.queue = { epics: [{ id: "one", title: "Ready one", labels: ["relay"], tickets: [member(1, ["bug"]), member(2, [])] }],
+    plans: [run("two", "Running two", "active", ["web"]), run("three", "Finished three", "done", ["app"]), run("old", "Saved before labels", "active")] };
+  const rows = async (address: string) => (await read({ address: "view=epics" + address })).sections.flatMap((s: any) => s.rows).filter((r: any) => r.id.startsWith("epic:"));
+  const details = async (address: string) => Object.fromEntries((await rows(address)).map((r: any) => [r.text, r.detail]));
+  assert.deepEqual(await details(""), { "Ready one": "Ready · 0 of 2 complete · relay", "Running two": "Running · 0 of 1 complete · Auto · web",
+    "Saved before labels": "Running · 0 of 1 complete · Auto", "Finished three": "Finished · 0 of 1 complete · Auto · Example · app" });
+  assert.equal((await details("&order=newest"))["Ready one"], "Ready · 0 of 2 complete · Example · relay");
+  const page = await read({ address: "view=epics&tags=relay" });
+  assert.deepEqual(page.filters.fields.find((x: any) => x.key === "tags").options.map((o: any) => o.id), ["app", "bug", "relay", "web"]);
+  assert.deepEqual((await rows("&tags=relay")).map((r: any) => r.detail), ["Ready · 0 of 2 complete · relay"], "every ticket of a matching Epic counts");
+  assert.deepEqual((await rows("&tags=bug")).map((r: any) => r.detail), ["Ready · 0 of 2 complete · 1 matching · relay"]);
+  assert.deepEqual((await rows("&tagsNot=relay&tagsNot=app")).map((r: any) => r.text), ["Running two", "Saved before labels"]);
+  assert.equal((await read({ address: "view=epics&epic=two" })).head.detail, "Running · 0 of 1 complete · Auto · web");
+  assert.deepEqual((await read()).sections.find((s: any) => s.id === "mine").rows.map((r: any) => r.detail), ["Auto · 0 of 1 done · Example · web", "Auto · 0 of 1 done · Example"]);
+});
+
 test("native Epic notes and comments preserve long text across bounded rows", async t => {
   const { f, read } = await queueFixture(t);
   const text = "a".repeat(4095) + "🌙" + "final requirement";
