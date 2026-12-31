@@ -135,7 +135,17 @@ New clients send `X-Forge-Data: 1` on the authenticated read at `POST /api/nativ
 - Editable settings arrive as domains, records, typed parameters, constraints and allowed operations. The client owns the settings directory, record navigation, editors and notification groups. The service owns the available models, operations, option IDs and valid values. A field type describes a value such as a set or an integer. Swift chooses its control.
 - The app retains the original readers for servers that ignore the header. If supplemental facts would push the response over the 512 KiB phone read budget, the server returns the original projection with the same offers. Both responses use the same destination logic. Old app versions omit the header and continue to receive the original document. An explicit legacy response still requests rollback. A new read contract never resubmits an operation.
 
-To check compatibility, use the same fixture with and without the header. Compare record links, operation targets, revision, selected values and pagination. Reversing the order of input collections must not change where the app puts project editors, decisions or the next eligible ticket. Preserve meaningful ordering inside a queue, conversation, history or user-ordered catalog.
+### Project icons
+
+A row's `facts.projects` lists the tracker projects whose icons it shows. An Epic lists every project of its own tickets, the one with most tickets first, and the app draws that one larger. `record` in `src/web-mobile.ts` drops missing IDs. Tickets inside an Epic or chain carry a project only when the tickets span several. An Epic from one project leaves its icon to its project's group heading. Older apps ignore the list.
+
+`ios/Factory/ProjectIcon.swift` holds the one view and the one loader. The app reads `/api/projects/<tracker project>/icon` with its session, keeps the images in memory and asks again after ten minutes, or once the connection returns after a failed read. UIKit cannot read SVG, so an offscreen web view with no stored data draws those through an image element, which runs no script and loads nothing. Settings and group headings show a folder until an icon loads and on a server without this address. Other rows keep the space empty. VoiceOver reads the names of projects that the row's text leaves out.
+
+`test/web.test.ts` covers the list and `ScreenViewTests` the drawn icons, their sizes and the names.
+
+### Checking compatibility
+
+Use the same fixture with and without the header. Compare record links, operation targets, revision, selected values and pagination. Reversing the order of input collections must not change where the app puts project editors, decisions or the next eligible ticket. Preserve meaningful ordering inside a queue, conversation, history or user-ordered catalog.
 
 ## Native screen contract
 

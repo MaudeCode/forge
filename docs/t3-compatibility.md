@@ -18,7 +18,7 @@ The integration uses application APIs that can change between T3 builds. Matchin
 - Authenticated HTTP snapshots from `/api/orchestration/shell` and `/api/orchestration/threads/<id>/bounded`.
 - WebSocket tickets from `/api/auth/websocket-ticket` and the `/ws` endpoint.
 - Effect RPC methods `server.probe`, `server.getConfig`, `server.refreshProviders`, `subscribeServerConfig`, `orchestration.subscribeShell`, `orchestration.launchThread`, `orchestration.dispatchCommand`, `subscribeTerminalMetadata` (stream; the first event is a terminal snapshot), and `terminal.close`.
-- Optionally, `assets.createUrl` with a `project-favicon` resource, and `projectIcon` on a shell project, for the dashboard's [project icons](web-architecture.md#project-icons). A project whose icon cannot be read shows its initials.
+- Optionally, `assets.createUrl` with a `project-favicon` resource, and `projectIcon` on a shell project, for the [project icons](web-architecture.md#project-icons) of the dashboard and the iPhone app. A project whose icon cannot be read, or whose picked symbol Forge does not have, shows its initials.
 - The `terminal:read` scope on the scheduler credential for `subscribeTerminalMetadata`, and `terminal:operate` for `terminal.close`. Without `terminal:read`, workspace cleanup stops with `EnvironmentAuthorizationError`.
 - Provider model metadata and usage windows with timestamps, remaining-window information, and reset times.
 - Thread launch input and the public `run.interrupt`, `thread.pull-request.watch` and `message.dispatch` commands compatible with the payloads in `src/t3/clients.ts`.

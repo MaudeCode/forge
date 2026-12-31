@@ -1,5 +1,6 @@
 // The icon of each configured project, as its runtime shows it. The page always gets an image: a project without one,
 // or one the runtime cannot be asked about, is drawn as its initials.
+import { createRequire } from 'node:module';
 import type { Config } from './config.ts';
 import type { RuntimeProjectIcon } from './runtime.ts';
 
@@ -19,9 +20,20 @@ function colorOf(name: string) {
   for (const c of name.normalize('NFKC').trim().toLowerCase()) index = (index * 31 + c.codePointAt(0)!) % all.length;
   return all[index];
 }
-function drawn({ title, text = initials(title), emoji, color = '' }: RuntimeProjectIcon) {
-  const mark = emoji ? `<text x="8" y="8" font-size="13" text-anchor="middle" dominant-baseline="central">${escape(emoji)}</text>`
-    : `<rect width="16" height="16" rx="4" fill="${COLORS[color] ?? colorOf(title)}"/><text x="8" y="10.9" font-size="8.25" font-weight="700" font-family="ui-monospace, Menlo, monospace" text-anchor="middle" fill="#fff" textLength="${[...text].length === 1 ? 6 : 11}" lengthAdjust="spacingAndGlyphs">${escape(text)}</text>`;
+// Lucide's drawings, read when the first project uses one. Older names lead to the drawing that replaced them.
+type Lucide = { icons: Record<string, { body: string }>; aliases: Record<string, { parent: string }> };
+let lucide: Lucide | undefined;
+function symbolBody(name: string) {
+  lucide ??= createRequire(import.meta.url)('@iconify-json/lucide/icons.json') as Lucide;
+  const own = <T>(set: Record<string, T>, key: string) => Object.hasOwn(set, key) ? set[key] : undefined;
+  return own(lucide.icons, own(lucide.aliases, name)?.parent ?? name)?.body;
+}
+function drawn({ title, text = initials(title), emoji, symbol, color = '' }: RuntimeProjectIcon) {
+  const body = symbol && symbolBody(symbol), fill = COLORS[color] ?? colorOf(title);
+  // The mix lightens the colour enough to read on a dark page and a light one.
+  const mark = body ? `<g transform="scale(${2 / 3})" style="color: color-mix(in oklab, ${fill}, white 25%)">${body}</g>`
+    : emoji ? `<text x="8" y="8" font-size="13" text-anchor="middle" dominant-baseline="central">${escape(emoji)}</text>`
+    : `<rect width="16" height="16" rx="4" fill="${fill}"/><text x="8" y="10.9" font-size="8.25" font-weight="700" font-family="ui-monospace, Menlo, monospace" text-anchor="middle" fill="#fff" textLength="${[...text].length === 1 ? 6 : 11}" lengthAdjust="spacingAndGlyphs">${escape(text)}</text>`;
   return { type: 'image/svg+xml', body: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">${mark}</svg>`) };
 }
 

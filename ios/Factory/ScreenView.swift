@@ -292,6 +292,7 @@ struct ScreenView: View {
 
     private var overview: Bool { dashboardRoute == "/" || dashboardRoute == "/controls" }
     private var store: LiveStore? { queue || overview ? live : start }
+    private var iconStore: LiveStore? { live ?? start }
 
     private var pagePath: String? {
         if queue, let query = applied["address"] { return "/queue" + (query.isEmpty ? "" : "?" + query) }
@@ -1640,7 +1641,9 @@ struct ScreenView: View {
             : id.hasPrefix("list") ? "list" : id.hasPrefix("history") ? "history" : id
         let attention = ["needs", "issues", "alerts", "held"].contains(key)
         return HStack(spacing: 7) {
-            if let symbol = heading.symbol ?? icons[key] ?? (id.hasPrefix("group-") ? "folder" : nil) {
+            if id.hasPrefix("group-"), let project = snapshot?.projectID(named: String(id.dropFirst(6))) {
+                ProjectIcon(id: project, store: iconStore, size: 20, symbol: "folder")
+            } else if let symbol = heading.symbol ?? icons[key] ?? (id.hasPrefix("group-") ? "folder" : nil) {
                 Image(systemName: Self.symbol(symbol)).foregroundStyle(attention ? Color.orange : .accentColor)
                     .accessibilityHidden(true)
             }
@@ -2851,6 +2854,10 @@ struct ScreenView: View {
         let pinned = item.facts?.pinned ?? (parts.first == "Pinned")
         let fields = parts.dropFirst(pinned ? 1 : 0)
         let state = item.facts?.state ?? fields.first ?? ""
+        let projects = item.facts?.projects ?? []
+        // A project's own group already shows the icon of an Epic that stays in it.
+        let grouped = !head && item.id.hasPrefix("epic:") && state != "Finished" && page?.groupsByProject == true
+        let icons = grouped && projects.count == 1 ? [] : projects
         let counts = fields.dropFirst().first?.wholeMatch(of: #/([0-9]+) of ([0-9]+) (?:complete|done)/#)
         return VStack(alignment: .leading, spacing: 6) {
             if head && toolbarPosture?.above == true {
@@ -2887,20 +2894,28 @@ struct ScreenView: View {
                     Text(memberLegend(members)).font(.footnote.weight(.medium).monospacedDigit())
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if fields.count > 2 {
+                if fields.count > 2 || !icons.isEmpty {
                     let extra = fields.dropFirst(2)
                     let text = extra.joined(separator: " · ")
-                    if let first = extra.first, let asset = FilterSheet.providerImage(first) {
-                        HStack(spacing: 5) {
-                            FilterSheet.mark(asset, size: 13)
-                            Text(verbatim: FilterSheet.providerName(text))
+                    HStack(spacing: 7) {
+                        ProjectIconRow(ids: icons, store: iconStore, size: 20)
+                        if let first = extra.first, let asset = FilterSheet.providerImage(first) {
+                            HStack(spacing: 5) {
+                                FilterSheet.mark(asset, size: 13)
+                                Text(verbatim: FilterSheet.providerName(text))
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
+                        } else if !text.isEmpty {
+                            Text(verbatim: text).font(.footnote).foregroundStyle(.secondary)
                         }
-                        .font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        Text(verbatim: text).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-            } else if let detail = item.detail { Text(verbatim: detail).font(.subheadline) }
+            } else if let detail = item.detail {
+                HStack(spacing: 7) {
+                    ProjectIconRow(ids: icons, store: iconStore, size: 20)
+                    Text(verbatim: detail).font(.subheadline)
+                }
+            }
             if head && item.text != page?.panel.text {
                 let tracker = item.text.components(separatedBy: " · ").map { field in
                     switch field {
@@ -3058,7 +3073,7 @@ struct ScreenView: View {
                     let fields = item.detail?.components(separatedBy: " · ") ?? []
                     let state = ticketState(item, first: fields.first)
                     let trailing = Array(fields.dropFirst(fields.first == state ? 1 : 0))
-                    ticketLine(key: key, title: title, state: state, fields: queue ? Self.labeled(trailing) : trailing,
+                    ticketLine(key: key, projects: item.facts?.projects ?? [], title: title, state: state, fields: queue ? Self.labeled(trailing) : trailing,
                                stamp: item.metadata.flatMap(Date.forgeTimestamp))
                 } else if let symbol = item.symbol {
                     HStack(spacing: 10) {
@@ -3075,10 +3090,15 @@ struct ScreenView: View {
                         }
                     }
                 } else {
-                    Text(verbatim: item.text).font(.subheadline.weight(.semibold))
-                    if let detail = item.detail {
-                        Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        ProjectIconRow(ids: item.facts?.projects ?? [], store: iconStore, size: item.detail == nil ? 20 : 32)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: item.text).font(.subheadline.weight(.semibold))
+                            if let detail = item.detail {
+                                Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                 }
                 if let status = item.status, item.key.map({ !item.text.hasPrefix($0 + " · ") }) ?? true, item.enabled == nil || item.buttons?.first?.intent != "operate" {
@@ -3465,8 +3485,11 @@ struct ScreenView: View {
                 } else if let status = item.status { Self.stateMark(status.text, tone: status.tone) }
             }
             if let title = run ? item.detail : item.text, !title.isEmpty {
-                Text(verbatim: title).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .top, spacing: 8) {
+                    ProjectIconRow(ids: item.facts?.projects ?? [], store: iconStore, size: 22)
+                    Text(verbatim: title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
             if let note = run ? item.metadata : item.detail, !note.isEmpty {
                 Text(verbatim: run ? note : ticketMetadata(note, item: item))
@@ -3621,7 +3644,7 @@ struct ScreenView: View {
         return nil
     }
 
-    private func ticketLine(key: String, title: String, state: String?, fields: [String], stamp: Date?) -> some View {
+    private func ticketLine(key: String, projects: [String], title: String, state: String?, fields: [String], stamp: Date?) -> some View {
         // Use symbols for ranked fields only. Keep unfamiliar data verbatim.
         let note = fields.map { field -> Text in
             if field.hasPrefix("Predicted ") {
@@ -3637,7 +3660,10 @@ struct ScreenView: View {
         }.enumerated().reduce(Text("")) { $1.offset == 0 ? $1.element : Text("\($0)  \($1.element)") }
         let dependency = state?.hasPrefix("After ") == true
         return VStack(alignment: .leading, spacing: 5) {
-            ticketHeading(key, state: dependency ? "Blocked" : state, stamp: stamp)
+            HStack(spacing: 7) {
+                ProjectIconRow(ids: projects, store: iconStore)
+                ticketHeading(key, state: dependency ? "Blocked" : state, stamp: stamp)
+            }
             Text(verbatim: title).font(.subheadline.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
             if dependency, let state {
@@ -3664,6 +3690,7 @@ struct ScreenView: View {
         let stamp = (end ?? started).flatMap(Date.forgeTimestamp)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
+                ProjectIconRow(ids: item.facts?.projects ?? [], store: iconStore)
                 if let asset { FilterSheet.mark(asset, size: 16) }
                 ticketHeading(item.text, state: item.status?.text, tone: item.status?.tone, stamp: stamp)
             }
@@ -3705,7 +3732,10 @@ struct ScreenView: View {
         let provider = FilterSheet.provider(item.provider ?? job?["providerDriver"]?.text)?.name
         let metadata = item.metadata ?? job?["completedAt"]?.text ?? job?["dismissedAt"]?.text ?? job?["createdAt"]?.text
         let stamp = metadata.flatMap(Date.forgeTimestamp)?.formatted(date: .abbreviated, time: .standard) ?? metadata
-        return [item.facts?.pinned == true ? "Pinned" : nil, item.detail, item.status?.text, item.attention, provider, stamp].compactMap { $0 }.joined(separator: ", ")
+        // The icons carry the projects the text leaves out.
+        let projects = (item.facts?.projects ?? []).compactMap { snapshot?.projectNames[$0] }.filter { item.detail?.contains($0) != true }
+        return ([item.facts?.pinned == true ? "Pinned" : nil, item.detail, item.status?.text, item.attention, provider, stamp].compactMap { $0 } + projects)
+            .joined(separator: ", ")
     }
 
     @ViewBuilder

@@ -617,7 +617,7 @@ test("native v1 projects a signed-in Runs page without exposing dashboard state"
 
 test("mobile data negotiates records and retains the exact approved operation targets", async t => {
   const { f, screen } = await nativeFixture(t, "/runs,/runs/:id");
-  Object.assign(f.jobs[1], { reason: "private diagnostics", thread: { url: "https://private.example" } });
+  Object.assign(f.jobs[1], { projectId: "app", reason: "private diagnostics", thread: { url: "https://private.example" } });
   const request = (cookie: string) => screen({}, cookie, true);
   assert.equal((await request("")).status, 401);
   const old = await (await screen()).json();
@@ -628,6 +628,7 @@ test("mobile data negotiates records and retains the exact approved operation ta
   assert.deepEqual(data.collections.runs.items[0].link, old.sections[0].rows[0].link);
   assert.equal(data.collections.runs.items[0].id, "run-1");
   assert.equal(data.collections.runs.items[0].facts?.state, "waiting");
+  assert.deepEqual(data.collections.runs.items[0].facts?.projects, ["app"]);
   assert.doesNotMatch(JSON.stringify(data), /private|"(layout|sections|panel|heading|control|navigation)":/);
 });
 
@@ -1587,6 +1588,30 @@ test("native Epic rows, detail and tag filter use the Epic's labels, and a row o
   assert.deepEqual((await rows("&tagsNot=relay&tagsNot=app")).map((r: any) => r.text), ["Running two", "Saved before labels"]);
   assert.equal((await read({ address: "view=epics&epic=two" })).head.detail, "Running · 0 of 1 complete · Auto · web");
   assert.deepEqual((await read()).sections.find((s: any) => s.id === "mine").rows.map((r: any) => r.detail), ["Auto · 0 of 1 done · Example · web", "Auto · 0 of 1 done · Example"]);
+});
+
+test("mobile rows name the projects whose icons they show, an Epic's main one first", async t => {
+  const { f, read } = await queueFixture(t);
+  f.settings = { projects: [{ key: "API", name: "Server", trackerProjectId: "api" }, { key: "APP", name: "Example", trackerProjectId: "app" }] };
+  const member = (n: number, projectId: string, more = {}) => ({ id: "m" + n, key: "APP-" + n, title: "Build", projectId, labels: [], blockedBy: [], ...more });
+  const mixed = [member(1, "api"), member(2, "app"), member(3, "app"), member(4, "web", { outside: true })];
+  f.queue = { epics: [{ id: "one", title: "Spans two", tickets: mixed }, { id: "two", title: "One project", tickets: [member(5, "app")] }],
+    plans: [{ id: "plan", state: "active", model: "auto", overrideLimits: [], createdAt: "2026-01-01", epic: { id: "three", title: "Running" }, tickets: mixed }] };
+  f.upNext = { tickets: [{ ...member(6, "api"), automationReady: true, after: [] }] };
+  const projects = async (input: object) => {
+    const page = await read(input, true);
+    assert.equal(page.contract, "forge.data.v1");
+    const items = Object.values(page.collections).flatMap((c: any) => c.items);
+    return Object.fromEntries(items.map((r: any) => [r.id, r.facts?.projects]));
+  };
+  const epics = await projects({ address: "view=epics", expanded: "one,two" });
+  assert.deepEqual(epics["epic:one"], ["app", "api"]);
+  assert.deepEqual(epics["epic:two"], ["app"]);
+  assert.deepEqual(epics["one:m1"], ["api"]);
+  assert.equal(epics["two:m5"], undefined, "tickets of one project leave the icon to their Epic");
+  const queue = await projects({});
+  assert.deepEqual(queue["plan:plan"], ["app", "api"]);
+  assert.deepEqual(queue["APP-6"], ["api"]);
 });
 
 test("native Epic notes and comments preserve long text across bounded rows", async t => {

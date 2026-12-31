@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { readBoundedBody } from '../http-body.ts';
 import type { Config } from '../config.ts';
-import type { PreparedRun, Runtime, RuntimeRun } from '../runtime.ts';
+import type { PreparedRun, Runtime, RuntimeProjectIcon, RuntimeRun } from '../runtime.ts';
 import { callT3Rpc, subscribeT3Shell, T3Rpc, type RpcAction } from './rpc.ts';
 import { ReadContext, readContext, waitFor, readPhase } from '../read-context.ts';
 import { cleanupError } from '../workspace.ts';
@@ -13,12 +13,13 @@ import { ConversationReader, projectConversationItem, projectToolCall, parseTurn
 
 export type { Session, TurnItem } from './conversation.ts';
 
-// An icon the owner picked in T3. Forge does not ship T3's symbol set, so a symbol keeps only its colour.
+// An icon the owner picked in T3.
 const chosenIcon = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('monogram'), text: z.string().min(1).max(32), color: z.string() }),
   z.object({ kind: z.literal('emoji'), emoji: z.string().min(1).max(32) }),
-  z.object({ kind: z.literal('lucide'), color: z.string() }),
-]).transform(({ kind: _, ...icon }): { text?: string; emoji?: string; color?: string } => icon);
+  z.object({ kind: z.literal('lucide'), name: z.string().min(1).max(64), color: z.string() }),
+]).transform((icon): Omit<RuntimeProjectIcon, 'title' | 'image'> => icon.kind === 'monogram' ? { text: icon.text, color: icon.color }
+  : icon.kind === 'emoji' ? { emoji: icon.emoji } : { symbol: icon.name, color: icon.color });
 /** T3 orchestration protocol this client speaks; T3 rejects other versions. */
 export const ORCHESTRATION_PROTOCOL = 2;
 const ORCHESTRATION_PROTOCOL_HEADER = 'x-t3-orchestration-protocol', ORCHESTRATION_PROTOCOL_QUERY_PARAM = 'orchestrationProtocol';

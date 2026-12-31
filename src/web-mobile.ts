@@ -26,7 +26,9 @@ function actions(value: unknown) {
 }
 
 function record(item: Data) {
-  return item[mobileFacts] ? { ...item, facts: item[mobileFacts] } : item;
+  const facts = item[mobileFacts];
+  // `projects` names the tracker projects whose icons a row shows, the main one first.
+  return facts ? { ...item, facts: { ...facts, projects: Array.isArray(facts.projects) ? facts.projects.filter(Boolean) : undefined } } : item;
 }
 
 function collection(group: Data) {

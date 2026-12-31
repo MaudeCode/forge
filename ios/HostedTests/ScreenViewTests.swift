@@ -1,4 +1,4 @@
-import FactoryCore
+@testable import FactoryCore
 import SwiftUI
 import XCTest
 @testable import Factory
@@ -348,5 +348,77 @@ extension ScreenViewTests {
             XCTAssertTrue(row.accessibilityActivate())
             XCTAssertEqual(visited, "/queue?epic=chosen")
         }
+    }
+}
+
+extension ScreenViewTests {
+    func testEpicRowDrawsItsProjectIconsWithTheMainOneLargestAndNamesThem() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Queue"},
+         "sections":[{"id":"mine","rows":[{"id":"epic:one","text":"Import records","detail":"Ready · 0 of 3 complete",
+           "facts":{"state":"Ready","completed":0,"total":3,"projects":["red","blue"]},
+           "link":{"route":"/epic","presentation":"native","input":{"id":"one"}}}]}]}
+        """.utf8), route: "/queue")
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let live = try LiveStore(file: file, transport: IconPeer())
+        defer { live.logout() }
+        try live.apply(JSONDecoder().decode(LiveFrame.self, from: Data("""
+        {"config":{"projects":[{"trackerProjectId":"red","name":"Server"},{"trackerProjectId":"blue","name":"Website"}]},"status":{}}
+        """.utf8)), source: .live)
+        let size = CGSize(width: 390, height: 844)
+        try await withWindow(size, style: .light, category: .large) { window, scene in
+            var view = ScreenView(title: "Queue", load: { _ in page }, follow: { _, _ in }, close: {},
+                                  address: "/queue?view=epics", queue: true, live: live)
+            view.snapshot = live.state
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let row = try await element("Import records", window, scene)
+            XCTAssertTrue(row.accessibilityValue?.hasSuffix("Server, Website") == true, row.accessibilityValue ?? "No value")
+            var drawn = false
+            let _: Bool = try await rendered("both SVG icons", scene: scene) {
+                guard ["red", "blue"].allSatisfy({ ProjectIcons.shared.image($0) != nil }) else { return nil }
+                defer { drawn = true }
+                return drawn ? true : nil
+            }
+            let (red, blue) = try iconFrames(in: window)
+            XCTAssertEqual(red.width, 20, accuracy: 1)
+            XCTAssertEqual(blue.width, 14, accuracy: 1)
+            XCTAssertLessThan(red.maxX, blue.minX)
+        }
+    }
+
+    // The two fixture icons are the only pure red and pure blue on screen.
+    private func iconFrames(in window: UIWindow) throws -> (red: CGRect, blue: CGRect) {
+        let width = Int(window.bounds.width), height = Int(window.bounds.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let shot = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        context.draw(try XCTUnwrap(shot.cgImage), in: window.bounds)
+        var red = CGRect.null, blue = CGRect.null
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 4, spot = CGRect(x: x, y: y, width: 1, height: 1)
+                if pixels[i] > 220, pixels[i + 1] < 40, pixels[i + 2] < 40 { red = red.union(spot) }
+                if pixels[i] < 40, pixels[i + 1] < 40, pixels[i + 2] > 220 { blue = blue.union(spot) }
+            }
+        }
+        return (red, blue)
+    }
+}
+
+@MainActor
+private final class IconPeer: LiveTransport {
+    func send(_ request: LiveRequest) async throws -> Data {
+        guard case .projectIcon(let id) = request else { throw LiveError.unavailable }
+        return Data(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="\#(id)"/></svg>"#.utf8)
+    }
+
+    func events(_ sections: Set<LiveSection>, receive: @MainActor @Sendable (LiveFrame) throws -> Void) async throws {
+        throw LiveError.invalid
     }
 }
