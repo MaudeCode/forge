@@ -116,15 +116,21 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
     }
     if (runtime.wakeRun && allowMonitorStop && job.state === 'running') {
       const onChecks = (run: RuntimeRun) => waitingOnChecks(run, c.monitoringTimeoutMinutes);
-      const quiet = t.quietCommandWait(c.monitoringTimeoutMinutes), quietKey = `commandWake:${job.id}`;
+      const quietCommand = (run: RuntimeRun) => run.quietCommandWait(c.monitoringTimeoutMinutes) !== null;
       try {
         if (github && wakeable(job, t, onChecks)) {
           const wake = await pendingGateWake(store, github, job, t);
           if (wake && await wakeUnchanged(runtime, job, t, onChecks, wake.request, wake.text)) wake.delivered();
-        } else if (quiet !== null && t.latestTurnId && store.get(quietKey) !== t.latestTurnId) {
-          // One wake per turn. The command is never stopped here: a long suite or rollout is legitimate.
-          const text = `Automated Forge notice: this run has waited ${quiet} minutes on its background commands with no activity. Check whether each one is still making progress. Stop one that is hung or waiting for input, fix the cause and continue; otherwise end the turn and keep waiting. This is not approval or permission to bypass a hold.`;
-          if (await wakeUnchanged(runtime, job, t, run => run.quietCommandWait(c.monitoringTimeoutMinutes) !== null, stableRequestId(`${quietKey}:${t.latestTurnId}`), text)) store.set(quietKey, t.latestTurnId);
+        } else if (wakeable(job, t, quietCommand)) {
+          // The command is never stopped here: a long suite or rollout is legitimate. A delivered wake starts a new turn;
+          // a failed one is tried again after another timeout, not on every pass.
+          const quiet = t.quietCommandWait(c.monitoringTimeoutMinutes)!, key = `commandWake:${job.id}`;
+          const attempt = `${t.latestTurnId}:${Math.floor(quiet / c.monitoringTimeoutMinutes)}`;
+          if (store.get(key) !== attempt) {
+            store.set(key, attempt);
+            await wakeUnchanged(runtime, job, t, quietCommand, stableRequestId(`${key}:${attempt}`),
+              `Automated Forge notice: this run has waited ${quiet} minutes on its background commands with no activity. Check whether each one is still making progress. Stop one that is hung or waiting for input, fix the cause and continue; otherwise end the turn and keep waiting. This is not approval or permission to bypass a hold.`);
+          }
         }
       } catch (error) { log('run-wake-failed', { jobId: job.id, error: safeError(error) }); }
     }

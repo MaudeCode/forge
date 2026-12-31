@@ -153,26 +153,30 @@ test('a command wait with no activity past the timeout wakes its run once per tu
   const c = { monitoringTimeoutMinutes: 30 } as Config;
   const waiting = (turn: string, minutes: number) => v2Thread({ id: job.threadId, latestRunId: turn, updatedAt: ago(minutes), latestRunCompletedAt: ago(minutes), pendingBackgroundTasks: [{ taskId: 'server', kind: 'command' }] });
   const wakes: { type: string; threadId: string; text: string }[] = [];
-  let fresh = waiting('turn-1', 45);
-  const t3 = mockT3({ shell: async () => ({ threads: [fresh] }), dispatch: async (command: typeof wakes[number]) => { wakes.push(command); } });
-  const pass = (thread: typeof fresh, act = true) => reconcile(c, store, t3, {} as Tracker, projectRuns([thread]), act);
+  let fresh = waiting('turn-1', 25), fail = false;
+  const t3 = mockT3({ shell: async () => ({ threads: [fresh] }), dispatch: async (command: typeof wakes[number]) => { wakes.push(command); if (fail) throw new Error('T3 is unavailable'); } });
+  const pass = (thread = fresh, act = true) => reconcile(c, store, t3, {} as Tracker, projectRuns([thread]), act);
   try {
     store.save(job);
-    await pass(waiting('turn-1', 25));
+    await pass();
+    fresh = waiting('turn-1', 45);
     await pass(fresh, false);
+    fresh = v2Thread({ ...waiting('turn-1', 45), snoozedUntil: ago(-60) });
+    await pass();
     fresh = v2Thread({ ...waiting('turn-1', 45), status: 'running', activeRunId: 'turn-2' });
     await pass(waiting('turn-1', 45));
-    fresh = v2Thread({ ...waiting('turn-1', 45), snoozedUntil: ago(-60) });
-    await pass(fresh); await pass(waiting('turn-1', 45));
-    assert.equal(wakes.length, 0, 'no wake before the timeout, on a dry run, once the run has resumed, or while the owner snoozed it');
-    fresh = waiting('turn-1', 45);
-    await pass(fresh); await pass(fresh);
+    assert.equal(wakes.length, 0, 'no wake before the timeout, on a dry run, while the owner snoozed it, or once the run has resumed');
+    fresh = waiting('turn-2', 45);
+    await pass(); await pass();
     assert.deepEqual(wakes.map(w => [w.type, w.threadId]), [['message.dispatch', job.threadId]]);
     assert.match(wakes[0].text, /waited 45 minutes/);
     assert.deepEqual([store.job(job.id)!.state, store.job(job.id)!.reason], ['running', 'Waiting for background commands']);
-    fresh = waiting('turn-2', 31);
-    await pass(fresh);
-    assert.equal(wakes.length, 2, 'a later turn that waits again is checked again');
+    fresh = waiting('turn-3', 31); fail = true;
+    await pass(); await pass();
+    assert.equal(wakes.length, 2, 'a later turn is checked again, and a failed wake is not repeated on every pass');
+    fresh = waiting('turn-3', 61); fail = false;
+    await pass();
+    assert.equal(wakes.length, 3, 'a failed wake is tried again after another timeout');
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

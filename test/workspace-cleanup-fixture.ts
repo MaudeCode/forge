@@ -184,7 +184,7 @@ export function testWorkspaceCleanup(mode: 'direct' | 'deferred', scenarios: rea
         const state = () => [store.job(job.id)!.state, store.job(job.id)!.reason];
         await runReconcile();
         assert.deepEqual(state(), ['running', 'Claude is executing']);
-        Object.assign(thread, { status: 'completed', activeRunId: null, latestRunCompletedAt: '2026-01-01T06:00:00Z', pendingBackgroundTasks: [{ taskId: 'validation', kind: 'command' }] });
+        Object.assign(thread, { status: 'completed', activeRunId: null, latestRunCompletedAt: new Date().toISOString(), pendingBackgroundTasks: [{ taskId: 'validation', kind: 'command' }] });
         for (let pass = 0; pass < 2; pass++) { await runReconcile(); store.close(); store = new Store(join(dir, 'state')); }
         assert.deepEqual(state(), ['running', 'Waiting for background commands']);
         assert.equal(busyProviders(store.jobs(), projectRuns(threads), new Map(), 30).size, 1, 'an unfinished command wait retains its provider slot and worktree');
