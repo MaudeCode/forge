@@ -4,6 +4,21 @@ import WebKit
 import XCTest
 @testable import Factory
 
+/// Holds the app's automatic retries until the test fires them.
+@MainActor
+private final class RetryTimer {
+    private(set) var waits: [Duration] = []
+    private var fired = 0
+
+    func fire() { fired += 1 }
+
+    func wait(_ delay: Duration) async throws {
+        waits.append(delay)
+        let turn = waits.count
+        while fired < turn { try await Task.sleep(for: .milliseconds(10)) }
+    }
+}
+
 @MainActor
 final class RecoveryTests: XCTestCase {
     override func setUp() async throws {
@@ -22,6 +37,37 @@ final class RecoveryTests: XCTestCase {
 
     func testRetryFollowsANewLinkWhileOffline() async throws {
         try await recover(size: CGSize(width: 669, height: 951), style: .dark, category: .accessibilityLarge, newLink: true)
+    }
+
+    func testUnreachableLaunchKeepsTryingUntilForgeAnswers() async throws {
+        let link = "runs/link-held?ticket=APP-13", timer = RetryTimer()
+        try await fixture("gateway")
+        try await mount(link, size: CGSize(width: 390, height: 844), style: .light, category: .large,
+                        store: .nonPersistent(), timer: timer) { window, scene, _, _ in
+            // Each failed attempt starts the next wait, so a new wait proves that the attempt before it ran.
+            func unreachable(after waits: [Duration]) async throws -> UIContentUnavailableView {
+                try await self.rendered("an unreachable screen waiting \(waits)", scene: scene) {
+                    guard timer.waits == waits, let screen = window.find(UIContentUnavailableView.self),
+                          screen.find(UILabel.self, where: { $0.text == "Forge is unreachable" }) != nil else { return nil }
+                    return screen
+                }
+            }
+            let first = try await unreachable(after: [.seconds(1)])
+            timer.fire()
+            let second = try await unreachable(after: [.seconds(1), .seconds(2)])
+            XCTAssertTrue(first === second, "An automatic attempt must not replace the screen")
+            // The session check now succeeds and the page itself fails.
+            try await fixture("fail")
+            timer.fire()
+            _ = try await unreachable(after: [.seconds(1), .seconds(2), .seconds(4)])
+            try await fixture("serve")
+            timer.fire()
+            let _: WKWebView = try await self.rendered("the requested page without a tap", scene: scene) {
+                guard window.find(UIContentUnavailableView.self) == nil,
+                      let web = window.find(WKWebView.self), !web.isLoading, web.title == "/" + link else { return nil }
+                return web
+            }
+        }
     }
 
     func testPairingAndLogoutForgetThePrivatePage() async throws {
@@ -446,6 +492,7 @@ final class RecoveryTests: XCTestCase {
 
     private func mount(_ link: String, size: CGSize, style: UIUserInterfaceStyle, category: UIContentSizeCategory,
                        store: WKWebsiteDataStore, installed: Bool = false, native: Bool = false,
+                       timer: RetryTimer? = nil,
                        body: @MainActor (UIWindow, UIWindowScene, FactoryController, UserDefaults) async throws -> Void) async throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -478,7 +525,8 @@ final class RecoveryTests: XCTestCase {
             // UIKit can load the tab controller's view during setup. Construct it
             // only after the installed session is available to its first probe.
             if native { defaults.set("ocean", forKey: "factoryPalette") }
-            let controller = FactoryController(defaults: defaults, dataStore: store, network: nil, liveDirectory: directory)
+            let controller = FactoryController(defaults: defaults, dataStore: store, network: nil, liveDirectory: directory,
+                                               wait: (timer ?? RetryTimer()).wait)
             defer { controller.disconnect() }
             controller.openLink(URL(string: "factory://" + link)!)
             window.rootViewController = controller

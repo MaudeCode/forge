@@ -69,6 +69,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
             retried, auth_requested, redirected = self.retried, self.auth_requested, self.login_redirected
             cookie, verified, authenticated_page = self.cookie, self.session_verified, self.authenticated_page
             installed = self.installed
+        if mode == "gateway" and url.path == "/api/auth":
+            auth_requested.set()
+            return self.reply(404)  # Public DNS answered first. The gateway has no session to report.
         if url.path in ("/runs/link-first", "/runs/link-held") and mode != "serve":
             if mode == "fail":
                 self.reply(404)  # The public gateway serves only Apple's association file.
@@ -409,6 +412,9 @@ class SignInFixture(SimpleHTTPRequestHandler):
             return self.reply(204)
         if self.path == "/__offline":
             return self.reply(204 if SignInFixture.offline.wait(30) else 409)
+        if self.path in ("/__gateway", "/__fail"):
+            SignInFixture.mode = self.path[3:]
+            return self.reply(204)
         if self.path == "/__hold":
             SignInFixture.mode = "hold"
             return self.reply(204)
