@@ -167,9 +167,9 @@ test('old internal requests undergo orphan probing without exposing human reques
   }
 });
 
-function fixtureRpc(t: test.TestContext, reply: (request: { id: string; tag: string; payload: unknown }) => unknown[], persistent = false) {
+function fixtureRpc(t: test.TestContext, reply: (request: { id: string; tag: string; payload: unknown }) => unknown[], persistent = false, routes: Parameters<typeof fixtureT3>[1] = {}) {
   const socket = fixtureSocket(t, reply);
-  const { t3 } = fixtureT3(t, {}, persistent);
+  const { t3 } = fixtureT3(t, routes, persistent);
   t.after(async () => { await (t3 as any).close?.(); });
   t.mock.method(t3, 'socketUrl', async () => 'ws://fixture');
   return { t3, ...socket };
@@ -574,6 +574,27 @@ test('a malformed terminal snapshot is rejected', async t => {
     const { t3 } = fixtureRpc(t, reply);
     await assert.rejects(t3.terminals(), { name: 'ZodError' });
   }
+});
+
+test('one project T3 cannot read or has no image for leaves the other project icons intact', async t => {
+  const project = (id: string, projectIcon?: object) => ({ id, title: `Project ${id}`, workspaceRoot: `/${id}`, projectIcon });
+  const shell = { ...v2Shell([]), projects: [project('image'), project('none'), project('page'), project('unreadable'), project('picked', { kind: 'monogram', text: 'PK', color: 'teal' }), project('unasked')] };
+  const { t3 } = fixtureRpc(t, request => {
+    const { cwd } = (request.payload as { resource: { cwd: string } }).resource;
+    return [cwd === '/unreadable'
+      ? { _tag: 'Exit', requestId: request.id, exit: { _tag: 'Failure', cause: [{ _tag: 'Fail', error: { _tag: 'AssetWorkspaceRootNormalizationError' } }] } }
+      : { _tag: 'Exit', requestId: request.id, exit: { _tag: 'Success', value: { relativeUrl: `/api/assets${cwd}` } } }];
+  }, false, {
+    '/api/orchestration/shell': () => json(shell),
+    '/api/assets/image': () => new Response('png', { headers: { 'content-type': 'image/png' } }),
+    '/api/assets/page': () => new Response('<script>', { headers: { 'content-type': 'text/html' } }),
+  });
+  const none = { image: undefined };
+  assert.deepEqual(Object.fromEntries(await t3.projectIcons(['image', 'none', 'page', 'unreadable', 'picked'])), {
+    image: { title: 'Project image', image: { type: 'image/png', body: Buffer.from('png') } },
+    none: { title: 'Project none', ...none }, page: { title: 'Project page', ...none }, unreadable: { title: 'Project unreadable', ...none },
+    picked: { title: 'Project picked', text: 'PK', color: 'teal', ...none },
+  });
 });
 
 // Model the public RPC server: internal thread.stop and malformed public commands are rejected.

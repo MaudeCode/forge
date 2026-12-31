@@ -150,6 +150,14 @@ test("Epic pins reach another paired device and survive stale browser imports", 
   });
 });
 
+test("the web CLI draws every project's icon when T3 cannot be read", { timeout: 10000 }, async t => {
+  await webCli(dispatchFixture(t), async (url, headers) => {
+    const icon = await fetch(`${url}/api/projects/FIX/icon`, { headers });
+    assert.equal(icon.headers.get("content-type"), "image/svg+xml");
+    assert.match(await icon.text(), /^<svg /);
+  });
+});
+
 test('core Queue counts follow visible rows and cached updates without sending heavy sections', async t => {
   const f = dispatchFixture(t), { store } = f;
   const at = '2026-01-01', epic = { id: 'e', title: 'Launch' };

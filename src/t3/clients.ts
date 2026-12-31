@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { readBoundedBody } from '../http-body.ts';
 import type { Config } from '../config.ts';
 import type { PreparedRun, Runtime, RuntimeRun } from '../runtime.ts';
 import { callT3Rpc, subscribeT3Shell, T3Rpc, type RpcAction } from './rpc.ts';
@@ -12,6 +13,12 @@ import { ConversationReader, projectConversationItem, projectToolCall, parseTurn
 
 export type { Session, TurnItem } from './conversation.ts';
 
+// An icon the owner picked in T3. Forge does not ship T3's symbol set, so a symbol keeps only its colour.
+const chosenIcon = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('monogram'), text: z.string().min(1).max(32), color: z.string() }),
+  z.object({ kind: z.literal('emoji'), emoji: z.string().min(1).max(32) }),
+  z.object({ kind: z.literal('lucide'), color: z.string() }),
+]).transform(({ kind: _, ...icon }): { text?: string; emoji?: string; color?: string } => icon);
 /** T3 orchestration protocol this client speaks; T3 rejects other versions. */
 export const ORCHESTRATION_PROTOCOL = 2;
 const ORCHESTRATION_PROTOCOL_HEADER = 'x-t3-orchestration-protocol', ORCHESTRATION_PROTOCOL_QUERY_PARAM = 'orchestrationProtocol';
@@ -187,6 +194,24 @@ export class T3 implements Runtime {
     return shell && projectSnapshot(shell);
   }
   projects() { return this.projection.projects(); }
+  async projectIcons(ids: readonly string[]) {
+    const projects = (await this.projects()).filter(p => ids.includes(p.id)).map(p => ({ ...p, chosen: chosenIcon.safeParse(p.projectIcon).data }));
+    const plain = projects.filter(p => !p.chosen);
+    const urls = z.array(z.object({ relativeUrl: z.string().regex(/^\/api\/assets\/[^?#\s]+$/) }).nullable().catch(null))
+      .parse(await this.rpcCall({ type: 'project-icons', roots: plain.map(p => p.workspaceRoot) }));
+    const images = new Map(await Promise.all(plain.map(async (p, i) => [p.id, urls[i] ? await this.iconImage(urls[i].relativeUrl) : undefined] as const)));
+    return new Map(projects.map(p => [p.id, { title: p.title, ...p.chosen, image: images.get(p.id) }]));
+  }
+  /** The signed address answers without a credential. A project with no icon has an address that answers 404. */
+  private async iconImage(path: string) {
+    try {
+      const r = await fetch(new URL(path, this.config.url), { redirect: 'error', signal: AbortSignal.timeout(10_000) });
+      const type = r.headers.get('content-type') ?? '';
+      const body = r.ok && r.body && type.startsWith('image/') ? await readBoundedBody(r.body as unknown as AsyncIterable<Buffer>, 4 * 1024 * 1024) : undefined;
+      if (!body) await r.body?.cancel().catch(() => {});
+      return body && { type, body };
+    } catch { return undefined; }
+  }
   runLink(id: string) { return this.threadLink(id); }
   runMissing(id: string) { return this.threadMissing(id); }
   async wakeRun(threadId: string, key: string, text: string) {

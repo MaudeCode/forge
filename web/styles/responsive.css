@@ -590,15 +590,15 @@
   .queue .section > header { padding-top: var(--space-3); }
   .queue .epic + .epic { border-top: 1px solid var(--line); }
 
-  /* A row's facets wrap, and leave the project, session and readiness to the ticket's own page. An Epic's own row keeps
-     its project, which it has only where no project heading is above it. */
+  /* A row's facets wrap, and leave the session and readiness to the ticket's own page. A ticket's project keeps its icon;
+     an Epic's row also keeps the name, which it has only where no project heading is above it. */
   .queue .next-ticket { padding-block: var(--space-2); }
   .queue .next-ticket .meta { flex-wrap: wrap; align-items: baseline; mask-image: none; }
   .queue .next-ticket .meta .facet { align-items: baseline; }
   .queue .next-ticket .meta .facet > .icon { translate: 0 0.15em; }
   .queue .next-ticket .meta > * { flex: 0 1 auto; }
-  .queue .meta > :is(.meta-project:not(.epic > .next *), .session-sources, .meta-ready) { display: none; }
-  .queue .meta-level {
+  .queue .meta > :is(.session-sources, .meta-ready) { display: none; }
+  .queue :is(.meta-level, .meta-project-name) {
     position: absolute;
     width: 1px;
     height: 1px;

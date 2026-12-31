@@ -1,7 +1,7 @@
 import { html, useEffect, useState } from "../lib/h.js";
 import { config, statusSection, needSection, jobs, history, sources, trackerName, selectedProject, actions, set, update, runtimeShortName } from "../lib/store.js";
 import { isOpen, isActive, ago, until, projectLink, repoLink, minutesSpan } from "../lib/format.js";
-import { ActionRow, Button, Field, Input, Select, Segmented, Chips, Slots, Toggle, Range, Tag, Icon, Link, Facts, Dialog, Empty, Section, Page, RowBody, SortableList, RelativeTime } from "../ui/index.js";
+import { ProjectIcon, ActionRow, Button, Field, Input, Select, Segmented, Chips, Slots, Toggle, Range, Tag, Icon, Link, Facts, Dialog, Empty, Section, Page, RowBody, SortableList, RelativeTime } from "../ui/index.js";
 import { follow } from "../lib/router.js";
 
 const runtimeOptions = (current) => {
@@ -215,7 +215,7 @@ export function Projects({ lead } = {}) {
         render=${(x) => {
           const st = stats(x);
           return html`
-            <${RowBody} title=${html`<b>${x.name}</b>`}>
+            <${ProjectIcon} name=${x.name} /><${RowBody} title=${html`<b>${x.name}</b>`}>
               <span class="mono">${x.githubRepo || x.repoPath || "not set"}</span> · ${st.active} running${st.waiting ? `, ${st.waiting} need you` : ""}${x.upstreams?.length ? `, ${x.upstreams.length} watched` : ""}
             <//>
             <${Tag} tone=${x.enabled ? "on" : ""}>${x.enabled ? "included" : "off"}<//>
@@ -224,7 +224,7 @@ export function Projects({ lead } = {}) {
       <div class="detail" key=${i}>
         <${ActionRow} class="detail-head" label=${current.name} menu=${() => projectActions(current, i)}>
           <div>
-            <h2>${current.name}</h2>
+            <h2><${ProjectIcon} name=${current.name} />${current.name}</h2>
             <p class="links-row">
               ${current.githubRepo && html`<${Link} href=${repoLink(current.githubRepo)}>GitHub<//>`}
               ${current.trackerProjectId && html`<${Link} href=${projectLink(c, current.trackerProjectId)}>${trackerName()}<//>`}

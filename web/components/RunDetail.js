@@ -2,7 +2,7 @@ import { useRef, html, useState, useEffect } from "../lib/h.js";
 import { threadLink, projectOf, safeLink, ticketLink, stopOf, factoryTicket, RUN_KINDS, toneOf, stateLabel, runTitle, isOpen, STOPS, waitingReason, projectLink, providerIcon, providerOf, providerName, modelName, difficultyLabel, clockTime, duration } from "../lib/format.js";
 import { useRailCommand, route, runParentHref, follow, backFromRun, openTicket } from "../lib/router.js";
 import { runtimeName, jobs, journal, loadRun, config, runtimeShortName } from "../lib/store.js";
-import { ActionRow, Icon, Link, Section, Tag, Facts, Page, Empty, Button, RelativeTime, Timeline } from "../ui/index.js";
+import { ProjectIcon, ActionRow, Icon, Link, Section, Tag, Facts, Page, Empty, Button, RelativeTime, Timeline } from "../ui/index.js";
 import { StopRunButton } from "./Rows.js";
 
 function ThreadAction({ job, embedded }) {
@@ -84,7 +84,7 @@ export function RunDetail({ id, embedded }) {
     ${waiting && !answered && html`<p class="callout">${job.thread?.pending ? `${runtimeShortName()} ${waitingReason(job)}. ` : ""}${job.reason}</p>`}
     <${Facts}
       items=${[
-        ["Run", project ? html`${kind.replace(` in ${project.name}`, "")} in <a href=${projectLink(c, project.trackerProjectId)} target="_blank" rel="noopener noreferrer">${project.name}</a>` : kind],
+        ["Run", project ? html`${kind.replace(` in ${project.name}`, "")} in <a href=${projectLink(c, project.trackerProjectId)} target="_blank" rel="noopener noreferrer"><${ProjectIcon} name=${project.name} />${project.name}</a>` : kind],
         ["Model", html`<${Icon} name=${providerIcon(providerOf(job))} label=${providerName(providerOf(job))} /> ${modelName(c, job)} <span class="muted mono">${job.modelSelection?.model}</span>`],
         ["Why this model", job.modelReason],
         ["Difficulty", job.difficulty && difficultyLabel(job.difficulty)],

@@ -3,12 +3,12 @@ import { Skyline } from "../ui/skyline.js";
 import { html } from "../lib/h.js";
 import { config, statusSection, dashboard, connection, busy, runtimeName } from "../lib/store.js";
 import { follow, ticketClick, useViewState, ticketPanel } from "../lib/router.js";
-import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, ticketKey, mainProject } from "../lib/format.js";
-import { ActionRow, Icon, Link, RelativeTime } from "../ui/index.js";
+import { ago, duration, PROVIDERS, waitingReason, decisionSentence, providerOf, providerName, providerIcon, threadLink, projectOf, byNewest, operationText, factoryTicket, runTitle, holdNote, planHold, safeLink, ticketKey, mainProject } from "../lib/format.js";
+import { ActionRow, Icon, Link, ProjectIcon, RelativeTime } from "../ui/index.js";
 import { Machine } from "../components/Machine.js";
 import { CancelPlan, DismissPlanTicket, EditPlan, planProgress } from "../components/QueueShell.js";
 import { decide, reportRow } from "../components/Reports.js";
-import { EpicPin } from "../components/Epics.js";
+import { EpicPin, EpicProjects } from "../components/Epics.js";
 import { runActions, OperationActions, requestName } from "../components/Rows.js";
 import { Composer, Investigate } from "../components/StartControls.js";
 
@@ -18,14 +18,15 @@ const LIMIT = 8, NARROW = 2;
 // Each row keeps its action separate from the text. On a phone the title leads.
 // `href` makes the text a link; the action stays outside it. A ticket run opens its ticket in the panel, where the
 // run is one tab away; its link still names the run's page for a new tab.
-function Row({ icon, iconLabel, tone, id, title, note, end, actions, href, onClick = follow, menu = actions ?? end, openLabel, open = onClick }) {
+function Row({ icon, iconLabel, tone, projects, id, title, note, end, actions, href, onClick = follow, menu = actions ?? end, openLabel, open = onClick }) {
   const text = html`<span class=${`now-icon ${tone ?? ""}`}><${Icon} name=${icon} label=${iconLabel} /></span>
-    ${id && html`<b class="key">${id}</b>`}<span class="now-title">${title}</span>${note && html`<span class="now-note" title=${note}>${note}</span>`}`;
+    ${projects}${id && html`<b class="key">${id}</b>`}<span class="now-title">${title}</span>${note && html`<span class="now-note" title=${note}>${note}</span>`}`;
   return html`<${ActionRow} as="li" class="now-row" label=${id || title} link=${href && { href, onClick: open }} openLabel=${openLabel} menu=${menu} data-anchor=${id || href} aria-current=${id && ticketPanel.value === id ? "true" : undefined}>
     ${href ? html`<a class="now-main" href=${href} onClick=${onClick}>${text}</a>` : html`<span class="now-main">${text}</span>`}
     ${actions && html`<span class="now-actions">${actions}</span>`}${end}
   <//>`;
 }
+const projectIcon = (row) => html`<${ProjectIcon} name=${projectOf(config.value, row)?.name} label />`;
 const runIcon = (job) => ({ icon: providerIcon(providerOf(job)), iconLabel: providerName(providerOf(job)) });
 
 function Run({ job, needs }) {
@@ -34,7 +35,7 @@ function Run({ job, needs }) {
   const note = needs && waitingReason(job);
   // The run's newest pull request, one tap from the row.
   const pr = (job.prUrls ?? []).map(safeLink).filter(Boolean).at(-1);
-  return html`<${Row} ...${runIcon(job)} open=${follow} openLabel="Open run" menu=${() => runActions(job)} tone=${needs ? "attention" : "ok"} id=${job.label} title=${runTitle(job)} note=${note} href=${`/runs/${job.id}`} onClick=${ticketClick(factoryTicket(config.value, job)) ?? follow}
+  return html`<${Row} ...${runIcon(job)} open=${follow} openLabel="Open run" menu=${() => runActions(job)} tone=${needs ? "attention" : "ok"} projects=${projectIcon(job)} id=${job.label} title=${runTitle(job)} note=${note} href=${`/runs/${job.id}`} onClick=${ticketClick(factoryTicket(config.value, job)) ?? follow}
     end=${html`<${Link} compactPR class="now-pr" href=${pr} />${needs && job.threadId
       ? html`<a class="btn btn-sm btn-icon btn-primary" href=${threadLink(job)} aria-label=${`Open ${job.label} in ${runtimeName()}`} title=${`Open ${job.label} in ${runtimeName()}`}><${Icon} name="commentDiscussion" /></a>`
       : html`<${RelativeTime} class="now-time" at=${needs ? waited : job.createdAt} form="for" title=${(now) => needs ? `Waiting for you since ${ago(waited, now)}` : `Running for ${duration(job.createdAt, now)}`} />`}`} />`;
@@ -42,7 +43,7 @@ function Run({ job, needs }) {
 function Report({ event }) {
   const row = reportRow(event, `open-${event.data.ticketId}`);
   const { actions, secondaryActions } = decide(row);
-  return html`<${Row} icon="inbox" iconLabel="Inbox report" tone="attention" id=${row.key} title=${row.title} href="/sources" end=${actions} menu=${html`${actions}${secondaryActions}`} />`;
+  return html`<${Row} icon="inbox" iconLabel="Inbox report" tone="attention" projects=${html`<${ProjectIcon} name=${event.data.project} label />`} id=${row.key} title=${row.title} href="/sources" end=${actions} menu=${html`${actions}${secondaryActions}`} />`;
 }
 function Problem({ item }) {
   const p = item.problem;
@@ -51,7 +52,7 @@ function Problem({ item }) {
 }
 function BlockedTicket({ ticket, hold, planIds }) {
   const key = ticketKey(ticket.key);
-  return html`<${Row} icon="alert" iconLabel="Not started" tone="attention" id=${ticket.key} title=${ticket.title} note=${hold.reason}
+  return html`<${Row} icon="alert" iconLabel="Not started" tone="attention" projects=${projectIcon(ticket)} id=${ticket.key} title=${ticket.title} note=${hold.reason}
     openLabel="Open ticket" href=${key && `?ticket=${encodeURIComponent(key)}`} onClick=${ticketClick(key)}
     actions=${html`${key && ticket.runnable !== false && html`<${Investigate} held=${{ ...hold, key, id: ticket.id }} />`}<${DismissPlanTicket} planIds=${planIds} ticket=${ticket} />`} />`;
 }
@@ -65,7 +66,7 @@ function Plan({ plan }) {
   const title = epic ? plan.epic.title : plan.target?.title || (plan.queued ? "Queued run" : "Chain");
   const cancel = epic ? `Cancel Epic ${plan.epic.title}?` : plan.queued ? `Cancel the queued run for ${key}?` : `Cancel the chain to ${key}?`;
   const stop = html`<${CancelPlan} plan=${plan} title=${cancel} label=${epic ? "Cancel Epic" : plan.queued ? "Cancel queued run" : "Cancel chain"} icon="x" class="next-run" />`;
-  return html`<${Row} icon="checklist" iconLabel=${epic ? "Epic" : plan.queued ? "Queued run" : "Chain"} id=${key} title=${title} note=${plan.queued ? holdNote(planHold(plan.target)) ?? "starts when a slot is free" : [epic ? "Epic" : "Chain", epic && mainProject(plan, config.value.projects)?.name, planProgress(plan)].filter(Boolean).join(" · ")}
+  return html`<${Row} icon="checklist" iconLabel=${epic ? "Epic" : plan.queued ? "Queued run" : "Chain"} projects=${epic ? html`<${EpicProjects} epic=${plan} />` : plan.target && projectIcon(plan.target)} id=${key} title=${title} note=${plan.queued ? holdNote(planHold(plan.target)) ?? "starts when a slot is free" : [epic ? "Epic" : "Chain", epic && mainProject(plan, config.value.projects)?.name, planProgress(plan)].filter(Boolean).join(" · ")}
     href=${epic ? `/queue?view=epics&open=${encodeURIComponent(plan.epic.id)}` : "/queue"}
     openLabel=${epic ? "Open Epic" : "Open queue"} end=${stop} menu=${html`${epic && html`<${EpicPin} epic=${plan} />`}<${EditPlan} plan=${plan} />${stop}`} />`;
 }

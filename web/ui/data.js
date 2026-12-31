@@ -3,7 +3,7 @@ import { Skyline } from "./skyline.js";
 import { markdown } from "../lib/markdown.js";
 import { html, Component, useEffect, useState } from "../lib/h.js";
 import { clockTime, dayLabel, stateLabel, toneOf, prLabel, formatBytes, ago, brief, duration, until } from "../lib/format.js";
-import { serverNow } from "../lib/store.js";
+import { serverNow, config } from "../lib/store.js";
 import { ActionRow } from "./popover.js";
 import { Button, Help, Icon, Progress } from "./primitives.js";
 
@@ -60,6 +60,13 @@ export const Tag = ({ tone, state, children, title, href, onClick, wrap = false,
   return href ? html`<a class=${`${cls} tag-link`} href=${href} title=${title} target="_blank" rel="noopener noreferrer" onClick=${onClick}>${label}</a>` : html`<span class=${cls} title=${title}>${label}</span>`;
 };
 
+// A project's icon as its runtime shows it, or its initials, found by the name Forge gives the project. `label` names it
+// where no text beside it does. A project Forge does not have shows nothing.
+export const ProjectIcon = ({ name, label, class: extra }) => {
+  const id = config.value?.projects.find((p) => p.name === name)?.trackerProjectId;
+  return id ? html`<img class=${`project-icon ${extra ?? ""}`} src=${`/api/projects/${encodeURIComponent(id)}/icon`} alt=${label ? name : ""} title=${label ? name : undefined} width="16" height="16" />` : null;
+};
+
 export const Empty = ({ children }) => html`<p class="empty">${children}</p>`;
 // Ticket and Epic content share the same inert Markdown renderer and empty state.
 export const Text = ({ children }) => children?.trim() ? html`<div class="ticket-text">${markdown(children)}</div>` : html`<${Empty}>None written.<//>`;
@@ -78,8 +85,8 @@ export const Meta = ({ project, kind, model, priority, difficulty, difficultyTit
   const labels = listed.slice(0, LABELS), rest = listed.slice(LABELS);
   const more = `More labels: ${rest.join(", ")}`;
   return html`<span class=${`meta ${extra ?? ""}`}>
+  ${project && html`<span class="meta-project" title=${project}><${ProjectIcon} name=${project} /><span class="meta-project-name">${project}</span></span>`}
   ${children}
-  ${project && html`<span class="meta-project" title="Project">${project}</span>`}
   ${automationReady === true && html`<${Tag} tone="ok" class="meta-ready" title="Automation ready"><${Icon} name="zap" label="Automation ready" /><//>`}
   ${model}
   ${kind && html`<${Tag} title="Kind of run">${kind}<//>`}

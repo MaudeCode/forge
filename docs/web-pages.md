@@ -98,6 +98,8 @@ Serve the repository root and open `/test/browser/capacity.html`. Run `await cap
 
 ### Projects
 
+Each row leads with the project’s [icon](web-architecture.md#project-icons), as tall as the row’s two lines.
+
 Serve the repository root, open `/test/browser/projects.html`, and run `await projectsTests.run()` at 1280 × 800 and at the phone widths. It mounts the real app on the Settings area's Projects tab with two projects, a label catalog and queued tickets, and checks the Setup, Scheduling and Releases views of the detail pane, the priority ladder (ranks highest first with their labels and up-next counts, adding a catalog label to a rank, pickers offering only unranked labels, removing a label, moving a rank with the arrow keys and renumbering, typing an Other label into the next rank, removing a rank with its last label, and ranks surviving Save and reload as lists of labels), adding a label limit, the open view surviving a project switch, and viewport bounds.
 
 It runs `checkTimesFollowClock` on the Discovery fact. `await projectsTests.order()` moves a project with its handle's arrow keys and checks config order, the selection following it, and the order surviving Save and reload; at phone widths it checks that the sideways project strip has no handles.

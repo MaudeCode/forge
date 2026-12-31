@@ -48,12 +48,13 @@ export function matchEpic(epic, filters, query) {
   const narrowed = hasRunFilters(filters) || (!!query.trim() && !titled);
   return { show, narrowed, listed: !narrowed || epicFilterRows(epic).some(show) };
 }
-// The configured project with most of an Epic's own tickets; a tie goes to the one first in config order.
-// Undefined when none of its tickets is in a configured project.
-export function mainProject(epic, projects) {
+// The configured projects of an Epic's own tickets, the one with most of them first; a tie goes to config order.
+export function epicProjects(epic, projects) {
   const own = p => epic.tickets.filter(t => !t.outside && t.projectId === p.trackerProjectId).length;
-  return projects.filter(own).toSorted((a, b) => own(b) - own(a))[0];
+  return projects.filter(own).toSorted((a, b) => own(b) - own(a));
 }
+// Undefined when none of its tickets is in a configured project.
+export const mainProject = (epic, projects) => epicProjects(epic, projects)[0];
 
 // Running plans replace their catalog entries and can outlive them.
 export function openEpicRows(plans, epics) {

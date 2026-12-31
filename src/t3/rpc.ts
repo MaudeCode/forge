@@ -21,6 +21,7 @@ const group = RpcGroup.make(
   Rpc.make('server.refreshProviders', { payload: Schema.Struct({ instanceId: Schema.String, workspaceSnapshotsOnDemand: Schema.Boolean, refreshModels: Schema.optional(Schema.Boolean), limitsOnly: Schema.optional(Schema.Boolean), fresh: Schema.optional(Schema.Boolean) }), success: Schema.Unknown, error: Schema.Unknown }),
   Rpc.make('orchestration.dispatchCommand', { payload: Schema.Unknown, success: Schema.Unknown, error: Schema.Unknown }),
   Rpc.make('orchestration.launchThread', { payload: Schema.Unknown, success: Schema.Unknown, error: Schema.Unknown }),
+  Rpc.make('assets.createUrl', { payload: Schema.Unknown, success: Schema.Unknown, error: Schema.Unknown }),
   Rpc.make('subscribeTerminalMetadata', { payload: Schema.Struct({}), success: Schema.Unknown, error: Schema.Unknown, stream: true }),
   Rpc.make('terminal.close', { payload: Schema.Struct({ threadId: Schema.String, terminalId: Schema.String, deleteHistory: Schema.Boolean }), success: Schema.Unknown, error: Schema.Unknown }),
   Rpc.make('orchestration.getTurnItem', { payload: Schema.Struct({ threadId: Schema.String, itemId: Schema.String }), success: Schema.Unknown, error: Schema.Unknown }),
@@ -54,7 +55,7 @@ export async function subscribeT3Shell(socketUrl: () => Promise<string>, onItem:
     });
   }
 }
-export type RpcAction = { type: 'provider'; refreshInstance?: string; invalidate?: boolean; limitsOnly?: boolean; fresh?: boolean } | { type: 'dispatch'; command: unknown } | { type: 'launch'; input: unknown } | { type: 'turn-item'; threadId: string; itemId: string } | { type: 'terminals' } | { type: 'close-terminal'; threadId: string; terminalId: string };
+export type RpcAction = { type: 'provider'; refreshInstance?: string; invalidate?: boolean; limitsOnly?: boolean; fresh?: boolean } | { type: 'dispatch'; command: unknown } | { type: 'launch'; input: unknown } | { type: 'turn-item'; threadId: string; itemId: string } | { type: 'terminals' } | { type: 'project-icons'; roots: string[] } | { type: 'close-terminal'; threadId: string; terminalId: string };
 const makeClient = () => RpcClient.make(group);
 type Client = Effect.Success<ReturnType<typeof makeClient>>;
 function rpcPhase<T>(action: RpcAction, work: (signal?: AbortSignal) => Promise<T>) {
@@ -68,6 +69,9 @@ function request(client: Client, action: RpcAction) {
     if (action.type === 'launch') return yield* client['orchestration.launchThread'](action.input);
     if (action.type === 'turn-item') return yield* client['orchestration.getTurnItem']({ threadId: action.threadId, itemId: action.itemId });
     if (action.type === 'terminals') return Option.getOrNull(yield* Stream.runHead(client['subscribeTerminalMetadata']({})));
+    // One project whose folder T3 cannot read must not cost the others their icons; a lost connection still fails the read.
+    if (action.type === 'project-icons') return yield* Effect.forEach(action.roots, cwd => client['assets.createUrl']({ resource: { _tag: 'project-favicon', cwd } }).pipe(
+      Effect.catch(error => (error as { _tag?: string } | null)?._tag === 'RpcClientError' ? Effect.fail(error) : Effect.succeed(null))), { concurrency: 4 });
     if (action.type === 'close-terminal') return yield* client['terminal.close']({ threadId: action.threadId, terminalId: action.terminalId, deleteHistory: false });
     // T3 invalidates Claude's cached capability probe only for refreshModels, and clears
     // Antigravity's usage cooldown only for limitsOnly + fresh.
