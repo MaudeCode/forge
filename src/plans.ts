@@ -10,7 +10,7 @@ import { readContext, readAll, backgroundRead, ReadContext, readPhase, waitFor, 
 import type { Runtime, RuntimeRun } from './runtime.ts';
 import type { CycleOptions, fullLabel, PlanDispatch } from './scheduler.ts';
 import { planTickets, type PlanTicket, type TicketLaunchBlock, type Decision, type Store, type Plan, type Job } from './store.ts';
-import { relationsSchema, TicketNotFound, epicCatalog, type Tracker, type Ticket, type Epic } from './tracker.ts';
+import { relationsSchema, TicketNotFound, epicCatalog, stableRequestId, type Tracker, type Ticket, type Epic } from './tracker.ts';
 
 // The thresholds this start skips; automatic work skips none.
 export const skips = (options: Pick<CycleOptions, 'manual' | 'overrideLimits'>) => new Set<OverridableLimit>(!options.manual ? [] : options.overrideLimits === true ? overridableLimits : options.overrideLimits || []);
@@ -187,8 +187,24 @@ function applyEpicReading(store: Store, plan: Plan, reading: PlanReading) {
   epic.restrictedCount = restrictedCount; delete epic.error;
   return new Set(fresh.keys());
 }
+// Marks an Epic done in the tracker once a run of it has finished and none of its tickets is open. An open one, such as a
+// ticket the owner dismissed from the run, leaves it for a later reading. A closed Epic is settled: reopening it is the owner's call.
+async function closeFinishedEpics(store: Store, tracker: Tracker, catalog: Epic[], rows: { id: string; restrictedCount: number; tickets: PlanTicket[] }[]) {
+  if (!tracker.updateEpic) return;
+  for (const [id, plans] of Map.groupBy(store.unsettledEpicPlans(), plan => plan.epic!.id)) {
+    // Archived Epics have no row.
+    const epic = catalog.find(epic => epic.id === id), row = rows.find(row => row.id === id);
+    if (!epic || !row || row.tickets.length || row.restrictedCount) continue;
+    if (!['done', 'cancelled'].includes(epic.status)) {
+      try { await tracker.updateEpic(epic, { status: 'done' }, stableRequestId(`epic-done:${id}:${epic.version}`)); }
+      catch (error) { log('epic-close-failed', { epicId: id, message: safeError(error) }); continue; }
+      log('epic-closed', { epicId: id });
+    }
+    for (const plan of plans) { plan.epic!.settled = true; store.savePlan(plan); }
+  }
+}
 // Runs with the Up next inventory rather than on every status write. A failed read keeps the last list.
-export async function refreshEpics(c: Config, store: Store, tracker: Tracker) {
+export async function refreshEpics(c: Config, store: Store, tracker: Tracker, close = true) {
   try {
     const { catalog, rows } = await backgroundRead(async () => {
       const limit = readLimiter(), catalog = await epicCatalog(tracker);
@@ -213,6 +229,7 @@ export async function refreshEpics(c: Config, store: Store, tracker: Tracker) {
       const revision = Number(store.get('epicDetailsRevision') ?? 0) + 1;
       store.setMany({ epics, epicsError: '', epicDetailsFingerprint: fingerprint, epicDetailsRevision: String(revision) });
     } else if (store.get('epicsError')) store.set('epicsError', '');
+    if (close) await closeFinishedEpics(store, tracker, catalog, rows.map(({ row }) => row));
   } catch (error) {
     if (readContext()?.controller.signal.aborted) throw error;
     const message = safeError(error);

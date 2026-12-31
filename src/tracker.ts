@@ -30,7 +30,7 @@ export type TicketRelation = z.infer<typeof relationsSchema>[number];
 export const EPIC_READ_MS = 60_000;
 export interface Epic {
   id: string; workspaceId: string; title: string; archived: boolean; description: string; acceptanceCriteria: string;
-  status: string; priority: Ticket['priority']; assigneeId: string | null; labels: string[];
+  status: string; priority: Ticket['priority']; assigneeId: string | null; labels: string[]; version?: number;
 }
 export interface TrackerProject { id: string; workspaceId: string; name: string; key: string; slug: string; description?: string; quarantined?: boolean }
 export interface TrackerColumn { slug: string; name: string; isFinal: boolean; position: number }
@@ -75,6 +75,8 @@ export interface Epics {
   epics(fresh?: boolean): Promise<Epic[]>;
   epic(epicId: string): Promise<{ epic: Epic; comments: { id: string; actorId: string; body: string; createdAt: string }[]; members: { userId: string; name: string }[] }>;
   epicTickets(epicId: string, fresh?: boolean): Promise<{ tickets: Ticket[]; restrictedCount: number }>;
+  /** Writes over the version `epic` was read at. */
+  updateEpic(epic: Pick<Epic, 'id' | 'workspaceId' | 'version'>, changes: { status: string }, requestId: string): Promise<unknown>;
 }
 export const closeReasons = optionValues(CLOSE_REASONS);
 export type CloseReason = typeof closeReasons[number];

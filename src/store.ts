@@ -329,6 +329,10 @@ export class Store {
       : this.statement(`SELECT data FROM plans WHERE ${planState} = 'active' OR (${planState} IN ('done', 'cancelled') AND ${planFinished} > julianday(?)) ORDER BY rowid`).all(filter);
     return this.orderedPlans(rows);
   }
+  // Finished Epic runs whose Epic Forge has not yet seen closed in the tracker.
+  unsettledEpicPlans(): Plan[] {
+    return this.orderedPlans(this.statement(`SELECT data FROM plans WHERE ${planState} = 'done' AND json_extract(data,'$.epic.id') IS NOT NULL AND json_extract(data,'$.epic.settled') IS NULL ORDER BY rowid`).all());
+  }
   planByRequest(requestId: string, savedId?: string): Plan | undefined {
     const rows = this.statement("SELECT data FROM plans WHERE json_extract(data,'$.requestId')=? OR id=? ORDER BY rowid").all(requestId, savedId ?? null);
     return this.orderedPlans(rows)[0];

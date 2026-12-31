@@ -56,11 +56,11 @@ export async function refreshInventory(c: Config, store: Store, runtime: Runtime
   const jobs = store.activeJobs();
   return publishQueue(c, store, tracker, runs, jobs, await inventory(c, tracker, runs, jobs, store));
 }
-async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], queue: QueueRead) {
+async function publishQueue(c: Config, store: Store, tracker: Tracker, threads: readonly RuntimeRun[], jobs: Job[], queue: QueueRead, closeEpics = true) {
   // Nothing starts from this read, so its failure keeps the last rows and never holds up the automatic queue.
   const manual = await inventory(c, tracker, threads, jobs, store, undefined, { off: true }).catch(error => { log('manual-queue-read-failed', { message: safeError(error) }); return null; });
   upNext(c, store, queue, manual);
-  await refreshEpics(c, store, tracker);
+  await refreshEpics(c, store, tracker, closeEpics);
   await dropAnswersHeldAgain(store, tracker);
   return manual !== null && !store.get('epicsError');
 }
@@ -450,7 +450,7 @@ async function cycleNow(c: Config, store: Store, options: CycleOptions, clients:
     await backgroundCheckpoint();
     // The service inventory lane owns this catalogue. Other lanes may read a scoped
     // or empty queue; publishing those would hide ready tickets from manual starts.
-    if (!preview && !clients.backgroundInventory && !options.ticket && !options.upstream && queueRead) await publishQueue(c, store, tracker, shell.runs, jobs, queue);
+    if (!preview && !clients.backgroundInventory && !options.ticket && !options.upstream && queueRead) await publishQueue(c, store, tracker, shell.runs, jobs, queue, !options.dryRun && !options.doctor);
     // Fully paused: provider status, quota, and the queue stay fresh, nothing is dispatched. With only reviews on, only reviews dispatch.
     if (!ticketsOn && !reviewsOn && !repairsOn) { saveStreams(); return decision('disabled', { streams, eligible: queue.ready.length }); }
     // Repairs and upstream reviews are bounded and time-sensitive, so they go ahead of ticket work; a red base branch goes first.
