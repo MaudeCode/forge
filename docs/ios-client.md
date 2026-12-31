@@ -363,7 +363,7 @@ Ticket and epic details use that same canvas beside the rail. In full-screen det
 
 ### Reconnecting
 
-If the private site cannot load, the native shell offers Retry connection. Opening a dashboard link on this screen starts reconnecting to the new page, including its query. Retry replaces a stalled attempt and shows Reconnecting while it runs. Returning to the foreground or changing network routes also retries the latest page.
+If the private site cannot load, the native shell keeps trying by itself: after 1 second, then doubling to 30. These attempts leave the screen as it is. It also offers Retry connection, which starts the wait over. Opening a dashboard link on this screen starts reconnecting to the new page, including its query. Retry replaces a stalled attempt and shows Reconnecting while it runs. Returning to the foreground or changing network routes also retries the latest page.
 
 Once the site's scripts are running, the web client owns recovery. When the phone's network route changes in the foreground (Wi-Fi, cellular, a VPN coming up), the shell asks the running page to reconnect through `factoryRail.reconnect`.
 
@@ -400,7 +400,7 @@ For hosted confirmation alerts, use `cancelAlert(in:scene:)`. It checks the visi
 | Owner | Check | Evidence for shell links |
 | --- | --- | --- |
 | FactoryCore | `python3 ios/test_results.py` runs `swift test --package-path ios/FactoryCore` | `LinkTests` preserves encoded filters, rejects non-dashboard links and skips composer restoration. The web router comparison remains in `test/web-ui.test.ts`. |
-| HostedTests | `python3 ios/test-rail.py -only-testing:HostedTests` | `RecoveryTests` replaces a hung load and follows a newer offline link, including its query. Each case mounts the production controller and WebKit in its own window with fresh defaults and a nonpersistent store. It checks the rendered status, accessible button, hit target, appearance, Dynamic Type and final document on phone and Duo layouts. |
+| HostedTests | `python3 ios/test-rail.py -only-testing:HostedTests` | `RecoveryTests` replaces a hung load, follows a newer offline link, including its query, and holds the retry timer to prove that a failed launch recovers without a tap. Each case mounts the production controller and WebKit in its own window with fresh defaults and a nonpersistent store. It checks the rendered status, accessible button, hit target, appearance, Dynamic Type and final document on phone and Duo layouts. |
 | FactoryUITests | `python3 ios/test-rail.py -only-testing:FactoryUITests` | `RailNavigationTests` owns cold restoration, OS delivery of launch and running URLs, and system sign-in through cookie return and Queue → related ticket → Back. |
 
 These checks cover the existing shell. They do not establish a native cutover receipt. The hosted cases replace the two former Retry journeys with the same method names. The [journey budget](../.github/ui-tests.json) records why each remaining method needs a system boundary. Keep one XCTestCase per file. Each deletion lowers the cap to the number left. Register only cold-relaunch, system-ui, webkit-gesture, duo-hinge or e2e-smoke with an explanation. Smoke needs a surface and allows at most two journeys there. Run `python3 ios/test_plan.py --base origin/main` before pushing.

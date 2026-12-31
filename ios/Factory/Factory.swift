@@ -547,18 +547,26 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     private var rail: RailState?
     private weak var filterSheet: UIViewController?
     private var filterPath: String?
-    private var unavailableView: UIView?
+    private var unavailableView: UIView? {
+        didSet { if unavailableView == nil { retry?.cancel(); retryDelay = 1 } }
+    }
     private var retryURL: URL?
+    private var retry: Task<Void, Never>?
+    private var retryDelay = 1
+    private var retryingQuietly = false
     private let defaults: UserDefaults
     private let dataStore: WKWebsiteDataStore
     private let network: NWPathMonitor?
+    private let wait: @MainActor (Duration) async throws -> Void
 
     init(defaults: UserDefaults, dataStore: WKWebsiteDataStore, network: NWPathMonitor?,
-         liveDirectory: URL = URL.applicationSupportDirectory.appending(path: "Live")) {
+         liveDirectory: URL = URL.applicationSupportDirectory.appending(path: "Live"),
+         wait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.defaults = defaults
         self.dataStore = dataStore
         self.network = network
         self.liveDirectory = liveDirectory
+        self.wait = wait
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -819,6 +827,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     func suspend() {
+        retry?.cancel()
         catalogWarmup?.cancel()
         live?.suspend()
     }
@@ -2233,15 +2242,33 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     // Replaces any attempt still loading: a load started on a route that has gone can hang until it times out.
-    func retryUnavailable() {
+    // An automatic attempt leaves the screen alone, so it neither flickers nor interrupts VoiceOver.
+    func retryUnavailable(automatic: Bool = false) {
         guard let url = retryURL, let unavailableView else { return }
         web?.stopLoading()
-        if let content = unavailableView as? UIContentUnavailableView {
-            content.configuration = unavailableScreen(retrying: true)
-        } else if checking, let status = live?.lastKnownStatus {
-            unavailable(url, retrying: true, cachedStatus: status)
+        retryingQuietly = automatic
+        if !automatic {
+            retry?.cancel()
+            retryDelay = 1
+            if let content = unavailableView as? UIContentUnavailableView {
+                content.configuration = unavailableScreen(retrying: true)
+            } else if checking, let status = live?.lastKnownStatus {
+                unavailable(url, retrying: true, cachedStatus: status)
+            }
         }
         if checking { checkSession() } else { loadPage(url) }
+    }
+
+    // Matches LiveStore's backoff. Returning to the foreground retries at once, so nothing runs in the background.
+    private func scheduleRetry() {
+        retry?.cancel()
+        let delay = retryDelay
+        retryDelay = min(delay * 2, 30)
+        retry = Task { [weak self, wait] in
+            do { try await wait(.seconds(delay)) } catch { return }
+            guard !Task.isCancelled, UIApplication.shared.applicationState != .background else { return }
+            self?.retryUnavailable(automatic: true)
+        }
     }
 
     // Retry stays available while retrying, so an attempt that hangs can be replaced.
@@ -2249,7 +2276,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         var config = retrying ? UIContentUnavailableConfiguration.loading() : .empty()
         if !retrying { config.image = UIImage(systemName: "network.slash") }
         config.text = retrying ? "Reconnecting" : "Forge is unreachable"
-        config.secondaryText = live?.lastKnownStatus ?? message ?? "Connect to your home network or Tailscale, then retry."
+        config.secondaryText = live?.lastKnownStatus ?? message ?? "Connect to your home network or VPN, such as Tailscale. Forge will reconnect automatically."
         config.button.title = "Retry connection"
         config.button.image = UIImage(systemName: "arrow.clockwise")
         config.buttonProperties.primaryAction = UIAction(title: "Retry connection") { [weak self] _ in self?.retryUnavailable() }
@@ -2257,6 +2284,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
     }
 
     private func unavailable(_ url: URL?, message: String? = nil, retrying: Bool = false, cachedStatus: String? = nil) {
+        if !retrying { scheduleRetry() }
         launchIndicator?.removeFromSuperview()
         filterSheet?.dismiss(animated: true)
         screenSheet?.dismiss(animated: true)
@@ -2264,6 +2292,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
         retryURL = dashboard.resolve(url)
         let screen: UIView
         if checking, let status = cachedStatus ?? live?.lastKnownStatus {
+            if retryingQuietly && unavailableView != nil { return }
             // Only the installed cookie's protected summary is available before
             // authentication. Do not construct a live tab or restore commands.
             screen = UIHostingConfiguration {
