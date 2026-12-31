@@ -62,6 +62,20 @@ test('project filter choices lead with recent picks, then projects with more row
   const rows = [{ projectId: 'c' }, { projectId: 'c' }, { projectId: 'b' }];
   assert.deepEqual(projectsByUse(projects, { d: 1, a: 2 }, rows).map((p: { trackerProjectId: string }) => p.trackerProjectId), ['a', 'd', 'c', 'b']);
 });
+test("an Epic's tickets answer the tag filters with its labels as well as their own", async () => {
+  const { matchEpic } = await import('../web/lib/format.js');
+  const epic = { title: 'Launch', labels: ['app', 'relay'], tickets: [{ key: 'APP-1', labels: ['bug'] }, { key: 'APP-2' }] };
+  const shown = (filters: object, query = '', of: Parameters<typeof matchEpic>[0] = epic) => { const { show, listed } = matchEpic(of, filters, query); return listed && of.tickets.filter(show).map(t => t.key); };
+  assert.deepEqual(shown({ tags: ['app', 'absent'], tagMode: 'or' }), ['APP-1', 'APP-2']);
+  assert.deepEqual(shown({ tags: ['app', 'relay'], tagMode: 'and' }), ['APP-1', 'APP-2']);
+  assert.deepEqual(shown({ tags: ['app', 'bug'], tagMode: 'and' }), ['APP-1'], 'All can take one tag from the Epic and one from the ticket');
+  assert.deepEqual(shown({ tags: ['bug'] }), ['APP-1'], 'a ticket still matches on its own label');
+  assert.equal(shown({ tagsNot: ['relay'] }), false);
+  assert.deepEqual(shown({ tagsNot: ['bug'] }), ['APP-2']);
+  assert.equal(shown({ tags: ['app'] }, 'absent'), false, 'search narrows a labelled Epic too');
+  const hidden = { ...epic, tickets: [] };
+  assert.deepEqual([shown({ tags: ['app'] }, '', hidden), shown({ tags: ['bug'] }, '', hidden)], [[], false], 'an Epic whose tickets are all hidden matches on its own labels');
+});
 test('run filters combine categories, support tag AND/OR, and preserve missing metadata', async () => {
   const { matchesRunFilters } = await import('../web/lib/format.js');
   assert.equal(typeof matchesRunFilters, 'function', 'one shared matcher owns queue and run filtering');

@@ -30,7 +30,7 @@ export type TicketRelation = z.infer<typeof relationsSchema>[number];
 export const EPIC_READ_MS = 60_000;
 export interface Epic {
   id: string; workspaceId: string; title: string; archived: boolean; description: string; acceptanceCriteria: string;
-  status: string; priority: Ticket['priority']; assigneeId: string | null;
+  status: string; priority: Ticket['priority']; assigneeId: string | null; labels: string[];
 }
 export interface TrackerProject { id: string; workspaceId: string; name: string; key: string; slug: string; description?: string; quarantined?: boolean }
 export interface TrackerColumn { slug: string; name: string; isFinal: boolean; position: number }
