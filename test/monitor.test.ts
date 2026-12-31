@@ -162,7 +162,9 @@ test('a command wait with no activity past the timeout wakes its run once per tu
     await pass(fresh, false);
     fresh = v2Thread({ ...waiting('turn-1', 45), status: 'running', activeRunId: 'turn-2' });
     await pass(waiting('turn-1', 45));
-    assert.equal(wakes.length, 0, 'no wake before the timeout, on a dry run, or once the run has resumed');
+    fresh = v2Thread({ ...waiting('turn-1', 45), snoozedUntil: ago(-60) });
+    await pass(fresh); await pass(waiting('turn-1', 45));
+    assert.equal(wakes.length, 0, 'no wake before the timeout, on a dry run, once the run has resumed, or while the owner snoozed it');
     fresh = waiting('turn-1', 45);
     await pass(fresh); await pass(fresh);
     assert.deepEqual(wakes.map(w => [w.type, w.threadId]), [['message.dispatch', job.threadId]]);

@@ -192,7 +192,7 @@ async function settleFinished(runtime: Runtime, job: Job, t: RuntimeRun) {
 }
 
 const wakeable = (job: Job, run: RuntimeRun, waiting: (run: RuntimeRun) => boolean) =>
-  !run.archivedAt && run.settlement !== 'settled' && waiting(run) && !currentReport(job, run);
+  !run.archivedAt && run.settlement !== 'settled' && !run.resumeBlocked && waiting(run) && !currentReport(job, run);
 /** Wake a waiting run unless a native wake, user input or an unwatch changed it since this pass read it. */
 async function wakeUnchanged(runtime: Runtime, job: Job, t: RuntimeRun, waiting: (run: RuntimeRun) => boolean, request: string, text: string): Promise<boolean> {
   if (!wakeable(job, t, waiting)) return false;
