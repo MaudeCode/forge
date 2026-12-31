@@ -624,6 +624,7 @@ test('an Epic starts its members in a project with automatic work off', async t 
   const started = await startEpic(f, { model: 'sol' });
   assert.equal(started.reason, 'plan-started', JSON.stringify(started));
   assert.deepEqual(titles(f), ['FIX-1', 'OFF-3']);
+  assert.equal(new Set(f.launches.map(l => (l as any).group.id)).size, 1, 'an Epic\'s runs share one T3 thread group across its projects');
 });
 
 test('a running Epic stays active and reports hidden tickets until none remain', async t => {
