@@ -114,21 +114,19 @@ export async function reconcile(c: Config, store: Store, runtime: Runtime, track
       }
       store.save(job); return;
     }
-    if (github && runtime.wakeRun && allowMonitorStop && job.state === 'running' && !t.archivedAt && t.settlement !== 'settled' &&
-        waitingOnChecks(t, c.monitoringTimeoutMinutes) && !currentReport(job, t)) {
+    if (runtime.wakeRun && allowMonitorStop && job.state === 'running') {
+      const onChecks = (run: RuntimeRun) => waitingOnChecks(run, c.monitoringTimeoutMinutes);
+      const quiet = t.quietCommandWait(c.monitoringTimeoutMinutes), quietKey = `commandWake:${job.id}`;
       try {
-        const wake = await pendingGateWake(store, github, job, t);
-        if (wake) {
-          // A native wake, user input or an unwatch during the GitHub read wins.
-          const fresh = (await runtime.snapshot(false, true)).runs.find(x => x.id === t.id);
-          if (fresh && fresh.latestTurnId === t.latestTurnId && !fresh.archivedAt && fresh.settlement !== 'settled' &&
-              waitingOnChecks(fresh, c.monitoringTimeoutMinutes) && !currentReport(job, fresh) &&
-              isDeepStrictEqual(fresh.pullRequests, t.pullRequests)) {
-            await runtime.wakeRun(t.id, wake.request, wake.text);
-            wake.delivered();
-          }
+        if (github && wakeable(job, t, onChecks)) {
+          const wake = await pendingGateWake(store, github, job, t);
+          if (wake && await wakeUnchanged(runtime, job, t, onChecks, wake.request, wake.text)) wake.delivered();
+        } else if (quiet !== null && t.latestTurnId && store.get(quietKey) !== t.latestTurnId) {
+          // One wake per turn. The command is never stopped here: a long suite or rollout is legitimate.
+          const text = `Automated Forge notice: this run has waited ${quiet} minutes on its background commands with no activity. Check whether each one is still making progress. Stop one that is hung or waiting for input, fix the cause and continue; otherwise end the turn and keep waiting. This is not approval or permission to bypass a hold.`;
+          if (await wakeUnchanged(runtime, job, t, run => run.quietCommandWait(c.monitoringTimeoutMinutes) !== null, stableRequestId(`${quietKey}:${t.latestTurnId}`), text)) store.set(quietKey, t.latestTurnId);
         }
-      } catch (error) { log('pr-gate-wake-failed', { jobId: job.id, error: safeError(error) }); }
+      } catch (error) { log('run-wake-failed', { jobId: job.id, error: safeError(error) }); }
     }
     if (t.stalledMonitor(c.monitoringTimeoutMinutes)) {
       if (!allowMonitorStop) {
@@ -191,6 +189,17 @@ async function settleFinished(runtime: Runtime, job: Job, t: RuntimeRun) {
   if (!t.autoSettleAllowed || t.archivedAt || t.hasActiveRun || t.pendingInput || t.backgroundWork.length || t.phase() === 'executing' || t.phase() === 'waiting-on-human') return;
   try { await runtime.settleRun(t); }
   catch (error) { log('job-settle-failed', { jobId: job.id, threadId: t.id, reason: safeError(error) }); }
+}
+
+const wakeable = (job: Job, run: RuntimeRun, waiting: (run: RuntimeRun) => boolean) =>
+  !run.archivedAt && run.settlement !== 'settled' && waiting(run) && !currentReport(job, run);
+/** Wake a waiting run unless a native wake, user input or an unwatch changed it since this pass read it. */
+async function wakeUnchanged(runtime: Runtime, job: Job, t: RuntimeRun, waiting: (run: RuntimeRun) => boolean, request: string, text: string): Promise<boolean> {
+  if (!wakeable(job, t, waiting)) return false;
+  const fresh = (await runtime.snapshot(false, true)).runs.find(x => x.id === t.id);
+  if (!fresh || fresh.latestTurnId !== t.latestTurnId || !wakeable(job, fresh, waiting) || !isDeepStrictEqual(fresh.pullRequests, t.pullRequests)) return false;
+  await runtime.wakeRun!(t.id, request, text);
+  return true;
 }
 
 // Only a settled turn waiting exclusively on a watched pull request's checks and review frees its slot.

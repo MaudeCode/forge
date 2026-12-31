@@ -61,9 +61,12 @@ function expiredMonitor(t: Thread, timeoutMinutes: number): boolean {
   // Merge queues test a separate commit, so head checks can be finished while the queue is still progressing.
   const waitingForMerge = t.pendingBackgroundTasks.every(task => task.kind !== 'monitor' || task.taskId.startsWith('pull-request-watch:')) &&
     t.pullRequests.some(pr => watchField(pr.watch, 'until') === 'merged');
-  const limit = waitingForMerge ? Math.max(timeoutMinutes, MIN_MERGE_WAIT_MINUTES) : timeoutMinutes;
+  return quietMinutes(t) >= (waitingForMerge ? Math.max(timeoutMinutes, MIN_MERGE_WAIT_MINUTES) : timeoutMinutes);
+}
+/** Minutes since the thread last changed or its latest turn ended; an unreadable time counts as recent. */
+function quietMinutes(t: Thread): number {
   const lastActivity = Math.max(Date.parse(t.updatedAt), Date.parse(t.latestRunCompletedAt ?? t.updatedAt));
-  return Number.isFinite(lastActivity) && Date.now() - lastActivity >= limit * 60_000;
+  return Number.isFinite(lastActivity) ? (Date.now() - lastActivity) / 60_000 : 0;
 }
 export function stalledMonitor(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT_MINUTES): boolean {
   return !t.pendingBackgroundTasks.some(task => task.kind === 'command') && expiredMonitor(t, timeoutMinutes);
@@ -79,6 +82,11 @@ export function executing(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT
 export function commandWait(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT_MINUTES): boolean {
   return t.pendingBackgroundTasks.some(task => task.kind === 'command') && !t.orphanedRun && !(stoppedStatuses as readonly string[]).includes(t.status) &&
     !waiting(t) && !executing(t, timeoutMinutes);
+}
+/** Minutes a command wait has gone without activity once that reaches the timeout, otherwise null. The command may be slow or hung; only the run can tell. */
+export function quietCommandWait(t: Thread, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT_MINUTES): number | null {
+  const quiet = quietMinutes(t);
+  return quiet >= timeoutMinutes && commandWait(t, timeoutMinutes) ? Math.floor(quiet) : null;
 }
 /** Provider usage excludes local commands and resolves stale child-task markers through the live shell. */
 export function providerExecuting(t: Thread, threads: ReadonlyMap<string, RuntimeRun>, timeoutMinutes = DEFAULT_MONITORING_TIMEOUT_MINUTES, seen = new Set<string>()): boolean {
@@ -148,6 +156,7 @@ export function projectRuns(threads: readonly Thread[]): readonly RuntimeRun[] {
       },
       stalledMonitor: (timeout: number) => stalledMonitor(thread, timeout),
       waitingForCommands: (timeout: number) => commandWait(thread, timeout),
+      quietCommandWait: (timeout: number) => quietCommandWait(thread, timeout),
       // A shared run must resolve its children in the caller's snapshot.
       providerExecuting: (timeout: number, byId: ReadonlyMap<string, RuntimeRun>, seen?: Set<string>) => providerExecuting(thread, byId, timeout, seen),
       revision: () => revision ??= JSON.stringify(thread),

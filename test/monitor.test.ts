@@ -146,6 +146,34 @@ for (const variant of commandVariants) test(`command-only reconciliation: ${vari
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a command wait with no activity past the timeout wakes its run once per turn', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-quiet-command-')), store = new Store(dir);
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const job: Job = { id: 'job', taskId: 'ticket', kind: 'ticket', projectId: 'project', ticketKey: 'FIX-1', threadId: 'owned-thread', messageId: 'initial', state: 'running', reason: 'Claude is executing', createdAt: ago(90), reportPath: join(dir, 'job.json'), prUrls: [], lastPersonalActivity: null, command: null, completedAt: null };
+  const c = { monitoringTimeoutMinutes: 30 } as Config;
+  const waiting = (turn: string, minutes: number) => v2Thread({ id: job.threadId, latestRunId: turn, updatedAt: ago(minutes), latestRunCompletedAt: ago(minutes), pendingBackgroundTasks: [{ taskId: 'server', kind: 'command' }] });
+  const wakes: { type: string; threadId: string; text: string }[] = [];
+  let fresh = waiting('turn-1', 45);
+  const t3 = mockT3({ shell: async () => ({ threads: [fresh] }), dispatch: async (command: typeof wakes[number]) => { wakes.push(command); } });
+  const pass = (thread: typeof fresh, act = true) => reconcile(c, store, t3, {} as Tracker, projectRuns([thread]), act);
+  try {
+    store.save(job);
+    await pass(waiting('turn-1', 25));
+    await pass(fresh, false);
+    fresh = v2Thread({ ...waiting('turn-1', 45), status: 'running', activeRunId: 'turn-2' });
+    await pass(waiting('turn-1', 45));
+    assert.equal(wakes.length, 0, 'no wake before the timeout, on a dry run, or once the run has resumed');
+    fresh = waiting('turn-1', 45);
+    await pass(fresh); await pass(fresh);
+    assert.deepEqual(wakes.map(w => [w.type, w.threadId]), [['message.dispatch', job.threadId]]);
+    assert.match(wakes[0].text, /waited 45 minutes/);
+    assert.deepEqual([store.job(job.id)!.state, store.job(job.id)!.reason], ['running', 'Waiting for background commands']);
+    fresh = waiting('turn-2', 31);
+    await pass(fresh);
+    assert.equal(wakes.length, 2, 'a later turn that waits again is checked again');
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 for (const answer of ['structured-input', 'message'] as const) test(`an answered awaiting-human report does not describe a later command wait: ${answer}`, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-answered-')), store = new Store(dir);
   const old = '2026-01-01T00:00:00Z', asked = new Date(Date.now() - 60_000);
