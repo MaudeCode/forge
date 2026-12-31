@@ -1,3 +1,4 @@
+import { createProjectIcons } from './project-icons.ts';
 import { runManualRequest } from './manual-request.ts';
 import { manageCleanup, cleanupRequestSchema, readCleanupCatalog } from './cleanup.ts';
 import { readFileSync, existsSync } from 'node:fs';
@@ -132,6 +133,14 @@ if (command === 'web') {
   let cachedStatus: ReturnType<typeof readCachedStatus> | undefined;
   let statusVersion = 0;
   let links: { settings: Config['runtime']; runtime: ReturnType<typeof openRuntime> } | undefined;
+  const linkRuntime = () => {
+    const current = currentConfig();
+    if (!links || !isDeepStrictEqual(links.settings, current.runtime)) {
+      void links?.runtime.close();
+      links = { settings: current.runtime, runtime: openRuntime(current) };
+    }
+    return links.runtime;
+  };
   let compactSource: NonNullable<typeof cachedStatus>['status']['jobs'] | undefined;
   let refreshRequested = false;
   let compactJobs: ReturnType<typeof compact>[] = [];
@@ -176,14 +185,8 @@ if (command === 'web') {
       const { jobs, changed } = store.historySince(after);
       return { jobs: jobs.map(compact).toReversed(), cursor: new Date(changed).toISOString() };
     },
-    threadLink: id => {
-      const current = currentConfig();
-      if (!links || !isDeepStrictEqual(links.settings, current.runtime)) {
-        void links?.runtime.close();
-        links = { settings: current.runtime, runtime: openRuntime(current) };
-      }
-      return links.runtime.runLink(id);
-    },
+    threadLink: id => linkRuntime().runLink(id),
+    projectIcon: createProjectIcons(() => currentConfig().projects, async ids => await linkRuntime().projectIcons?.(ids) ?? new Map()),
     report: (id) => {
       refreshTitles();
       const job = store.job(id);

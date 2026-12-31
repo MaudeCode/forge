@@ -16,6 +16,13 @@ const staticTypes: Record<string, string> = {
 
 const contentTag = (body: Buffer) => `"${createHash("sha256").update(body).digest("base64url")}"`;
 
+// If-None-Match compares weakly (RFC 9110), so a proxy that weakens the tag still gets a 304.
+export function sendTagged(req: IncomingMessage, res: ServerResponse, { type, body, etag = contentTag(body) }: { type: string; body: Buffer; etag?: string }, cache: string) {
+  const fresh = (req.headers["if-none-match"] ?? "").split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag);
+  res.writeHead(fresh ? 304 : 200, { "Content-Type": type, "Cache-Control": cache, ETag: etag });
+  res.end(fresh ? undefined : body);
+}
+
 export function createStaticHandler(assets = fileURLToPath(new URL("../web/", import.meta.url))) {
   // Static files by name, refreshed when their mtime or size changes on disk.
   const staticFiles = new Map<string, { mtime: number; size: number; body: Buffer; etag: string }>();
@@ -60,14 +67,7 @@ export function createStaticHandler(assets = fileURLToPath(new URL("../web/", im
       }
       content = page;
     }
-    // If-None-Match compares weakly (RFC 9110), so a proxy that weakens the tag still gets a 304.
-    const fresh = (req.headers["if-none-match"] ?? "").split(",").some((tag) => tag.trim().replace(/^W\//, "") === content.etag);
-    res.writeHead(fresh ? 304 : 200, {
-      "Content-Type": type,
-      "Cache-Control": file.startsWith("vendor/") || file.startsWith("fonts/") ? "max-age=86400" : "no-cache",
-      ETag: content.etag,
-    });
-    res.end(fresh ? undefined : content.body);
+    sendTagged(req, res, { type, ...content }, file.startsWith("vendor/") || file.startsWith("fonts/") ? "max-age=86400" : "no-cache");
     return true;
   };
 }

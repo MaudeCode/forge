@@ -41,6 +41,8 @@ export interface RuntimeRun {
 }
 
 export interface RuntimeProject { id: string; title: string; workspaceRoot: string }
+/** How the runtime shows a project: its image, or the letters and colour the owner chose there. */
+export interface RuntimeProjectIcon { title: string; image?: { type: string; body: Buffer }; text?: string; emoji?: string; color?: string }
 export interface RuntimeSnapshot { runs: readonly RuntimeRun[]; projects: readonly RuntimeProject[] }
 export interface RuntimeSession { id: string; projectId: string; title: string; createdAt: string; updatedAt: string }
 export interface RuntimeToolCall {
@@ -102,6 +104,8 @@ export interface Runtime {
   terminals(): Promise<RuntimeTerminal[]>;
   closeTerminal(id: string, terminalId: string): Promise<unknown>;
   projects(): Promise<RuntimeProject[]>;
+  /** Icons of the named runtime projects, by project ID. */
+  projectIcons?(ids: readonly string[]): Promise<Map<string, RuntimeProjectIcon>>;
   providers(): Promise<RuntimeProvider[]>;
   /** Presence of this quota read means allowance is required. An unavailable reading never opts out. */
   provider?(instanceId: string, refresh?: boolean): Promise<RuntimeProvider>;

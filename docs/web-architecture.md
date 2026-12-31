@@ -112,6 +112,14 @@ A malformed cursor answers 400; without `after` the endpoint returns the full li
 
 A ticket panel without a loaded Runs list requests only that ticket's history through `/api/history?taskId=`. The authenticated endpoint searches live and archived rows and keeps its results separate from the global Runs cursor.
 
+### Project icons
+
+`ProjectIcon` in `web/ui/data.js` draws a project's icon from the name Forge gives the project. It loads `/api/projects/<tracker project>/icon`, because the page may load images only from its own origin. The address needs a session and answers for configured projects only.
+
+`src/project-icons.ts` always answers with an image. That is the project's own image from the runtime, the letters or emoji its owner picked there, or its initials on a coloured tile. Forge does not ship T3's symbols, so a picked symbol keeps its colour and shows initials. All icons are read together, kept for ten minutes, and read again after one minute when a read fails. The last icons serve in the meantime. A repository's SVG is sent with a sandboxed content policy, so opening its address runs nothing.
+
+`test/project-icons.test.ts` covers the reads and the drawn tiles, `test/web.test.ts` the address, and `test/web-live.test.ts` a runtime that cannot be read.
+
 ## Shell and layout
 
 The web shell (`Shell` in `web/views/App.js`, pages from `NAV` in `web/lib/router.js`) uses a full-height sidebar. It defaults to expanded at 1100 px and wider. It includes the wordmark and a collapse button, the automation switch with the next check, Start a run, the pages in two groups, Work (Now, Queue, Runs, Sources) and Upkeep (Log, Storage, Settings), and at the foot the connection dot, the running version as a tag, Appearance and sign-out. The dot's state (Live, Retrying, Offline) is its tooltip and stays in the accessibility tree; it shows no text.

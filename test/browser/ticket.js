@@ -171,7 +171,7 @@ async function run() {
   assert(reads.join() === "APP-1", "one read per opened ticket");
   const text = panel().textContent;
   for (const part of ["APP-1", "Synthetic ticket APP-1", "To do", "high", "med", "feat", "First line.", "Last line.", "first criterion", "APP-90", "A finished blocker", "APP-91", "A dependent", "Billing v2", "Up next: 1 of 3"]) assert(text.includes(part), `the panel shows ${part}`);
-  assert(text.includes('<img src=x onerror="window.__ticketXss = true">') && !panel().querySelector("img, script") && !window.__ticketXss, "tracker text is shown as text and never parsed");
+  assert(text.includes('<img src=x onerror="window.__ticketXss = true">') && !panel().querySelector("img:not(.project-icon), script") && !window.__ticketXss, "tracker text is shown as text and never parsed");
   // Its Markdown is formatted: a heading, code, bold, a list, and only the https link.
   const body = panel().querySelector(".ticket-text"), links = [...panel().querySelectorAll(".ticket-text a")];
   assert(body.querySelector("h5").textContent === "Outcome" && body.querySelector("p code").textContent === "mode" && body.querySelector("strong").textContent === "on" && !text.includes("## Outcome"), "a description's Markdown is formatted");

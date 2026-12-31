@@ -20,6 +20,8 @@ export async function serveFixtures(external) {
   if (external) return { origin: external, async [Symbol.asyncDispose]() {} };
   const files = new Map();
   const server = createServer(async (req, res) => {
+    // Forge draws a project's icon on the server, so a page here gets a plain one.
+    if (/^\/api\/projects\/[^/]+\/icon$/.test(req.url)) return res.writeHead(200, { "content-type": types[".svg"] }).end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#4338ca"/></svg>');
     // URL parsing resolves every "..", so a path cannot leave the root.
     const file = new URL("." + new URL(req.url, "http://fixtures").pathname, root);
     // Share even the first read across simultaneous pages. Each page still has

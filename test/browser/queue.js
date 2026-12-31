@@ -111,6 +111,7 @@ async function layout() {
     assert(!rows.some(row => row.querySelector(".rank")), "queue order needs no row numbers");
     assert(!rows.some(row => /Sol|no automatic model/.test(row.textContent)), "queue omits predicted models");
     assert(rows[0].querySelector(".meta-project").textContent === "Example", "project sits beside the ticket");
+    assert(rows[0].querySelector(".meta-project .project-icon").getBoundingClientRect().width === 16, "the project's icon shows at every width");
     assert(rows[0].querySelector('.tag[data-tip^="Priority"]').textContent === "Priority: high" && rows[0].querySelector('.tag[data-tip^="Priority"] .icon-arrowUp') && rows[0].querySelector('.tag[data-tip^="Difficulty"]').textContent === "Difficulty: med" && rows[0].querySelector('.tag[data-tip^="Difficulty"] .bars[data-n="2"]'), "priority carries an arrow and difficulty its bars, so they say which field they are");
     assert(rows.every(row => {
       const link = row.querySelector(".next-ticket");
@@ -932,6 +933,17 @@ async function epicProjects() {
   try {
     await showProjectEpics();
     assert(epicGroupList() === "Alpha:1. Start+2. Ready alpha+10. Tied+1. Blocked alpha,Beta:Mostly beta,No project:Unreadable+Elsewhere", `Epics group by their main project by default: ${epicGroupList()}`);
+    // Every project of an Epic's own tickets, the main one first and larger. Other Epics' tickets do not count.
+    const icons = (title) => [...epicSection(title).querySelectorAll(".next-wrap .project-icon")];
+    const named = (title) => icons(title).map((i) => i.alt).join();
+    assert(named("Mostly beta") === "Beta,Alpha" && named("10. Tied") === "Alpha,Beta" && named("Elsewhere") === "", `an Epic shows its own projects, the main one first: ${named("Mostly beta")} / ${named("10. Tied")} / ${named("Elsewhere")}`);
+    const [main, other] = icons("Mostly beta").map((i) => i.offsetWidth);
+    assert(main > other && other > 0, `the main project is larger: ${main} / ${other}`);
+    assert(["Mostly beta", "Elsewhere"].every((title) => !epicSection(title).querySelector(".next-wrap .meta > .tag").offsetWidth), "a grouped Epic's ring shows its state, so the row does not repeat it");
+    await setEpicOpen("Mostly beta", true); await setEpicOpen("1. Start", true);
+    const members = (title) => [...epicSection(title).querySelectorAll(".chain-row")].map((r) => r.querySelector(".meta-project")?.textContent ?? "").join();
+    assert(members("Mostly beta") === "Beta,Beta,Alpha,Alpha,Alpha" && members("1. Start") === "", `tickets name their project only where an Epic spans several: ${members("Mostly beta")} / ${members("1. Start")}`);
+    await setEpicOpen("Mostly beta", false); await setEpicOpen("1. Start", false);
     const projects = config.value.projects;
     config.value = { ...config.value, projects: projects.toReversed() }; await settle();
     assert(epicGroupList().split(",").map((g) => g.split(":")[0]).join() === "Beta,Alpha,No project", `groups follow config order, which Settings sets: ${epicGroupList()}`);

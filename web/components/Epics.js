@@ -2,7 +2,7 @@ import { computed, signal, html, useState } from "../lib/h.js";
 import { openEpicRows, hasRunFilters, orderBy, overrideText, isOpen, safeLink, ticketStatusLabel } from "../lib/format.js";
 import { epicClick, epicPanel } from "../lib/router.js";
 import { statusSection, needSection, pendingEpic, jobs, busy, actions, config } from "../lib/store.js";
-import { Button, Select, Icon, Mark, Tag, Meta, Facts, Empty, Text, RelativeTime, Section } from "../ui/index.js";
+import { Button, Select, Icon, Mark, Tag, Meta, ProjectIcon, Facts, Empty, Text, RelativeTime, Section } from "../ui/index.js";
 import { matchesRunFilters } from "./ListFilters.js";
 import { planProgress, CancelPlan, EditPlan, PanelBar, foldTo, Fold } from "./QueueShell.js";
 import { TicketRow, PlanRows, Operations } from "./Rows.js";
@@ -47,13 +47,21 @@ const epicOrder = (order) => orderBy(order, ({ epic }) => {
 });
 // Where a project sits in config order; "" (no configured project) comes last.
 const rank = (projects, id) => (id ? projects.indexOf(id) : projects.length);
-// The configured project with most of an Epic's own tickets; a tie goes to the one first in config order.
-// "" when none of its tickets is in a configured project.
-function mainProject(epic, projects) {
+// The configured projects of an Epic's own tickets, the one with most of them first; a tie goes to config order.
+function epicProjects(epic, projects) {
   const count = new Map();
   for (const t of epic.tickets) if (!t.outside && projects.includes(t.projectId)) count.set(t.projectId, (count.get(t.projectId) ?? 0) + 1);
-  return [...count].sort(([a, x], [b, y]) => y - x || rank(projects, a) - rank(projects, b))[0]?.[0] ?? "";
+  return [...count].sort(([a, x], [b, y]) => y - x || rank(projects, a) - rank(projects, b)).map(([id]) => id);
 }
+// "" when none of its tickets is in a configured project.
+const mainProject = (epic, projects) => epicProjects(epic, projects)[0] ?? "";
+const projectNames = (epic) => epicProjects(epic, config.value.projects.map((p) => p.trackerProjectId)).map((id) => config.value.projects.find((p) => p.trackerProjectId === id).name);
+// Every project an Epic touches; the first, its main one, is drawn larger. `names` spells them out.
+export const EpicProjects = ({ epic, names }) => {
+  const list = projectNames(epic);
+  return list.length > 0 && html`<span class=${`epic-projects${names ? " epic-projects-named" : ""}`}>${list.map((name) => names
+    ? html`<span key=${name}><${ProjectIcon} name=${name} />${name}</span>` : html`<${ProjectIcon} key=${name} name=${name} label />`)}</span>`;
+};
 // The page's start options (provider, model and overrides) decide how an Epic starts.
 // `panel` is the side panel's labelled button; a list row has the icon.
 function EpicStart({ epic, panel, afterPlanId, stale }) {
@@ -114,7 +122,7 @@ export function EpicRow({ epic, show, narrowed, extra, menu = false }) {
       toggle=${{ expanded: opens ? open : undefined, disabled: !opens, onClick: () => toggleEpic(id), label: `${open ? "Hide" : "Show"} the tickets of ${epic.title}` }}
       link=${{ href: `?epic=${encodeURIComponent(id)}`, onClick: epicClick(id), "aria-current": epicPanel.value === id ? "true" : undefined }}
       mark=${html`<${Mark} tone=${tone} progress=${percentDone(epic)} label=${`${label}${progress ? `, ${progress}` : ""}`} />`}
-      badge=${html`<${Tag} tone=${tone}>${label}<//>`}
+      badge=${html`<${EpicProjects} epic=${epic} /><${Tag} tone=${tone}>${label}<//>`}
       actions=${!started && html`<${EpicStart} epic=${epic} />`}
       openLabel="Open Epic" context=${html`<${EpicPin} epic=${epic} />${running && !menu && html`<${EditPlan} plan=${epic} />`}`}
       menu=${menu}
@@ -148,6 +156,7 @@ export function EpicDetail({ epic, detail }) {
     ${epic && html`<${Facts} items=${[
       ["Forge", html`<p class="ticket-meta epic-state"><${Tag} tone=${tone}>${label}<//>${progress && html`<span class="muted">${progress}</span>`}</p>
         ${note && html`<p class="ticket-line tone-attention">${note}</p>`}`],
+      ["Projects", projectNames(epic).length ? html`<${EpicProjects} epic=${epic} names />` : null],
       ["Start after", !epic.state && options.length > 1 ? html`<${Select} label="Start after" value=${afterPlanId} options=${options} onChange=${setAfterPlanId} />` : null],
       ["Runs on", running ? html`<${ProviderModelFields} ...${runsOn} disabled=${busy.value}
         onProvider=${(provider) => actions.planProvider(epic.id, { provider })} onModel=${(model) => actions.planProvider(epic.id, { ...runsOn, model })} />` : null],
@@ -190,6 +199,7 @@ export function Epics({ filters, query, order }) {
     ? Object.entries(Object.groupBy(shown.toSorted(byProjectState), ({ epic }) => mainProject(epic, projects)))
       .sort(([a], [b]) => rank(projects, a) - rank(projects, b))
       .map(([id, list]) => [id, config.value.projects.find((p) => p.trackerProjectId === id)?.name ?? "No project", list])
+      .map(([id, name, list]) => [id, html`<${ProjectIcon} name=${name} />${name}`, list])
     : Object.entries(Object.groupBy(shown, groupOf)).sort(([a], [b]) => stateOrder.indexOf(a) - stateOrder.indexOf(b)).map(([name, list]) => [name, name, list]);
   const group = ([key, name, list]) => html`<${Fold} key=${key} id=${key} class="epic-group" title=${name} count=${list.length}>${list.map(section)}<//>`;
   return html`<${Operations} />

@@ -976,7 +976,7 @@ h1 .crumb::after {
   overflow-wrap: anywhere;
 }
 /* Open Epics sit under a heading that already says their state. */
-.epic-group .next-wrap .meta > .tag:first-child {
+.epic-group .next-wrap .meta > :is(.tag:first-child, .epic-projects + .tag) {
   display: none;
 }
 .release-versions {

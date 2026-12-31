@@ -214,8 +214,8 @@ async function ready() {
   assert(document.documentElement.scrollWidth <= innerWidth, 'the Reports view stays within the viewport');
   assert(Math.abs(visibleTag(row('EX-41')).getBoundingClientRect().left - visibleTag(row('EX-40')).getBoundingClientRect().left) < 1, 'outcome tags line up within the Reports view');
   for (const key of ['EX-40', 'EX-41']) {
-    const [first, second] = [...row(key).querySelector('.meta').children].filter((el) => el.getClientRects().length);
-    assert(first.matches('.row-key') && first.textContent === key && second === visibleTag(row(key)) && second.getBoundingClientRect().left >= first.getBoundingClientRect().right, `${key}'s outcome tag directly follows its ticket key`);
+    const [project, first, second] = [...row(key).querySelector('.meta').children].filter((el) => el.getClientRects().length);
+    assert(project.matches('.meta-project') && first.matches('.row-key') && first.textContent === key && second === visibleTag(row(key)) && second.getBoundingClientRect().left >= first.getBoundingClientRect().right, `${key}'s outcome tag directly follows its project and ticket key`);
   }
   const result = { dispatches: dispatches.length };
   await show();

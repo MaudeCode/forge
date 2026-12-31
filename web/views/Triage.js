@@ -3,7 +3,7 @@ import { confirmAction } from "../lib/confirmation.js";
 import { projectLink, promotionLimit, triageSummary, orderBy, providerName, streamReason } from "../lib/format.js";
 import { follow } from "../lib/router.js";
 import { config, statusSection, actions, busy, live } from "../lib/store.js";
-import { ActionRow, Tag, RelativeTime, Button, Icon, Page, Empty, Section } from "../ui/index.js";
+import { ProjectIcon, ActionRow, Tag, RelativeTime, Button, Icon, Page, Empty, Section } from "../ui/index.js";
 import { useListFilters, useListOrder, matchesRunFilters, RunFilters } from "../components/ListFilters.js";
 import { DuplicateLink, reportRow, workingReports, triagingNow, narrowedBy, Result, decide, heldReason } from "../components/Reports.js";
 import { PagedRows, TicketRow } from "../components/Rows.js";
@@ -18,7 +18,7 @@ function InboxLine({ row, owed }) {
   const href = row.inboxId && projectLink(c, row.inboxId);
   return html`<${ActionRow} class="triage-inbox" label=${row.project} link=${href && { href, target: "_blank", rel: "noopener noreferrer" }} openLabel="Open inbox"
     menu=${html`<${Button} href="/settings/sources" onClick=${follow} label="Triage settings" icon="gear" />`}>
-    <b>${row.project}</b>
+    <${ProjectIcon} name=${row.project} /><b>${row.project}</b>
     ${row.running ? html`<${Tag} tone="on">triaging<//>` : row.untriaged ? html`<${Tag} tone="attention">${row.untriaged} waiting<//>` : row.synchronized ? html`<${Tag} tone="ok">clear<//>` : html`<${Tag}>not synchronized<//>`}
     ${owed > 0 && html`<${Tag} tone="attention">${owed} ${owed === 1 ? "needs" : "need"} you<//>`}
     <${Tag} tone=${limit === 0 ? "attention" : ""}>${promotionLimit(limit)}<//>

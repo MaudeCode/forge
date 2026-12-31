@@ -43,6 +43,8 @@ export function Operations({ list = launchOperations.value } = {}) {
 export function PlanRows({ plan, show = () => true }) {
   const all = plan.target ? [...plan.tickets, plan.target] : plan.tickets, byId = new Map(all.map((t) => [t.id, t]));
   const dismissedIds = new Set(plan.dismissed ?? []);
+  // Tickets of one project need no icon each; their plan's row has it.
+  const mixed = new Set(all.map((t) => t.projectId)).size > 1;
   const settled = (x) => !x || x.done || dismissedIds.has(x.id);
   const jobByTask = new Map(jobs.value.filter(isOpen).map((j) => [j.taskId, j]));
   const state = (t, job, blocked, dismissed) => {
@@ -79,7 +81,7 @@ export function PlanRows({ plan, show = () => true }) {
       : html`<${Button} size="sm" icon="play" class="next-run" label=${`Start ${t.key} now: every limit overridden`} disabled=${busy.value || pendingRun(t.key)} onClick=${() => startNow(t)} />`);
     return html`<${ActionRow} as="a" class="chain-row" key=${t.id} data-anchor=${t.key} ...${link}
       link=${!plan.queued && link} copy=${!plan.queued && keyForCopy(t.key)} label=${t.key} openLabel="Open ticket" menu=${fix}>
-      <${Mark} tone=${label ? tone : ""} label=${label || "Queued"} /><${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>${html`<${Meta} automationReady=${t.automationReady} model=${plan.queued ? planProviderBadge(plan) : undefined}><span class="row-key">${t.key}</span>${label && html`<${Tag} tone=${tone}>${label}<//>`}${detail && html`<span class="meta-detail" title=${full || undefined}>${detail}</span>`}<//>`}<//>
+      <${Mark} tone=${label ? tone : ""} label=${label || "Queued"} /><${RowBody} title=${html`<b class="key">${t.key}</b> ${t.title}`}>${html`<${Meta} project=${mixed ? projectOf(config.value, t)?.name : undefined} automationReady=${t.automationReady} model=${plan.queued ? planProviderBadge(plan) : undefined}><span class="row-key">${t.key}</span>${label && html`<${Tag} tone=${tone}>${label}<//>`}${detail && html`<span class="meta-detail" title=${full || undefined}>${detail}</span>`}<//>`}<//>
     <//>${(blocked || waiting) && html`<span class=${`chain-fix${blocked && t.runnable !== false ? " multi" : ""}`} key=${`${t.id}-fix`}>${fix}</span>`}`;
   });
 }
@@ -228,7 +230,7 @@ function QueueRows({ id, title, hint, list, optional, limit, filters, query, sta
           const link = { href: `?ticket=${encodeURIComponent(ticketKey(h.key))}`, onClick: ticketClick(ticketKey(h.key)) };
           const fix = h.conflict === "artifacts" ? html`<${Investigate} held=${h} quiet />` : answerable(h) && html`<${RunNow} ticket=${h} held=${answerable(h)} ...${start} />`;
           return html`<${ActionRow} class="held" key=${h.key} label=${h.key} copy=${keyForCopy(h.key)} link=${link} openLabel="Open ticket" menu=${fix}>
-            <a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} ...${link}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>
+            <a class="held-ticket" data-anchor=${h.key} aria-current=${ticketPanel.value === h.key ? "true" : undefined} ...${link}><${RowBody} tip=${h.title} title=${html`<b class="key">${h.key}</b> ${h.title}`}>${h.holdReason && html`<span class="held-note">${h.holdReason}</span>`}<${Meta} project=${project(h.projectId)?.name} automationReady=${h.automationReady} priority=${h.priority} difficulty=${h.difficulty} labels=${h.labels ?? []}><span class="row-key">${h.key}</span><//><//></a>
             ${fix && html`<span class="next-actions">${fix}</span>`}
           <//>`;
         })}

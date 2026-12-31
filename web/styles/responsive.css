@@ -596,8 +596,8 @@
   .queue .next-ticket .meta .facet { align-items: baseline; }
   .queue .next-ticket .meta .facet > .icon { translate: 0 0.15em; }
   .queue .next-ticket .meta > * { flex: 0 1 auto; }
-  .queue .meta > :is(.meta-project, .session-sources, .meta-ready) { display: none; }
-  .queue .meta-level {
+  .queue .meta > :is(.session-sources, .meta-ready) { display: none; }
+  .queue :is(.meta-level, .meta-project-name) {
     position: absolute;
     width: 1px;
     height: 1px;

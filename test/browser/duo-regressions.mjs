@@ -247,7 +247,7 @@ await runBrowsers(async (browser, name) => {
       }],
       ["accessibility cleanup row name", "cleanup", "cleanupTests", 382, async page => {
         const rows = page.locator(".cleanup-row");
-        assert(await rows.getByRole("button", { name: /example-6.*fix\/FIX-7.*Unused.*Example/ }).isVisible(), "folder, branch, status and project");
+        assert(await rows.getByRole("button", { name: /example-6.*fix\/FIX-7.*Example.*Unused/ }).isVisible(), "folder, branch, project and status");
       }],
       ["accessibility allowance bounds", "capacity", "capacityTests", 1280, async page => {
         await page.evaluate(() => capacityTests.showAllowance());
@@ -935,11 +935,11 @@ await runBrowsers(async (browser, name) => {
       assert(Math.abs(middle(chip) - middle(options)) <= 1 && Math.abs(middle(chip) - middle(hold)) <= 1 && chip.x + chip.width <= options.x + 1, "the chip, Start options and the queue switch share one row");
       const top = (await box(page.locator(".next"))).y - (await box(page.locator(".page"))).y;
       assert(top <= 130, `the first ticket starts ${top}px down the page`);
-      // Row: one button, and a facet line that leads with the key and age.
+      // Row: one button, and a facet line that leads with the project, key and age.
       const buttons = row.locator(".next-actions").locator("a, button");
       const shown = async () => (await buttons.evaluateAll(list => list.filter(el => el.getClientRects().length).map(el => el.getAttribute("aria-label"))));
       assert.deepEqual(await shown(), ["Run APP-2 now"]);
-      assert.deepEqual(await row.locator(".meta > :visible").allTextContents(), ["APP-2", "1h", "Priority: high", "Difficulty: med", "bug", "app"]);
+      assert.deepEqual(await row.locator(".meta > :visible").allTextContents(), ["Example", "APP-2", "1h", "Priority: high", "Difficulty: med", "bug", "app"]);
       assert.equal(await page.getByRole("radio", { name: /^Sessions/ }).locator("small").textContent(), "3", "the open view counts what the filter leaves");
       // A swipe shows the other actions and runs none; a touch elsewhere puts them away.
       await swipeLeft(row.locator(".next-ticket"));

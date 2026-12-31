@@ -16,7 +16,8 @@ import { mobileData } from "./web-mobile.ts";
 import { nativeScreen, screenRequest } from "./web-native.ts";
 import { withDashboardVersion } from "./web-native-offers.ts";
 import { createNativeActions } from "./web-native-actions.ts";
-import { createStaticHandler } from "./web-static.ts";
+import { createStaticHandler, sendTagged } from "./web-static.ts";
+import type { createProjectIcons } from "./project-icons.ts";
 import { createWebStream, ON_DEMAND, sectionSet, shown, type WebStreamOptions } from "./web-stream.ts";
 import { spawn } from "node:child_process";
 import { z } from "zod";
@@ -193,6 +194,7 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
   cleanupInventory?: (input: Extract<import("./cleanup.ts").CleanupRequest, { type: "inventory" }>) => unknown;
   report?: (id: string) => unknown;
   threadLink?: (id: string) => Promise<string>;
+  projectIcon?: ReturnType<typeof createProjectIcons>;
   // CLI-only actions and the fallback when no scheduler can take a command.
   run?: typeof runFactory;
   offlineOwner?: OfflineOwner;
@@ -315,6 +317,14 @@ export function createFactoryWeb(options: WebAuthOptions & WebStreamOptions & {
           const href = await options.threadLink(decodeURIComponent(thread[1]));
           res.writeHead(302, { Location: href, "Cache-Control": "no-store" });
           return res.end();
+        }
+        const project = path.match(/^\/api\/projects\/([^/]{1,256})\/icon$/);
+        if (project && req.method === "GET" && options.projectIcon) {
+          const icon = await options.projectIcon(decodeURIComponent(project[1]));
+          if (!icon) return json(res, 404, { message: "Project not found" });
+          // A repository's own SVG: opened as a page, it may run and load nothing.
+          res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox");
+          return sendTagged(req, res, icon, "private, max-age=600, stale-while-revalidate=86400");
         }
         const job = path.match(/^\/api\/jobs\/([\w-]{1,64})\/(report|stop)$/);
         if (job && job[2] === "report" && req.method === "GET") {

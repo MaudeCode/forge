@@ -8,6 +8,8 @@ import crypto, { randomUUID } from "node:crypto";
 import { request as httpRequest, IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { createWebStream } from "../src/web-stream.ts";
+import { createProjectIcons } from "../src/project-icons.ts";
+import type { RuntimeProjectIcon } from "../src/runtime.ts";
 import { createFactoryWeb, webConfigSchema } from "../src/web.ts";
 import { TABS } from "../web/lib/router.js";
 import { createTestConfig, setEnv } from "./test-env.ts";
@@ -71,7 +73,7 @@ async function webFixture(t: TestContext) {
       host: "192.168.10.25",
     });
   const calls: { args: string[]; input: unknown }[] = [];
-  const f = { queue: {} as object, streams: [] as object[], catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, epic: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined };
+  const f = { queue: {} as object, streams: [] as object[], catalogs: new Map<string, object>(), settings: undefined as object | undefined, storage: {} as object, inspection: {} as object, ticket: {} as object, epic: {} as object, report: undefined as object | undefined, history: [] as object[], jobs: [] as object[], models: [] as object[], upNext: undefined as object | undefined, time: Date.now(), finish: (_value: any): void => {}, ticketKeyRevision: undefined as string | undefined, sessionTickets: undefined as object | undefined, icons: new Map<string, RuntimeProjectIcon>() };
   const server = createFactoryWeb({
     config,
     now: () => f.time,
@@ -82,6 +84,7 @@ async function webFixture(t: TestContext) {
     history: after => after === undefined ? f.history : { jobs: f.history, cursor: "2026-01-02T00:00:00Z" },
     ticketKeyRevision: () => f.ticketKeyRevision,
     readState: () => ({ config: f.settings ?? { enabled: false, projects: [{ key: "APP" }] }, status: { ...f.queue, streams: f.streams, jobs: f.jobs, models: f.models, upNext: f.upNext, sessionTickets: f.sessionTickets, ticketKeyRevision: f.ticketKeyRevision } }),
+    projectIcon: createProjectIcons(() => [{ name: "Fixture <app>", trackerProjectId: "p/1", runtimeProjectId: "r1" }], async () => f.icons),
     threadLink: async (id) => `t3code://threads/environment/${encodeURIComponent(id)}`,
     run: async (args, input) => {
       calls.push({ args, input });
@@ -887,6 +890,18 @@ test("a signed-in thread link opens in T3 without dispatching", async (t) => {
   assert.equal(opened.headers.get('location'), 't3code://threads/environment/mcp%3Athread%2Fwith%20%25');
   assert.equal(opened.headers.get('cache-control'), 'no-store');
   assert.equal(calls.length, 0, 'resolving a thread link never dispatches');
+});
+
+test("a project icon needs a session and a configured project, and an SVG opened as a page runs nothing", async (t) => {
+  const f = await signedIn(t), headers = { Cookie: f.cookie }, svg = "<svg><script>alert(1)</script></svg>";
+  f.icons = new Map([["r1", { title: "Fixture", image: { type: "image/svg+xml", body: Buffer.from(svg) } }]]);
+  assert.equal((await f.request("/api/projects/p%2F1/icon")).status, 401);
+  assert.equal((await f.request("/api/projects/r1/icon", { headers })).status, 404, "only a configured tracker project has an address");
+  const icon = await f.request("/api/projects/p%2F1/icon", { headers });
+  assert.equal(await icon.text(), svg);
+  assert.equal(icon.headers.get("content-type"), "image/svg+xml");
+  assert.match(icon.headers.get("content-security-policy")!, /^default-src 'none';.*; sandbox$/);
+  assert.match(icon.headers.get("cache-control")!, /^private,/);
 });
 
 test("each scheduler switch refuses another origin and edits only its own setting", async (t) => {
