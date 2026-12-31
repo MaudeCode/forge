@@ -67,8 +67,9 @@ enum LiveRequest: Equatable, Sendable {
             guard id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil else { throw LiveError.invalid }
             request = transport.request("api/threads/\(id)/open", cookies: [cookie])
         case .projectIcon(let id):
-            guard id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil else { throw LiveError.invalid }
-            request = transport.request("api/projects/\(id)/icon", cookies: [cookie])
+            // The tracker chooses these IDs, so one may hold a slash.
+            request = transport.request("api/projects", cookies: [cookie])
+            request.url = request.url?.appending(component: id).appending(component: "icon")
         case .pin(let id, let pinned):
             request = transport.request("api/epic-pins", cookies: [cookie],
                 body: try JSONSerialization.data(withJSONObject: ["id": id, "pinned": pinned]))

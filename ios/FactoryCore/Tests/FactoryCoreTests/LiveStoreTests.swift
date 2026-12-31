@@ -1023,3 +1023,16 @@ extension LiveStoreTests {
         XCTAssertEqual(reopened.form?.initial["kind"], "cleanup")
     }
 }
+
+extension LiveStoreTests {
+    func testProjectIconAddressKeepsAnyTrackerIDInOnePathComponent() throws {
+        let origin = try XCTUnwrap(URL(string: "https://app.example"))
+        let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:
+            ["Set-Cookie": "factory_session=fixture; HttpOnly; Secure; Path=/"], for: origin).first)
+        let transport = SessionTransport(dashboard: Dashboard(origin: origin))
+        for (id, path) in [("a-1", "a-1"), ("p/1", "p%2F1"), ("50% done?", "50%25%20done%3F")] {
+            let request = try LiveRequest.projectIcon(id).request(using: transport, cookie: cookie)
+            XCTAssertEqual(request.url?.absoluteString, "https://app.example/api/projects/\(path)/icon")
+        }
+    }
+}
