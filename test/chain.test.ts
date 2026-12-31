@@ -431,6 +431,46 @@ test('an Epic starts every free member at once and the rest as their blockers fi
   assert.deepEqual(f.store.events(20).filter(e => e.kind.startsWith('plan.')).map(e => e.text).toReversed(), ['Epic Launch started with 3 tickets', 'Epic Launch finished']);
 });
 
+test('a finished Epic is marked done in Kanvil once none of its tickets is open, and reopening it sticks', async t => {
+  const f = epicFixture(t, 'a', 'b');
+  const refresh = (options = {}) => cycle(f.c, f.store, options, { runtime: f.t3, tracker: f.kanvil });
+  await startEpic(f);
+  finishTicket(f, 'a'); f.tasks.find(task => task.id === 'b')!.status = 'in_progress';
+  const run = f.store.jobs().find(job => job.taskId === 'b')!;
+  f.store.save({ ...run, state: 'complete' });
+  dismissPlanTicket(f.store, plan(f).id, 'b');
+  await advance(f);
+  assert.equal(plan(f).state, 'done');
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.equal(f.epics[0].status ?? 'todo', 'todo', 'the dismissed ticket is still open in Kanvil');
+  finishTicket(f, 'b'); f.epics[0].restrictedCount = 1;
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.equal(f.epics[0].status ?? 'todo', 'todo', 'a ticket Forge cannot read may be open');
+  f.epics[0].restrictedCount = 0;
+  for (const options of [{ dryRun: true }, { doctor: true }]) await refresh(options);
+  assert.equal(f.epics[0].status ?? 'todo', 'todo', 'a dry run and doctor write nothing');
+  await refresh();
+  assert.equal(f.epics[0].status, 'done');
+  f.epics[0].status = 'todo';
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.equal(f.epics[0].status, 'todo', 'the owner can reopen it');
+});
+
+test('a failed Epic close is retried on a later reading and holds up no other Epic', async t => {
+  const f = epicFixture(t, 'a');
+  f.epics.push({ ...f.epics[0], id: 'other', title: 'Other' }, { ...f.epics[0], id: 'cancelled', title: 'Cancelled', status: 'cancelled' });
+  // Runs that finished before Forge closed Epics look the same: done, with no mark.
+  for (const { id, title } of f.epics) f.store.savePlan({ id: `plan-${id}`, createdAt: '2026-01-01T00:00:00Z', epic: { id, title }, tickets: [], model: 'auto', overrideLimits: [], state: 'done', finishedAt: '2026-01-02T00:00:00Z' });
+  f.tasks[0].status = 'done';
+  f.hooks.updateEpic = async id => { if (id === 'epic') throw new Error('Kanvil unavailable'); };
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.deepEqual(f.epics.map(epic => epic.status), [undefined, 'done', 'cancelled']);
+  assert.equal(f.store.get('epicsError'), '', 'the reading itself stays usable');
+  f.hooks.updateEpic = async () => {};
+  await refreshInventory(f.c, f.store, f.t3, f.kanvil);
+  assert.deepEqual(f.epics.map(epic => epic.status), ['done', 'done', 'cancelled']);
+});
+
 test('an Epic title T3 would refuse as a group name is cut to one line of 80 characters', async t => {
   const f = epicFixture(t, 'a');
   f.epics[0].title = `Launch\n${'x'.repeat(90)}`;

@@ -487,12 +487,13 @@ test('a synchronized feed lets inventory reuse the Epic list and membership unti
 });
 
 // Two configured workspaces, so a membership read must find its Epic's workspace in the list.
-async function epicClient(t: test.TestContext, synchronized: boolean) {
+async function epicClient(t: test.TestContext, synchronized: boolean, epicRoute?: (url: URL, init?: RequestInit) => Response) {
   let controller!: ReadableStreamDefaultController<Uint8Array>, notifications = 0;
   const state = { failing: false }, epics = { workspace: ['a', 'b'], other: ['c'] } as Record<string, string[]>;
-  const f = fixture(t, url => {
+  const f = fixture(t, (url, init) => {
     if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
     if (url.pathname.endsWith('/events')) return new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { headers: { 'content-type': 'text/event-stream' } });
+    if (epicRoute) return epicRoute(url, init);
     const [, workspaceId, epicId] = url.pathname.match(/^\/api\/v1\/workspaces\/([^/]+)\/epics(?:\/([^/]+)\/tickets)?$/) ?? [];
     if (!workspaceId) throw new Error(url.pathname);
     if (!epicId) return json({ items: epics[workspaceId].map(id => ({ id, workspaceId, title: id, archived: false })), total: epics[workspaceId].length });
@@ -514,6 +515,20 @@ test('without a synchronized feed every Epic read makes its requests', async t =
   const { client, lists, members } = await epicClient(t, false);
   await client.epics(); await client.epics(); await client.epicTickets('a'); await client.epicTickets('a');
   assert.deepEqual([lists(), members('a')], [8, 2], 'two workspaces listed for each of two lists and two membership lookups');
+});
+
+test('closing an Epic writes over the version it was read at in its own workspace, and the next catalog read is fresh', async t => {
+  let status = 'todo', version = 4; const writes: unknown[] = [];
+  const { client } = await epicClient(t, true, (url, init) => {
+    if (init?.method !== 'PATCH') return json({ items: url.pathname.includes('/other/') ? [{ id: 'c', workspaceId: 'other', title: 'c', archived: false, status, version }] : [], total: url.pathname.includes('/other/') ? 1 : 0 });
+    writes.push([url.pathname, JSON.parse(init.body as string)]);
+    status = 'done'; version++;
+    return json({ id: 'c' });
+  });
+  const [epic] = await client.epics();
+  await client.updateEpic(epic, { status: 'done' }, 'request');
+  assert.deepEqual(writes, [['/api/v1/workspaces/other/epics/c', { status: 'done', expectedVersion: 4, requestId: 'request' }]]);
+  assert.deepEqual((await client.epics()).map(epic => [epic.status, epic.version]), [['done', 5]]);
 });
 
 test('synchronized Epic membership reads list two workspaces once and share concurrent requests', async t => {

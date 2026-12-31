@@ -25,6 +25,7 @@ const epicSchema = z.object({
   description: z.string().default(''), acceptanceCriteria: z.string().default(''),
   status: nativeTicket.shape.status.default('todo'), priority: ticketSchema.shape.priority.default('none'),
   assigneeId: z.string().nullable().default(null), labels: z.array(z.string()).default([]),
+  version: nativeTicket.shape.version.optional(),
 }).passthrough();
 const epicCommentSchema = z.object({ id: z.string(), workspaceId: z.string(), epicId: z.string(), actorId: z.string(), body: z.string(), createdAt: z.string() });
 type KanvilEpic = z.infer<typeof epicSchema>;
@@ -257,6 +258,11 @@ export class Kanvil implements Tracker {
       if (restrictedCount === undefined) throw new Error('Kanvil Epic read omitted its restricted count');
       return { tickets: items.map(normalized), restrictedCount };
     });
+  }
+  async updateEpic(epic: Pick<KanvilEpic, 'id' | 'workspaceId' | 'version'>, changes: { status: string }, requestId: string) {
+    const updated = await this.send('PATCH', `/workspaces/${encodeURIComponent(epic.workspaceId)}/epics/${encodeURIComponent(epic.id)}`, { ...changes, expectedVersion: epic.version, requestId });
+    this.epicReads.delete('epics');
+    return updated;
   }
   generations() { return { epoch: this.connectionEpoch, projects: new Map(this.projectVersions), metadata: new Map(this.metadataVersions), tickets: new Map(this.ticketVersions) }; }
   unchanged(before: ReturnType<Kanvil['generations']>, projects: Iterable<string>, tickets?: Iterable<string>) {

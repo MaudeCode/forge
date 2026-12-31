@@ -42,9 +42,9 @@ export function dispatchFixture(t: TestContext, options: { liveT3?: boolean } = 
   const hooks = {
     shell: async (_final: boolean) => {}, providers: async () => {},
     quota: async (_refresh: boolean) => {}, read: async (_name: string, _id: string, _final: boolean) => {},
-    epics: async () => {},
+    epics: async () => {}, updateEpic: async (_id: string) => {},
   };
-  const epics: { id: string; title: string; archived: boolean; members: string[]; restrictedCount: number; labels?: string[] }[] = [];
+  const epics: { id: string; title: string; archived: boolean; members: string[]; restrictedCount: number; labels?: string[]; status?: string; version?: number }[] = [];
   let shellReads = 0, labelReads = 0;
   let final = false;
   t.mock.method(t3, 'shell', async () => { const isFinal = ++shellReads > 1; if (isFinal) final = true; calls.push(`shell:${isFinal}`); await hooks.shell(isFinal); return { threads: [...threads], projects: c.projects.map(p => ({ id: p.runtimeProjectId, title: p.name, workspaceRoot: p.repoPath })) }; });
@@ -64,11 +64,17 @@ export function dispatchFixture(t: TestContext, options: { liveT3?: boolean } = 
     throw new Error(name);
   });
   if ('epics' in kanvil) {
-    t.mock.method(kanvil as any, 'epics', async () => { await hooks.epics(); return epics.map(({ id, title, archived, labels = [] }) => ({ id, workspaceId: 'workspace', title, archived, labels })); });
+    t.mock.method(kanvil as any, 'epics', async () => { await hooks.epics(); return epics.map(({ id, title, archived, labels = [], status = 'todo', version = 1 }) => ({ id, workspaceId: 'workspace', title, archived, labels, status, version })); });
     t.mock.method(kanvil as any, 'epicTickets', async (id: string) => {
       await hooks.epics();
       const epic = epics.find(epic => epic.id === id)!;
       return { tickets: await Promise.all(epic.members.map(member => kanvil.task(member))), restrictedCount: epic.restrictedCount };
+    });
+    if ('updateEpic' in kanvil) t.mock.method(kanvil as any, 'updateEpic', async (target: { id: string; version: number }, changes: { status: string }) => {
+      await hooks.updateEpic(target.id);
+      const epic = epics.find(epic => epic.id === target.id)!;
+      if (target.version !== (epic.version ?? 1)) throw new Error('Kanvil request failed (HTTP 409, version_conflict)');
+      Object.assign(epic, changes, { version: target.version + 1 });
     });
   }
   return { c, dir, store, t3, kanvil, calls, hooks, tasks, task, relations, threads, launches, provider, beforeClose, epics,
