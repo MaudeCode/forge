@@ -1,6 +1,6 @@
 import { mobileFacts } from "./web-mobile.ts";
 import { z } from "zod";
-import { providerName, ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, matchEpic, epicFilterRows, mainProject, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
+import { providerName, ticketLink as trackerTicket, DIFFICULTIES, ORDERS, PRIORITIES, matchesRunFilters, matchEpic, epicFilterRows, epicProjects, orderBy, safeLink, stateLabel, isOpen } from "../web/lib/format.js";
 import { planTickets, type Plan, type PlanTicket } from "./store.ts";
 import { dispatchProviderSchema } from "./config.ts";
 import { command, copyKey, fold, ticketLink, pagedSection, section, filterFields, groups, textChunks, modelId, previewEnabled, versioned } from "./web-native-offers.ts";
@@ -130,7 +130,9 @@ export function memberRow(ctx: Context, plan: Plan, member: PlanTicket, pending:
     : pending.has(key) ? "Request pending" : access.blocked || access.ahead.length ? "Blocked"
     : member.hold || member.runnable === false || member.automationReady === false ? "Held"
     : member.note || plan.epic?.after || member.umbrella ? "Waiting" : "Ready";
-  return { id: plan.id + ":" + member.id, status: queueStatus(state), key, text: key + " · " + member.title, detail, link: ticketLink(key), menu };
+  // Tickets of one project need no icon each; their plan's row has it.
+  const mixed = new Set(planTickets(plan).map(t => t.projectId)).size > 1;
+  return { id: plan.id + ":" + member.id, [mobileFacts]: mixed ? { projects: [member.projectId] } : undefined, status: queueStatus(state), key, text: key + " · " + member.title, detail, link: ticketLink(key), menu };
 }
 
 function pinCommand(id: string, pinned: boolean) {
@@ -141,6 +143,7 @@ function pinCommand(id: string, pinned: boolean) {
 export function personalQueue(ctx: Context, pending: Set<string>, overview = false) {
   return ctx.plans.flatMap(plan => {
     const members = planTickets(plan), target = plan.target, key = target?.key;
+    const projects = plan.epic ? epicProjects(plan, ctx.config.projects) : [];
     const menu = [
       ...plan.epic ? [openEpic, pinCommand(plan.epic.id, ctx.status.pinnedEpics?.includes(plan.epic.id) ?? false)] : [],
       ...key ? [open] : [],
@@ -148,7 +151,8 @@ export function personalQueue(ctx: Context, pending: Set<string>, overview = fal
         ? [review(target.key, "Start now", plan.id)] : [],
       ...planCommands(ctx, plan, overview), ...key ? [copyKey] : [],
     ];
-    const row = { id: "plan:" + plan.id, key, [mobileFacts]: plan.queued ? undefined : { completed: members.filter(t => t.done).length, total: members.length },
+    const row = { id: "plan:" + plan.id, key, [mobileFacts]: { ...!plan.queued && { completed: members.filter(t => t.done).length, total: members.length },
+      projects: plan.epic ? projects.map(p => p.trackerProjectId) : [target?.projectId] },
       status: queueStatus(key && pending.has(key) ? "Request pending" : plan.epic?.after?.cancelled ? "Blocked"
         : plan.queued || plan.epic?.after ? "Queued" : "Running"),
       link: plan.epic ? epicLink(plan.epic.id) : key ? ticketLink(key) : undefined, menu,
@@ -156,7 +160,7 @@ export function personalQueue(ctx: Context, pending: Set<string>, overview = fal
       text: plan.epic?.title ?? (plan.queued ? key + " · " + target?.title : "Chain to " + key),
       detail: [planChoice(ctx, plan), plan.queued ? target?.note : members.filter(t => t.done).length + " of " + members.length + " done",
         plan.epic?.after && "After " + plan.epic.after.title,
-        ...plan.epic ? [mainProject(plan, ctx.config.projects)?.name, ...!overview && plan.epic.labels || []] : [], key && pending.has(key) && "Request pending"].filter(Boolean).join(" · ") };
+        ...plan.epic ? [projects[0]?.name, ...!overview && plan.epic.labels || []] : [], key && pending.has(key) && "Request pending"].filter(Boolean).join(" · ") };
     return [row, ...overview || plan.queued || plan.epic ? [] : members.map(m => memberRow(ctx, plan, m, pending))];
   });
 }
@@ -214,7 +218,7 @@ export async function queueScreen(ctx: Context, raw: unknown, readEpic: (id: str
     const detail = [busy && "Request pending", held ? t.reason : t.after.length ? "After " + t.after.join(", ") : "Ready",
       t.holdReason, t.model && "Predicted " + t.model, t.priority && t.priority !== "none" && t.priority + " priority",
       t.difficulty && t.difficulty + " difficulty"].filter(Boolean).join(" · ");
-    return { id: key, key, [mobileFacts]: { title: t.title, priority: t.priority, difficulty: t.difficulty }, status: queueStatus(busy ? "Request pending" : held ? "Held" : t.after.length ? "Blocked" : "Ready"), text: [key, t.title].filter(Boolean).join(" · "), detail, link: ticketLink(key),
+    return { id: key, key, [mobileFacts]: { title: t.title, priority: t.priority, difficulty: t.difficulty, projects: [t.projectId] }, status: queueStatus(busy ? "Request pending" : held ? "Held" : t.after.length ? "Blocked" : "Ready"), text: [key, t.title].filter(Boolean).join(" · "), detail, link: ticketLink(key),
       menu: [open, ...busy ? [] : start, ...!held && !busy ? [select] : [], copyKey], buttons: busy ? [] : start.slice(-1) };
   });
   const mine = personalQueue(ctx, pending);
@@ -319,7 +323,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
       : plan ? "Running" : e.denial ? "Can’t start" : "Ready";
     const label = pinned ? "Pinned" : state;
     const rank = ["Pinned", "Running", "Queued", "Ready", "Can’t start", "Blocked"].indexOf(label);
-    const main = mainProject(e, ctx.config.projects), project = main ? ctx.config.projects.indexOf(main) : ctx.config.projects.length;
+    const spans = epicProjects(e, ctx.config.projects), main = spans[0], project = main ? ctx.config.projects.indexOf(main) : ctx.config.projects.length;
     const byProject = !finished && sort === "project";
     const group = finished ? "Finished" : byProject ? main?.name ?? "No project" : label;
     const progress = tickets.filter(t => t.done || plan?.dismissed?.includes(t.id)).length;
@@ -337,7 +341,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
       ...!plan && !e.denial && !pending.has("epic-" + id) ? [command("review", "Run Epic", "play.fill", { epic: id, review: "yes" })] : [],
       ...plan && !finished ? planCommands(ctx, plan) : [],
     ];
-    const row = { id: "epic:" + id, [mobileFacts]: { completed: progress, total: tickets.length, pinned, state }, status: queueStatus(state), text: title, detail, link: epicLink(id), menu };
+    const row = { id: "epic:" + id, [mobileFacts]: { completed: progress, total: tickets.length, pinned, state, projects: spans.map(p => p.trackerProjectId) }, status: queueStatus(state), text: title, detail, link: epicLink(id), menu };
     const members = (selected || visible) ? shown.map(t => memberRow(ctx, plan ?? {
       id, tickets, state: "done", createdAt: "", model: "auto", overrideLimits: [],
     }, t, pending)) : [];
@@ -420,7 +424,7 @@ function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: Retur
     const project = ctx.config.projects.find(p => p.trackerProjectId === t.projectId)?.name ?? t.projectId;
     const priority = PRIORITIES.find(([value]) => value === t.priority)?.[1];
     const difficulty = DIFFICULTIES.find(([value]) => value === t.difficulty)?.[1];
-    return { id: key, key, text: key + " · " + t.title, link: ticketLink(key), menu, buttons: run, links,
+    return { id: key, key, [mobileFacts]: { projects: [t.projectId] }, text: key + " · " + t.title, link: ticketLink(key), menu, buttons: run, links,
       kind: "timeline", metadata: t.createdAt,
       status: queueStatus(pending.has(key) ? "Request pending" : job ? stateLabel(job.state) : busy ? "Already queued"
         : t.unavailable ? "Blocked" : hold || t.automationReady === false ? "Held" : "Ready"),

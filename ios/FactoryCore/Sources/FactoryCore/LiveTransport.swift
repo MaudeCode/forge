@@ -4,7 +4,7 @@ enum LiveRequest: Equatable, Sendable {
     case modelCatalog, snapshot(Set<LiveSection>), events(Set<LiveSection>), history(String?), report(String)
     case tokens(TokenAccess.Action, String?, String?, Data?)
     case saveSettings(Data), toggle(String, Bool), testNotification
-    case signOut, thread(String), pin(String, Bool), dismissSession(String), dismissPlan(String, String), cleanup(UUID, Data)
+    case signOut, thread(String), projectIcon(String), pin(String, Bool), dismissSession(String), dismissPlan(String, String), cleanup(UUID, Data)
     case cancelCheck(UUID), operation(UUID), action(UUID, Data), screen(Data), queue(Data), operate(Data)
 
     func request(using transport: SessionTransport, cookie: HTTPCookie) throws -> URLRequest {
@@ -66,6 +66,9 @@ enum LiveRequest: Equatable, Sendable {
         case .thread(let id):
             guard id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil else { throw LiveError.invalid }
             request = transport.request("api/threads/\(id)/open", cookies: [cookie])
+        case .projectIcon(let id):
+            guard id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,128}/#) != nil else { throw LiveError.invalid }
+            request = transport.request("api/projects/\(id)/icon", cookies: [cookie])
         case .pin(let id, let pinned):
             request = transport.request("api/epic-pins", cookies: [cookie],
                 body: try JSONSerialization.data(withJSONObject: ["id": id, "pinned": pinned]))

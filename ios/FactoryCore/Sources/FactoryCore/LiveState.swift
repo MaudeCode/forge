@@ -62,6 +62,7 @@ public struct LiveState: Sendable {
     public private(set) var repairRuns = [String: Workflow.ID]()
     public private(set) var projectNames = [String: String]()
     private(set) var projectOrder = [String]()
+    public func projectID(named name: String) -> String? { projectOrder.first { projectNames[$0] == name } }
     public private(set) var version, now, runtimeName, runtimeShortName: String?
     public var ticketKeyRevision: String? { status["ticketKeyRevision"]?.text }
 

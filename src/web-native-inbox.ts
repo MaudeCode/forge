@@ -1,3 +1,4 @@
+import { mobileFacts } from "./web-mobile.ts";
 import { z } from "zod";
 import { boundedTicketKeyPattern, matchesRunFilters, outcomeText, projectLink, providerName, reportDecisions,
   streamReason } from "../web/lib/format.js";
@@ -110,7 +111,7 @@ export function reportRow(status: State, event: Report, route: string, reserve =
   const target = d.waitsOn || d.duplicateOf;
   const detail = [d.project, d.provider && providerName(d.provider),
     d.stage === "working" && !d.waitsOn && d.outcome !== "triaging" && held?.reason && streamReason(held.reason)].filter(Boolean).join(" · ");
-  return { id: "report-" + d.ticketId, key: d.ticket, text: (d.ticket + " · " + outcomeText(event)).slice(0, 4096), detail: detail.slice(0, 4096),
+  return { id: "report-" + d.ticketId, key: d.ticket, [mobileFacts]: { projects: [d.projectId] }, text: (d.ticket + " · " + outcomeText(event)).slice(0, 4096), detail: detail.slice(0, 4096),
     link: ticketLink(d.ticket), status: d.checking || d.stage === "owner" ? { text: d.checking ? "Checking match" : "Needs review", tone: "attention" } : undefined,
     menu: [open, ...actions, ...target ? [{ ...command("ticketPanel", "Open " + target, "tag"), subjectId: target }] : [], copyKey],
     buttons: actions.slice(0, 1) };
@@ -123,7 +124,7 @@ export function relatedReport(status: State, ticketId: string, route: string) {
   const report = match?.reports.find(r => r.ticketId === ticketId);
   if (!match || !report) return;
   const actions = undo(match, report, route).map(o => o.button);
-  return { id: "report-" + ticketId, key: report.key, text: report.key, detail: "Linked to " + match.key,
+  return { id: "report-" + ticketId, key: report.key, [mobileFacts]: { projects: [match.projectId] }, text: report.key, detail: "Linked to " + match.key,
     link: ticketLink(report.key), menu: [open, ...actions, copyKey], buttons: actions };
 }
 
@@ -141,7 +142,7 @@ export function inboxScreen(ctx: Context, params: URLSearchParams, queue: boolea
   const inboxes: object[] = streams.map(s => {
     const href = s.inboxId && ctx.config.tracker && projectLink(ctx.config, s.inboxId);
     const owed = events.filter(e => e.data.inboxId === s.inboxId && e.data.stage === "owner").length;
-    return { id: s.inboxId, text: s.project, detail: [s.running ? "Triaging" : !s.synchronized ? "Not synchronized" : (s.untriaged ?? 0) + " waiting",
+    return { id: s.inboxId, text: s.project, [mobileFacts]: { projects: [ctx.config.projects.find(p => p.name === s.project)?.trackerProjectId] }, detail: [s.running ? "Triaging" : !s.synchronized ? "Not synchronized" : (s.untriaged ?? 0) + " waiting",
       owed + (owed === 1 ? " needs you" : " need you"), s.limit != null && s.limit + " promotions per day"].filter(Boolean).join(" · "),
       links: href ? [{ id: "inbox", text: "Open inbox", href, symbol: "tray", menu: [command("copyLink", "Copy link", "link")] }] : [],
       menu: [...href ? [{ ...command("external", "Open inbox", "tray"), target: "inbox" }] : [], settings] };
@@ -151,7 +152,7 @@ export function inboxScreen(ctx: Context, params: URLSearchParams, queue: boolea
   const matched = matches(status).filter(m => visible(m.projectId, m.key, [m.title, ...m.reports.map(r => r.key)].join(" ")))
     .flatMap(m => m.reports.map(r => {
       const actions = undo(m, r, route).map(c => c.button);
-      return { id: "match-" + r.ticketId, key: r.key, text: m.key + " · " + r.key,
+      return { id: "match-" + r.ticketId, key: r.key, [mobileFacts]: { projects: [m.projectId] }, text: m.key + " · " + r.key,
         detail: [m.title, r.confirmedBy && "Confirmed by " + (r.confirmedBy === "forge" ? "Forge" : "you")].filter(Boolean).join(" · "),
         link: ticketLink(m.key), menu: [command("open", "Open ticket", "arrow.right"),
           { ...command("ticketPanel", "Open " + r.key, "tray"), subjectId: r.key }, ...actions, copyKey], buttons: actions };
@@ -159,7 +160,7 @@ export function inboxScreen(ctx: Context, params: URLSearchParams, queue: boolea
   const history = (status.triageResults ?? []).flatMap(e => {
     const { ticket, projectId } = e.data;
     if (typeof ticket !== "string" || !visible(String(projectId ?? ""), ticket, e.text)) return [];
-    return [{ id: "history-" + e.id, text: e.text, key: ticket, kind: "timeline", metadata: e.time,
+    return [{ id: "history-" + e.id, [mobileFacts]: { projects: [projectId] }, text: e.text, key: ticket, kind: "timeline", metadata: e.time,
       link: ticketLink(ticket), menu: [open, copyKey] }];
   });
   const run = waiting(status, events);

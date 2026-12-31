@@ -195,7 +195,7 @@ export function dashboardScreen(ctx: Context, route: string, raw: unknown, versi
         const ticket = [...plan.tickets, plan.target].find(t => t?.id === item.ticket.id);
         return ticket ? [memberRow(ctx, plan, ticket, pending)] : [];
       });
-      if (rows.length) needs.push({ ...rows[0], id: item.id, detail: item.hold.reason,
+      if (rows.length) needs.push({ ...rows[0], [mobileFacts]: { projects: [item.ticket.projectId] }, id: item.id, detail: item.hold.reason,
         menu: [...rows[0].menu.filter(c => c.values?.action !== "dismiss"),
           ...rows.flatMap(r => r.menu.filter(c => c.values?.action === "dismiss").map(c => ({
             ...c, target: c.values?.plan, text: rows.length > 1 ? c.text + " · " + c.values?.plan : c.text,

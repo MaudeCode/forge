@@ -42,8 +42,8 @@ export interface RuntimeRun {
 }
 
 export interface RuntimeProject { id: string; title: string; workspaceRoot: string }
-/** How the runtime shows a project: its image, or the letters and colour the owner chose there. */
-export interface RuntimeProjectIcon { title: string; image?: { type: string; body: Buffer }; text?: string; emoji?: string; color?: string }
+/** How the runtime shows a project: its image, or the letters, emoji or Lucide symbol and colour the owner chose there. */
+export interface RuntimeProjectIcon { title: string; image?: { type: string; body: Buffer }; text?: string; emoji?: string; symbol?: string; color?: string }
 export interface RuntimeSnapshot { runs: readonly RuntimeRun[]; projects: readonly RuntimeProject[] }
 export interface RuntimeSession { id: string; projectId: string; title: string; createdAt: string; updatedAt: string }
 export interface RuntimeToolCall {

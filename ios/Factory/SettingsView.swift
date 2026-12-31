@@ -923,7 +923,9 @@ struct SettingsView: View {
                 else { editItem(row.id) }
             } label: {
                 HStack(spacing: 12) {
-                    if let image = providerIcon(row) {
+                    if let project = projectID(row) {
+                        ProjectIcon(id: project, store: live, size: 32, symbol: "folder")
+                    } else if let image = providerIcon(row) {
                         FilterSheet.mark(image, size: 21)
                     } else {
                         Image(systemName: icon ?? Self.groupIcons[kind] ?? "slider.horizontal.3")
@@ -982,6 +984,12 @@ struct SettingsView: View {
         "session": "bubble.left.and.bubble.right", "upstream": "shippingbox", "unconfigured": "shippingbox",
         "repair": "wrench", "access": "key", "watch": "shippingbox"
     ]
+
+    private func projectID(_ group: Group) -> String? {
+        if group.id.hasPrefix("discovery.") { return live?.state.projectID(named: group.text) }
+        guard group.order == "projects", let id = draft.values[group.id + ".tracker"], !id.isEmpty else { return nil }
+        return id
+    }
 
     private func providerIcon(_ group: Group) -> UIImage? {
         if group.id.hasPrefix("quota.") {
@@ -1045,7 +1053,9 @@ struct SettingsView: View {
         } header: {
             if !single || !extras.isEmpty || !group.actions.isEmpty {
                 HStack(spacing: 8) {
-                    if let image = providerIcon(group) {
+                    if let project = projectID(group) {
+                        ProjectIcon(id: project, store: live, size: 22, symbol: "folder")
+                    } else if let image = providerIcon(group) {
                         FilterSheet.mark(image)
                     } else if let icon = Self.groupIcons[kind] {
                         Image(systemName: icon).foregroundStyle(.tint).accessibilityHidden(true)

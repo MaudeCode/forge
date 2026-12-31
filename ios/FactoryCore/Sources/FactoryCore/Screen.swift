@@ -99,6 +99,8 @@ public struct Screen: Decodable, Sendable {
             public let key, state, title, startedAt, category, repository, branch, priority, difficulty: String?
             public let completed, total, queued, running, attention, readyCount, held, bytes: Int?
             public let pinned, ready: Bool?
+            /// Tracker projects whose icons the row shows, the main one first.
+            public let projects: [String]?
         }
         public let facts: Facts?
         public let id, text: String

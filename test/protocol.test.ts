@@ -578,7 +578,7 @@ test('a malformed terminal snapshot is rejected', async t => {
 
 test('one project T3 cannot read or has no image for leaves the other project icons intact', async t => {
   const project = (id: string, projectIcon?: object) => ({ id, title: `Project ${id}`, workspaceRoot: `/${id}`, projectIcon });
-  const shell = { ...v2Shell([]), projects: [project('image'), project('none'), project('page'), project('unreadable'), project('picked', { kind: 'monogram', text: 'PK', color: 'teal' }), project('unasked')] };
+  const shell = { ...v2Shell([]), projects: [project('image'), project('none'), project('page'), project('unreadable'), project('picked', { kind: 'monogram', text: 'PK', color: 'teal' }), project('symbol', { kind: 'lucide', name: 'house', color: 'sky' }), project('unasked')] };
   const { t3 } = fixtureRpc(t, request => {
     const { cwd } = (request.payload as { resource: { cwd: string } }).resource;
     return [cwd === '/unreadable'
@@ -590,10 +590,10 @@ test('one project T3 cannot read or has no image for leaves the other project ic
     '/api/assets/page': () => new Response('<script>', { headers: { 'content-type': 'text/html' } }),
   });
   const none = { image: undefined };
-  assert.deepEqual(Object.fromEntries(await t3.projectIcons(['image', 'none', 'page', 'unreadable', 'picked'])), {
+  assert.deepEqual(Object.fromEntries(await t3.projectIcons(['image', 'none', 'page', 'unreadable', 'picked', 'symbol'])), {
     image: { title: 'Project image', image: { type: 'image/png', body: Buffer.from('png') } },
     none: { title: 'Project none', ...none }, page: { title: 'Project page', ...none }, unreadable: { title: 'Project unreadable', ...none },
-    picked: { title: 'Project picked', text: 'PK', color: 'teal', ...none },
+    picked: { title: 'Project picked', text: 'PK', color: 'teal', ...none }, symbol: { title: 'Project symbol', symbol: 'house', color: 'sky', ...none },
   });
 });
 

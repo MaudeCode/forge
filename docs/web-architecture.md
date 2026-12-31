@@ -116,7 +116,7 @@ A ticket panel without a loaded Runs list requests only that ticket's history th
 
 `ProjectIcon` in `web/ui/data.js` draws a project's icon from the name Forge gives the project. It loads `/api/projects/<tracker project>/icon`, because the page may load images only from its own origin. The address needs a session and answers for configured projects only.
 
-`src/project-icons.ts` always answers with an image. That is the project's own image from the runtime, the letters or emoji its owner picked there, or its initials on a coloured tile. Forge does not ship T3's symbols, so a picked symbol keeps its colour and shows initials. All icons are read together, kept for ten minutes, and read again after one minute when a read fails. The last icons serve in the meantime. A repository's SVG is sent with a sandboxed content policy, so opening its address runs nothing.
+`src/project-icons.ts` always answers with an image. That is the project's own image from the runtime, the letters, emoji or symbol its owner picked there, or its initials on a coloured tile. Symbols are Lucide's, drawn from `@iconify-json/lucide`. Update that package when T3 offers newer ones. A symbol the package lacks shows as initials. All icons are read together, kept for ten minutes, and read again after one minute when a read fails. The last icons serve in the meantime. A repository's SVG is sent with a sandboxed content policy, so opening its address runs nothing. The [iPhone app](ios-client.md#project-icons) reads the same address.
 
 `test/project-icons.test.ts` covers the reads and the drawn tiles, `test/web.test.ts` the address, and `test/web-live.test.ts` a runtime that cannot be read.
 

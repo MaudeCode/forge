@@ -523,6 +523,10 @@ public final class LiveStore: ObservableObject {
         return url
     }
 
+    public func projectIcon(_ id: String) async throws -> Data {
+        try await transport.send(.projectIcon(id))
+    }
+
     public func signOut() async throws {
         _ = try await transport.send(.signOut)
         logout()

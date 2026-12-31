@@ -35,7 +35,7 @@ test('a project added in Settings gets its icon without waiting for the others t
   assert.equal(text(await icon('tracker-b')), 'b');
 });
 
-test('a project without an image is drawn from its name or the letters, colour or emoji picked in the runtime', async () => {
+test('a project without an image is drawn from its name or the letters, colour, emoji or symbol picked in the runtime', async () => {
   const drawn = async (name: string, icon?: RuntimeProjectIcon) => text(await createProjectIcons(() => [project(name)], async () => new Map(icon && [[name, icon]]), () => 0)(`tracker-${name}`))!;
   const letters = (svg: string) => svg.match(/>([^<]*)<\/text>/)?.[1];
   assert.equal(letters(await drawn('Xenon .github')), 'XG');
@@ -45,4 +45,11 @@ test('a project without an image is drawn from its name or the letters, colour o
   assert.equal(letters(picked), '&#60;b', 'picked letters cannot add markup');
   assert.match(picked, /fill="#0f766e"/);
   assert.equal(letters(await drawn('Fixture', { title: 'Fixture', emoji: '🚀' })), '🚀');
+  const symbol = (name: string) => drawn('Fixture', { title: 'Fixture', symbol: name, color: 'teal' });
+  const house = await symbol('house');
+  assert.match(house, /#0f766e/);
+  assert.match(house, /<path/);
+  assert.equal(letters(house), undefined, 'a symbol replaces the initials');
+  assert.equal(await symbol('home'), house, 'a name Lucide has retired draws its replacement');
+  for (const unknown of ['no-such-symbol', 'constructor']) assert.equal(letters(await symbol(unknown)), 'FE', unknown);
 });
