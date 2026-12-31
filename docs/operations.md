@@ -274,7 +274,7 @@ A job waiting only for a watched pull request's checks and review frees its prov
 
 Use `maxValidating` to limit the backlog of jobs waiting on pull request checks independently of jobs waiting for you.
 
-While an unfinished run waits for its own background commands, such as a long validation suite, it stays running with "Waiting for background commands" and does not appear under Needs you; the command's completion resumes it automatically, and its claim and workspace stay in place. An awaiting-human report that was already answered does not bring it back; any other report is processed as usual.
+While an unfinished run waits for its own background commands, such as a long validation suite, it stays running with "Waiting for background commands" and does not appear under Needs you; the command's completion resumes it automatically, and its claim and workspace stay in place. When nothing has happened for `monitoringTimeoutMinutes`, Forge wakes the run once and asks it to check whether the command is hung. Forge never stops the command itself. An awaiting-human report that was already answered does not bring it back; any other report is processed as usual.
 
 A turn that ended without a report less than a minute ago stays running with "Turn just ended; waiting to see whether it resumes", because some providers start their next turn seconds later; after that minute, a stopped or orphaned run, or one whose commands have finished without a report, waits with the missing-report diagnostic and its Cowtail push.
 
