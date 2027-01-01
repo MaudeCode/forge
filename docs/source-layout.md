@@ -21,7 +21,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/completion.ts` | Completion reports and the evidence required to close a job or clean up its workspace | `test/no-change.test.ts`, `test/completion-report.test.ts`, `test/workspace-cleanup*.test.ts` |
 | `src/log.ts` | Event logging, quiet decisions and error redaction | `test/journal.test.ts`, `test/quiet-pass.test.ts` |
 | `src/service.ts`, `src/control.ts` | The long-lived scheduler, its triggers, and the control socket | `test/service.test.ts`, `test/backend-concurrency.test.ts`, `test/realtime-service.test.ts`, `test/cli-control.test.ts` |
-| `src/manual-request.ts`, `src/operations.ts` | Manual requests, their recovery after a restart, and the saved request record that the web app, CLI and scheduler share | `test/read-context.test.ts`, `test/hold-answer.test.ts`, `test/service.test.ts` |
+| `src/manual-request.ts`, `src/operations.ts` | Manual requests, their recovery after a restart, and the saved request record that the web app, CLI and scheduler share | `test/read-context.test.ts`, `test/hold-answer.test.ts`, `test/service.test.ts`, `test/cowtail.test.ts` |
 | `src/hold-answer.ts` | The owner's answer to a ticket's hold, from dialog to run | `test/hold-answer.test.ts` |
 | `src/read-context.ts` | Deadlines, cancellation and phase-labelled failures for external reads | `test/read-context.test.ts`, `test/backend-concurrency.test.ts` |
 | `src/models.ts`, `src/policy.ts` | Quota and eligibility decisions | `test/policy.test.ts`, `test/routing.test.ts`, `test/quota-refresh.test.ts`, `test/concurrency.test.ts` |
@@ -44,7 +44,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/triage-lint.ts`, `src/triage-repro.ts`, `src/triage-promote.ts`, `src/triage-matches.ts` | Proposal and comment checks, reproduction URL review, ticket promotion and match confirmation | `test/triage-lint.test.ts`, `test/triage-repro-urls.test.ts`, `test/triage-writes.test.ts`, `test/triage-match*.test.ts` |
 | `src/triage-report.ts`, `src/triage-review.ts`, `src/triage-sandbox.ts`, `src/triage-feedback.ts`, `src/triage-releases.ts` | Shared report state and writes, review admission, sandboxed provider CLIs, feedback and release history | `test/triage-writes.test.ts`, `test/triage-sandbox.test.ts`, `test/triage-feedback.test.ts`, `test/triage-releases.test.ts` |
 | `src/timeline.ts`, `src/time-report.ts` | A run's local activity, hosted CI, merge queue and hosted review intervals, and the time report built from them | `test/timeline.test.ts`, `test/time-report.test.ts` |
-| `src/cowtail.ts` | Phone notifications from journal events | `test/cowtail.test.ts` |
+| `src/cowtail.ts` | Phone notifications from journal events, and the Forge page each one opens | `test/cowtail.test.ts` |
 | `src/web.ts` | HTTP server, request-scoped dashboard version, JSON routes, typed scheduler commands and CLI fallback | `test/web.test.ts`, `test/web-live.test.ts`, `test/cleanup-api.test.ts` |
 | `src/web-mobile.ts` | [Mobile data contract](ios-client.md#mobile-data-contract), records, typed facts and parameter constraints for iOS | `test/web.test.ts` |
 | `src/web-native.ts` | [Native screen negotiation](ios-client.md#native-screen-contract), ticket panels, Runs facets, paged IDs, destination and action menus, summary and Start projections and per-surface fallback | `test/web.test.ts`, [v1 fixture](../test/fixtures/native-screen-v1.json) |

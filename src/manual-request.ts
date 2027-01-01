@@ -83,7 +83,7 @@ export function runManualRequest(c: Config, store: Store, options: CycleOptions,
     // The journal entry is a notice only: failing to write it must not keep the request from settling.
     if (!options.dryRun) try {
       store.record('dispatch.failed', `Dispatch of ${ticketKey || options.upstream || options.epic || options.reconcile || 'a run'} failed`,
-        { requestId: id, stage, message, ...ticketKey ? { ticketKey } : {}, ...projectId ? { projectId } : {}, state: 'failed' });
+        { requestId: id, stage, message, ...ticketKey ? { ticketKey } : {}, ...projectId ? { projectId } : {}, epicId: options.epic, upstream: options.upstream, reconcile: options.reconcile, state: 'failed' });
     } catch (error) { log('journal-error', { requestId: id, message: safeError(error) }); }
     const data = { reason: context.launched ? 'launch-uncertain' : deadline instanceof ManualDeadline ? 'manual-deadline-exceeded' : 'error', message, stage,
       ...context.launched ? { uncertain: true, ...context.ownership } : { notLaunched: true } };
