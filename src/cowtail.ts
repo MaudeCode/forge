@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import type { Config } from './config.ts';
 import { UNCONFIRMED_LAUNCH, type FactoryEvent, type Store } from './store.ts';
 import { log, safeError } from './log.ts';
+import { ticketKey as validTicketKey } from '../web/lib/format.js';
 
 // The body of Cowtail's POST /actions/api/items (its HTTP actions sit under /actions on the public origin): a source token sets the source, so the item does not name one.
 export interface CowtailItem {
   kind: 'alert' | 'failure' | 'approval' | 'question' | 'fyi' | 'done'; urgency: 'now' | 'today' | 'whenever'; title: string; body?: string;
-  links?: { label: string; url: string }[]; dedupeKey: string; context?: Record<string, string>;
+  links?: { label: string; url: string }[]; actions?: { type: 'open'; url: string }[]; dedupeKey: string; context?: Record<string, string>;
 }
 export type CowtailEvents = NonNullable<Config['cowtail']>['events'];
 export interface CowtailSettings { url: string; token: string; events: CowtailEvents }
@@ -64,6 +65,28 @@ const TRIAGE: Record<string, keyof CowtailEvents> = {
 const failureReason = (event: FactoryEvent) => event.kind === 'triage' && ['triage-failed', 'error', 'unconfirmed'].includes(String(event.data.outcome)) && typeof event.data.reason === 'string'
   ? `:${createHash('sha256').update(event.data.reason).digest('hex').slice(0, 16)}` : event.kind === 'triage' && event.data.verdict === 'spam' ? ':spam' : '';
 
+// The Forge page a notification is about; a new event type gets its own case. An ID the web router would refuse is left out, so the address still opens its page.
+function eventPage({ kind, jobId, data }: FactoryEvent): string {
+  const ticket = (path: string, value: unknown) => { const key = typeof value === 'string' && validTicketKey(value); return key ? `${path}?ticket=${key}` : path; };
+  const epic = (id: unknown) => typeof id === 'string' && /^\w[\w-]{0,63}$/.test(id) ? `/queue?epic=${id}` : '/queue';
+  if (jobId) return /^[\w-]{1,128}$/.test(jobId) ? `/runs/${jobId}` : '/runs';
+  switch (kind) {
+    case 'plan.state': return data.epicId ? epic(data.epicId) : ticket('/queue', data.ticketKey);
+    case 'dispatch.failed': {
+      if (data.upstream) return '/sources?view=upstream';
+      if (data.epicId) return epic(data.epicId);
+      const key = data.ticketKey ?? data.reconcile;
+      return key ? ticket('/queue', key) : '/';
+    }
+    case 'provider.auth_expired': return '/runs';
+    case 'quota.hold': return '/settings/limits';
+    case 'triage': return data.outcome === 'promoted' ? ticket('/queue', data.promoted) : ticket('/sources', data.ticket);
+    case 'triage.hold': return '/sources';
+    default: return '/';
+  }
+}
+const openPage = (path: string, origin = process.env.FORGE_PUBLIC_ORIGIN): Pick<CowtailItem, 'actions'> => origin ? { actions: [{ type: 'open', url: new URL(path, origin).href }] } : {};
+
 export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => string[], events: CowtailEvents, origin = process.env.FORGE_PUBLIC_ORIGIN): CowtailItem | undefined {
   const { reason, projectId } = event.data, ticketKey = event.data.ticketKey ?? event.data.ticket, state = event.data.state ?? event.data.outcome;
   const id = event.jobId ?? event.data.planId ?? event.data.requestId ?? event.data.holdId ?? event.data.ticketId;
@@ -76,18 +99,14 @@ export function cowtailItem(event: FactoryEvent, prUrls: (jobId: string) => stri
   const requestId = setting.key === 'needsYou' && typeof event.data.requestId === 'string' ? event.data.requestId : undefined;
   const approval = requestId && event.data.kind === 'approval';
   const links = prLinks(urls());
-  if (origin && event.jobId && /^[a-zA-Z0-9_-]{1,128}$/.test(event.jobId))
-    links.push({ label: 'Open run', url: new URL('/runs/' + event.jobId, origin).href });
   if (requestId && origin && typeof event.data.threadId === 'string')
     links.unshift({ label: 'Open in T3', url: new URL('/api/threads/' + encodeURIComponent(event.data.threadId) + '/open', origin).href });
-  if (setting.key === 'intakeNeedsYou' && origin && typeof ticketKey === 'string')
-    links.unshift({ label: 'Open report', url: new URL('/sources?ticket=' + encodeURIComponent(ticketKey), origin).href });
   const body = setting.body ?? reason;
   const context = Object.fromEntries(Object.entries({ ticketKey, projectId }).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && !!entry[1]));
   return {
     kind: approval ? 'approval' : KINDS[setting.key], urgency, title: (setting.title ?? event.text).slice(0, 500),
     ...typeof body === 'string' && body ? { body: body.slice(0, 20_000) } : {},
-    ...links.length ? { links: links.slice(0, 20) } : {},
+    ...links.length ? { links: links.slice(0, 20) } : {}, ...openPage(eventPage(event), origin),
     dedupeKey: requestId ? `t3-factory:input:${id}:${requestId}` : `t3-factory:${event.kind}:${id}:${state}${failureReason(event)}`,
     ...Object.keys(context).length ? { context } : {},
   };
@@ -112,7 +131,7 @@ export class CowtailNotifier {
     const settings = this.settings();
     if (!settings) return { ok: false, reason: 'not-configured' };
     const at = new Date().toISOString();
-    return this.post(settings, { kind: 'fyi', urgency: 'now', title: 'Test notification from Forge', dedupeKey: `t3-factory:test:${at}` });
+    return this.post(settings, { kind: 'fyi', urgency: 'now', title: 'Test notification from Forge', ...openPage('/settings/notifications'), dedupeKey: `t3-factory:test:${at}` });
   };
   private async post({ url, token }: CowtailSettings, item: CowtailItem): Promise<{ ok: true } | { ok: false; status?: number; message: string }> {
     try {

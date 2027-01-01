@@ -8,9 +8,11 @@ import { providerFailureFixture } from './dispatch-fixture.ts';
 import { CowtailNotifier, cowtailSettings, type CowtailSettings } from '../src/cowtail.ts';
 import { configSchema, loadConfig } from '../src/config.ts';
 import { saveSettings } from '../src/settings.ts';
+import { runManualRequest } from '../src/manual-request.ts';
+import { match } from '../web/lib/router.js';
 import { createTempDir, createTestConfig, onCleanup, setEnv } from './test-env.ts';
 
-const PR = 'https://github.com/org/repo/pull/7', TOKEN = 'cts_fixture-token', URL_ = 'https://cowtail.example.com';
+const PR = 'https://github.com/org/repo/pull/7', TOKEN = 'cts_fixture-token', URL_ = 'https://cowtail.example.com', ORIGIN = 'https://factory.example.com';
 const DEFAULTS = { needsYou: 'today', failed: 'today', providerAuth: 'now', quotaHold: 'today', noPr: 'today', finished: 'whenever', epicCompleted: 'whenever', intake: 'whenever', intakeProblems: 'today', intakePromoted: 'whenever', intakeHeld: 'today', intakeNeedsYou: 'today' } as const;
 const UNCONFIRMED = 'Dismissed because T3 could not confirm the launch';
 const job = (over: Partial<Job> = {}): Job => ({
@@ -33,6 +35,11 @@ function fixture(t: TestContext, request: (url: URL, init: RequestInit) => Promi
   onCleanup(t, () => store.close());
   return { store, sent, notifier };
 }
+// The one action an item carries: a page the web router resolves to itself rather than to its fallback, Now.
+const opens = (path: string) => {
+  assert.equal(match(path).path, path.split('?')[0], `${path} is a page`);
+  return { actions: [{ type: 'open', url: ORIGIN + path }] };
+};
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const quotaCheck = (store: Store, at: string, reason = 'quota-budget') =>
   store.decisionRecorder({ workKind: 'tickets', providerDriver: 'codex' })({ reason: 'watching-streams', at, eligible: 1, streams: [{ driver: 'codex', provider: 'Codex', reason }] });
@@ -55,16 +62,16 @@ test('Cowtail reads only PR links and only for events that can notify', t => {
 });
 
 test('a run that needs the owner and then merges its PR posts one question and one done item', t => {
-  setEnv(t, 'FORGE_PUBLIC_ORIGIN', 'https://factory.example.com');
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', ORIGIN);
   const f = fixture(t);
   f.store.save(job());
   f.store.save(job({ state: 'waiting', reason: 'Merge PR #7?', prUrls: [PR] }));
   f.store.save(job({ state: 'running', reason: 'Owner answered', prUrls: [PR] }));
   f.store.save(job({ state: 'complete', reason: '', prUrls: [PR], completedAt: '2026-01-01T01:00:00.000Z' }));
   assert.deepEqual(f.sent.map(s => s.body), [
-    { kind: 'question', urgency: 'today', title: 'APP-1 needs you', body: 'Merge PR #7?', links: [{ label: 'org/repo/pull/7', url: PR }, { label: 'Open run', url: 'https://factory.example.com/runs/' + job().id }],
+    { kind: 'question', urgency: 'today', title: 'APP-1 needs you', body: 'Merge PR #7?', links: [{ label: 'org/repo/pull/7', url: PR }], ...opens('/runs/' + job().id),
       dedupeKey: `t3-factory:job.state:${job().id}:waiting`, context: { ticketKey: 'APP-1', projectId: 'p' } },
-    { kind: 'done', urgency: 'whenever', title: 'APP-1 finished', links: [{ label: 'org/repo/pull/7', url: PR }, { label: 'Open run', url: 'https://factory.example.com/runs/' + job().id }],
+    { kind: 'done', urgency: 'whenever', title: 'APP-1 finished', links: [{ label: 'org/repo/pull/7', url: PR }], ...opens('/runs/' + job().id),
       dedupeKey: `t3-factory:job.state:${job().id}:complete`, context: { ticketKey: 'APP-1', projectId: 'p' } },
   ]);
   for (const { url, init } of f.sent) {
@@ -77,6 +84,7 @@ test('a run that needs the owner and then merges its PR posts one question and o
 });
 
 test('a run that ends without a PR or an unconfirmed launch posts for today; an owner dismissal or a cancelled or dispatched plan posts nothing', t => {
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', undefined); // No origin, no Forge page.
   const f = fixture(t);
   const owner = '33333333-3333-4333-8333-333333333333';
   f.store.save(job());
@@ -95,7 +103,8 @@ test('a run that ends without a PR or an unconfirmed launch posts for today; an 
   ]);
 });
 
-test('Epic completion and chain completion use independent delivery settings', t => {
+test('Epic completion and chain completion use independent delivery settings and open the Epic and the ticket', async t => {
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', ORIGIN);
   const events: CowtailSettings['events'] = { ...DEFAULTS, finished: 'off', epicCompleted: 'now' };
   const f = fixture(t, undefined, () => ({ url: URL_, token: TOKEN, events }));
   f.store.savePlan(plan());
@@ -108,23 +117,34 @@ test('Epic completion and chain completion use independent delivery settings', t
   f.store.savePlan(chain);
   f.store.savePlan({ ...chain, state: 'done' });
   assert.deepEqual(f.sent.map(s => s.body), [
-    { kind: 'done', urgency: 'now', title: 'Epic Phone alerts finished', dedupeKey: 't3-factory:plan.state:plan-1:done' },
-    { kind: 'done', urgency: 'today', title: 'Chain to APP-3 finished', dedupeKey: 't3-factory:plan.state:chain:done', context: { ticketKey: 'APP-3' } },
+    { kind: 'done', urgency: 'now', title: 'Epic Phone alerts finished', ...opens('/queue?epic=epic-1'), dedupeKey: 't3-factory:plan.state:plan-1:done' },
+    { kind: 'done', urgency: 'today', title: 'Chain to APP-3 finished', ...opens('/queue?ticket=APP-3'), dedupeKey: 't3-factory:plan.state:chain:done', context: { ticketKey: 'APP-3' } },
   ]);
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  onCleanup(t, () => before ? Object.defineProperty(globalThis, 'location', before) : Reflect.deleteProperty(globalThis, 'location'));
+  Object.defineProperty(globalThis, 'location', { value: new URL(f.sent[0]!.body.actions[0].url), configurable: true });
+  const { epicPanel } = await import(new URL('../web/lib/router.js?epic', import.meta.url).href);
+  assert.equal(epicPanel.value, 'epic-1', 'the address opens the Epic panel');
 });
 
-test('a failed dispatch and a new quota hold each post one item for today', t => {
-  const f = fixture(t);
-  f.store.record('dispatch.failed', 'Dispatch of APP-1 failed', { requestId: 'req-1', stage: 't3.shell', message: 'T3 unreachable', ticketKey: 'APP-1', projectId: 'p', state: 'failed' });
+test('a failed dispatch of each kind of target and a new quota hold each post one item for today that opens its page', async t => {
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', ORIGIN);
+  const f = fixture(t), c = createTestConfig(createTempDir(t), '/unused');
+  const requestId = (i: number) => `44444444-4444-4444-8444-44444444444${i}`;
+  const failed = [['FIX-1', { ticket: 'fix-1' }], ['epic-1', { epic: 'epic-1' }], ['org/repo', { upstream: 'org/repo' }], ['APP-2', { reconcile: 'APP-2' }], ['a run', {}]] as const;
+  for (const [i, [, target]] of failed.entries()) await runManualRequest(c, f.store, { manual: true, requestId: requestId(i), ...target }, async () => { throw new Error('T3 unreachable'); }, async () => ({ reason: 'unused' }));
   quotaCheck(f.store, '2026-01-01T02:00:00.000Z'); quotaCheck(f.store, '2026-01-01T02:05:00.000Z');
   assert.deepEqual(f.sent.map(s => s.body), [
-    { kind: 'failure', urgency: 'today', title: 'Dispatch of APP-1 failed', body: 't3.shell: T3 unreachable', dedupeKey: 't3-factory:dispatch.failed:req-1:failed', context: { ticketKey: 'APP-1', projectId: 'p' } },
-    { kind: 'fyi', urgency: 'today', title: 'Codex work held for quota', body: 'waiting for budget', dedupeKey: 't3-factory:quota.hold:codex:2026-01-01T02:00:00.000Z:held' },
+    ...(['/queue?ticket=FIX-1', '/queue?epic=epic-1', '/sources?view=upstream', '/queue?ticket=APP-2', '/'].map((page, i) => ({
+      kind: 'failure', urgency: 'today', title: `Dispatch of ${failed[i]![0]} failed`, body: 'queued: T3 unreachable', ...opens(page),
+      dedupeKey: `t3-factory:dispatch.failed:${requestId(i)}:failed`, ...i ? {} : { context: { ticketKey: 'FIX-1', projectId: 'FIX' } },
+    }))),
+    { kind: 'fyi', urgency: 'today', title: 'Codex work held for quota', body: 'waiting for budget', ...opens('/settings/limits'), dedupeKey: 't3-factory:quota.hold:codex:2026-01-01T02:00:00.000Z:held' },
   ]);
 });
 
 test('intake posts each report it triages, promotes, cannot promote, queues or holds for the owner, asks the owner about spam it must confirm, and posts nothing for cancelled spam or a closed report', t => {
-  setEnv(t, 'FORGE_PUBLIC_ORIGIN', 'https://factory.example.com');
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', ORIGIN);
   const f = fixture(t);
   const triage = (outcome: string, text: string, extra: Record<string, unknown> = {}) =>
     f.store.record('triage', `INB-1 ${text}`, { ticket: 'INB-1', outcome, ticketId: 'report-1', inboxId: 'inbox', projectId: 'p', project: 'App', ...extra });
@@ -138,25 +158,39 @@ test('intake posts each report it triages, promotes, cannot promote, queues or h
   triage('promotion-queued', 'promotion queued: 3 promotions in the last 24 hours', { reason: '3 promotions in the last 24 hours' });
   triage('closed', 'closed during triage', { reason: 'closed during triage' });
   triage('promoted', 'promoted to APP-9', { promoted: 'APP-9', promotedId: 'ticket-9' });
-  const item = (kind: string, urgency: string, title: string, outcome: string, body?: string, links?: { label: string; url: string }[]) =>
-    ({ kind, urgency, title: `INB-1 ${title}`, ...body ? { body } : {}, ...links ? { links } : {}, dedupeKey: `t3-factory:triage:report-1:${outcome}`, context: { ticketKey: 'INB-1', projectId: 'p' } });
+  const item = (kind: string, urgency: string, title: string, outcome: string, body?: string, page = '/sources?ticket=INB-1') =>
+    ({ kind, urgency, title: `INB-1 ${title}`, ...body ? { body } : {}, ...opens(page), dedupeKey: `t3-factory:triage:report-1:${outcome}`, context: { ticketKey: 'INB-1', projectId: 'p' } });
   assert.deepEqual(f.sent.map(s => s.body), [
     item('fyi', 'whenever', 'triaged: actionable', 'triaged'),
-    { ...item('question', 'today', 'looks like spam', 'triaged', 'Confirm spam closes the report and tells anyone following it; Not spam triages it again.', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]), dedupeKey: 't3-factory:triage:report-1:triaged:spam' },
-    item('question', 'today', 'needs the owner: sensitive: workType sec', 'needs-owner', 'sensitive: workType sec', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]),
-    item('question', 'today', 'not confirmed as a duplicate of EX-1: no answer', 'unconfirmed:ad03eb5e16bba9a9', 'no answer', [{ label: 'Open report', url: 'https://factory.example.com/sources?ticket=INB-1' }]),
+    { ...item('question', 'today', 'looks like spam', 'triaged', 'Confirm spam closes the report and tells anyone following it; Not spam triages it again.'), dedupeKey: 't3-factory:triage:report-1:triaged:spam' },
+    item('question', 'today', 'needs the owner: sensitive: workType sec', 'needs-owner', 'sensitive: workType sec'),
+    item('question', 'today', 'not confirmed as a duplicate of EX-1: no answer', 'unconfirmed:ad03eb5e16bba9a9', 'no answer'),
     item('failure', 'today', 'promotion blocked: injection suspected', 'promotion-blocked', 'injection suspected'),
     item('fyi', 'today', 'promotion queued: 3 promotions in the last 24 hours', 'promotion-queued', '3 promotions in the last 24 hours'),
-    item('done', 'whenever', 'promoted to APP-9', 'promoted'),
+    item('done', 'whenever', 'promoted to APP-9', 'promoted', undefined, '/queue?ticket=APP-9'),
   ]);
 });
 
-test('a triage quota pause posts one fyi item for today', t => {
+test('a triage quota pause posts one fyi item for today that opens the intake page', t => {
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', ORIGIN);
   const f = fixture(t);
   f.store.record('triage.hold', 'Inbox triage paused for quota: quota-budget', { holdId: '2026-01-01T03:00:00.000Z', reason: 'quota-budget', state: 'held' });
   assert.deepEqual(f.sent.map(s => s.body), [
-    { kind: 'fyi', urgency: 'today', title: 'Inbox triage paused for quota: quota-budget', body: 'quota-budget', dedupeKey: 't3-factory:triage.hold:2026-01-01T03:00:00.000Z:held' },
+    { kind: 'fyi', urgency: 'today', title: 'Inbox triage paused for quota: quota-budget', body: 'quota-budget', ...opens('/sources'), dedupeKey: 't3-factory:triage.hold:2026-01-01T03:00:00.000Z:held' },
   ]);
+});
+
+test('an ID the web router would refuse still opens a Forge page, without the ID', t => {
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', ORIGIN);
+  const f = fixture(t), bad = '../x?y=1&epic=z#';
+  const page = (kind: string, data: Record<string, unknown>, jobId?: string) => { f.store.record(kind, 'Event', { requestId: 'r', ...data }, jobId); return { actions: f.sent.at(-1)!.body.actions }; };
+  assert.deepEqual(page('job.state', { state: 'waiting', requestId: undefined }, bad), opens('/runs'));
+  assert.deepEqual(page('plan.state', { state: 'done', epicId: bad }), opens('/queue'));
+  assert.deepEqual(page('dispatch.failed', { ticketKey: bad }), opens('/queue'));
+  assert.deepEqual(page('dispatch.failed', { epicId: 'a'.repeat(65) }), opens('/queue'));
+  assert.deepEqual(page('triage', { outcome: 'promoted', ticket: 'INB-1' }), opens('/queue'));
+  assert.deepEqual(page('triage', { outcome: 'needs-owner', ticket: bad }), opens('/sources'));
+  assert.equal(f.sent.length, 6);
 });
 
 for (const urgency of ['off', 'whenever', 'today', 'now'] as const) test(`every event set to ${urgency} ${urgency === 'off' ? 'posts nothing while the test button still posts' : 'posts its fixed kind at that urgency'}`, async t => {
@@ -188,11 +222,12 @@ test('a report waiting for the owner follows its own setting, and a run waiting 
 });
 
 test('the test button posts one fyi item now and reports each outcome without the token', async t => {
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', ORIGIN);
   const replies: (() => Response)[] = [() => new Response('{}'), () => new Response('', { status: 503 }), () => { throw new Error(`connect failed for ${URL_} with Bearer ${TOKEN}`); }];
   const f = fixture(t, async () => replies.shift()!());
   assert.deepEqual(await f.notifier.test(), { ok: true });
   const { dedupeKey, ...item } = f.sent[0]!.body;
-  assert.deepEqual(item, { kind: 'fyi', urgency: 'now', title: 'Test notification from Forge' });
+  assert.deepEqual(item, { kind: 'fyi', urgency: 'now', title: 'Test notification from Forge', ...opens('/settings/notifications') });
   assert.ok(Number.isFinite(Date.parse(dedupeKey.replace(/^t3-factory:test:/, ''))), dedupeKey);
   assert.deepEqual(await f.notifier.test(), { ok: false, status: 503, message: 'Cowtail item post returned HTTP 503' });
   const failed = await f.notifier.test();
@@ -278,12 +313,14 @@ test('an inbox held because the tracker refuses writes posts one intake problem'
 });
 
 test('provider auth sends one immediate Cowtail alert per outage instead of individual failures', async t => {
+  setEnv(t, 'FORGE_PUBLIC_ORIGIN', ORIGIN);
   const f = providerFailureFixture(t), { sent, notifier } = fixture(t);
   f.store.onEvent = notifier.notify;
   f.fail(3); f.fail(4);
   await f.tick();
   await f.tick();
   assert.deepEqual(sent.map(s => [s.body.kind, s.body.urgency]), [['alert', 'now']]);
+  assert.deepEqual(sent[0].body.actions, opens('/runs').actions);
   assert.match(sent[0].body.title, /codex/i);
   assert.match(sent[0].body.body, /FIX-3.*FIX-4/);
   assert.match(sent[0].body.dedupeKey, /provider.auth_expired:codex/);

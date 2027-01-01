@@ -83,8 +83,8 @@ test('shell and webhook deliveries share a request, while a second approval gets
   deliver('thread.input_resolved', 'old');
   deliver('thread.needs_input', 'old');
   deliver('thread.needs_input', 'unowned', 'personal-thread');
-  assert.deepEqual(phone.map(x => x && [x.kind, x.dedupeKey, x.links?.[0].url]), ['a','b'].map(id =>
-    ['approval', 't3-factory:input:job:' + id, 'https://example.org/api/threads/thread/open']));
+  assert.deepEqual(phone.map(x => x && [x.kind, x.dedupeKey, x.links, x.actions]), ['a','b'].map(id =>
+    ['approval', 't3-factory:input:job:' + id, [{ label: 'Open in T3', url: 'https://example.org/api/threads/thread/open' }], [{ type: 'open', url: 'https://example.org/runs/job' }]]));
   assert.equal(f.store.inputResolved('job', 'a'), true);
   assert.equal(f.store.inputResolved('job', 'b'), false);
   assert.equal(f.store.events(100, 'job', 'thread.needs_input').filter(e => e.kind === 'thread.needs_input').length, 3);
