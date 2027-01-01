@@ -1289,9 +1289,7 @@ final class FactoryController: UITabBarController, UITabBarControllerDelegate, U
                 screen.showRepairs = { [weak self, weak live] identity in
                     guard let self, let live, self.live === live, self.nativePath != nil else { return }
                     let catalog = RepairCatalog(draft: live.settings, state: live.state)
-                    let record = identity.flatMap { key in
-                        catalog?.projects.lazy.flatMap(\.watches).first { $0.workflow?.id == key }?.id
-                    }
+                    let record = catalog?.projects.lazy.flatMap(\.watches).first { $0.workflow?.id == identity }?.id
                     self.showNative("/settings/repair", drillDown: true, settingsEditor: record)
                 }
             }

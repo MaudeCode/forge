@@ -168,7 +168,7 @@ struct ScreenView: View {
     var dashboardRoute: String?
     var paletteColors: [String: UIColor] = [:]
     var initialStart = [String: String]()
-    var showRepairs: ((Workflow.ID?) -> Void)?
+    var showRepairs: ((Workflow.ID) -> Void)?
     var openDetail: ((String, [String: String]) -> Void)?
     var reviewStart: ([String: String]) -> Void = { _ in }
     var account: (String, String) -> Void = { _, _ in }
@@ -1049,16 +1049,9 @@ struct ScreenView: View {
                     .listRowBackground(Color(uiColor: FactoryScene.canvas))
             }
             if !operations.isEmpty && !editingQueue && !overview { requests(page).disabled(readOnly) }
-            if standalone, let showRepairs, let snapshot {
-                if page.route == "/" {
-                    let attention = snapshot.workflows.values.filter { $0.needsAttention || $0.repairing }
-                    if !attention.isEmpty {
-                        repairShortcut(attention, open: showRepairs).disabled(readOnly)
-                    }
-                } else if page.route == "/runs/:id", let id = page.head?.id,
-                          let workflow = snapshot.repairRuns[id].flatMap({ snapshot.workflows[$0] }) {
-                    repairShortcut([workflow], open: showRepairs).disabled(readOnly)
-                }
+            if standalone, let showRepairs, let snapshot, page.route == "/runs/:id", let id = page.head?.id,
+               let workflow = snapshot.repairRuns[id].flatMap({ snapshot.workflows[$0] }) {
+                repairShortcut(workflow, open: showRepairs).disabled(readOnly)
             }
             let records = visibleSections(page)
             if let message = page.message {
@@ -1234,21 +1227,16 @@ struct ScreenView: View {
         }
     }
 
-    private func repairShortcut(_ workflows: [Workflow], open: @escaping (Workflow.ID?) -> Void) -> some View {
-        let single = workflows.count == 1 ? workflows.first : nil
-        let active = workflows.filter(\.repairing).count
-        let waiting = workflows.count - active
-        let counts = [waiting > 0 ? "\(waiting) need attention" : nil, active > 0 ? "\(active) repairing" : nil]
-        let summary = single.map { $0.projectName + " · " + $0.id.file } ?? counts.compactMap { $0 }.joined(separator: " · ")
-        return Button { open(single?.id) } label: {
+    private func repairShortcut(_ workflow: Workflow, open: @escaping (Workflow.ID) -> Void) -> some View {
+        Button { open(workflow.id) } label: {
             HStack(spacing: 12) {
                 Image(systemName: "wrench.and.screwdriver").foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("CI repairs").font(.headline)
-                    Text(verbatim: summary).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: workflow.projectName + " · " + workflow.id.file).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                if let single { Self.stateMark(single.state) }
+                Self.stateMark(workflow.state)
                 Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.secondary)
             }.frame(minHeight: 52).contentShape(Rectangle())
         }
