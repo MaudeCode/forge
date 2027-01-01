@@ -39,7 +39,8 @@ public enum MarkdownPart: Equatable, Sendable {
                 lines.append(line)
                 continue
             }
-            if depth == 0, line.prefixMatch(of: #/\s*<details(\s[^>]*)?>/#.ignoresCase()) != nil { finish() }
+            // Four spaces or a tab make it a code block that shows the tag.
+            if depth == 0, line.prefixMatch(of: #/[ ]{0,3}<details(\s[^>]*)?>/#.ignoresCase()) != nil { finish() }
             else if depth == 0 {
                 deep = deep || line.prefixMatch(of: #/[ ]{40}|\t{10}|([ \t]*(>|[-*+][ \t]|\d{1,9}[.)][ \t])){13}/#) != nil
                 lines.append(line)

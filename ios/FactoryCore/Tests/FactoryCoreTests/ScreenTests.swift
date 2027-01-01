@@ -51,8 +51,9 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(MarkdownPart.parts(of: "Before\r\n<details open>\n<summary>Old\n notes</summary>\n\n<details>\nInner\n</details>\n</details>\n" + fenced), [
             .text("Before"), .details(summary: "Old notes", body: "\n\n<details>\nInner\n</details>\n"), .text(fenced)])
         XCTAssertEqual(MarkdownPart.parts(of: "<details>\nNever closed"), [.details(summary: "Details", body: "\nNever closed")])
-        // A table of code spans or a quoted list is ordinary. A thousand levels would overflow the stack.
-        for ordinary in ["> > - quoted", "```\n" + String(repeating: " ", count: 60) + "log\n```"] {
+        // Indented code may show a tag, and a quoted list is ordinary. A thousand levels would overflow the stack.
+        for ordinary in ["> > - quoted", "```\n" + String(repeating: " ", count: 60) + "log\n```",
+                         "Use:\n\n    <details>\n    <summary>Example</summary>\n    </details>"] {
             XCTAssertEqual(MarkdownPart.parts(of: ordinary), [.text(ordinary)])
         }
         for runaway in [String(repeating: ">", count: 1_000), String(repeating: "- ", count: 1_000) + "x", String(repeating: "a", count: 80_001)] {
