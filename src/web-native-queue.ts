@@ -421,15 +421,14 @@ function originPage(ctx: Context, source: z.infer<typeof origin>, tickets: Retur
       ...sessions ? [change("Remove", "minus.circle", {
         action: "remove", target: t.id, revision: stamp([t.id, key, ctx.revision]),
       }, key + " · " + sessionRemoval)] : [], select, copyKey];
-    const project = ctx.config.projects.find(p => p.trackerProjectId === t.projectId)?.name ?? t.projectId;
-    const priority = PRIORITIES.find(([value]) => value === t.priority)?.[1];
+    const priority = t.priority !== "none" && PRIORITIES.find(([value]) => value === t.priority)?.[1];
     const difficulty = DIFFICULTIES.find(([value]) => value === t.difficulty)?.[1];
     return { id: key, key, [mobileFacts]: { projects: [t.projectId] }, text: key + " · " + t.title, link: ticketLink(key), menu, buttons: run, links,
       kind: "timeline", metadata: t.createdAt,
       status: queueStatus(pending.has(key) ? "Request pending" : job ? stateLabel(job.state) : busy ? "Already queued"
         : t.unavailable ? "Blocked" : hold || t.automationReady === false ? "Held" : "Ready"),
       detail: [reason, t.refreshError && "Tracker read failed", ...new Set(t.sources.map(s => s.title || "Session")),
-        event?.ticket && "From " + event.ticket, project, priority && priority + " priority", difficulty && difficulty + " difficulty"]
+        event?.ticket && "From " + event.ticket, priority && priority + " priority", difficulty && difficulty + " difficulty"]
         .filter(Boolean).join(" · ").slice(0,4096) };
   });
   const menu = [...selection];

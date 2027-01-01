@@ -433,6 +433,29 @@ extension ScreenViewTests {
         }
     }
 
+    func testTicketRowReadsItsProjectAndLevelsInWords() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Queue"},
+         "sections":[{"id":"sessions","rows":[{"id":"APP-1","key":"APP-1","text":"APP-1 · Import records","status":{"text":"Ready","tone":"neutral"},
+           "detail":"Server: APP-7 · Medium priority · Low difficulty","facts":{"projects":["red"]},
+           "link":{"route":"/ticket","presentation":"native","input":{"id":"APP-1"}}}]}]}
+        """.utf8), route: "/queue")
+        let live = try connectedStore()
+        try live.apply(JSONDecoder().decode(LiveFrame.self, from: Data("""
+        {"config":{"projects":[{"trackerProjectId":"red","name":"Server"}]},"status":{}}
+        """.utf8)), source: .live)
+        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
+            var view = ScreenView(title: "Queue", load: { _ in page }, follow: { _, _ in }, close: {},
+                                  address: "/queue?origin=sessions", queue: true, live: live)
+            view.snapshot = live.state
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let row = try await element("APP-1 · Import records", window, scene)
+            XCTAssertEqual(row.accessibilityValue, "Server: APP-7 · Medium priority · Low difficulty, Ready, Server")
+        }
+    }
+
     // The two fixture icons are the only pure red and pure blue on screen.
     private func iconFrames(in window: UIWindow) throws -> (red: CGRect, blue: CGRect) {
         let width = Int(window.bounds.width), height = Int(window.bounds.height)
