@@ -1652,13 +1652,14 @@ test("native session selection excludes unavailable and hidden work and rechecks
   const { f, read } = await queueFixture(t);
   const source = { threadId: "thread", title: "Meeting", messageId: "private", at: "2026-01-01" };
   const row = (n: number) => ({ key: "APP-" + n, taskId: "t" + n, projectId: "app", title: "Task", sources: [source] });
-  f.sessionTickets = { rows: [row(1), { ...row(2), unavailable: "Project not configured" }, { ...row(3), epicId: "hidden" }] };
+  f.sessionTickets = { rows: [{ ...row(1), priority: "medium", difficulty: "low" }, { ...row(2), priority: "none", unavailable: "Project not configured" }, { ...row(3), epicId: "hidden" }] };
   const input = { address: "origin=sessions" };
   const page = await read(input);
   const list = page.sections.find((s: any) => s.id === "sessions");
   assert.deepEqual(list?.rows.map((r: any) => r.key), ["APP-1", "APP-2"]);
   assert.deepEqual(list.rows.map((r: any) => r.status?.text), ["Ready", "Blocked"]);
-  assert.match(list.rows[1].detail, /Project not configured/);
+  // The row's icon and key name its project.
+  assert.deepEqual(list.rows.map((r: any) => r.detail), ["Meeting · Medium priority · Low difficulty", "Project not configured · Meeting"]);
   assert.equal(list.rows[1].menu.some((c: any) => c.text === "Run"), false);
   assert.doesNotMatch(JSON.stringify(page), /private|APP-3/);
   const review = await read({ ...input, tickets: "APP-1,APP-2", review: "yes" });

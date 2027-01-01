@@ -329,6 +329,50 @@ extension ScreenViewTests {
         }
     }
 
+    func testEpicListsTicketsThatCanRunAboveBlockedOnes() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Audit privacy"},
+         "sections":[{"id":"members","rows":[
+           {"id":"audit:a","key":"APP-1","text":"APP-1 · Share a link","status":{"text":"Blocked","tone":"neutral"}},
+           {"id":"audit:b","key":"APP-2","text":"APP-2 · Close settings","status":{"text":"Ready","tone":"neutral"}}]}]}
+        """.utf8), route: "/queue")
+        try await withWindow(CGSize(width: 390, height: 844), style: .dark, category: .large) { window, scene in
+            var view = ScreenView(title: "Queue", load: { _ in page }, follow: { _, _ in }, close: {},
+                                  address: "/queue?epic=audit", queue: true, live: try connectedStore())
+            view.standalone = true
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            try await assertAbove("Up next · 1", "Waiting · 1", in: window, scene: scene)
+        }
+    }
+
+    func testEpicListsOnlyItsOwnFailedRequests() async throws {
+        // The Epic's own requests come last, so once they show, the others would have been laid out above them.
+        let requests = [("epic-other", "Start records"), ("APP-9", "Start links"), ("epic-audit", "Start audit"), ("APP-1", "Start settings")]
+            .map { (operation: LiveOperation(id: UUID(), subjectID: $0, ticketKeyRevision: nil, state: .failed, order: 1), text: $1) }
+        let receipts = requests.map { #"{"id":"\#($0.operation.id.uuidString.lowercased())","text":"\#($0.text)","detail":"Refused"}"# }
+        let page = try Screen.decode(Data("""
+        {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Audit privacy"},
+         "head":{"id":"audit","text":"todo","detail":"Ready · 0 of 1 complete"},
+         "sections":[{"id":"requests","heading":{"text":"Requests"},"rows":[\(receipts.joined(separator: ","))]},
+           {"id":"members","rows":[{"id":"audit:a","key":"APP-1","text":"APP-1 · Close settings","detail":"Ready"}]}]}
+        """.utf8), route: "/queue")
+        try await withWindow(CGSize(width: 390, height: 844), style: .dark, category: .large) { window, scene in
+            var view = ScreenView(title: "Queue", load: { _ in page }, follow: { _, _ in }, close: {},
+                                  address: "/queue?epic=audit", queue: true, live: try connectedStore())
+            view.standalone = true
+            view.operations = requests.map(\.operation)
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            _ = try await element("Start settings", window, scene)
+            XCTAssertNotNil(visibleElement("Start audit", in: window))
+            XCTAssertNil(visibleElement("Start records", in: window), "Another Epic's request")
+            XCTAssertNil(visibleElement("Start links", in: window), "A request for a ticket outside this Epic")
+        }
+    }
+
     func testNowOpensTheSelectedEpicInContext() async throws {
         let page = try Screen.decode(Data("""
         {"route":"/","version":1,"presentation":"native","requires":["controls"],"revision":"now",
@@ -386,6 +430,29 @@ extension ScreenViewTests {
             XCTAssertEqual(red.width, 20, accuracy: 1)
             XCTAssertEqual(blue.width, 14, accuracy: 1)
             XCTAssertLessThan(red.maxX, blue.minX)
+        }
+    }
+
+    func testTicketRowReadsItsProjectAndLevelsInWords() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Queue"},
+         "sections":[{"id":"sessions","rows":[{"id":"APP-1","key":"APP-1","text":"APP-1 · Import records","status":{"text":"Ready","tone":"neutral"},
+           "detail":"Server: APP-7 · Medium priority · Low difficulty","facts":{"projects":["red"]},
+           "link":{"route":"/ticket","presentation":"native","input":{"id":"APP-1"}}}]}]}
+        """.utf8), route: "/queue")
+        let live = try connectedStore()
+        try live.apply(JSONDecoder().decode(LiveFrame.self, from: Data("""
+        {"config":{"projects":[{"trackerProjectId":"red","name":"Server"}]},"status":{}}
+        """.utf8)), source: .live)
+        try await withWindow(CGSize(width: 390, height: 844), style: .light, category: .large) { window, scene in
+            var view = ScreenView(title: "Queue", load: { _ in page }, follow: { _, _ in }, close: {},
+                                  address: "/queue?origin=sessions", queue: true, live: live)
+            view.snapshot = live.state
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let row = try await element("APP-1 · Import records", window, scene)
+            XCTAssertEqual(row.accessibilityValue, "Server: APP-7 · Medium priority · Low difficulty, Ready, Server")
         }
     }
 

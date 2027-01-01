@@ -2,7 +2,7 @@
   "surface": "/queue?view=epics",
   "owner": "hosted/epics",
   "build": "forge-dashboard-v1",
-  "revision": "5c8b98202d40bb218337166ea5c1d63a94900a0c29d31db2ee542e1d4fb4d877",
+  "revision": "d854bce34f67b8e5799b7be077702bbefbef7915fde8286108074f1b252be4ed",
   "result": "passed",
   "passed": [
     "group.pinned",

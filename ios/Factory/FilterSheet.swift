@@ -326,8 +326,9 @@ extension FilterSheet {
         case "order": symbol = ["newest": "arrow.down", "oldest": "arrow.up", "priority": "flag", "queue": "list.number",
                                 "project": "folder", "title": "textformat.abc"][value]
         case "appearance": symbol = ["light": "sun.max", "dark": "moon", "system": "circle.lefthalf.filled"][value]
-        case "priorities": symbol = value == "none" ? "flag.slash" : value == "urgent" ? "exclamationmark.2" : "flag"
-        case "difficulties": symbol = ["low": "1.circle", "med": "2.circle", "high": "3.circle"][value]
+        case "priorities": symbol = ["urgent": "exclamationmark.triangle.fill", "high": "arrow.up", "medium": "minus",
+                                     "low": "arrow.down", "none": "flag.slash"][value]
+        case "difficulties": return bars[value]
         case "schedule.on", "schedule.off":
             if let split = value.firstIndex(of: "@") { return providerImage(String(value[..<split])) }
             symbol = ["manual": "hand.tap", "at": "calendar.badge.clock"][value]
@@ -337,11 +338,21 @@ extension FilterSheet {
         return symbol.flatMap { UIImage(systemName: $0) }
     }
 
-    static func mark(_ image: UIImage, size: CGFloat = 18) -> some View {
+    // Three rising bars with one to three lit, as on the web dashboard.
+    private static let bars = ["low": 1, "med": 2, "high": 3].mapValues { lit in
+        UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { _ in
+            for (index, height) in [8.0, 14, 20].enumerated() {
+                UIColor.black.withAlphaComponent(index < lit ? 1 : 0.3).setFill()
+                UIBezierPath(roundedRect: CGRect(x: Double(index) * 7, y: 20 - height, width: 5.5, height: height), cornerRadius: 1.5).fill()
+            }
+        }.withRenderingMode(.alwaysTemplate)
+    }
+
+    static func mark(_ image: UIImage, size: CGFloat = 18, color: Color = .primary) -> some View {
         // SwiftUI discards the tint of a resized vector UIImage.
         let original = image.renderingMode == .alwaysOriginal && image !== claudeIcon
         return Image(uiImage: image).renderingMode(original ? .original : .template).resizable().scaledToFit()
-            .foregroundStyle(image === claudeIcon ? Color.orange : Color.primary)
+            .foregroundStyle(image === claudeIcon ? Color.orange : color)
             .frame(width: size, height: size).accessibilityHidden(true)
     }
 

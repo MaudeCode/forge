@@ -195,6 +195,7 @@ struct ScreenView: View {
     var copyLinks: ([String]) -> Void = { _ in }
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .footnote) private var markSize: CGFloat = 13
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.toolbarPosture) private var toolbarPosture
@@ -482,8 +483,10 @@ struct ScreenView: View {
         .onChange(of: operations) { old, new in
             guard review == nil, pending == nil, !reviewing else { return }
             if overview, page != nil, old != new { refreshLivePage(); return }
-            if review == nil, page != nil, new.contains(where: { op in
-                op.dismissible && old.first(where: { $0.id == op.id })?.state != op.state
+            // A start that succeeds leaves the list.
+            if page != nil, old.contains(where: { op in
+                guard let now = new.first(where: { $0.id == op.id }) else { return true }
+                return now.dismissible && now.state != op.state
             }) { reload() }
         }
         .onChange(of: phase) { _, next in if !standalone && next == .active { reload() } }
@@ -1609,7 +1612,7 @@ struct ScreenView: View {
             }
         }
         return [("needs", "Needs you", "bell.fill"), ("working", "In progress", "waveform"),
-                ("held", "Waiting", "hourglass"), ("next", "Up next", "play.circle"),
+                ("next", "Up next", "play.circle"), ("held", "Waiting", "hourglass"),
                 ("done", "Completed and closed", "checkmark.circle")].compactMap { key, name, icon in
             guard let rows = groups[key] else { return nil }
             return source.displaying(rows, id: "members." + key, title: name + " · " + String(rows.count), symbol: icon)
@@ -1930,12 +1933,14 @@ struct ScreenView: View {
     }
 
     @ViewBuilder private func requests(_ page: Screen) -> some View {
+        let epic = queue ? queryValue("epic", in: applied["address"]) : nil
         let visible = operations.filter { op in
-            // Origin tickets already show progress. Keep recoverable results
-            // here even when their ticket has left the source list.
-            guard queue, op.origin != nil else { return true }
-            if op.needsAttention || op.retryable { return true }
-            return !op.dismissible && !page.sections.contains { $0.rows.contains { $0.key == op.subjectID } }
+            // Queue rows and the banner already show progress. Keep what the
+            // owner can act on, even when its ticket has left the list.
+            guard queue else { return true }
+            guard op.needsAttention || store?.canRetry(op) == true else { return false }
+            return epic == nil || op.subjectID == "epic-" + epic! ||
+                page.sections.contains { $0.rows.contains { $0.key == op.subjectID } }
         }
         if !visible.isEmpty { Section("Requests") { requestRows(page, visible) } }
     }
@@ -2948,7 +2953,7 @@ struct ScreenView: View {
             counts[label, default: 0] += 1
         }
         let order = ["Done", "Finished", "Running", "In progress", "Working", "Repairing", "Starting", "Queued",
-                     "Needs you", "Needs review", "In review", "Failed", "Blocked", "Can’t start", "Held", "Waiting", "Ready", "To do"]
+                     "Needs you", "Needs review", "In review", "Failed", "Ready", "Blocked", "Can’t start", "Held", "Waiting", "To do"]
         func rank(_ name: String) -> Int { name == "Other" ? order.count + 1 : order.firstIndex(of: name) ?? order.count }
         return counts.map { Tally(count: $0.value, label: $0.key) }
             .sorted { rank($0.label) == rank($1.label) ? $0.label < $1.label : rank($0.label) < rank($1.label) }
@@ -3644,17 +3649,32 @@ struct ScreenView: View {
         return nil
     }
 
+    // A level has its own shape and color, so a list can be scanned without reading.
+    private static func levelMark(_ text: String) -> (field: String, image: UIImage, color: Color)? {
+        let words = text.lowercased().components(separatedBy: " ")
+        guard words.count == 2 else { return nil }
+        let level = words[0], field: String, color: Color?
+        switch words[1] {
+        case "priority":
+            field = "priorities"
+            color = ["urgent": .red, "high": attentionColor, "medium": .blue, "low": .secondary][level]
+        case "difficulty":
+            field = "difficulties"
+            color = ["low": runningColor, "med": attentionColor, "medium": attentionColor, "high": .red][level]
+        default: return nil
+        }
+        guard let color, let image = FilterSheet.optionImage(field, value: field == "difficulties" && level == "medium" ? "med" : level)
+            else { return nil }
+        return (field, image, color)
+    }
+
     private func ticketLine(key: String, projects: [String], title: String, state: String?, fields: [String], stamp: Date?) -> some View {
         // Use symbols for ranked fields only. Keep unfamiliar data verbatim.
-        let note = fields.map { field -> Text in
+        let marks = fields.compactMap(Self.levelMark)
+        let words = fields.filter { Self.levelMark($0) == nil }
+        let note = words.map { field -> Text in
             if field.hasPrefix("Predicted ") {
                 return Text("\(Image(systemName: "cpu")) \(field.dropFirst(10))")
-            }
-            if field.lowercased().hasSuffix(" priority") {
-                return Text("\(Image(systemName: "flag")) \(field)")
-            }
-            if field.lowercased().hasSuffix(" difficulty") {
-                return Text("\(Image(systemName: "chart.bar")) \(field)")
             }
             return Text(verbatim: field)
         }.enumerated().reduce(Text("")) { $1.offset == 0 ? $1.element : Text("\($0)  \($1.element)") }
@@ -3670,7 +3690,16 @@ struct ScreenView: View {
                 Label(state, systemImage: "arrow.turn.down.right")
                     .font(.footnote.monospaced()).foregroundStyle(Color.primary.opacity(0.78))
             }
-            if !fields.isEmpty { note.font(.footnote).foregroundStyle(Color.primary.opacity(0.74)) }
+            if !fields.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    // The row's accessibility value reads the levels in words.
+                    ForEach(marks, id: \.field) { mark in
+                        FilterSheet.mark(mark.image, size: markSize, color: mark.color)
+                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                    }
+                    if !words.isEmpty { note.font(.footnote).foregroundStyle(Color.primary.opacity(0.74)) }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 3)
@@ -3733,7 +3762,8 @@ struct ScreenView: View {
         let metadata = item.metadata ?? job?["completedAt"]?.text ?? job?["dismissedAt"]?.text ?? job?["createdAt"]?.text
         let stamp = metadata.flatMap(Date.forgeTimestamp)?.formatted(date: .abbreviated, time: .standard) ?? metadata
         // The icons carry the projects the text leaves out.
-        let projects = (item.facts?.projects ?? []).compactMap { snapshot?.projectNames[$0] }.filter { item.detail?.contains($0) != true }
+        let fields = item.detail?.components(separatedBy: " · ") ?? []
+        let projects = (item.facts?.projects ?? []).compactMap { snapshot?.projectNames[$0] }.filter { !fields.contains($0) }
         return ([item.facts?.pinned == true ? "Pinned" : nil, item.detail, item.status?.text, item.attention, provider, stamp].compactMap { $0 } + projects)
             .joined(separator: ", ")
     }
