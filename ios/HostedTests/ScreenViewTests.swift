@@ -329,6 +329,24 @@ extension ScreenViewTests {
         }
     }
 
+    func testEpicListsTicketsThatCanRunAboveBlockedOnes() async throws {
+        let page = try Screen.decode(Data("""
+        {"route":"/queue","version":1,"presentation":"native","requires":["queue.v1"],"revision":"one",
+         "layout":"list","state":"ready","panel":{"text":"Audit privacy"},
+         "sections":[{"id":"members","rows":[
+           {"id":"audit:a","key":"APP-1","text":"APP-1 · Share a link","status":{"text":"Blocked","tone":"neutral"}},
+           {"id":"audit:b","key":"APP-2","text":"APP-2 · Close settings","status":{"text":"Ready","tone":"neutral"}}]}]}
+        """.utf8), route: "/queue")
+        try await withWindow(CGSize(width: 390, height: 844), style: .dark, category: .large) { window, scene in
+            var view = ScreenView(title: "Queue", load: { _ in page }, follow: { _, _ in }, close: {},
+                                  address: "/queue?epic=audit", queue: true, live: try connectedStore())
+            view.standalone = true
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            try await assertAbove("Up next · 1", "Waiting · 1", in: window, scene: scene)
+        }
+    }
+
     func testNowOpensTheSelectedEpicInContext() async throws {
         let page = try Screen.decode(Data("""
         {"route":"/","version":1,"presentation":"native","requires":["controls"],"revision":"now",

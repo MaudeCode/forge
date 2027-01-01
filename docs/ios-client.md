@@ -21,7 +21,7 @@ The iPhone app in `ios/` uses UIKit navigation and SwiftUI. Forge supplies data,
 | Manage access | Clients, named permissions, tool lists, revisions, confirmation requirements and a one-time creation result | Tokens |
 | Investigate or reclaim space | Journal event kinds and timestamps, linked runs, repository, worktree path, size, owner, protection and inspection decisions | Log and Storage |
 
-On Now, open the session for an item that needs a decision. On a ticket, open the current attempt or compare previous runs without changing tabs. Open an Epic to see members grouped by state, or switch to plan order. Storage inspection and plan editing each open a separate page. Back leaves the list in place.
+On Now, open the session for an item that needs a decision. On a ticket, open the current attempt or compare previous runs without changing tabs. Open an Epic to see members grouped by state, or switch to plan order. The groups run from Needs you and In progress to Up next, Waiting and then Completed and closed, so tickets that can run come before blocked ones. Storage inspection and plan editing each open a separate page. Back leaves the list in place.
 
 Each destination uses the commands offered for the current item. A session link can take a person to a pending decision. It does not grant permission to approve that decision. Keep configuration drafts, permission checks, confirmation prompts and request receipts intact across navigation.
 

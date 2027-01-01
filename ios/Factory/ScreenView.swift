@@ -1609,7 +1609,7 @@ struct ScreenView: View {
             }
         }
         return [("needs", "Needs you", "bell.fill"), ("working", "In progress", "waveform"),
-                ("held", "Waiting", "hourglass"), ("next", "Up next", "play.circle"),
+                ("next", "Up next", "play.circle"), ("held", "Waiting", "hourglass"),
                 ("done", "Completed and closed", "checkmark.circle")].compactMap { key, name, icon in
             guard let rows = groups[key] else { return nil }
             return source.displaying(rows, id: "members." + key, title: name + " · " + String(rows.count), symbol: icon)
@@ -2948,7 +2948,7 @@ struct ScreenView: View {
             counts[label, default: 0] += 1
         }
         let order = ["Done", "Finished", "Running", "In progress", "Working", "Repairing", "Starting", "Queued",
-                     "Needs you", "Needs review", "In review", "Failed", "Blocked", "Can’t start", "Held", "Waiting", "Ready", "To do"]
+                     "Needs you", "Needs review", "In review", "Failed", "Ready", "Blocked", "Can’t start", "Held", "Waiting", "To do"]
         func rank(_ name: String) -> Int { name == "Other" ? order.count + 1 : order.firstIndex(of: name) ?? order.count }
         return counts.map { Tally(count: $0.value, label: $0.key) }
             .sorted { rank($0.label) == rank($1.label) ? $0.label < $1.label : rank($0.label) < rank($1.label) }
