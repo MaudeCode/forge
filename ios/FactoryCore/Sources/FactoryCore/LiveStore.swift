@@ -913,8 +913,9 @@ public final class LiveStore: ObservableObject {
 // Start shares the receipt file and reconciler with other native actions. Only a
 // fresh tap grants permission to send. A restored queue has no such permission.
 extension LiveStore {
+    // A successful start shows up as its run or Epic, so only the rest are listed.
     public var starts: [LiveOperation] {
-        operations.values.filter { $0.order != nil }.sorted { $0.order! < $1.order! }
+        operations.values.filter { $0.order != nil && !$0.succeeded }.sorted { $0.order! < $1.order! }
     }
 
     public func canRetry(_ operation: LiveOperation) -> Bool {
@@ -1006,6 +1007,7 @@ extension LiveStore {
                                                 batch: batch, origin: item.parameters["origin"])
             ids.insert(id)
         }
+        next.operations = next.operations.filter { $0.value.order == nil || !$0.value.succeeded }
         if page.route == "/start/new" {
             next.startDraft?["tickets"] = ""
             next.startDraft?["answer"] = nil

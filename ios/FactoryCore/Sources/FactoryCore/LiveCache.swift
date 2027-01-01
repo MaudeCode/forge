@@ -17,6 +17,7 @@ public struct LiveOperation: Codable, Identifiable, Equatable, Sendable {
     var batch: UUID?
     public internal(set) var origin: String?
     public var needsAttention: Bool { (state == .queued && reason != nil) || state == .failed || state == .uncertain || (code ?? 0) != 0 || reason == "blocked-ticket-plan-required" }
+    var succeeded: Bool { state == .done && !needsAttention }
     var absent: Bool?
     public var retryable: Bool { state == .queued || (state == .uncertain && absent == true) }
     public var dismissible: Bool { settled || state == .uncertain }

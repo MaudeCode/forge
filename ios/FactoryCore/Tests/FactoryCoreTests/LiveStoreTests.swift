@@ -739,11 +739,16 @@ final class LiveStoreTests: XCTestCase {
         await store.reconciliation?.value
         XCTAssertEqual(trace, ["APP-8", "refused", "APP-9"])
         let restored = try LiveStore(file: file, transport: peer)
-        XCTAssertEqual(restored.starts.map(\.id), [first, second])
-        XCTAssertEqual(restored.starts.map(\.reason), ["refused", "dispatched"])
+        XCTAssertEqual(restored.starts.map(\.id), [first], "A successful start needs nothing more from the owner")
+        XCTAssertEqual(restored.starts.map(\.reason), ["refused"])
+        XCTAssertEqual(restored.operations[second]?.reason, "dispatched", "The banner still reads the result")
         XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("private"))
         try restored.dismissStart(first)
-        XCTAssertEqual(restored.starts.map(\.id), [second])
+        XCTAssertTrue(restored.starts.isEmpty)
+        defer { restored.suspend() }
+        try restored.apply(JSONDecoder().decode(LiveFrame.self, from: Data(#"{"status":{"ticketKeyRevision":"one"}}"#.utf8)), source: .live)
+        try restored.enqueue(reviewed(["APP-10"]))
+        XCTAssertNil(try LiveCache.read(file).operations[second], "The next start clears earlier successes")
     }
 
     func testReopenedRequestChoicesNeverTransferPermissionToAnotherRequest() async throws {
@@ -806,7 +811,7 @@ final class LiveStoreTests: XCTestCase {
         try restored.retryStart(original)
         await restored.reconciliation?.value
         XCTAssertEqual(sent, [original, original])
-        XCTAssertEqual(restored.starts.first?.reason, "dispatched")
+        XCTAssertEqual(restored.operations[original]?.reason, "dispatched")
     }
 
 

@@ -482,8 +482,10 @@ struct ScreenView: View {
         .onChange(of: operations) { old, new in
             guard review == nil, pending == nil, !reviewing else { return }
             if overview, page != nil, old != new { refreshLivePage(); return }
-            if review == nil, page != nil, new.contains(where: { op in
-                op.dismissible && old.first(where: { $0.id == op.id })?.state != op.state
+            // A start that succeeds leaves the list.
+            if page != nil, old.contains(where: { op in
+                guard let now = new.first(where: { $0.id == op.id }) else { return true }
+                return now.dismissible && now.state != op.state
             }) { reload() }
         }
         .onChange(of: phase) { _, next in if !standalone && next == .active { reload() } }
@@ -1931,11 +1933,13 @@ struct ScreenView: View {
 
     @ViewBuilder private func requests(_ page: Screen) -> some View {
         let visible = operations.filter { op in
-            // Origin tickets already show progress. Keep recoverable results
-            // here even when their ticket has left the source list.
-            guard queue, op.origin != nil else { return true }
-            if op.needsAttention || op.retryable { return true }
-            return !op.dismissible && !page.sections.contains { $0.rows.contains { $0.key == op.subjectID } }
+        let epic = queue ? queryValue("epic", in: applied["address"]) : nil
+            // Queue rows and the banner already show progress. Keep what the
+            // owner can act on, even when its ticket has left the list.
+            guard queue else { return true }
+            guard op.needsAttention || store?.canRetry(op) == true else { return false }
+            return epic == nil || op.subjectID == "epic-" + epic! ||
+                page.sections.contains { $0.rows.contains { $0.key == op.subjectID } }
         }
         if !visible.isEmpty { Section("Requests") { requestRows(page, visible) } }
     }
