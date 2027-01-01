@@ -2,7 +2,7 @@
   "surface": "shell/rail",
   "owner": "hosted/rail",
   "build": "forge-dashboard-v1",
-  "revision": "d854bce34f67b8e5799b7be077702bbefbef7915fde8286108074f1b252be4ed",
+  "revision": "bf40573011fffa3ab03c48860082bc12ec188d29f686e64c6658a8a06b5bd38f",
   "result": "passed",
   "passed": [
     "back.panel-stack",

@@ -173,7 +173,7 @@ export const rail = { "/": ["/start/new"], "/queue": ["filter", "select", "done"
 // A new surface must be exercised on the client before it can join the list.
 const installed = "forge-dashboard-v1";
 export const migration = {
-  reviewed: "d854bce34f67b8e5799b7be077702bbefbef7915fde8286108074f1b252be4ed",
+  reviewed: "bf40573011fffa3ab03c48860082bc12ec188d29f686e64c6658a8a06b5bd38f",
   default: nativeDefault ? "native" : "legacy",
   installed,
   builds: { [installed]: { capabilities: [

@@ -103,9 +103,13 @@ public struct Screen: Decodable, Sendable {
             public let projects: [String]?
         }
         public let facts: Facts?
-        public let id, text: String
+        public let id: String
+        public fileprivate(set) var text: String
         public let drag: [String: String]?
-        public let kind, detail, metadata, symbol, tone, provider, attention: String?
+        /// Names the syntax of `detail` when it is not plain text.
+        public let format: String?
+        public fileprivate(set) var detail: String?
+        public let kind, metadata, symbol, tone, provider, attention: String?
         public let value, total: Int?
         public let enabled: Bool?
         public let required: Bool?
@@ -116,6 +120,18 @@ public struct Screen: Decodable, Sendable {
         public let buttons, menu: [Command]?
         public var supported: Bool {
             ["row", "metadata", "count", "timeline", "markdown", "meter", "notice", "link"].contains(kind ?? "row")
+        }
+
+        /// The server cuts a long body wherever it reaches the string limit, so
+        /// a fence or table can span rows. Put each body back together.
+        fileprivate static func visible(_ rows: [Row]) -> [Row] {
+            rows.filter(\.supported).reduce(into: []) { result, row in
+                if let last = result.last, last.kind == "markdown", row.kind == "markdown" {
+                    result[result.count - 1].text += row.text
+                } else if let last = result.last, last.format == "markdown", row.format == "markdown", row.id.hasPrefix(last.id + ":") {
+                    result[result.count - 1].detail = (last.detail ?? "") + (row.detail ?? "")
+                } else { result.append(row) }
+            }
         }
     }
     public struct Heading: Decodable, Sendable {
@@ -142,7 +158,7 @@ public struct Screen: Decodable, Sendable {
             self.heading = heading
             self.rows = rows
             self.when = when
-            visibleRows = rows.filter(\.supported)
+            visibleRows = Row.visible(rows)
             hasLinks = visibleRows.contains { $0.links?.isEmpty == false }
         }
 
@@ -154,7 +170,7 @@ public struct Screen: Decodable, Sendable {
             heading = try data.decodeIfPresent(Heading.self, forKey: .heading)
             when = try data.decodeIfPresent(Condition.self, forKey: .when)
             rows = try data.combined(.rows, .rowPages)
-            visibleRows = rows.filter(\.supported)
+            visibleRows = Row.visible(rows)
             hasLinks = visibleRows.contains { $0.links?.isEmpty == false }
         }
     }

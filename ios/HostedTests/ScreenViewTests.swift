@@ -456,6 +456,51 @@ extension ScreenViewTests {
         }
     }
 
+    func testTicketBodyRendersItsMarkdownBlocks() async throws {
+        let page = try Screen.decode(Data(#"""
+        {"route":"/ticket","version":1,"presentation":"native","requires":[],"revision":"one","layout":"detail","state":"ready",
+         "panel":{"text":"APP-1"},"head":{"id":"APP-1","text":"Render a description"},
+         "sections":[{"id":"description","heading":{"text":"Description"},"rows":[
+           {"id":"description-0","kind":"markdown","text":"## Problem\n\nRun `make`.\n\n```\nfirst "},
+           {"id":"description-1","kind":"markdown","text":"line\n```\n\n<details>\n<summary>Earlier notes</summary>\n\nOld\n\n</details>"}]}]}
+        """#.utf8), route: "/ticket")
+        try await withWindow(CGSize(width: 390, height: 844), style: .dark, category: .large) { window, scene in
+            let view = ScreenView(title: "Ticket", load: { _ in page }, follow: { _, _ in }, close: {})
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            let heading = try await element("Problem", window, scene)
+            XCTAssertTrue(heading.accessibilityTraits.contains(.header))
+            for text in ["Run make.", "first line"] { _ = try await element(text, window, scene) }
+            XCTAssertNil(visibleElement("Old", in: window))
+            let notes = try await element("Earlier notes", window, scene)
+            XCTAssertTrue(notes.accessibilityActivate())
+            _ = try await element("Old", window, scene)
+        }
+    }
+
+    // A phone gives its main thread 1 MB. The simulator's 8 MB would hide the overflow.
+    func testCrowdedAndNestedMarkdownFitsAPhoneStack() {
+        let crowded = (0..<400).map { "`path/\($0).swift`" }.joined(separator: " ")
+        let quotes = String(repeating: "> ", count: 12) + "deepest"
+        let list = (0..<20).map { String(repeating: "  ", count: $0) + "- level" }.joined(separator: "\n")
+        for source in [crowded, "## " + crowded, "| A |\n|---|\n| \(crowded) |", quotes, list] {
+            XCTAssertEqual(MarkdownPart.parts(of: source), [.text(source)], "The renderer must draw this source")
+            let host = UIHostingController(rootView: MarkdownText(text: source))
+            let thread = pthread_self()
+            let end = Int(bitPattern: pthread_get_stackaddr_np(thread)) - pthread_get_stacksize_np(thread)
+            var size = CGSize.zero
+            descend(until: end + 1_008 * 1_024) { size = host.sizeThatFits(in: CGSize(width: 390, height: 844)) }
+            XCTAssertGreaterThan(size.height, 0)
+        }
+    }
+
+    @inline(never)
+    private func descend(until limit: Int, _ body: () -> Void) {
+        var marker = 0
+        if withUnsafeMutablePointer(to: &marker, { Int(bitPattern: $0) }) > limit { descend(until: limit, body) } else { body() }
+        withExtendedLifetime(marker) {}
+    }
+
     // The two fixture icons are the only pure red and pure blue on screen.
     private func iconFrames(in window: UIWindow) throws -> (red: CGRect, blue: CGRect) {
         let width = Int(window.bounds.width), height = Int(window.bounds.height)
