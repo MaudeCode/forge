@@ -8,7 +8,7 @@ import { loadConfig } from '../src/config.ts';
 import { promptFor } from '../src/prompts.ts';
 import type { Job } from '../src/store.ts';
 
-// A prompt calls the delivery skill by the name of its folder.
+// A prompt names the delivery skill by its folder.
 const skillFile = (dir: string, name = 'software-factory') => {
   mkdirSync(join(dir, name));
   return join(dir, name, 'SKILL.md');
@@ -34,7 +34,9 @@ test('ticket dispatch supplies the current skill and leaves merge policy to that
       job.modelSelection = { instanceId, model: 'selected-model', options: [] };
       const prompt = promptFor(job, project, c);
       assert.ok(prompt.includes(skill.trim()), 'the dispatched prompt must contain the actual skill, not just its path');
-      assert.ok(prompt.includes(`Use $${name} for this ticket`), `the prompt calls $${name}`);
+      for (const sent of [prompt, promptFor(job, project, c, true)]) {
+        assert.doesNotMatch(sent.replace(skill.trim(), ''), /(?:^|\s)\$[a-z]/, 'T3 loads any skill a prompt mentions as $name, on top of the one supplied here');
+      }
       assert.ok(prompt.includes(`when the supplied ${name} skill's gates pass`), name);
       assert.match(prompt, /authorized by the user's Forge scheduler/);
       assert.doesNotMatch(prompt, /Only approved=true|normal structured user merge prompt|safe merged-work cleanup/);
