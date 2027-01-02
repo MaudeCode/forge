@@ -418,6 +418,20 @@ final class LiveStoreTests: XCTestCase {
         XCTAssertEqual(explicit.badges?["/"], 3, "Manual refresh must still contact Forge")
     }
 
+    func testRelaunchKeepsStartOptionsIncludingOverrides() throws {
+        let file = try directory().appending(path: "saved")
+        func relaunch(_ store: LiveStore? = nil) throws -> LiveStore {
+            store?.suspend()
+            return try LiveStore(file: file, transport: Peer())
+        }
+        let store = try relaunch()
+        store.rememberStart(["provider": "codex", "model": "auto", "limits": "idle,reserve"])
+        let reopened = try relaunch(store)
+        XCTAssertEqual(reopened.startDraft, ["provider": "codex", "model": "auto", "limits": "idle,reserve"])
+        reopened.rememberStart(reopened.startDraft.merging(["limits": ""]) { _, new in new })
+        XCTAssertEqual(try relaunch(reopened).startDraft["limits"], "")
+    }
+
     func testRelaunchRestoresProtectedQueueRowsWithoutRestoringCommands() async throws {
         let root = try directory(), peer = Peer()
         func open(_ session: String = "installed", host: String = "forge.example") throws -> LiveStore {
