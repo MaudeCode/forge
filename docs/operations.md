@@ -159,7 +159,7 @@ Set the page's provider and override controls, then press Run; the model is chos
 
 A running Epic shows its providers or model, its overrides, any hidden tickets keeping it open, and Cancel Epic. Open it to change the providers, model or overrides in its panel, or right-click it on Epics, Your queue or Now and choose **Change provider** or **Change overrides**. Changes in the panel are saved at once, and those in a menu's dialog when you choose Save. Each applies to the tickets it starts next; running tickets keep what they started with. Each Epic appears once: an Epic run again after a cancelled run shows only the later run.
 
-Each Epic sits under the project that has most of its tickets. Groups follow the project order in Settings → Projects. Within each project, pinned Epics come first, followed by Running, Ready and Can't start. Within each of those groups, titles that start with a number come first in numeric order (1, 2, 10). Ties and unnumbered titles keep their queue order.
+Each Epic sits under the project that has most of its tickets. Groups follow the project order in Settings → Projects. Within each project, pinned Epics come first, followed by Running, Ready and Can't start. Running Epics also lead the pinned ones, and each running row says **Running**, or **Needs you** when one of its tickets waits for you. Within each of those groups, titles that start with a number come first in numeric order (1, 2, 10). Ties and unnumbered titles keep their queue order.
 
 Select anywhere on a group's title bar to close or open it. The browser remembers which groups you closed, and a running Epic's link from Now opens the group that holds it. Pick another order in the filter panel, such as Queue order, to group Epics by state instead.
 

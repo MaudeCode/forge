@@ -693,6 +693,13 @@ a > .project-icon { margin-right: 4px; }
   font-size: inherit;
   font-weight: 500;
 }
+/* Among rows that do not say their state, a running Epic's stands out. */
+.epic-group .meta .epic-running {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 15%, var(--bg));
+  font-weight: 600;
+}
 .meta .tag-label {
   color: var(--muted);
   font-weight: 400;

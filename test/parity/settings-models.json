@@ -2,7 +2,7 @@
   "surface": "/settings/models",
   "owner": "hosted/models",
   "build": "forge-dashboard-v1",
-  "revision": "bf40573011fffa3ab03c48860082bc12ec188d29f686e64c6658a8a06b5bd38f",
+  "revision": "3594741bd973ef8573566859716b90ca78fc58b4b52f7d9a392778de22e0c6c7",
   "result": "passed",
   "passed": [
     "catalog.refresh",
