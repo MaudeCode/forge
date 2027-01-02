@@ -132,9 +132,6 @@ public final class LiveStore: ObservableObject {
         settings.localCache = tabCache
         self.transport = transport
         cache = try LiveCache.read(file)
-        // Provider and model are preferences. Bypassing limits is a choice
-        // for the current session only, including upgrades from older builds.
-        cache.startDraft?["limits"] = nil
         if cache.sectionFolds == nil { cache.sectionFolds = cache.epicFolds }
         cache.epicFolds = nil
         settings.sessionExpired = { [weak self] in self?.logout() }
