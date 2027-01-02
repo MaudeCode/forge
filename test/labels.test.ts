@@ -320,17 +320,17 @@ for (const [list, statuses, changed] of [['eligibility', ['todo'], 'other'], ['s
   } finally { abort.abort(); await stream; }
 });
 
-for (const [list, statuses] of [['eligibility', ['todo']], ['snapshot', undefined]] as const) test(`reading one ticket during a read of the ${list} spoils it only when the list is older`, async t => {
+for (const [list, statuses] of [['eligibility', ['todo']], ['snapshot', undefined]] as const) test(`reading one ticket during a read of the ${list} spoils it only when the list is older or lacks it`, async t => {
   let controller!: ReadableStreamDefaultController<Uint8Array>, reads = 0, version = 1, connected = false;
   const f = fixture(t, async url => {
     if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
     if (url.pathname.endsWith('/tickets/ticket')) return json({ ticket: ticket({ version }), readiness: { ready: true, reasons: [] } });
     if (/\/(snapshot|eligibility)$/.test(url.pathname)) {
       reads++;
-      const listed = ticket({ version });
+      const listed = [ticket({ version })].filter(() => reads !== 4);
       if (reads === 2) version = 2;
       await f.client.task('ticket', 'project');
-      return json(list === 'snapshot' ? snapshot([listed]) : { items: [{ ticket: listed, readiness: { ready: true, reasons: [] } }], total: 1 });
+      return json(list === 'snapshot' ? snapshot(listed) : { items: listed.map(row => ({ ticket: row, readiness: { ready: true, reasons: [] } })), total: listed.length });
     }
     return new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { headers: { 'content-type': 'text/event-stream' } });
   });
@@ -340,8 +340,11 @@ for (const [list, statuses] of [['eligibility', ['todo']], ['snapshot', undefine
   try {
     await until(() => !!controller); send('checkpoint', '5', { cursor: '5' }); await until(() => connected);
     assert.deepEqual([(await tasks())[0].version, reads], [1, 1], 'an unchanged ticket leaves the list alone');
-    send('change', '6', { id: '6', projectId: 'project', ticketId: null, type: 'project.updated' }); await turn(); await turn();
+    const forget = async (id: string) => { send('change', id, { id, projectId: 'project', ticketId: null, type: 'project.updated' }); await turn(); await turn(); };
+    await forget('6');
     assert.deepEqual([(await tasks())[0].version, reads], [2, 3], 'a newer ticket refuses the older list, which is read again');
+    await forget('7');
+    assert.deepEqual([(await tasks()).length, reads], [1, 5], 'a ticket created meanwhile refuses the list without it');
   } finally { abort.abort(); await stream; }
 });
 

@@ -72,6 +72,8 @@ export class Kanvil implements Tracker {
   private position?: string;
   private readonly projectStreams = new Map<string, ProjectStream>();
   private readonly tasksById = new Map<string, Ticket>();
+  // The tickets read one by one while each list loads.
+  private readonly loading = new Set<Map<string, Ticket>>();
   private readonly relationCache = new Map<string, Map<boolean, { pending: Promise<TicketRelation[]>; references?: Set<string> }>>();
   private readonly snapshots = new Map<string, ProjectionRead<Snapshot>>();
   private readonly eligibility = new Map<string, ProjectionRead<Ticket[]>>();
@@ -309,25 +311,37 @@ export class Kanvil implements Tracker {
       try { return await read(); } catch (error) { if (!(error instanceof ChangedDuringRead) || attempt === READ_ATTEMPTS) throw error; }
     }
   }
+  // Refuses a list that a change event or a direct ticket read overtook while it loaded. Eligibility omits archived tickets.
+  // `keep` runs in the same turn as that check, so no change can land between them.
+  private async current<T, R>(name: 'eligibility' | 'snapshot', projectId: string, load: () => Promise<T>, tickets: (list: T) => { id: string; version: number }[], keep: (list: T) => R): Promise<R> {
+    const before = this.generations(), direct = new Map<string, Ticket>();
+    this.loading.add(direct);
+    try {
+      const list = await load(), versions = new Map(tickets(list).map(row => [row.id, row.version]));
+      const overtaken = [...direct.values()].some(task => task.projectId === projectId
+        && (versions.has(task.id) || name === 'snapshot' || !task.archived) && (versions.get(task.id) ?? 0) < (task.version ?? 0));
+      if (overtaken || !this.unchanged(before, [projectId])) throw new ChangedDuringRead(name);
+      return keep(list);
+    } finally { this.loading.delete(direct); }
+  }
   private eligibleTasks(projectId: string) { return this.reread(() => this.readEligibility(projectId)); }
   private async readEligibility(projectId: string): Promise<Ticket[]> {
     await this.ownedProject(projectId);
     if (!this.eligibility.has(projectId)) {
-      const generation = this.generations();
       const pending = new ReadContext().run(async () => {
         const ids = new Set<string>();
-        const { items } = await this.allPages(`/projects/${encodeURIComponent(projectId)}/eligibility`, z.object({ ticket: nativeTicket, readiness: readinessSchema }), {
+        return this.current('eligibility', projectId, () => this.allPages(`/projects/${encodeURIComponent(projectId)}/eligibility`, z.object({ ticket: nativeTicket, readiness: readinessSchema }), {
           name: 'eligibility', query: { view: 'full' }, check: ({ ticket, readiness }) => {
             if (ids.has(ticket.id) || ticket.projectId !== projectId || ticket.archived) throw new Error('Kanvil eligibility ownership mismatch');
             ids.add(ticket.id);
             // Registered page by page: a blocker that changes while a later page is read must fail the check below.
             for (const reason of readiness.reasons) if (reason.ticketId) this.dependent(reason.ticketId, projectId);
           },
+        }), ({ items }) => items.map(item => item.ticket), ({ items }) => {
+          const tasks: Ticket[] = items.map(({ ticket, readiness }) => ({ ...normalized(ticket), readiness }));
+          for (const task of tasks) this.rememberTask(task);
+          return tasks;
         });
-        const tasks: Ticket[] = items.map(({ ticket, readiness }) => ({ ...normalized(ticket), readiness }));
-        if (!this.unchanged(generation, [projectId]) || this.outdated(items.map(item => item.ticket))) throw new ChangedDuringRead('eligibility');
-        for (const task of tasks) this.rememberTask(task);
-        return tasks;
       });
       if (!this.watching) return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
       const entry: ProjectionRead<Ticket[]> = { pending };
@@ -349,7 +363,6 @@ export class Kanvil implements Tracker {
     });
   }
   async findTask(key: string, projectId: string) { await this.ownedProject(projectId); return this.task(key, projectId); }
-  private outdated(rows: readonly { id: string; version: number }[]) { return rows.some(row => (this.tasksById.get(row.id)?.version ?? 0) > row.version); }
   private rememberTask(task: Ticket) {
     // A new parent cannot yet have the child in its cached relations.
     if (task.parentId && task.parentId !== this.tasksById.get(task.id)?.parentId) this.relationCache.delete(task.parentId);
@@ -369,17 +382,17 @@ export class Kanvil implements Tracker {
   }
   private snapshot(projectId: string) { return this.reread(() => this.readSnapshot(projectId)); }
   private async readSnapshot(projectId: string): Promise<Snapshot> {
-    const read = async () => {
-      const revision = this.generations();
+    const read = () => this.current('snapshot', projectId, async () => {
       const snapshot = snapshotSchema.parse(await this.request(`/snapshot?projectId=${encodeURIComponent(projectId)}`));
       if (snapshot.project.id !== projectId || snapshot.tickets.some(t => t.projectId !== projectId) || !await this.inWorkspace(snapshot.project)) throw new Error('Kanvil snapshot ownership mismatch');
-      if (!this.unchanged(revision, [projectId]) || this.outdated(snapshot.tickets)) throw new ChangedDuringRead('snapshot');
+      return snapshot;
+    }, snapshot => snapshot.tickets, snapshot => {
       const tickets = immutableProjection(snapshot.tickets.map(normalized));
       const byId = new Map(tickets.map(ticket => [ticket.id, ticket]));
       this.pruneMissing(projectId, byId);
       for (const ticket of tickets) this.rememberTask(ticket);
       return { cursor: snapshot.cursor, tickets, byId };
-    };
+    });
     if (!this.watching) return read();
     if (!this.connected) throw new Error('Kanvil event stream is not synchronized');
     await this.ensureProjectStream(projectId);
@@ -422,6 +435,7 @@ export class Kanvil implements Tracker {
       const { id: ticketId, version } = result.ticket;
       const previous = this.tasksById.get(ticketId)?.version;
       if (previous && previous > version) return task;
+      for (const direct of this.loading) direct.set(ticketId, task);
       // A write readback can beat the feed. Publish it without advancing the SSE cursor.
       if (!this.dirty.get(projectId)?.has(ticketId) && (previous && previous < version || !this.projectionsHold(task, version, true))) {
         this.invalidateReadiness(projectId, ticketId);
