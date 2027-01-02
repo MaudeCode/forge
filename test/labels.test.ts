@@ -107,6 +107,7 @@ test('configured workspaces supply projects, ticket reads and Epics without acce
   });
   const client = new Kanvil(f.client.config, [{ trackerProjectId: 'second', trackerWorkspaceId: 'other' }]);
   t.after(() => client.close());
+  await assert.doesNotReject(client.tasks('sibling', undefined, true), 'the first read after a start can be of an unmapped inbox in a configured workspace');
   assert.deepEqual((await client.workspaces()).map(w => w.id), ['workspace', 'other']);
   assert.deepEqual((await client.projects()).map(p => [p.id, p.quarantined]), [['second', true], ['sibling', false]]);
   await assert.doesNotReject(client.tasks('sibling', undefined, true), 'historical import scans can read an unmapped sibling in a discovered workspace');
@@ -316,6 +317,31 @@ for (const [list, statuses, changed] of [['eligibility', ['todo'], 'other'], ['s
     spoil = 1;
     const tasks = await f.client.tasks('project', statuses && [...statuses]);
     assert.deepEqual([reads, [...new Set(tasks.map(task => task.title))]], [6, ['Read 6']], 'the spoiled list is never returned');
+  } finally { abort.abort(); await stream; }
+});
+
+for (const [list, statuses] of [['eligibility', ['todo']], ['snapshot', undefined]] as const) test(`reading one ticket during a read of the ${list} spoils it only when the list is older`, async t => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>, reads = 0, version = 1, connected = false;
+  const f = fixture(t, async url => {
+    if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
+    if (url.pathname.endsWith('/tickets/ticket')) return json({ ticket: ticket({ version }), readiness: { ready: true, reasons: [] } });
+    if (/\/(snapshot|eligibility)$/.test(url.pathname)) {
+      reads++;
+      const listed = ticket({ version });
+      if (reads === 2) version = 2;
+      await f.client.task('ticket', 'project');
+      return json(list === 'snapshot' ? snapshot([listed]) : { items: [{ ticket: listed, readiness: { ready: true, reasons: [] } }], total: 1 });
+    }
+    return new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const send = (event: string, id: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${event}\nid: ${id}\ndata: ${JSON.stringify(data)}\n\n`));
+  const abort = new AbortController(), stream = f.client.subscribe(() => { connected = true; }, abort.signal);
+  const tasks = () => f.client.tasks('project', statuses && [...statuses]);
+  try {
+    await until(() => !!controller); send('checkpoint', '5', { cursor: '5' }); await until(() => connected);
+    assert.deepEqual([(await tasks())[0].version, reads], [1, 1], 'an unchanged ticket leaves the list alone');
+    send('change', '6', { id: '6', projectId: 'project', ticketId: null, type: 'project.updated' }); await turn(); await turn();
+    assert.deepEqual([(await tasks())[0].version, reads], [2, 3], 'a newer ticket refuses the older list, which is read again');
   } finally { abort.abort(); await stream; }
 });
 

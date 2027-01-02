@@ -94,6 +94,13 @@ export class Kanvil implements Tracker {
     const mapped = this.mappings.find(p => p.trackerProjectId === projectId);
     return mapped ? mapped.trackerWorkspaceId ?? this.config.workspaceId : this.projectWorkspaces.get(projectId) ?? this.config.workspaceId;
   }
+  // An inbox or sibling project is not configured with its workspace, so find that before refusing one.
+  private async inWorkspace(project: { id: string; workspaceId: string }) {
+    if (project.workspaceId === this.workspaceId(project.id)) return true;
+    if (this.projectWorkspaces.has(project.id) || this.mappings.some(p => p.trackerProjectId === project.id)) return false;
+    await this.projects();
+    return project.workspaceId === this.workspaceId(project.id);
+  }
   private workspaceIds() { return [...new Set([this.config.workspaceId, ...this.mappings.map(p => this.workspaceId(p.trackerProjectId))])]; }
   async connect(signal?: AbortSignal) { signal?.throwIfAborted(); this.headers(); }
   private headers() {
@@ -282,7 +289,7 @@ export class Kanvil implements Tracker {
   }
   async project(projectId: string): Promise<TrackerProject> {
     const project = projectSchema.parse(await this.request(`/projects/${encodeURIComponent(projectId)}`));
-    if (project.id !== projectId || project.workspaceId !== this.workspaceId(projectId)) throw new Error('Kanvil project workspace mismatch');
+    if (project.id !== projectId || !await this.inWorkspace(project)) throw new Error('Kanvil project workspace mismatch');
     return { ...project, slug: project.key };
   }
   private async ownedProject(projectId: string): Promise<void> {
@@ -318,7 +325,7 @@ export class Kanvil implements Tracker {
           },
         });
         const tasks: Ticket[] = items.map(({ ticket, readiness }) => ({ ...normalized(ticket), readiness }));
-        if (!this.unchanged(generation, [projectId])) throw new ChangedDuringRead('eligibility');
+        if (!this.unchanged(generation, [projectId]) || this.outdated(items.map(item => item.ticket))) throw new ChangedDuringRead('eligibility');
         for (const task of tasks) this.rememberTask(task);
         return tasks;
       });
@@ -342,6 +349,7 @@ export class Kanvil implements Tracker {
     });
   }
   async findTask(key: string, projectId: string) { await this.ownedProject(projectId); return this.task(key, projectId); }
+  private outdated(rows: readonly { id: string; version: number }[]) { return rows.some(row => (this.tasksById.get(row.id)?.version ?? 0) > row.version); }
   private rememberTask(task: Ticket) {
     // A new parent cannot yet have the child in its cached relations.
     if (task.parentId && task.parentId !== this.tasksById.get(task.id)?.parentId) this.relationCache.delete(task.parentId);
@@ -364,8 +372,8 @@ export class Kanvil implements Tracker {
     const read = async () => {
       const revision = this.generations();
       const snapshot = snapshotSchema.parse(await this.request(`/snapshot?projectId=${encodeURIComponent(projectId)}`));
-      if (snapshot.project.id !== projectId || snapshot.project.workspaceId !== this.workspaceId(projectId) || snapshot.tickets.some(t => t.projectId !== projectId)) throw new Error('Kanvil snapshot ownership mismatch');
-      if (!this.unchanged(revision, [projectId])) throw new ChangedDuringRead('snapshot');
+      if (snapshot.project.id !== projectId || snapshot.tickets.some(t => t.projectId !== projectId) || !await this.inWorkspace(snapshot.project)) throw new Error('Kanvil snapshot ownership mismatch');
+      if (!this.unchanged(revision, [projectId]) || this.outdated(snapshot.tickets)) throw new ChangedDuringRead('snapshot');
       const tickets = immutableProjection(snapshot.tickets.map(normalized));
       const byId = new Map(tickets.map(ticket => [ticket.id, ticket]));
       this.pruneMissing(projectId, byId);
@@ -415,7 +423,7 @@ export class Kanvil implements Tracker {
       const previous = this.tasksById.get(ticketId)?.version;
       if (previous && previous > version) return task;
       // A write readback can beat the feed. Publish it without advancing the SSE cursor.
-      if (!this.dirty.get(projectId)?.has(ticketId) && (previous && previous < version || !this.projectionsHold(task, version))) {
+      if (!this.dirty.get(projectId)?.has(ticketId) && (previous && previous < version || !this.projectionsHold(task, version, true))) {
         this.invalidateReadiness(projectId, ticketId);
         this.revision++;
         this.invalidateRelations(ticketId);
@@ -523,11 +531,12 @@ export class Kanvil implements Tracker {
     } else snapshot.byId.delete(ticketId);
     if (!this.refreshes.has(projectId)) snapshot.tickets = Object.freeze([...snapshot.byId.values()]);
   }
-  // A pending projection cannot vouch for a version. A completed eligibility list excludes archived tickets.
-  private projectionsHold(task: Ticket, version: number) {
+  // A pending projection cannot vouch for a version, except to a direct read: it compares its rows with that read when it finishes.
+  // A completed eligibility list excludes archived tickets.
+  private projectionsHold(task: Ticket, version: number, direct = false) {
     const snapshot = this.snapshots.get(task.projectId), eligibility = this.eligibility.get(task.projectId);
-    if (snapshot && (snapshot.value?.byId.get(task.id)?.version ?? 0) < version) return false;
-    if (!eligibility) return true;
+    if (snapshot && (snapshot.value || !direct) && (snapshot.value?.byId.get(task.id)?.version ?? 0) < version) return false;
+    if (!eligibility || direct && !eligibility.value) return true;
     const listed = eligibility.value?.find(t => t.id === task.id);
     return listed ? (listed.version ?? 0) >= version : !!eligibility.value && !!task.archived;
   }
