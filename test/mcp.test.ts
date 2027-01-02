@@ -49,8 +49,13 @@ test('a queue and a plan too large for one reply stay readable and page in full'
   f.store.set('upNext', JSON.stringify({ at: '2026-01-01T00:00:00.000Z', tickets: [other, ...tickets], held: [{ key: 'FIX-700', code: 'blocked', reason: 'Blocked', projectId: 'FIX' }], onHold: [], manual: { tickets: [], held: [], onHold: [] } }));
   f.store.savePlan({ id: 'big', createdAt: new Date().toISOString(), epic: { id: 'epic', title: 'Launch' }, tickets: tickets.slice(0, 300).map((_, i) => blockedTicket(i, i ? [`task-${i - 1}`] : [])), dismissed: ['task-1'], model: 'sol', overrideLimits: [], state: 'active' });
 
+  await f.run();
+  const job = f.store.jobs()[0];
+  for (let i = 0; i < 16; i++) f.store.save({ ...job, id: `done-${i}`, requestId: `done-${i}`, threadId: `done-${i}`, taskId: null, ticketKey: null, projectId: i ? 'other' : 'FIX', state: 'complete', completedAt: `2026-01-01T00:00:${String(i).padStart(2, '0')}.000Z` });
+
   const all = await status({}), mine = await status({ project: f.c.projects[0].githubRepo });
   assert.deepEqual([all.upNext.total, mine.upNext.total, mine.upNext.held, mine.upNext.tickets[0].key], [601, 600, 1, 'FIX-0']);
+  assert.deepEqual([all.recent.length, mine.recent.map((run: Job) => run.id)], [15, ['done-0']], 'newer runs of other projects do not hide this one');
   assert.deepEqual([all.plans[0].id, all.plans[0].done, all.plans[0].total], ['big', 0, 300]);
   for (const [args, expected] of [[{ list: 'upNext', project: 'FIX', limit: 100 }, tickets], [{ planId: 'big' }, tickets.slice(0, 300)]] as const) {
     const read: { id: string; blockedBy?: string[]; dismissed?: boolean }[] = [];

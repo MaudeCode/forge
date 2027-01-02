@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { githubRepoPattern } from '../web/lib/format.js';
 import type { Config } from './config.ts';
 import { readStatus } from './status.ts';
-import { jobLabel, planTickets, type Plan, type Store } from './store.ts';
+import { jobLabel, planTickets, type Job, type Plan, type Store } from './store.ts';
 
 // Claude Code refuses an MCP reply over 25,000 tokens. JSON full of IDs runs to about two characters a token.
 const REPLY_CHARS = 30_000;
@@ -85,17 +85,19 @@ export function agentStatus(c: Config, store: Store, input: z.infer<typeof statu
     return paged({ plan: planSummary(plan) }, planTickets(plan).map(ticket => planTicket({ ...ticket, dismissed: plan.dismissed?.includes(ticket.id) || undefined })));
   }
   const matches = input.project ? projectMatch(c, input.project) : () => true;
-  if (input.project && !c.projects.some(p => matches(p.trackerProjectId))) throw new Error(`No configured project matches ${input.project}`);
+  const projectIds = input.project ? c.projects.map(p => p.trackerProjectId).filter(matches) : undefined;
+  if (projectIds && !projectIds.length) throw new Error(`No configured project matches ${input.project}`);
   const mine = (rows: Row[] = []) => rows.filter(row => matches(row.projectId));
   const upNext = readStatus(c, store, ['upNext']).upNext;
   const lists = { upNext: mine(upNext?.tickets), held: mine(upNext?.held), onHold: mine(upNext?.onHold), manual: mine([...upNext?.manual?.tickets ?? [], ...upNext?.manual?.held ?? [], ...upNext?.manual?.onHold ?? []]) };
   if (input.list) return paged({ list: input.list, at: upNext?.at }, lists[input.list].map(queueTicket), 25);
-  const status = readStatus(c, store, ['enabled', 'concurrency', 'decision', 'plans', 'recent']);
+  const status = readStatus(c, store, ['enabled', 'concurrency', 'decision', 'plans']);
+  const runs = (jobs: Omit<Job, 'command'>[]) => jobs.map(job => run({ ...job, label: jobLabel(job) }));
   return {
     enabled: status.enabled, concurrency: status.concurrency, decision: agentDecision(status.decision),
-    jobs: mine(store.activeJobs().map(job => ({ ...job, label: jobLabel(job) }))).map(run),
+    jobs: runs(store.activeJobs().filter(job => matches(job.projectId))),
     plans: status.plans.filter(plan => planTickets(plan).some(ticket => matches(ticket.projectId))).map(planSummary),
     upNext: { at: upNext?.at, total: lists.upNext.length, held: lists.held.length, onHold: lists.onHold.length, manual: lists.manual.length, tickets: lists.upNext.slice(0, SUMMARY_TICKETS).map(queueTicket) },
-    recent: mine(status.recent).map(run),
+    recent: runs(store.recentJobs(projectIds)),
   };
 }
