@@ -108,7 +108,7 @@ export function EpicRow({ epic, show, narrowed, extra, menu = false, grouped = f
       toggle=${{ expanded: opens ? open : undefined, disabled: !opens, onClick: () => toggleEpic(id), label: `${open ? "Hide" : "Show"} the tickets of ${epic.title}` }}
       link=${{ href: `?epic=${encodeURIComponent(id)}`, onClick: epicClick(id), "aria-current": epicPanel.value === id ? "true" : undefined }}
       mark=${html`<${Mark} tone=${tone} progress=${percentDone(epic)} label=${`${label}${progress ? `, ${progress}` : ""}`} />`}
-      badge=${html`<${EpicProjects} epic=${epic} names=${grouped ? undefined : "main"} /><${Tag} tone=${tone}>${label}<//>`}
+      badge=${html`<${EpicProjects} epic=${epic} names=${grouped ? undefined : "main"} /><${Tag} tone=${tone} class=${running && !epic.epic.after && (grouped || pins.value.has(id)) ? "epic-running" : ""}>${label}<//>`}
       actions=${!started && html`<${EpicStart} epic=${epic} />`}
       openLabel="Open Epic" context=${html`<${EpicPin} epic=${epic} />${running && !menu && html`<${EditPlan} plan=${epic} />`}`}
       menu=${menu}
@@ -161,9 +161,10 @@ export function EpicDetail({ epic, detail }) {
 const stateOrder = ["Pinned", "Running", "Queued", "Ready", "Can't start"];
 const stateOf = epic => epic.epic?.after ? "Queued" : epic.state ? "Running" : epic.startBlock ? "Can't start" : "Ready";
 const groupOf = ({ epic }) => pins.value.has(epicId(epic)) ? "Pinned" : stateOf(epic);
-// Within a state, put numbered titles first. Equal numbers and unnumbered titles keep queue order.
+// Running Epics lead the pinned ones too. Then numbered titles come first; equal numbers and unnumbered titles keep queue order.
 const epicNumber = ({ epic }) => Number(epic.title.match(/^\s*\d+/)?.[0] ?? Number.MAX_VALUE);
-const byProjectState = (a, b) => stateOrder.indexOf(groupOf(a)) - stateOrder.indexOf(groupOf(b)) || epicNumber(a) - epicNumber(b);
+const isRunning = ({ epic }) => stateOf(epic) === "Running";
+const byProjectState = (a, b) => stateOrder.indexOf(groupOf(a)) - stateOrder.indexOf(groupOf(b)) || isRunning(b) - isRunning(a) || epicNumber(a) - epicNumber(b);
 // A link that names an Epic opens the group that holds it, by state and by project, so the Epic is on screen whichever
 // order the page shows.
 export const showGroupOf = (id, epic = epicById(id), pinned = pins.value.has(id)) => {

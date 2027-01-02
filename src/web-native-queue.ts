@@ -347,7 +347,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
     }, t, pending)) : [];
     const priority = tickets.toSorted(orderBy("priority"))[0]?.priority;
     const createdAt = tickets.map(t => t.createdAt).sort().at(-1);
-    return [{ project, group, rank, row, members, finished, priority, createdAt, number: Number(title.match(/^\s*\d+/)?.[0] ?? Infinity) }];
+    return [{ project, group, rank, running: state === "Running", row, members, finished, priority, createdAt, number: Number(title.match(/^\s*\d+/)?.[0] ?? Infinity) }];
   });
   if (selected) {
     const data = detailSchema.safeParse(await readEpic(selected)).data;
@@ -380,7 +380,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
         section("discussion", "Discussion", discussion, data.comments.length)] };
   }
   items.sort((a,b) => Number(!!a.finished) - Number(!!b.finished) || (sort === "project"
-    ? a.project - b.project || a.rank - b.rank || a.number - b.number
+    ? a.project - b.project || a.rank - b.rank || Number(b.running) - Number(a.running) || a.number - b.number
     : a.rank - b.rank || orderBy(sort)(a, b)));
   const grouped = Map.groupBy(items, item => item.group);
   const sections = [...grouped].map(([group, rows]) => ({

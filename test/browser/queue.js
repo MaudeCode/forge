@@ -916,7 +916,7 @@ async function editEpicFromMenu() {
   } finally { window.fetch = oldFetch; }
 }
 // Epics spread over two configured projects and none, for the By project groups.
-async function showProjectEpics() {
+async function showProjectEpics(extra) {
   const member = (n, projectId, extra) => epicTicket(n, { projectId, ...extra });
   const epic = (id, tickets, extra) => ({ id, title: id, restrictedCount: 0, planId: null, tickets, ...extra });
   await showEpics({ plans: [], epics: [
@@ -927,7 +927,7 @@ async function showProjectEpics() {
     epic("2. Ready alpha", [member(9, "p")]),
     epic("Unreadable", []),
     epic("Elsewhere", [member(10, "other"), member(11, "other"), member(12, "q", { outside: true })]),
-  ] });
+  ], ...extra });
 }
 const epicProject = (title) => [...epicSection(title).querySelectorAll(".next-wrap .epic-projects > span")].find((e) => e.checkVisibility())?.textContent;
 const groupTitle = (g) => g.querySelector("summary").firstChild.textContent;
@@ -959,6 +959,17 @@ async function epicProjects() {
     await closeFilters();
     assert(epicGroupList() === "Ready:Mostly beta+1. Start+10. Tied+2. Ready alpha+Unreadable+Elsewhere,Can't start:1. Blocked alpha", `Queue order groups Epics by state: ${epicGroupList()}`);
     assert(["Mostly beta", "10. Tied", "Elsewhere"].map(epicProject).join() === "Beta,Alpha,", `outside its project's group a row names its project: ${["Mostly beta", "10. Tied", "Elsewhere"].map(epicProject)}`);
+    // Two running Epics, one of them pinned below two other pins by number and by queue order.
+    const run = (id, n) => ({ id: `${id}-plan`, state: "active", createdAt: "2026-01-02T00:00:00Z", model: "auto", overrideLimits: [], epic: { id, title: id }, tickets: [epicTicket(n)] });
+    await showProjectEpics({ plans: [run("3. Live", 20), run("9. Pinned live", 21)], pinnedEpics: ["1. Start", "2. Ready alpha", "9. Pinned live"] });
+    assert(epicGroupList().startsWith("Alpha:9. Pinned live+1. Start+2. Ready alpha+3. Live+10. Tied+1. Blocked alpha,"), `running Epics lead the pinned ones, then the rest of their project: ${epicGroupList()}`);
+    const says = () => [...root.querySelectorAll(".epic-group .epic .next-wrap .meta > .tag")].filter((e) => e.checkVisibility()).map((e) => `${epicTitleOf(e.closest(".epic"))}:${e.textContent}`).join();
+    assert(says() === "9. Pinned live:Running,3. Live:Running", `only running Epics say their state under a project: ${says()}`);
+    assert(document.documentElement.scrollWidth <= innerWidth, "the state keeps the rows inside the page");
+    await openFilters();
+    byText('[role="radio"]', "Queue order", dialog()).click(); await settle();
+    await closeFilters();
+    assert(says() === "9. Pinned live:Running", `under Running the heading says it, under Pinned the row does: ${says()}`);
     stateTab("Up next").click(); await settle();
     await openFilters();
     assert(!byText('[role="radio"]', "By project", dialog()), "Up next does not offer By project");

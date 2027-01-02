@@ -1590,6 +1590,16 @@ test("native Epic rows, detail and tag filter use the Epic's labels, and a row o
   assert.deepEqual((await read()).sections.find((s: any) => s.id === "mine").rows.map((r: any) => r.detail), ["Auto · 0 of 1 done · Example · web", "Auto · 0 of 1 done · Example"]);
 });
 
+test("native Epics by project list pinned ones first, running ahead of the other pins", async t => {
+  const { f, read } = await queueFixture(t);
+  f.settings = { projects: [{ key: "APP", name: "Example", trackerProjectId: "app" }] };
+  const tickets = [{ id: "m1", key: "APP-1", title: "Build", projectId: "app", labels: [], blockedBy: [] }];
+  const run = (id: string) => ({ id: id + "-plan", state: "active", model: "auto", overrideLimits: [], createdAt: "2026-01-01", epic: { id, title: id }, tickets });
+  f.queue = { epics: ["1. Ready", "2. Pinned"].map(id => ({ id, title: id, tickets })), plans: [run("3. Live"), run("9. Pinned live")], pinnedEpics: ["2. Pinned", "9. Pinned live"] };
+  assert.deepEqual((await read({ address: "view=epics" })).sections.flatMap((s: any) => s.rows).map((r: any) => r.text),
+    ["9. Pinned live", "2. Pinned", "3. Live", "1. Ready"]);
+});
+
 test("mobile rows name the projects whose icons they show, an Epic's main one first", async t => {
   const { f, read } = await queueFixture(t);
   f.settings = { projects: [{ key: "API", name: "Server", trackerProjectId: "api" }, { key: "APP", name: "Example", trackerProjectId: "app" }] };

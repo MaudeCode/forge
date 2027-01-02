@@ -975,8 +975,8 @@ h1 .crumb::after {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* Open Epics sit under a heading that already says their state. */
-.epic-group .next-wrap .meta > :is(.tag:first-child, .epic-projects + .tag) {
+/* An open Epic's heading or ring says its state. A running one under its project or Pinned says so in words too. */
+.epic-group .next-wrap .meta > :is(.tag:first-child, .epic-projects + .tag):not(.epic-running) {
   display: none;
 }
 .release-versions {
