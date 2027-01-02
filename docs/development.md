@@ -54,7 +54,7 @@ Use `run_timings` over stdio or with the HTTP `read` permission. For example, to
 
 - Filter by `project` (tracker project ID, ticket prefix or `owner/repo`), `ticket` (such as `APP-42`), `jobId`, `kind`, `hasTiming` or `hasPhaseMarks`. The inclusive `since` and `until` bounds apply to creation time and take ISO timestamps with a time zone.
 - `state` defaults to `all`. Use `active` for dispatching, running and waiting jobs, `finished` for complete and dismissed jobs, or any one of those five states. A dismissal ends the clock at `dismissedAt` if the run has no completion timestamp. Older finished runs missing both timestamps contribute zero elapsed time. Active runs use the query time.
-- `sortBy` defaults to `createdAt`. It also accepts `completedAt`, `elapsedMs`, `bucket` with `sortBucket`, or `phase` with `sortPhase`. Missing bucket or phase durations count as zero. `order` defaults to `desc` and accepts `asc`. Page with `offset` (default 0) and `limit` (1–100, default 25).
+- `sortBy` defaults to `createdAt`. It also accepts `completedAt`, `elapsedMs`, `bucket` with `sortBucket`, or `phase` with `sortPhase`. Missing bucket or phase durations count as zero. `order` defaults to `desc` and accepts `asc`. Page with `offset` (default 0) and `limit` (1–100, default 25). A page with large rows can hold fewer runs than `limit`; continue from `nextOffset` until it is absent.
 
 `total` and `aggregate` cover every match before paging. Each aggregate row gives milliseconds and a fractional `share` of its own breakdown. `wallClock` sums [saved time reports](operations.md#time-reports) for the current completion. `phaseDurations` covers all matching runs, including time before the first mark (`pre-mark`) and repeated visits to a phase.
 

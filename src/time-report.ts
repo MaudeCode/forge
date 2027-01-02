@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { STATE_TEXT } from './store-schema.ts';
 import { jobKinds } from './store-types.ts';
-import { boundedTicketKeyPattern, githubRepoPattern, span } from '../web/lib/format.js';
+import { boundedTicketKeyPattern, span } from '../web/lib/format.js';
+import { pageRows, projectFilter, projectMatch } from './agent-status.ts';
 import type { Config } from './config.ts';
 import { jobPhases } from './control.ts';
 import type { GitHub } from './github-client.ts';
@@ -152,7 +153,7 @@ export function readTiming(job: Pick<Job, 'reportPath'>): TimingFile | undefined
 
 const instant = z.iso.datetime({ offset: true });
 export const runTimingInput = z.strictObject({
-  project: z.union([z.string().regex(/^[\w-]{1,128}$/), z.string().max(256).regex(githubRepoPattern)]).optional().describe('Project ID, ticket prefix or owner/repo'),
+  project: projectFilter,
   ticket: z.string().regex(boundedTicketKeyPattern).optional(),
   jobId: z.string().regex(/^[\w-]{1,64}$/).optional(),
   kind: z.enum(jobKinds).optional(),
@@ -178,11 +179,10 @@ export function queryRunTimings(c: Config, store: Store, input: z.infer<typeof r
   const { state = 'all', offset = 0, limit = 25, sortBy = 'createdAt' } = input;
   const now = Date.now(), since = input.since ? Date.parse(input.since) : -Infinity, until = input.until ? Date.parse(input.until) : Infinity;
   const projects = new Map(c.projects.map(p => [p.trackerProjectId, p]));
-  const project = input.project?.toLowerCase(), ticket = input.ticket?.toUpperCase();
+  const inProject = input.project ? projectMatch(c, input.project) : () => true, ticket = input.ticket?.toUpperCase();
   const isFinished = (job: Job) => job.state === 'complete' || job.state === 'dismissed';
   const jobs = store.history().filter(job => {
-    const p = projects.get(job.projectId);
-    if (project && job.projectId !== input.project && p?.key.toLowerCase() !== project && p?.githubRepo.toLowerCase() !== project) return false;
+    if (!inProject(job.projectId)) return false;
     if (ticket && job.ticketKey !== ticket || input.jobId && job.id !== input.jobId || input.kind && job.kind !== input.kind) return false;
     const created = Date.parse(job.createdAt), finished = isFinished(job);
     if (created < since || created > until) return false;
@@ -254,7 +254,8 @@ export function queryRunTimings(c: Config, store: Store, input: z.infer<typeof r
     wallClock: shares(wall).map(({ name, ...rest }) => ({ bucket: name, ...rest })),
     phaseDurations: shares(phases).map(({ name, ...rest }) => ({ phase: name, ...rest })),
   };
-  return { total: runs.length, aggregate, runs: runs.slice(offset, offset + limit) };
+  const reply = { total: runs.length, aggregate }, { page, next } = pageRows(runs, reply, offset, limit);
+  return { ...reply, ...next, runs: page };
 }
 
 /** The run page's and report endpoint's view: the current completion's timing file with the formatter's rows. */
