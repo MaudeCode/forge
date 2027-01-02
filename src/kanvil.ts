@@ -312,7 +312,7 @@ export class Kanvil implements Tracker {
     }
   }
   // Refuses a list that a change event or a direct ticket read overtook while it loaded. Eligibility omits archived tickets.
-  // `keep` runs in the same turn as that check, so no change can land between them.
+  // `keep` runs in the same turn as that check and publishes the list, so no change or read can land between them.
   private async current<T, R>(name: 'eligibility' | 'snapshot', projectId: string, load: () => Promise<T>, tickets: (list: T) => { id: string; version: number }[], keep: (list: T) => R): Promise<R> {
     const before = this.generations(), direct = new Map<string, Ticket>();
     this.loading.add(direct);
@@ -328,7 +328,8 @@ export class Kanvil implements Tracker {
   private async readEligibility(projectId: string): Promise<Ticket[]> {
     await this.ownedProject(projectId);
     if (!this.eligibility.has(projectId)) {
-      const pending = new ReadContext().run(async () => {
+      const entry = {} as ProjectionRead<Ticket[]>;
+      const pending = entry.pending = new ReadContext().run(async () => {
         const ids = new Set<string>();
         return this.current('eligibility', projectId, () => this.allPages(`/projects/${encodeURIComponent(projectId)}/eligibility`, z.object({ ticket: nativeTicket, readiness: readinessSchema }), {
           name: 'eligibility', query: { view: 'full' }, check: ({ ticket, readiness }) => {
@@ -340,13 +341,12 @@ export class Kanvil implements Tracker {
         }), ({ items }) => items.map(item => item.ticket), ({ items }) => {
           const tasks: Ticket[] = items.map(({ ticket, readiness }) => ({ ...normalized(ticket), readiness }));
           for (const task of tasks) this.rememberTask(task);
-          return tasks;
+          return entry.value = tasks;
         });
       });
       if (!this.watching) return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
-      const entry: ProjectionRead<Ticket[]> = { pending };
       this.eligibility.set(projectId, entry);
-      void pending.then(value => { entry.value = value; }, () => { if (this.eligibility.get(projectId) === entry) this.eligibility.delete(projectId); });
+      void pending.catch(() => { if (this.eligibility.get(projectId) === entry) this.eligibility.delete(projectId); });
     }
     const { pending } = this.eligibility.get(projectId)!;
     return readPhase('kanvil.eligibility', signal => waitFor(pending, signal));
@@ -382,6 +382,7 @@ export class Kanvil implements Tracker {
   }
   private snapshot(projectId: string) { return this.reread(() => this.readSnapshot(projectId)); }
   private async readSnapshot(projectId: string): Promise<Snapshot> {
+    const entry = {} as ProjectionRead<Snapshot>;
     const read = () => this.current('snapshot', projectId, async () => {
       const snapshot = snapshotSchema.parse(await this.request(`/snapshot?projectId=${encodeURIComponent(projectId)}`));
       if (snapshot.project.id !== projectId || snapshot.tickets.some(t => t.projectId !== projectId) || !await this.inWorkspace(snapshot.project)) throw new Error('Kanvil snapshot ownership mismatch');
@@ -391,14 +392,13 @@ export class Kanvil implements Tracker {
       const byId = new Map(tickets.map(ticket => [ticket.id, ticket]));
       this.pruneMissing(projectId, byId);
       for (const ticket of tickets) this.rememberTask(ticket);
-      return { cursor: snapshot.cursor, tickets, byId };
+      return entry.value = { cursor: snapshot.cursor, tickets, byId };
     });
     if (!this.watching) return read();
     if (!this.connected) throw new Error('Kanvil event stream is not synchronized');
     await this.ensureProjectStream(projectId);
     if (!this.snapshots.has(projectId)) {
-      const entry: ProjectionRead<Snapshot> = { pending: new ReadContext().run(read) };
-      entry.pending = entry.pending.then(value => { entry.value = value; return value; }).catch(error => { if (this.snapshots.get(projectId) === entry) this.snapshots.delete(projectId); throw error; });
+      entry.pending = new ReadContext().run(read).catch(error => { if (this.snapshots.get(projectId) === entry) this.snapshots.delete(projectId); throw error; });
       this.snapshots.set(projectId, entry);
     }
     if (this.dirty.get(projectId)?.size || this.refreshes.has(projectId)) await this.refreshChanges(projectId);

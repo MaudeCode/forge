@@ -348,6 +348,34 @@ for (const [list, statuses] of [['eligibility', ['todo']], ['snapshot', undefine
   } finally { abort.abort(); await stream; }
 });
 
+for (const [list, statuses] of [['eligibility', ['todo']], ['snapshot', undefined]] as const) test(`a ticket created as a read of the ${list} ends is never left out of it`, async t => {
+  const left: number[] = [];
+  // Each step answers the direct read one microtask later, from before the list is checked until after it is stored.
+  for (let steps = 0; steps < 60; steps++) {
+    let controller!: ReadableStreamDefaultController<Uint8Array>, reads = 0, connected = false, one!: () => void;
+    const rows = () => [ticket(), ...reads > 1 ? [ticket({ id: 'created' })] : []], answer = Promise.withResolvers<void>();
+    const body = (value: unknown) => Object.assign(json({}), { json: async () => value });
+    const f = fixture(t, async url => {
+      if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
+      if (url.pathname.endsWith('/tickets/created')) { one(); await answer.promise; return body({ ticket: ticket({ id: 'created' }), readiness: { ready: true, reasons: [] } }); }
+      if (/\/(snapshot|eligibility)$/.test(url.pathname)) {
+        if (++reads === 1) { await asked.promise; void (async () => { for (let n = 0; n < steps; n++) await null; answer.resolve(); })(); }
+        return body(list === 'snapshot' ? snapshot(rows()) : { items: rows().map(row => ({ ticket: row, readiness: { ready: true, reasons: [] } })), total: rows().length });
+      }
+      return new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { headers: { 'content-type': 'text/event-stream' } });
+    });
+    const asked = Promise.withResolvers<void>(); one = asked.resolve;
+    const abort = new AbortController(), stream = f.client.subscribe(() => { connected = true; }, abort.signal);
+    const tasks = () => f.client.tasks('project', statuses && [...statuses]);
+    await until(() => !!controller); controller.enqueue(new TextEncoder().encode('event: checkpoint\nid: 5\ndata: {"cursor":"5"}\n\n')); await until(() => connected);
+    await f.client.ensureProjectStream('project');
+    await Promise.all([tasks(), f.client.task('created', 'project')]);
+    if (!(await tasks()).some(task => task.id === 'created')) left.push(steps);
+    abort.abort(); await stream; t.mock.restoreAll();
+  }
+  assert.deepEqual(left, [], 'a list kept without the ticket');
+});
+
 test('selected-ticket children are read while its independent relation request is held', async t => {
   const release = Promise.withResolvers<Response>(); let children = false;
   const f = fixture(t, url => {
