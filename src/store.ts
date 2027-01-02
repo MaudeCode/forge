@@ -189,9 +189,10 @@ export class Store {
     return this.statement(`SELECT kind, thread_id AS threadId FROM job_sources WHERE ${filter}
       (EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_sources.id) OR EXISTS (SELECT 1 FROM job_history WHERE job_history.id = job_sources.id))`).all() as Pick<Job, 'kind' | 'threadId'>[];
   }
-  recentJobs(limit = 15): Omit<Job, 'command'>[] {
+  /** The latest finished runs, of every project or only the given ones. */
+  recentJobs(projectIds?: readonly string[], limit = 15): Omit<Job, 'command'>[] {
     const at = "coalesce(json_extract(data, '$.completedAt'), json_extract(data, '$.dismissedAt'), json_extract(data, '$.createdAt'))";
-    return (['jobs', 'job_history'] as const).flatMap(table => this.statement(`SELECT data, ${at} AS at FROM ${table} WHERE json_extract(data, '$.state') IN ('complete', 'dismissed') AND ${at} > '' ${table === 'job_history' ? 'AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_history.id)' : ''} ORDER BY ${at} DESC LIMIT ?`).all(limit))
+    return (['jobs', 'job_history'] as const).flatMap(table => this.statement(`SELECT data, ${at} AS at FROM ${table} WHERE json_extract(data, '$.state') IN ('complete', 'dismissed') AND ${at} > '' ${projectIds ? "AND json_extract(data, '$.projectId') IN (SELECT value FROM json_each(?))" : ''} ${table === 'job_history' ? 'AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_history.id)' : ''} ORDER BY ${at} DESC LIMIT ?`).all(...projectIds ? [JSON.stringify(projectIds)] : [], limit))
       .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit).map(row => JSON.parse(row.data as string));
   }
   private lock(key: string) {

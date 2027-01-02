@@ -21,23 +21,79 @@ import { dispatchFixture, serviceFixture } from './dispatch-fixture.ts';
 
 const call = (stateDir: string, name: string, args: unknown, config?: Config) => handleMcp(stateDir, { id: 1, method: 'tools/call', params: { name, arguments: args } }, () => config!) as Promise<{ result: { isError?: true; content: { text: string }[] } }>;
 
-test('forge_status reads its fields from the Store, with each run labelled and without its prompt', async t => {
+test('forge_status summarizes the Store, with each run labelled and without its prompt', async t => {
   const f = dispatchFixture(t);
   await f.run();
   const result = await call(f.c.stateDir, 'forge_status', {}, f.c);
   assert.equal(result.result.isError, undefined, result.result.content[0].text);
   const status = JSON.parse(result.result.content[0].text);
-  assert.deepEqual(Object.keys(status), ['enabled', 'concurrency', 'work', 'decision', 'upNext', 'plans', 'jobs', 'recent']);
+  assert.deepEqual(Object.keys(status), ['enabled', 'concurrency', 'decision', 'jobs', 'plans', 'upNext', 'recent']);
   assert.deepEqual(status.concurrency, f.c.concurrency);
   assert.deepEqual(status.jobs.map((job: Job & { label: string }) => [job.id, job.label]), f.store.jobs().map(job => [job.id, job.ticketKey]));
   assert.ok(status.jobs.length && status.jobs.every((job: Job) => !('command' in job)));
 });
 
+// Claude Code refuses an MCP reply over 25,000 tokens, and ID-heavy JSON runs to about two characters a token.
+const READABLE = 50_000;
+const blockedTicket = (i: number, blockedBy: string[] = []) => ({ id: `task-${i}`, key: `FIX-${i}`, title: 'A ticket title of ordinary length '.repeat(3), projectId: 'FIX', status: 'todo', priority: 'high', createdAt: '2026-01-01', runnable: true, blockedBy, done: false });
+
+test('a queue and a plan too large for one reply stay readable and page in full', async t => {
+  const f = dispatchFixture(t), status = async (args: object) => {
+    const { result } = await call(f.c.stateDir, 'forge_status', args, f.c), body = result.content[0].text;
+    assert.equal(result.isError, undefined, body);
+    assert.ok(body.length < READABLE, `${JSON.stringify(args)} returned ${body.length} characters`);
+    return JSON.parse(body);
+  };
+  const tickets = Array.from({ length: 600 }, (_, i) => ({ ...blockedTicket(i), paths: ['src/a.ts'], after: [] }));
+  const other = { ...blockedTicket(900), key: 'OTH-1', projectId: 'other' };
+  f.store.set('upNext', JSON.stringify({ at: '2026-01-01T00:00:00.000Z', tickets: [other, ...tickets], held: [{ key: 'FIX-700', code: 'blocked', reason: 'Blocked', projectId: 'FIX' }], onHold: [], manual: { tickets: [], held: [], onHold: [] } }));
+  f.store.savePlan({ id: 'big', createdAt: new Date().toISOString(), epic: { id: 'epic', title: 'Launch' }, tickets: tickets.slice(0, 300).map((_, i) => blockedTicket(i, i ? [`task-${i - 1}`] : [])), dismissed: ['task-1'], model: 'sol', overrideLimits: [], state: 'active' });
+
+  await f.run();
+  const job = f.store.jobs()[0];
+  for (let i = 0; i < 16; i++) f.store.save({ ...job, id: `done-${i}`, requestId: `done-${i}`, threadId: `done-${i}`, taskId: null, ticketKey: null, projectId: i ? 'other' : 'FIX', state: 'complete', completedAt: `2026-01-01T00:00:${String(i).padStart(2, '0')}.000Z` });
+
+  const all = await status({}), mine = await status({ project: f.c.projects[0].githubRepo });
+  assert.deepEqual([all.upNext.total, mine.upNext.total, mine.upNext.held, mine.upNext.tickets[0].key], [601, 600, 1, 'FIX-0']);
+  assert.deepEqual([all.recent.length, mine.recent.map((run: Job) => run.id)], [15, ['done-0']], 'newer runs of other projects do not hide this one');
+  assert.deepEqual([all.plans[0].id, all.plans[0].done, all.plans[0].total], ['big', 0, 300]);
+  for (const [args, expected] of [[{ list: 'upNext', project: 'FIX', limit: 100 }, tickets], [{ planId: 'big' }, tickets.slice(0, 300)]] as const) {
+    const read: { id: string; blockedBy?: string[]; dismissed?: boolean }[] = [];
+    for (let offset: number | undefined = 0; offset !== undefined;) {
+      const page: { tickets: typeof read; nextOffset?: number } = await status({ ...args, offset });
+      assert.ok(page.tickets.length, 'every page advances');
+      read.push(...page.tickets);
+      offset = page.nextOffset;
+    }
+    assert.deepEqual(read.map(ticket => ticket.id), expected.map(ticket => ticket.id));
+    if ('planId' in args) assert.deepEqual([read[2].blockedBy, read[1].dismissed, read[2].dismissed], [['task-1'], true, undefined]);
+  }
+});
+
+test('forge_status refuses a project, plan or page it cannot answer', async t => {
+  const f = dispatchFixture(t);
+  for (const [args, message] of [[{ project: 'NOPE' }, /No configured project matches NOPE/], [{ planId: 'gone' }, /Plan not found/], [{ limit: 5 }, /list or planId required/], [{ planId: 'a', list: 'held' }, /cannot be combined/]] as const) {
+    const { result } = await call(f.c.stateDir, 'forge_status', args, f.c);
+    assert.equal(result.isError, true, JSON.stringify(args));
+    assert.match(result.content[0].text, message);
+  }
+});
+
+test('an Epic preview keeps its order and blockers, and counts the tickets it leaves out', async t => {
+  const tickets = Array.from({ length: 300 }, (_, i) => blockedTicket(i, i ? [`task-${i - 1}`] : []));
+  const { dir } = await scheduler(t, [], undefined, { reason: 'would-dispatch', kind: 'epic', tickets, wouldStart: ['FIX-0'], dispatches: [{ reason: 'waiting-for-idle', quota: { windows: [] }, wouldWait: ['FIX-1'] }] });
+  const { result } = await call(dir, 'dispatch', { epic: 'epic-1', dryRun: true }), body = result.content[0].text, preview = JSON.parse(body);
+  assert.ok(body.length < READABLE, `${body.length} characters`);
+  assert.deepEqual(preview.tickets.map((ticket: { id: string; blockedBy: string[] }) => [ticket.id, ticket.blockedBy]), tickets.slice(0, preview.tickets.length).map(ticket => [ticket.id, ticket.blockedBy]));
+  assert.equal(preview.tickets.length + preview.ticketsOmitted, 300);
+  assert.deepEqual([preview.wouldStart, preview.dispatches], [['FIX-0'], [{ reason: 'waiting-for-idle', wouldWait: ['FIX-1'] }]]);
+});
+
 type Live = { id: string; worktreePath: string | null }[];
-async function scheduler(t: import('node:test').TestContext, jobs: Job[] = [], threads: () => Promise<Live> = async () => []) {
+async function scheduler(t: import('node:test').TestContext, jobs: Job[] = [], threads: () => Promise<Live> = async () => [], data: Record<string, unknown> = { reason: 'dispatched' }) {
   const dir = mkdtempSync(join(tmpdir(), 'factory-mcp-')), seen: ControlCommand[] = [];
   // The service's own refusal runs before anything is queued; only accepted commands reach `seen`.
-  const server = serveControl(dir, async command => await refuseRunCaller(command, () => jobs, threads) ?? (seen.push(command), { code: 0, data: { reason: 'dispatched' } }));
+  const server = serveControl(dir, async command => await refuseRunCaller(command, () => jobs, threads) ?? (seen.push(command), { code: 0, data }));
   t.after(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
   await new Promise(resolve => server.once('listening', resolve));
   return { dir, seen };
@@ -247,6 +303,10 @@ test('run_timings returns only safe run metadata over stdio and reads the shared
   const { total, runs } = JSON.parse(body);
   assert.equal(total, 1);
   assert.deepEqual([runs[0].jobId, runs[0].threadId, runs[0].phaseMarks[0].phase], [job.id, job.threadId, 'implement']);
+  f.store.save({ ...job, id: 'second', threadId: 'second', taskId: null, ticketKey: null, createdAt: '2026-01-01T00:00:00.000Z' });
+  const page = async (offset: number) => JSON.parse((await call(f.c.stateDir, 'run_timings', { limit: 1, offset }, f.c)).result.content[0].text);
+  const [first, last] = [await page(0), await page(1)];
+  assert.deepEqual([first.runs[0].jobId, first.nextOffset, last.runs[0].jobId, last.nextOffset], [job.id, 1, 'second', undefined]);
 
   const http = await httpEndpoint(t, undefined, f.c.stateDir, f);
   const reads = t.mock.method(f.store, 'history');

@@ -60,6 +60,7 @@ What each file is responsible for, and the tests to run after changing it. The l
 | `src/web-stream.ts` | Live snapshots, filtered deltas, shared watch, heartbeats and native subscription revisions, session checks and backpressure | `test/web-live.test.ts`, `test/web.test.ts` |
 | `src/web-static.ts` | Static assets, cache headers, ETags and stylesheet versioning | `test/web.test.ts` |
 | `src/project-icons.ts` | [Project icons](web-architecture.md#project-icons): reading, keeping and drawing them | `test/project-icons.test.ts`, `test/web.test.ts`, `test/web-live.test.ts` |
+| `src/agent-status.ts` | Status, plan and dispatch replies sized for agents, and the paging and project filter that `run_timings` shares | `test/mcp.test.ts` |
 | `src/mcp.ts` | Shared Forge tools and their stdio and Streamable HTTP transports | `test/mcp.test.ts` |
 | `src/tokens.ts` | Forge API tokens for `/mcp`: hashes, permissions, last use and conditional owner writes | `test/mcp.test.ts` |
 | `web/lib/store.js` | Public exports shared by the web app, the iPhone rail and the browser fixtures | `test/web-ui.test.ts` |

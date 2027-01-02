@@ -8,17 +8,15 @@ import { boundedTicketKeyPattern, githubRepoPattern } from '../web/lib/format.js
 import { createInterface } from 'node:readline';
 import type { IncomingHttpHeaders } from 'node:http';
 import { z } from 'zod';
+import { agentDecision, agentStatus, statusInput } from './agent-status.ts';
 import { buildDispatchCommand, callControl, jobPhases, localCommand, type ControlCommand } from './control.ts';
 import { dispatchProviderSchema, overridableLimits, type Config } from './config.ts';
-import { readStatus } from './scheduler.ts';
 import { queryRunTimings, runTimingInput } from './time-report.ts';
 import { Store } from './store.ts';
 import { PERMISSIONS, type Permission } from './tokens.ts';
 
 const id = z.string().regex(/^[\w-]{1,64}$/);
-type Tool = { permission: Permission; description: string; input: z.ZodObject; command?: (input: any) => ControlCommand; read?: (c: Config, store: Store, input: Record<string, unknown>) => unknown };
-// Status fields an agent needs to pick a run, plan or report; the rest of the status feeds the web page.
-const statusFields = ['enabled', 'concurrency', 'work', 'decision', 'upNext', 'plans', 'jobs', 'recent'] as const;
+type Tool = { permission: Permission; description: string; input: z.ZodObject; command?: (input: any) => ControlCommand; read?: (c: Config, store: Store, input: Record<string, unknown>) => unknown; shape?: (data: unknown) => unknown };
 const dispatchDescription = 'Queue Forge work now: one ticket (optionally with its dependency chain), an Epic plan, or an upstream review. Omit all targets to let Forge pick the next ticket.';
 const agentDispatchInput = z.object({
   ticket: z.string().regex(boundedTicketKeyPattern).optional(),
@@ -32,9 +30,9 @@ const agentDispatchInput = z.object({
 export const tools: Record<string, Tool> = {
   forge_status: {
     permission: 'read',
-    description: 'Forge state: whether dispatch is enabled, concurrency, the current decision, up next, Epic plans, and runs (jobs) and recent runs.',
-    input: z.object({}).strict(),
-    read: (c, store) => readStatus(c, store, statusFields),
+    description: 'Short summary of Forge now: whether automatic dispatch is enabled, concurrency, the last decision, active runs (jobs), plans with progress, queue counts with the next tickets, and recent finished runs. Filter by project. Read a whole queue list with list, or the tickets of a plan with planId, and follow nextOffset until it is absent. For one ticket use get_ticket; for older runs use run_timings.',
+    input: statusInput,
+    read: agentStatus,
   },
   get_ticket: {
     permission: 'read',
@@ -44,7 +42,7 @@ export const tools: Record<string, Tool> = {
   },
   run_timings: {
     permission: 'read',
-    description: 'Query runs by project, ticket, state and creation time. Returns phase durations, failures, input requests and saved timing buckets. Totals cover all matches before paging. For bucket or phase sorting supply sortBucket or sortPhase.',
+    description: 'Query runs by project, ticket, state and creation time. Returns phase durations, failures, input requests and saved timing buckets. Totals cover all matches before paging. A page stops early when it is too large: continue from nextOffset until it is absent. For bucket or phase sorting supply sortBucket or sortPhase.',
     input: runTimingInput,
     read: queryRunTimings,
   },
@@ -56,6 +54,7 @@ export const tools: Record<string, Tool> = {
       model: z.string().max(64).optional().describe('auto or a model preset ID. Not available to Forge runs'),
       provider: dispatchProviderSchema.optional().describe('With automatic model selection: the provider to use, or several joined by commas (claudeAgent, codex, antigravity). Not available to Forge runs'),
     }),
+    shape: agentDecision,
     command: input => {
       const owner = input.overrideLimits !== undefined || input.model !== undefined || input.provider !== undefined;
       return buildDispatchCommand({ ...input, ticket: input.ticket?.toUpperCase(), model: input.model || undefined, ...owner ? {} : { agent: true } });
@@ -137,7 +136,7 @@ async function callTool(stateDir: string, tool: Tool, args: unknown, config: () 
     const command = tool.command!(input);
     const result = await callControl(stateDir, local ? localCommand(command) : command);
     if (!result) return text({ message: 'The Forge scheduler is not running' }, true);
-    return text(result.data, result.code !== 0);
+    return text(tool.shape ? tool.shape(result.data) : result.data, result.code !== 0);
   } catch (error) {
     return text({ message: error instanceof z.ZodError ? z.prettifyError(error) : String(error instanceof Error ? error.message : error) }, true);
   }
