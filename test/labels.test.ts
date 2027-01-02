@@ -107,6 +107,7 @@ test('configured workspaces supply projects, ticket reads and Epics without acce
   });
   const client = new Kanvil(f.client.config, [{ trackerProjectId: 'second', trackerWorkspaceId: 'other' }]);
   t.after(() => client.close());
+  await assert.doesNotReject(client.tasks('sibling', undefined, true), 'the first read after a start can be of an unmapped inbox in a configured workspace');
   assert.deepEqual((await client.workspaces()).map(w => w.id), ['workspace', 'other']);
   assert.deepEqual((await client.projects()).map(p => [p.id, p.quarantined]), [['second', true], ['sibling', false]]);
   await assert.doesNotReject(client.tasks('sibling', undefined, true), 'historical import scans can read an unmapped sibling in a discovered workspace');
@@ -317,6 +318,62 @@ for (const [list, statuses, changed] of [['eligibility', ['todo'], 'other'], ['s
     const tasks = await f.client.tasks('project', statuses && [...statuses]);
     assert.deepEqual([reads, [...new Set(tasks.map(task => task.title))]], [6, ['Read 6']], 'the spoiled list is never returned');
   } finally { abort.abort(); await stream; }
+});
+
+for (const [list, statuses] of [['eligibility', ['todo']], ['snapshot', undefined]] as const) test(`reading one ticket during a read of the ${list} spoils it only when the list is older or lacks it`, async t => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>, reads = 0, version = 1, connected = false;
+  const f = fixture(t, async url => {
+    if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
+    if (url.pathname.endsWith('/tickets/ticket')) return json({ ticket: ticket({ version }), readiness: { ready: true, reasons: [] } });
+    if (/\/(snapshot|eligibility)$/.test(url.pathname)) {
+      reads++;
+      const listed = [ticket({ version })].filter(() => reads !== 4);
+      if (reads === 2) version = 2;
+      await f.client.task('ticket', 'project');
+      return json(list === 'snapshot' ? snapshot(listed) : { items: listed.map(row => ({ ticket: row, readiness: { ready: true, reasons: [] } })), total: listed.length });
+    }
+    return new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const send = (event: string, id: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${event}\nid: ${id}\ndata: ${JSON.stringify(data)}\n\n`));
+  const abort = new AbortController(), stream = f.client.subscribe(() => { connected = true; }, abort.signal);
+  const tasks = () => f.client.tasks('project', statuses && [...statuses]);
+  try {
+    await until(() => !!controller); send('checkpoint', '5', { cursor: '5' }); await until(() => connected);
+    assert.deepEqual([(await tasks())[0].version, reads], [1, 1], 'an unchanged ticket leaves the list alone');
+    const forget = async (id: string) => { send('change', id, { id, projectId: 'project', ticketId: null, type: 'project.updated' }); await turn(); await turn(); };
+    await forget('6');
+    assert.deepEqual([(await tasks())[0].version, reads], [2, 3], 'a newer ticket refuses the older list, which is read again');
+    await forget('7');
+    assert.deepEqual([(await tasks()).length, reads], [1, 5], 'a ticket created meanwhile refuses the list without it');
+  } finally { abort.abort(); await stream; }
+});
+
+for (const [list, statuses] of [['eligibility', ['todo']], ['snapshot', undefined]] as const) test(`a ticket created as a read of the ${list} ends is never left out of it`, async t => {
+  const left: number[] = [];
+  // Each step answers the direct read one microtask later, from before the list is checked until after it is stored.
+  for (let steps = 0; steps < 60; steps++) {
+    let controller!: ReadableStreamDefaultController<Uint8Array>, reads = 0, connected = false, one!: () => void;
+    const rows = () => [ticket(), ...reads > 1 ? [ticket({ id: 'created' })] : []], answer = Promise.withResolvers<void>();
+    const body = (value: unknown) => Object.assign(json({}), { json: async () => value });
+    const f = fixture(t, async url => {
+      if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
+      if (url.pathname.endsWith('/tickets/created')) { one(); await answer.promise; return body({ ticket: ticket({ id: 'created' }), readiness: { ready: true, reasons: [] } }); }
+      if (/\/(snapshot|eligibility)$/.test(url.pathname)) {
+        if (++reads === 1) { await asked.promise; void (async () => { for (let n = 0; n < steps; n++) await null; answer.resolve(); })(); }
+        return body(list === 'snapshot' ? snapshot(rows()) : { items: rows().map(row => ({ ticket: row, readiness: { ready: true, reasons: [] } })), total: rows().length });
+      }
+      return new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { headers: { 'content-type': 'text/event-stream' } });
+    });
+    const asked = Promise.withResolvers<void>(); one = asked.resolve;
+    const abort = new AbortController(), stream = f.client.subscribe(() => { connected = true; }, abort.signal);
+    const tasks = () => f.client.tasks('project', statuses && [...statuses]);
+    await until(() => !!controller); controller.enqueue(new TextEncoder().encode('event: checkpoint\nid: 5\ndata: {"cursor":"5"}\n\n')); await until(() => connected);
+    await f.client.ensureProjectStream('project');
+    await Promise.all([tasks(), f.client.task('created', 'project')]);
+    if (!(await tasks()).some(task => task.id === 'created')) left.push(steps);
+    abort.abort(); await stream; t.mock.restoreAll();
+  }
+  assert.deepEqual(left, [], 'a list kept without the ticket');
 });
 
 test('selected-ticket children are read while its independent relation request is held', async t => {
