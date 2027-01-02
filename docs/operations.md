@@ -328,7 +328,7 @@ The run page shows the report in a Time section: one bar of the wall-clock bucke
 
 ## Review and merge
 
-The configured `factorySkill` is the delivery workflow. A prompt calls it by the name of its folder: `$forge` for a `SKILL.md` in a folder named `forge`. For every ticket dispatch, Forge reads that file and includes its complete current text in the prompt, along with its source path for resolving references. Skill edits apply to the next dispatch without restarting Forge. A missing or empty skill blocks dispatch.
+The configured `factorySkill` is the delivery workflow. A prompt names it by its folder: `forge` for a `SKILL.md` in a folder named `forge`. It never writes the name as `$forge`, because T3 would load the skill a second time. For every ticket dispatch, Forge reads that file and includes its complete current text in the prompt, along with its source path for resolving references. Skill edits apply to the next dispatch without restarting Forge. A missing or empty skill blocks dispatch.
 
 Forge authorizes merges when the supplied skill's current gates pass. The skill controls local review, Codex review, CI, regression proof, device validation, and holds. Forge adds no separate human merge-confirmation requirement. Existing threads retain the prompt they received until given updated instructions.
 
