@@ -9,6 +9,10 @@ import { EPIC_READ_MS, ticketSchema, TicketNotFound, type FeedbackOutcome, type 
 
 // The Kanvil tracker: Forge's Tracker over Kanvil's HTTP API and durable SSE feed. Nothing outside this module
 // sees Kanvil's wire schemas; tickets leave it as Forge's `Ticket`.
+
+// One edit wakes a read and the next spoils it, since agents write a ticket and its links within a second of each other.
+const READ_ATTEMPTS = 4;
+class ChangedDuringRead extends Error { constructor(name: string) { super(`Kanvil ${name} changed during read`); } }
 class KanvilError extends Error {
   readonly status: number; readonly code: string;
   constructor(status: number, code: string) { super(`Kanvil request failed (HTTP ${status}, ${code})`); this.status = status; this.code = code; }
@@ -292,7 +296,14 @@ export class Kanvil implements Tracker {
     await readPhase('kanvil.project', signal => waitFor(pending, signal));
     if (this.ownedProjects.get(projectId) !== pending) return this.ownedProject(projectId);
   }
-  private async eligibleTasks(projectId: string): Promise<Ticket[]> {
+  // A list a change spoiled is read again, joining the read another caller started since. Steady changes still fail it.
+  private async reread<T>(read: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try { return await read(); } catch (error) { if (!(error instanceof ChangedDuringRead) || attempt === READ_ATTEMPTS) throw error; }
+    }
+  }
+  private eligibleTasks(projectId: string) { return this.reread(() => this.readEligibility(projectId)); }
+  private async readEligibility(projectId: string): Promise<Ticket[]> {
     await this.ownedProject(projectId);
     if (!this.eligibility.has(projectId)) {
       const generation = this.generations();
@@ -307,7 +318,7 @@ export class Kanvil implements Tracker {
           },
         });
         const tasks: Ticket[] = items.map(({ ticket, readiness }) => ({ ...normalized(ticket), readiness }));
-        if (!this.unchanged(generation, [projectId])) throw new Error('Kanvil eligibility changed during read');
+        if (!this.unchanged(generation, [projectId])) throw new ChangedDuringRead('eligibility');
         for (const task of tasks) this.rememberTask(task);
         return tasks;
       });
@@ -348,12 +359,13 @@ export class Kanvil implements Tracker {
     // A removed generation must not compare equal to a pre-change absence.
     if (retired) this.metadataVersions.set(projectId, (this.metadataVersions.get(projectId) ?? 0) + 1);
   }
-  private async snapshot(projectId: string): Promise<Snapshot> {
+  private snapshot(projectId: string) { return this.reread(() => this.readSnapshot(projectId)); }
+  private async readSnapshot(projectId: string): Promise<Snapshot> {
     const read = async () => {
       const revision = this.generations();
       const snapshot = snapshotSchema.parse(await this.request(`/snapshot?projectId=${encodeURIComponent(projectId)}`));
       if (snapshot.project.id !== projectId || snapshot.project.workspaceId !== this.workspaceId(projectId) || snapshot.tickets.some(t => t.projectId !== projectId)) throw new Error('Kanvil snapshot ownership mismatch');
-      if (!this.unchanged(revision, [projectId])) throw new Error('Kanvil snapshot changed during read');
+      if (!this.unchanged(revision, [projectId])) throw new ChangedDuringRead('snapshot');
       const tickets = immutableProjection(snapshot.tickets.map(normalized));
       const byId = new Map(tickets.map(ticket => [ticket.id, ticket]));
       this.pruneMissing(projectId, byId);
@@ -370,7 +382,7 @@ export class Kanvil implements Tracker {
     }
     if (this.dirty.get(projectId)?.size || this.refreshes.has(projectId)) await this.refreshChanges(projectId);
     const pending = this.snapshots.get(projectId)?.pending;
-    if (!pending) return this.snapshot(projectId);
+    if (!pending) return this.readSnapshot(projectId);
     return readPhase('kanvil.snapshot', signal => waitFor(pending, signal));
   }
   async tasks(projectId: string, statuses?: string[], includeArchived = false): Promise<Ticket[]> {

@@ -287,23 +287,35 @@ for (const [list, own] of [['epic members', {}], ['eligibility', {}], ['children
   });
 }
 
-test('a blocker that changes while a later eligibility page is read refuses that inventory', async t => {
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
+// The blocker of another project is known only from the first eligibility page, so its change must still spoil the second.
+for (const [list, statuses, changed] of [['eligibility', ['todo'], 'other'], ['snapshot', undefined, 'project']] as const) test(`a change during a read of the ${list} spoils it: it is made again, and refused while changes keep coming`, async t => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>, reads = 0, spoil = Infinity, id = 5;
   const events: string[] = [];
   const send = (event: string, id: string, data: unknown) => controller.enqueue(new TextEncoder().encode(`event: ${event}\nid: ${id}\ndata: ${JSON.stringify(data)}\n\n`));
+  const change = async () => {
+    reads++;
+    if (spoil-- <= 0) return;
+    const next = String(++id);
+    send('change', next, { id: next, projectId: changed, ticketId: 'blocker', type: 'ticket.updated' }); await until(() => events.includes(next));
+  };
   const f = fixture(t, async url => {
     if (url.pathname.endsWith('/checkpoint')) return json({ cursor: '5' });
+    if (url.pathname.endsWith('/snapshot')) { await change(); return json(snapshot([ticket({ title: `Read ${reads}` })])); }
     if (url.pathname.endsWith('/eligibility')) {
       const second = url.searchParams.get('offset') === '1';
-      if (second) { send('change', '6', { id: '6', projectId: 'other', ticketId: 'blocker', type: 'ticket.updated' }); await until(() => events.includes('blocker')); }
-      return json({ items: [{ ticket: ticket({ id: second ? 'free' : 'blocked' }), readiness: second ? { ready: true, reasons: [] } : { ready: false, reasons: [{ code: 'blocked', message: 'Blocked', ticketId: 'blocker' }] } }], total: 2 });
+      if (second) await change();
+      return json({ items: [{ ticket: ticket({ id: second ? 'free' : 'blocked', title: `Read ${second ? reads : reads + 1}` }), readiness: second ? { ready: true, reasons: [] } : { ready: false, reasons: [{ code: 'blocked', message: 'Blocked', ticketId: 'blocker' }] } }], total: 2 });
     }
     return new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { headers: { 'content-type': 'text/event-stream' } });
   });
-  const abort = new AbortController(), stream = f.client.subscribe(event => { events.push(event?.ticketId ?? 'stream'); }, abort.signal);
+  const abort = new AbortController(), stream = f.client.subscribe(event => { events.push(event?.id ?? 'stream'); }, abort.signal);
   try {
     await until(() => !!controller); send('checkpoint', '5', { cursor: '5' }); await until(() => events.length === 1);
-    await assert.rejects(f.client.tasks('project', ['todo']), /eligibility changed during read/);
+    await assert.rejects(f.client.tasks('project', statuses && [...statuses]), new RegExp(`${list} changed during read`));
+    assert.equal(reads, 4, 'steady changes end in a refusal, not an endless read');
+    spoil = 1;
+    const tasks = await f.client.tasks('project', statuses && [...statuses]);
+    assert.deepEqual([reads, [...new Set(tasks.map(task => task.title))]], [6, ['Read 6']], 'the spoiled list is never returned');
   } finally { abort.abort(); await stream; }
 });
 
