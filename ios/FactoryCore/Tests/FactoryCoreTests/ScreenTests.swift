@@ -35,6 +35,32 @@ final class ScreenTests: XCTestCase {
         }
     }
 
+    func testBodiesCutAtTheStringLimitRejoinWithoutMergingTheirNeighbors() throws {
+        let rows = try XCTUnwrap(page([], rows: #"""
+        {"id":"description-0","kind":"markdown","text":"```\none "},{"id":"description-1","kind":"markdown","text":"two\n```"},
+        {"id":"note","format":"markdown","text":"Owner","detail":"**bo"},{"id":"note:1","format":"markdown","text":"Owner","detail":"ld**"},
+        {"id":"reply","format":"markdown","text":"Owner","detail":"Next"}
+        """#).sections.first).visibleRows
+        XCTAssertEqual(rows.map(\.id), ["description-0", "note", "reply"])
+        XCTAssertEqual(rows[0].text, "```\none two\n```")
+        XCTAssertEqual(rows.map(\.detail), [nil, "**bold**", "Next"])
+    }
+
+    func testMarkdownSplitsDisclosuresAndRefusesRunawayNesting() {
+        let fenced = "```html\n<details>\n```"
+        XCTAssertEqual(MarkdownPart.parts(of: "Before\r\n<details open>\n<summary>Old\n notes</summary>\n\n<details>\nInner\n</details>\n</details>\n" + fenced), [
+            .text("Before"), .details(summary: "Old notes", body: "\n\n<details>\nInner\n</details>\n"), .text(fenced)])
+        XCTAssertEqual(MarkdownPart.parts(of: "<details>\nNever closed"), [.details(summary: "Details", body: "\nNever closed")])
+        // Indented code may show a tag, and a quoted list is ordinary. A thousand levels would overflow the stack.
+        for ordinary in ["> > - quoted", "```\n" + String(repeating: " ", count: 60) + "log\n```",
+                         "Use:\n\n    <details>\n    <summary>Example</summary>\n    </details>"] {
+            XCTAssertEqual(MarkdownPart.parts(of: ordinary), [.text(ordinary)])
+        }
+        for runaway in [String(repeating: ">", count: 1_000), String(repeating: "- ", count: 1_000) + "x", String(repeating: "a", count: 80_001)] {
+            XCTAssertEqual(MarkdownPart.parts(of: runaway), [.plain(runaway)])
+        }
+    }
+
     func testNotificationsKeepDecisionsFirstWhenTheServerReordersEvents() async throws {
         let data = Data("""
         {"contract":"forge.data.v1","route":"/settings","version":1,"requires":[],"base":"\(String(repeating: "a", count: 64))",

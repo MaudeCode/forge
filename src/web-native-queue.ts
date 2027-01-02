@@ -358,7 +358,7 @@ async function epicPage(ctx: Context, input: z.infer<typeof inputSchema>, params
     const href = data.url && safeLink(data.url);
     const paragraphs = (id: string, text: string, body?: string | null, metadata?: string) =>
       textChunks(body).map((detail, index) =>
-        ({ id: index ? id + ":" + index : id, text, metadata, detail }));
+        ({ id: index ? id + ":" + index : id, text, metadata, detail, format: "markdown" }));
     const info = [data.description, data.acceptanceCriteria].flatMap((body, i) =>
       paragraphs("notes" + i, i ? "Acceptance" : "Description", body));
     const discussion = data.comments.flatMap(c => paragraphs(c.id, c.author, c.body, c.createdAt));

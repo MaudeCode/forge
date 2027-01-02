@@ -12,6 +12,8 @@
 		661782417AC54BEAA4678851 /* FilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43076371CC83447487ED743F /* FilterSheet.swift */; };
 		A39700000000000000000001 /* ScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39700000000000000000002 /* ScreenView.swift */; };
 		A43000000000000000000001 /* ProjectIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43000000000000000000002 /* ProjectIcon.swift */; };
+		A44200000000000000000001 /* MarkdownText.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44200000000000000000002 /* MarkdownText.swift */; };
+		A44200000000000000000003 /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = A44200000000000000000004 /* MarkdownUI */; };
 		A40700000000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40700000000000000000002 /* SettingsView.swift */; };
 		A39500000000000000000001 /* SignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39500000000000000000002 /* SignIn.swift */; };
 		2351CD903662F899B905DAB7 /* Factory.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3800861A702B645F2C25C0E2 /* Factory.icon */; };
@@ -40,6 +42,7 @@
 		43076371CC83447487ED743F /* FilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterSheet.swift; sourceTree = "<group>"; };
 		A39700000000000000000002 /* ScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenView.swift; sourceTree = "<group>"; };
 		A43000000000000000000002 /* ProjectIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectIcon.swift; sourceTree = "<group>"; };
+		A44200000000000000000002 /* MarkdownText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownText.swift; sourceTree = "<group>"; };
 		A40700000000000000000002 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A39500000000000000000002 /* SignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignIn.swift; sourceTree = "<group>"; };
 		3800861A702B645F2C25C0E2 /* Factory.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Factory.icon; sourceTree = "<group>"; };
@@ -64,7 +67,7 @@
 		A39100000000000000000004 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A39100000000000000000001 /* FactoryCore in Frameworks */);
+			files = (A39100000000000000000001 /* FactoryCore in Frameworks */, A44200000000000000000003 /* MarkdownUI in Frameworks */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -89,6 +92,7 @@
 				331FF79509B5867BA0727862 /* Factory.swift */,
 				43076371CC83447487ED743F /* FilterSheet.swift */,
 				A43000000000000000000002 /* ProjectIcon.swift */,
+				A44200000000000000000002 /* MarkdownText.swift */,
 				A39700000000000000000002 /* ScreenView.swift */,
 				A40700000000000000000002 /* SettingsView.swift */,
 				A39500000000000000000002 /* SignIn.swift */,
@@ -144,6 +148,7 @@
 			name = Factory;
 			packageProductDependencies = (
 				A39100000000000000000002 /* FactoryCore */,
+				A44200000000000000000004 /* MarkdownUI */,
 			);
 			productName = Factory;
 			productReference = 3E6F7FCD4014A6FC8D9AEAD2 /* Factory.app */;
@@ -202,7 +207,7 @@
 			);
 			mainGroup = 3D09D5C5CE098A5D928EC48F;
 			minimizedProjectReferenceProxies = 1;
-			packageReferences = (A39100000000000000000003 /* FactoryCore */);
+			packageReferences = (A39100000000000000000003 /* FactoryCore */, A44200000000000000000005 /* swift-markdown-ui */);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A02E7DEBE727B2F07082CCFF /* Products */;
 			projectDirPath = "";
@@ -246,6 +251,7 @@
 				07DEE6E575603F24085576DD /* Factory.swift in Sources */,
 				661782417AC54BEAA4678851 /* FilterSheet.swift in Sources */,
 				A43000000000000000000001 /* ProjectIcon.swift in Sources */,
+				A44200000000000000000001 /* MarkdownText.swift in Sources */,
 				A39700000000000000000001 /* ScreenView.swift in Sources */,
 				A40700000000000000000001 /* SettingsView.swift in Sources */,
 				A39500000000000000000001 /* SignIn.swift in Sources */,
@@ -536,8 +542,13 @@
 		A39100000000000000000003 /* FactoryCore */ = {isa = XCLocalSwiftPackageReference; relativePath = FactoryCore; };
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		A44200000000000000000005 /* swift-markdown-ui */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/gonzalezreal/swift-markdown-ui.git"; requirement = {kind = exactVersion; version = 2.4.1; }; };
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		A39100000000000000000002 /* FactoryCore */ = {isa = XCSwiftPackageProductDependency; productName = FactoryCore; };
+		A44200000000000000000004 /* MarkdownUI */ = {isa = XCSwiftPackageProductDependency; package = A44200000000000000000005 /* swift-markdown-ui */; productName = MarkdownUI; };
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = D4995C88ACE0B4E7740BC80C /* Project object */;

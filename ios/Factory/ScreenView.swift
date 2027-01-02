@@ -3033,17 +3033,18 @@ struct ScreenView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case "markdown":
-            // Inline emphasis only. Never resolve an image, autolink, HTML tag or Markdown destination.
-            Group {
-                if !item.text.contains(where: { "<[]".contains($0) }),
-                   var text = try? AttributedString(markdown: item.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                    let _ = text.link = nil
-                    Text(text)
-                } else { Text(verbatim: item.text) }
+            MarkdownText(text: item.text)
+        case _ where item.format == "markdown":
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(verbatim: item.text).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if let date = item.metadata.flatMap(Date.forgeTimestamp) {
+                        ForgeTime(date: date).font(.footnote).foregroundStyle(Color.primary.opacity(0.72))
+                    }
+                }
+                MarkdownText(text: item.detail ?? "")
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
         case _ where showingEpic && item.id == page?.head?.id:
             epic(item, head: true)
         case _ where item.link?.path?.hasPrefix("/queue?epic=") == true ||

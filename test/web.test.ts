@@ -1622,7 +1622,7 @@ test("native Epic notes and comments preserve long text across bounded rows", as
   for (const id of ["notes", "discussion"]) {
     const rows = page.sections.find((s: any) => s.id === id).rows;
     assert.equal(rows.map((r: any) => r.detail).join("") === text, true, id);
-    assert.ok(rows.every((r: any) => r.detail.length <= 4096 && r.detail.isWellFormed()));
+    assert.ok(rows.every((r: any) => r.detail.length <= 4096 && r.detail.isWellFormed() && r.format === "markdown"));
   }
 });
 
